@@ -1,0 +1,7 @@
+{
+  "name": "Smart Cloud 开放接口文档",
+  "description": "云资源计费与运营平台：开放供货接口、代理商自助接口、Webhook、主题与插件接入面。",
+  "version": "1.9.0",
+  "kind": "api",
+  "product": "smart"
+}

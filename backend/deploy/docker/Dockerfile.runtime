@@ -1,0 +1,25 @@
+# 运行时镜像：只把预编译好的二进制放进 alpine，不编译任何东西。
+#
+# 给客户的离线包（make dist）用这份，客户机器上不需要 Go、Node 和源码，
+# 也不需要访问 goproxy/npm——只要能拉 alpine 基础镜像（或用 install.sh 的
+# 离线镜像导入）。构建上下文是解开的包目录：
+#
+#   bin/server bin/migrate bin/seed      预编译（前端与文案已内嵌）
+#   deploy/docker-entrypoint.sh
+#
+# 与 Dockerfile.backend 的运行阶段保持一致（用户、目录、入口）。改那边记得改这边。
+FROM alpine:3.20
+ARG APK_MIRROR=""
+RUN if [ -n "$APK_MIRROR" ]; then sed -i "s|dl-cdn.alpinelinux.org|$APK_MIRROR|g" /etc/apk/repositories; fi \
+ && apk add --no-cache ca-certificates tzdata postgresql16-client && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+WORKDIR /app
+COPY bin/server bin/migrate bin/seed /app/
+COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN addgroup -S app && adduser -S -G app app \
+ && chmod 755 /app/server /app/migrate /app/seed /app/docker-entrypoint.sh \
+ && mkdir -p /app/storage/uploads /app/storage/logs /app/storage/bin /app/storage/license /app/storage/backups \
+ && chown -R app:app /app/storage \
+ && /app/server --version
+USER app
+EXPOSE 8848
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

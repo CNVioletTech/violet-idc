@@ -1,0 +1,176 @@
+// idl/hertz/usage/usage.proto - 用量管理HTTP API定义
+syntax = "proto3";
+
+package usage;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/usage";
+
+// ==================== 数据模型 ====================
+
+// UsageRecordInfo 用量记录信息
+message UsageRecordInfo {
+  int64 id = 1; // 记录ID
+  int64 tenant_id = 2; // 租户ID
+  string tenant_name = 3; // 租户名称
+  int64 user_id = 4; // 用户ID
+  string username = 5; // 用户名
+  int64 service_instance_id = 6; // 服务实例ID
+  string service_instance_name = 7; // 服务实例名称
+  int64 product_id = 8; // 商品ID
+  string product_name = 9; // 商品名称
+  string metric_code = 10; // 计量指标编码（如cpu_hours/bandwidth_gb/storage_gb）
+  string metric_name = 11; // 计量指标名称
+  string usage_value = 12; // 用量值
+  string unit = 13; // 单位
+  string usage_start = 14; // 用量开始时间
+  string usage_end = 15; // 用量结束时间
+  int32 source = 16; // 来源: 1自动采集 2手动录入
+  int32 billing_status = 17; // 计费状态: 1未计费 2已计费
+  int64 invoice_id = 18; // 关联账单ID
+  string remark = 19; // 备注
+  google.protobuf.Struct extra = 20; // 扩展信息（JSON）
+  string created_at = 21; // 创建时间
+  string updated_at = 22; // 更新时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListUsageRecordReq 管理端用量记录列表请求
+message AdminListUsageRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional int64 service_instance_id = 5 [(api.query) = "service_instance_id"]; // 服务实例ID筛选（可选）
+  optional int64 product_id = 6 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional string metric_code = 7 [(api.query) = "metric_code"]; // 指标编码筛选（可选）
+  optional int32 billing_status = 8 [(api.query) = "billing_status"]; // 计费状态筛选（可选）
+  optional int32 source = 9 [(api.query) = "source"]; // 来源筛选（可选）
+  optional string start_time = 10 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 11 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListUsageRecordResp 管理端用量记录列表响应
+message AdminListUsageRecordResp {
+  repeated UsageRecordInfo list = 1; // 用量记录列表
+  int64 count = 2; // 总数
+}
+
+// AdminCreateUsageRecordReq 管理端手动添加用量记录请求
+message AdminCreateUsageRecordReq {
+  int64 service_instance_id = 1 [(api.body) = "service_instance_id", (api.vd) = "$>0"]; // 服务实例ID（必填）
+  string metric_code = 2 [(api.body) = "metric_code", (api.vd) = "len($)>0"]; // 计量指标编码（必填）
+  string metric_name = 3 [(api.body) = "metric_name", (api.vd) = "len($)>0"]; // 计量指标名称（必填）
+  string usage_value = 4 [(api.body) = "usage_value", (api.vd) = "len($)>0"]; // 用量值（必填）
+  string unit = 5 [(api.body) = "unit", (api.vd) = "len($)>0"]; // 单位（必填）
+  string usage_start = 6 [(api.body) = "usage_start", (api.vd) = "len($)>0"]; // 用量开始时间（必填）
+  string usage_end = 7 [(api.body) = "usage_end", (api.vd) = "len($)>0"]; // 用量结束时间（必填）
+  optional string remark = 8 [(api.body) = "remark"]; // 备注（可选）
+  optional google.protobuf.Struct extra = 9 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListUsageRecordReq 用户端用量记录列表请求
+message ListUsageRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 service_instance_id = 3 [(api.query) = "service_instance_id"]; // 服务实例ID筛选（可选）
+  optional int64 product_id = 4 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional string metric_code = 5 [(api.query) = "metric_code"]; // 指标编码筛选（可选）
+  optional string start_time = 6 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 7 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListUsageRecordResp 用户端用量记录列表响应
+message ListUsageRecordResp {
+  repeated UsageRecordInfo list = 1; // 用量记录列表
+  int64 count = 2; // 总数
+}
+
+// ==================== 内部上报接口 (架构 §6.11) ====================
+
+// ReportUsageItem 用量上报单条
+message ReportUsageItem {
+  int64 service_instance_id = 1;
+  string metric_code = 2;
+  string quantity = 3;
+  string unit = 4;
+  int64 period_start = 5;
+  int64 period_end = 6;
+  optional string source = 7;
+  optional string aggregation_type = 8;
+}
+
+// ReportUsageReq 批量上报用量
+message ReportUsageReq {
+  repeated ReportUsageItem items = 1 [(api.body) = "items"];
+}
+
+// ReportUsageResp 上报响应
+message ReportUsageResp {
+  int64 inserted = 1;
+  int64 skipped = 2;
+}
+
+// QueryUsageReq 查询实时用量（用于配额计算）
+message QueryUsageReq {
+  int64 service_instance_id = 1 [(api.body) = "service_instance_id", (api.vd) = "$>0"];
+  string metric_code = 2 [(api.body) = "metric_code"];
+  optional int64 start_at = 3 [(api.body) = "start_at"];
+  optional int64 end_at = 4 [(api.body) = "end_at"];
+}
+
+// QueryUsageResp 查询响应
+message QueryUsageResp {
+  string total_quantity = 1;
+  string unit = 2;
+  int64 record_count = 3;
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// UsageService 用量管理服务
+service UsageService {
+  // ---- 管理端 ----
+
+  // AdminListUsageRecord 管理端用量记录列表
+  rpc AdminListUsageRecord(AdminListUsageRecordReq) returns (AdminListUsageRecordResp) {
+    option (api.get) = "/api/v1/admin/usage-records";
+  }
+
+  // AdminCreateUsageRecord 管理端手动添加用量记录
+  rpc AdminCreateUsageRecord(AdminCreateUsageRecordReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/usage-records";
+  }
+
+  // ---- 用户端 ----
+
+  // ListUsageRecord 我的用量
+  rpc ListUsageRecord(ListUsageRecordReq) returns (ListUsageRecordResp) {
+    option (api.get) = "/api/v1/usage-records";
+  }
+
+  // ---- 内部接口 (供云资源适配器调用) ----
+
+  // ReportUsage 批量上报用量数据 (架构 §6.11)
+  rpc ReportUsage(ReportUsageReq) returns (ReportUsageResp) {
+    option (api.post) = "/api/internal/usage/report";
+  }
+
+  // QueryUsage 查询实时用量（配额计算）
+  rpc QueryUsage(QueryUsageReq) returns (QueryUsageResp) {
+    option (api.post) = "/api/internal/usage/query";
+  }
+}

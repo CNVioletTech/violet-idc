@@ -1,0 +1,103 @@
+// idl/hertz/notification_config/notification_config.proto - 通知/推送渠道配置 HTTP API 定义
+syntax = "proto3";
+
+package notification_config;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/notification_config";
+
+// ==================== 数据模型 ====================
+
+// NotificationConfigInfo 渠道配置
+message NotificationConfigInfo {
+  int64 id = 1; // 配置ID
+  string configname = 2; // 渠道名称（如 sms/email/dingtalk/wecom）
+  bool enabled = 3; // 是否启用
+  optional string metadata = 4; // 具体配置数据（JSON，例如模版列表、秘钥、Webhook、SMTP等）
+  string created_at = 5; // 创建时间
+  string updated_at = 6; // 修改时间
+  optional string deleted_at = 7; // 删除时间（软删除）
+}
+
+// ==================== 请求/响应 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// CreateNotificationConfigReq 创建配置请求
+message CreateNotificationConfigReq {
+  string configname = 1 [(api.body) = "configname", (api.vd) = "len($)>0 && len($)<=64"]; // 渠道名称
+  optional bool enabled = 2 [(api.body) = "enabled"]; // 是否启用（可选，默认 true 由后端处理）
+  optional string metadata = 3 [(api.body) = "metadata"]; // 具体配置数据（JSON，可选）
+}
+
+// GetNotificationConfigReq 获取配置详情请求
+message GetNotificationConfigReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 配置ID（路径参数）
+}
+
+// ListNotificationConfigReq 配置列表请求
+message ListNotificationConfigReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string configname = 3 [(api.query) = "configname"]; // 渠道名称（可选，模糊/精确由后端实现）
+  optional bool enabled = 4 [(api.query) = "enabled"]; // 是否启用（可选）
+  optional bool include_deleted = 5 [(api.query) = "include_deleted"]; // 是否包含已删除（可选，默认不包含）
+}
+
+// ListNotificationConfigResp 配置列表响应
+message ListNotificationConfigResp {
+  repeated NotificationConfigInfo list = 1; // 列表
+  int64 count = 2; // 总数
+}
+
+// UpdateNotificationConfigReq 更新配置请求
+message UpdateNotificationConfigReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 配置ID（路径参数）
+  optional string configname = 2 [(api.body) = "configname", (api.vd) = "len($)>0 && len($)<=64"]; // 渠道名称（可选）
+  optional bool enabled = 3 [(api.body) = "enabled"]; // 是否启用（可选）
+  optional string metadata = 4 [(api.body) = "metadata"]; // 具体配置数据（JSON，可选）
+}
+
+// DeleteNotificationConfigReq 删除配置请求（软删除）
+message DeleteNotificationConfigReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 配置ID（路径参数）
+}
+
+// ==================== 服务定义 ====================
+
+service NotificationConfigService {
+  // CreateNotificationConfig 创建配置
+  // POST /api/v1/admin/notification-configs
+  rpc CreateNotificationConfig(CreateNotificationConfigReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/notification-configs";
+  }
+
+  // GetNotificationConfig 获取配置详情
+  // GET /api/v1/admin/notification-configs/:id
+  rpc GetNotificationConfig(GetNotificationConfigReq) returns (NotificationConfigInfo) {
+    option (api.get) = "/api/v1/admin/notification-configs/:id";
+  }
+
+  // ListNotificationConfig 获取配置列表
+  // GET /api/v1/admin/notification-configs?page=1&limit=20
+  rpc ListNotificationConfig(ListNotificationConfigReq) returns (ListNotificationConfigResp) {
+    option (api.get) = "/api/v1/admin/notification-configs";
+  }
+
+  // UpdateNotificationConfig 更新配置
+  // PUT /api/v1/admin/notification-configs/:id
+  rpc UpdateNotificationConfig(UpdateNotificationConfigReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/notification-configs/:id";
+  }
+
+  // DeleteNotificationConfig 删除配置（软删除）
+  // DELETE /api/v1/admin/notification-configs/:id
+  rpc DeleteNotificationConfig(DeleteNotificationConfigReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/notification-configs/:id";
+  }
+}

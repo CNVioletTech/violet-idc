@@ -1,0 +1,917 @@
+/*
+ * 后台基础组件（kit-*）的样式，和后台页面共用的版式类。
+ * 颜色和尺寸跟客户端同一套，数值的来历见 theme.css 开头；
+ * Element Plus 组件本身的观感在 theme.css 里调。
+ */
+
+/* ---------- 页面容器 ---------- */
+.kit-page {
+  padding: 16px;
+  font-size: 14px;
+}
+
+.kit-page > .kit-card + .kit-card,
+.kit-page > * + .kit-card {
+  margin-top: 12px;
+}
+
+/* 页面标题那一行（.pg-head）后面紧跟的卡片不用再留上边距 */
+.kit-page > .kit-page__head + .kit-card {
+  margin-top: 0;
+}
+
+.kit-page__head {
+  min-height: 32px;
+}
+
+/* ---------- 卡片 ---------- */
+.kit-card {
+  background: var(--k-surface, hsl(var(--card)));
+  border: 1px solid var(--k-line, hsl(var(--border)));
+  border-radius: 8px;
+}
+
+.kit-card.is-shadow-always {
+  box-shadow: none;
+}
+
+.kit-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 47px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--k-line-2, #eef0f4);
+}
+
+/* 标题不压缩：右边的东西太长时整块换到下一行，不能把标题挤成一个字一行 */
+.kit-card__title {
+  flex: 1 0 auto;
+  max-width: 100%;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--k-ink, hsl(var(--foreground)));
+}
+
+.kit-card__extra {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.kit-card__body {
+  padding: 16px;
+}
+
+/* 卡片里直接放数据表格：表格贴着卡片的边，筛选栏和翻页条自己留白 */
+.kit-card__body:has(> .kit-pro-table) {
+  padding: 0 !important;
+}
+
+.kit-card__footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--k-line-2, #eef0f4);
+}
+
+/* ---------- 文字 ---------- */
+.kit-text.is-heading {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.kit-text.is-regular {
+  color: var(--el-text-color-regular);
+}
+
+.kit-text.is-secondary {
+  color: var(--el-text-color-secondary);
+}
+
+.kit-text.is-placeholder {
+  color: var(--el-text-color-placeholder);
+}
+
+.kit-text.is-primary {
+  color: var(--el-color-primary);
+}
+
+.kit-text.is-success {
+  color: var(--el-color-success);
+}
+
+.kit-text.is-warning {
+  color: var(--el-color-warning);
+}
+
+.kit-text.is-danger {
+  color: var(--el-color-danger);
+}
+
+.kit-text.is-info {
+  color: var(--el-color-info);
+}
+
+.kit-text.is-xs {
+  font-size: 12px;
+}
+
+.kit-text.is-sm {
+  font-size: 13px;
+}
+
+.kit-text.is-base {
+  font-size: 14px;
+}
+
+.kit-text.is-md {
+  font-size: 16px;
+}
+
+.kit-text.is-lg {
+  font-size: 18px;
+}
+
+.kit-text.is-xl {
+  font-size: 20px;
+}
+
+.kit-text.is-xxl {
+  font-size: 24px;
+}
+
+.kit-text.is-xxxl {
+  font-size: 30px;
+}
+
+.kit-text.is-strong {
+  font-weight: 600;
+}
+
+.kit-text.is-italic {
+  font-style: italic;
+}
+
+.kit-text.is-delete {
+  text-decoration: line-through;
+}
+
+.kit-text.is-underline {
+  text-decoration: underline;
+}
+
+.kit-text.is-underline.is-delete {
+  text-decoration: line-through underline;
+}
+
+.kit-text > .kit-icon {
+  margin-right: 4px;
+  vertical-align: -0.125em;
+}
+
+/* ---------- 弹窗 ---------- */
+.kit-modal.el-dialog {
+  max-width: calc(100vw - 32px);
+}
+
+.kit-modal .el-dialog__body {
+  max-height: calc(100vh - 200px);
+  overflow: auto;
+}
+
+/* ---------- 状态点 ---------- */
+.kit-dot {
+  --kit-dot-color: var(--el-color-primary);
+
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--el-text-color-regular);
+}
+
+.kit-dot.is-success {
+  --kit-dot-color: var(--el-color-success);
+}
+
+.kit-dot.is-warning {
+  --kit-dot-color: var(--el-color-warning);
+}
+
+.kit-dot.is-danger {
+  --kit-dot-color: var(--el-color-danger);
+}
+
+.kit-dot.is-info {
+  --kit-dot-color: var(--el-color-info);
+}
+
+.kit-dot__dot {
+  position: relative;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--kit-dot-color);
+  border-radius: 50%;
+}
+
+.kit-dot.is-ripple .kit-dot__dot::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  border: 1px solid var(--kit-dot-color);
+  border-radius: 50%;
+  animation: kit-dot-ripple 1.4s ease-out infinite;
+}
+
+@keyframes kit-dot-ripple {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kit-dot.is-ripple .kit-dot__dot::after {
+    animation: none;
+  }
+}
+
+/* ---------- 超出省略 ---------- */
+.kit-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kit-ellipsis.is-multi {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+}
+
+/* ---------- 页签条 ---------- */
+.kit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--k-line, hsl(var(--border)));
+}
+
+.kit-tabs__item {
+  padding: 8px 12px;
+  margin-bottom: -1px;
+  font-size: 14px;
+  color: var(--k-ink-2, #4a5160);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.kit-tabs__item:hover {
+  color: var(--el-color-primary);
+}
+
+.kit-tabs__item.is-active {
+  font-weight: 600;
+  color: var(--el-color-primary);
+  border-bottom-color: var(--el-color-primary);
+}
+
+.kit-dropdown__danger {
+  color: var(--el-color-danger);
+}
+
+/* ---------- 头像组 ---------- */
+.kit-avatar-group {
+  display: inline-flex;
+}
+
+.kit-avatar-group .el-avatar {
+  border: 2px solid var(--el-bg-color);
+}
+
+.kit-avatar-group .el-avatar + .el-avatar {
+  margin-left: -8px;
+}
+
+/* ---------- 朴素表格 ---------- */
+.kit-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.kit-table th,
+.kit-table td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--k-line-2, #eef0f4);
+}
+
+.kit-table th {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--k-ink-3, #6a7181);
+  white-space: nowrap;
+  background: var(--k-head, #fafbfc);
+  border-bottom-color: var(--k-line, hsl(var(--border)));
+}
+
+.kit-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.kit-table.is-small th,
+.kit-table.is-small td {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.kit-qr {
+  display: inline-block;
+  line-height: 0;
+}
+
+.kit-qr svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- 数据表格 ----------
+ * 筛选栏（筛选条件在左，刷新等小工具在右）+ 表格 + 翻页条。
+ */
+.kit-pro-table__bar {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.kit-pro-table__filters {
+  flex: 1;
+  min-width: 0;
+}
+
+.kit-pro-table__tools {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+}
+
+.kit-pro-table__tool {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--k-ink-2, #4a5160);
+  cursor: pointer;
+  background: var(--k-surface, hsl(var(--card)));
+  border: 1px solid var(--k-line, hsl(var(--border)));
+  border-radius: 6px;
+}
+
+.kit-pro-table__tool:hover {
+  color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.kit-pro-table__tool:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.kit-pro-table__tool svg {
+  width: 16px;
+  height: 16px;
+}
+
+.kit-pro-table__pager {
+  display: flex;
+  align-items: center;
+  padding-top: 12px;
+  font-size: 13px;
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-pro-table__pager .el-pagination {
+  flex: 1;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  min-width: 0;
+}
+
+.kit-pro-table.has-bottom-line {
+  border-bottom: 1px solid var(--k-line-2, #eef0f4);
+}
+
+/* 筛选栏里的条件一律 8px 间距（页面多用 el-space 排，它默认也是 8px） */
+.kit-pro-table__filters > .el-space {
+  row-gap: 8px;
+}
+
+/* 状态页签：样式用客户端的 .pg-tabs。右边可以带刷新按钮（页面没有筛选栏时） */
+.kit-pro-table__tabs {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--k-line, hsl(var(--border)));
+}
+
+.kit-pro-table__tabs .pg-tabs {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: visible;
+  border-bottom: 0;
+}
+
+.kit-pro-table__tabs .kit-pro-table__tools {
+  padding-bottom: 4px;
+}
+
+.kit-status-tabs button {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.kit-card__body > .kit-pro-table > .kit-pro-table__tabs {
+  padding: 0 12px;
+  margin-bottom: 0;
+}
+
+.kit-card__body > .kit-pro-table > .kit-pro-table__tabs .pg-tabs {
+  padding-top: 10px;
+}
+
+.kit-card__body > .kit-pro-table > .kit-pro-table__tabs + .el-table {
+  border-top: 0;
+}
+
+/* 贴边放在卡片里的数据表格 */
+.kit-card__body > .kit-pro-table > .kit-pro-table__bar {
+  padding: 12px;
+  margin-bottom: 0;
+}
+
+.kit-card__body > .kit-pro-table > .kit-pro-table__bar + .el-table {
+  border-top: 1px solid var(--k-line, hsl(var(--border)));
+}
+
+.kit-card__body > .kit-pro-table > .el-table:first-child {
+  border-radius: 8px 8px 0 0;
+}
+
+.kit-card__body > .kit-pro-table > .el-table:last-child {
+  border-radius: 0 0 8px 8px;
+}
+
+.kit-card__body > .kit-pro-table > .el-table:first-child:last-child {
+  border-radius: 8px;
+}
+
+.kit-card__body > .kit-pro-table > .kit-pro-table__pager {
+  padding: 10px 12px;
+  border-top: 1px solid var(--k-line, hsl(var(--border)));
+}
+
+/* 空状态：一张 3D 图标加一句话，可以再带一个按钮 */
+.kit-empty {
+  padding: 40px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--k-ink-3, #6a7181);
+  text-align: center;
+}
+
+.kit-empty img {
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin: 0 auto 8px;
+  object-fit: contain;
+}
+
+.kit-empty .el-button {
+  margin-top: 14px;
+}
+
+/* 金额、数量这类数字列：等宽数字，对齐好读 */
+.num-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 表里要盯的主指标（金额等），和 .num-cell 一起用 */
+.num-cell-key {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+/* 图表：ECharts 的画布层（容器里的第一层 div）跟着卡片宽度走，窄屏不横向溢出。
+   提示框是第二层，不受影响 */
+.echarts > div:first-child {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* 运营写的富文本描述（商品描述等）：只管基础排版，不让内容把容器撑破 */
+.rich-desc p {
+  margin: 0 0 0.5em;
+}
+
+.rich-desc p:last-child {
+  margin-bottom: 0;
+}
+
+.rich-desc ul,
+.rich-desc ol {
+  padding-left: 1.4em;
+  margin: 0.3em 0;
+}
+
+.rich-desc img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.rich-desc table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+
+.rich-desc th,
+.rich-desc td {
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.rich-desc pre,
+.rich-desc code {
+  font-size: 12px;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+}
+
+.rich-desc pre {
+  padding: 8px 10px;
+  overflow: auto;
+}
+
+.rich-desc code {
+  padding: 0 4px;
+}
+
+.rich-desc a {
+  color: var(--el-color-primary);
+}
+
+.rich-desc h1,
+.rich-desc h2,
+.rich-desc h3,
+.rich-desc h4 {
+  margin: 0.4em 0 0.2em;
+  font-size: 1.05em;
+  color: var(--el-text-color-primary);
+}
+
+/* ==========================================================
+ * 后台页面共用的版式类（kit- 前缀）。和客户端的 sc-、pg-、tb- 是同一套尺寸，
+ * 客户端有的直接用客户端的（styles/console.css），这里只放后台才用到的。
+ * ========================================================== */
+
+/* ---------- 面包屑：详情页顶上「上一级 / 当前」 ---------- */
+.kit-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-crumb a,
+.kit-crumb button {
+  padding: 0;
+  color: var(--k-ink-3, #6a7181);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.kit-crumb a:hover,
+.kit-crumb button:hover {
+  color: var(--el-color-primary);
+}
+
+.kit-crumb b {
+  font-weight: 400;
+  color: var(--k-ink, hsl(var(--foreground)));
+}
+
+/* ---------- 头图：详情页最上面那张卡（图标、名称、状态、操作） ---------- */
+.kit-hero {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 20px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  background: linear-gradient(
+    100deg,
+    hsl(var(--card)) 0 55%,
+    hsl(var(--primary) / 9%) 100%
+  );
+  border: 1px solid var(--k-line, hsl(var(--border)));
+  border-radius: 8px;
+}
+
+.kit-hero > img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+
+.kit-hero__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.kit-hero h1 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.kit-hero__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-hero__ops {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.kit-hero__ops .el-button + .el-button {
+  margin-left: 0;
+}
+
+/* ---------- 一排要点卡：小标题、大字、补充说明 ---------- */
+.kit-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.kit-fact {
+  min-width: 0;
+  padding: 12px 16px;
+  background: var(--k-surface, hsl(var(--card)));
+  border: 1px solid var(--k-line, hsl(var(--border)));
+  border-radius: 8px;
+}
+
+.kit-fact__k {
+  font-size: 12px;
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-fact__v {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.kit-fact__s {
+  font-size: 12px;
+  color: var(--k-ink-3, #6a7181);
+}
+
+/* ---------- 统计卡：左边 3D 图标，中间数字和说明，右下角去处 ---------- */
+.kit-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.kit-stat {
+  display: flex;
+  gap: 14px;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 14px 16px;
+  color: var(--k-ink, hsl(var(--foreground)));
+  text-align: left;
+  background: var(--k-surface, hsl(var(--card)));
+  border: 1px solid var(--k-line, hsl(var(--border)));
+  border-radius: 8px;
+}
+
+a.kit-stat,
+button.kit-stat,
+.kit-stat.is-link {
+  cursor: pointer;
+}
+
+a.kit-stat:hover,
+button.kit-stat:hover,
+.kit-stat.is-link:hover {
+  border-color: var(--el-color-primary);
+}
+
+.kit-stat > img {
+  flex: none;
+  align-self: center;
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+}
+
+.kit-stat__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.kit-stat__n {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.kit-stat__n small {
+  margin-left: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-stat__n.is-hot {
+  color: var(--k-warn, #b4540a);
+}
+
+.kit-stat__n.is-bad {
+  color: var(--k-bad, #c62f2f);
+}
+
+.kit-stat__n.is-ok {
+  color: var(--k-ok, #18794e);
+}
+
+.kit-stat__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--k-ink-3, #6a7181);
+  white-space: nowrap;
+}
+
+.kit-stat__go {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  white-space: nowrap;
+}
+
+/* ---------- 键值对：详情里「名称 值」一行一条，两列排 ---------- */
+.kit-kvs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+  padding: 6px 16px 10px;
+}
+
+.kit-kvs.is-one {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.kit-kvs.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kit-kv {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--k-line-2, #eef0f4);
+}
+
+.kit-kv > :first-child {
+  color: var(--k-ink-3, #6a7181);
+}
+
+.kit-kv > :last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  word-break: break-all;
+}
+
+/* ---------- 卡片里的小标题（一张卡里分几段时用） ---------- */
+.kit-sub {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kit-sub small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--k-ink-3, #6a7181);
+}
+
+/* ---------- 两栏：左边宽、右边窄 ---------- */
+.kit-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.kit-two > .kit-card + .kit-card {
+  margin-top: 0;
+}
+
+@media (width <= 980px) {
+  .kit-two,
+  .kit-kvs,
+  .kit-kvs.is-three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kit-hero {
+    flex-wrap: wrap;
+  }
+
+  .kit-hero__ops {
+    justify-content: flex-start;
+    width: 100%;
+  }
+}
+
+@media (width <= 640px) {
+  .kit-page {
+    padding: 12px;
+  }
+
+  .kit-stats,
+  .kit-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kit-stat > img {
+    width: 40px;
+    height: 40px;
+  }
+
+  .kit-stat__go {
+    display: none;
+  }
+
+  .kit-pro-table__bar {
+    flex-wrap: wrap;
+  }
+}

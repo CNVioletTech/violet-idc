@@ -1,0 +1,288 @@
+// idl/hertz/order/order.proto - 订单管理HTTP API定义
+syntax = "proto3";
+
+package order;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/order";
+
+// ==================== 数据模型 ====================
+
+// OrderInfo 订单信息
+message OrderInfo {
+  int64 id = 1; // 订单ID
+  string order_no = 2; // 订单编号
+  int64 tenant_id = 3; // 租户ID
+  string tenant_name = 4; // 租户名称
+  int64 user_id = 5; // 用户ID
+  string username = 6; // 用户名
+  int32 order_type = 7; // 订单类型: 1新购 2续费 3升级 4降级 5退订
+  int64 product_id = 8; // 商品ID
+  string product_name = 9; // 商品名称
+  int64 service_instance_id = 10; // 关联服务实例ID（续费/变配时）
+  google.protobuf.Struct specs = 11; // 规格配置（JSON）
+  int32 billing_type = 12; // 计费类型: 1包周期 2按量 3一次性
+  int32 billing_cycle = 13; // 计费周期: 1月 2季 3半年 4年
+  int32 quantity = 14; // 数量
+  string original_amount = 15; // 原始金额
+  string discount_amount = 16; // 优惠金额
+  string payable_amount = 17; // 应付金额
+  string paid_amount = 18; // 已付金额
+  string currency = 19; // 下单/收款币种（记账金额恒为 CNY）
+  string exchange_rate = 32; // 下单时锁定的汇率：1 单位 currency = N CNY
+  string foreign_amount = 33; // 原币应付金额（客户实际支付的那个数）
+  int32 status = 20; // 状态: 1待支付 2已支付 3已完成 4已取消 5已退款
+  string coupon_code = 21; // 优惠券码
+  int64 coupon_id = 22; // 优惠券ID
+  int64 domain_id = 23; // 资源域ID
+  string domain_name = 24; // 资源域名称
+  string paid_at = 25; // 支付时间
+  string completed_at = 26; // 完成时间
+  string cancelled_at = 27; // 取消时间
+  string remark = 28; // 备注
+  google.protobuf.Struct extra = 29; // 扩展信息（JSON）
+  string created_at = 30; // 创建时间
+  string updated_at = 31; // 更新时间
+  string adjustment_amount = 34; // 管理员调整额：payable = original - discount + adjustment（可负）
+  string admin_notes = 35; // 管理员备注（代客下单 / 调价 / 后台扣款留痕）
+  string fulfillment = 36; // 付款后的开通结果（orders.extra.fulfillment）：processing 开通中 / done 已完成 / partial 部分完成 / failed 开通失败 / suspended 待人工处理；没有时为空串
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListOrderReq 管理端订单列表请求
+message AdminListOrderReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional string order_no = 5 [(api.query) = "order_no"]; // 订单编号筛选（可选）
+  optional int32 order_type = 6 [(api.query) = "order_type"]; // 订单类型筛选（可选）
+  optional int32 status = 7 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int64 product_id = 8 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional string start_time = 9 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 10 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListOrderResp 管理端订单列表响应
+message AdminListOrderResp {
+  repeated OrderInfo list = 1; // 订单列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetOrderReq 管理端订单详情请求
+message AdminGetOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+}
+
+// AdminUpdateOrderReq 管理端更新订单请求
+message AdminUpdateOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  optional string remark = 2 [(api.body) = "remark"]; // 备注（可选）
+  optional google.protobuf.Struct extra = 3 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// AdminCancelOrderReq 管理端取消订单请求
+message AdminCancelOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 取消原因（可选）
+}
+
+// AdminCreateOrderReq 管理端代客下单
+//
+// 与用户端 CreateOrderReq 同一套商品/规格/周期/券/增值服务字段，另加：
+// tenant_id（替谁下单）、override_amount（管理员成交价，直接覆盖应付金额，
+// 差额记进 orders.adjustment_amount）、currency（结算币种，缺省本位币）。
+// 代客下单跳过风控黑名单与开放 API 额度，优惠券照常校验。
+message AdminCreateOrderReq {
+  int64 tenant_id = 1 [(api.body) = "tenant_id", (api.vd) = "$>0"]; // 租户ID（必填）
+  int64 product_id = 2 [(api.body) = "product_id", (api.vd) = "$>0"]; // 商品ID（必填）
+  optional int64 domain_id = 3 [(api.body) = "domain_id"]; // 资源域ID（可选）
+  google.protobuf.Struct specs = 4 [(api.body) = "specs"]; // 规格配置（JSON）
+  int32 billing_type = 5 [(api.body) = "billing_type"]; // 计费类型: 1包周期 2按量 3一次性（0=按方案）
+  optional int32 billing_cycle = 6 [(api.body) = "billing_cycle"]; // 计费周期: 1月 2季 3半年 4年 5小时（可选）
+  optional int32 quantity = 7 [(api.body) = "quantity"]; // 数量（可选，默认1）
+  optional string coupon_code = 8 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+  repeated int64 addon_ids = 9 [(api.body) = "addon_ids"]; // 增值服务ID（可选）
+  optional string override_amount = 10 [(api.body) = "override_amount"]; // 管理员成交价（本位币，可选；覆盖应付金额）
+  optional string remark = 11 [(api.body) = "remark"]; // 备注（写入 admin_notes）
+  optional string currency = 12 [(api.body) = "currency"]; // 结算币种（可选，缺省本位币）
+}
+
+// AdminAdjustOrderReq 管理端编辑待支付订单（改应付金额 / 换计费周期）
+//
+// 仅 status=0 且 paid_amount=0（没有组合支付抵扣）且未过期的订单可调。
+// 两者都传时先按新周期重新计价，再按 payable_amount 算调整额。
+message AdminAdjustOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  optional string payable_amount = 2 [(api.body) = "payable_amount"]; // 新的应付金额（本位币，可选）
+  optional string billing_cycle = 3 [(api.body) = "billing_cycle"]; // 新计费周期（monthly/quarterly/semi_annually/annually/hourly 或 1-5，可选）
+  string reason = 4 [(api.body) = "reason", (api.vd) = "len($)>0"]; // 调整原因（必填）
+  optional string remark = 5 [(api.body) = "remark"]; // 备注（可选，追加进 admin_notes）
+}
+
+// AdminAdjustOrderResp 调整后的订单 + 提示
+message AdminAdjustOrderResp {
+  OrderInfo order = 1; // 更新后的订单信息
+  string warning = 2; // 非阻断提示（如：优惠券已失效已移除）
+}
+
+// AdminPayOrderByBalanceReq 管理端用租户余额扣款
+message AdminPayOrderByBalanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  optional string remark = 2 [(api.body) = "remark"]; // 备注（可选，追加进 admin_notes 与支付单）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListOrderReq 用户端订单列表请求
+message ListOrderReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 order_type = 3 [(api.query) = "order_type"]; // 订单类型筛选（可选）
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int64 product_id = 5 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional string start_time = 6 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 7 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListOrderResp 用户端订单列表响应
+message ListOrderResp {
+  repeated OrderInfo list = 1; // 订单列表
+  int64 count = 2; // 总数
+}
+
+// GetOrderReq 用户端订单详情请求
+message GetOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+}
+
+// CreateOrderReq 创建订单请求（购买商品）
+message CreateOrderReq {
+  int64 product_id = 1 [(api.body) = "product_id", (api.vd) = "$>0"]; // 商品ID（必填）
+  optional int64 domain_id = 2 [(api.body) = "domain_id"]; // 资源域ID（可选）
+  google.protobuf.Struct specs = 3 [(api.body) = "specs"]; // 规格配置（必填，JSON）
+  int32 billing_type = 4 [(api.body) = "billing_type", (api.vd) = "$>0"]; // 计费类型（必填）
+  optional int32 billing_cycle = 5 [(api.body) = "billing_cycle"]; // 计费周期（可选，包周期时必填）
+  optional int32 quantity = 6 [(api.body) = "quantity"]; // 数量（可选，默认1）
+  optional string coupon_code = 7 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+  repeated int64 addon_ids = 8 [(api.body) = "addon_ids"]; // 增值服务ID（可选，必选项无需传、服务端强制计入）
+}
+
+// CancelOrderReq 用户端取消订单请求
+message CancelOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 取消原因（可选）
+}
+
+// PayOrderReq 支付订单请求
+message PayOrderReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
+  string pay_method = 2 [(api.body) = "pay_method", (api.vd) = "len($)>0"]; // 支付方式（必填: balance/alipay/wechat）
+  optional string return_url = 3 [(api.body) = "return_url"]; // 支付回调URL（可选）
+}
+
+// PayOrderResp 支付订单响应
+message PayOrderResp {
+  string order_no = 1; // 订单编号
+  string pay_url = 2; // 支付链接（第三方支付时返回）
+  string pay_status = 3; // 支付状态
+  string amount = 4; // 支付金额
+  string payment_no = 5; // 支付单号（线下渠道上传凭证时用）
+  string instructions = 6; // 付款指引（对公转账/USDT 等线下渠道）
+  bool manual = 7; // 需人工/外部确认到账
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// CreateOrderResp 创建订单响应
+//
+// 下单必须把订单标识回给调用方：网页端可以下完单再拉一次列表找回来，
+// 但开放供货 API 的下游系统没有这个退路——拿不到单号就既付不了款
+// 也对不上账，只能靠时间戳猜自己刚下的是哪一单。
+message CreateOrderResp {
+  int64 order_id = 1; // 订单ID
+  string order_no = 2; // 订单编号
+  string payable_amount = 3; // 应付金额（记账本位币 CNY）
+  string currency = 4; // 下单/收款币种
+  string exchange_rate = 5; // 下单时锁定的汇率
+  string foreign_amount = 6; // 原币应付金额（客户实际支付的那个数）
+  string expires_at = 7; // 订单过期时间（超时未支付自动取消）
+}
+
+// ==================== 服务定义 ====================
+
+// OrderService 订单管理服务
+service OrderService {
+  // ---- 管理端 ----
+
+  // AdminListOrder 管理端订单列表
+  rpc AdminListOrder(AdminListOrderReq) returns (AdminListOrderResp) {
+    option (api.get) = "/api/v1/admin/orders";
+  }
+
+  // AdminGetOrder 管理端订单详情
+  rpc AdminGetOrder(AdminGetOrderReq) returns (OrderInfo) {
+    option (api.get) = "/api/v1/admin/orders/:id";
+  }
+
+  // AdminUpdateOrder 管理端更新订单
+  rpc AdminUpdateOrder(AdminUpdateOrderReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/orders/:id";
+  }
+
+  // AdminCancelOrder 管理端取消订单
+  rpc AdminCancelOrder(AdminCancelOrderReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/orders/:id/cancel";
+  }
+
+  // AdminCreateOrder 管理端代客下单
+  rpc AdminCreateOrder(AdminCreateOrderReq) returns (OrderInfo) {
+    option (api.post) = "/api/v1/admin/orders";
+  }
+
+  // AdminAdjustOrder 管理端编辑待支付订单（应付金额 / 计费周期）
+  rpc AdminAdjustOrder(AdminAdjustOrderReq) returns (AdminAdjustOrderResp) {
+    option (api.post) = "/api/v1/admin/orders/:id/adjust";
+  }
+
+  // AdminPayOrderByBalance 管理端用租户余额扣款
+  rpc AdminPayOrderByBalance(AdminPayOrderByBalanceReq) returns (OrderInfo) {
+    option (api.post) = "/api/v1/admin/orders/:id/pay-balance";
+  }
+
+  // ---- 用户端 ----
+
+  // ListOrder 我的订单
+  rpc ListOrder(ListOrderReq) returns (ListOrderResp) {
+    option (api.get) = "/api/v1/orders";
+  }
+
+  // GetOrder 订单详情
+  rpc GetOrder(GetOrderReq) returns (OrderInfo) {
+    option (api.get) = "/api/v1/orders/:id";
+  }
+
+  // CreateOrder 创建订单（购买商品）
+  rpc CreateOrder(CreateOrderReq) returns (CreateOrderResp) {
+    option (api.post) = "/api/v1/orders";
+  }
+
+  // CancelOrder 取消订单
+  rpc CancelOrder(CancelOrderReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/orders/:id/cancel";
+  }
+
+  // PayOrder 支付订单
+  rpc PayOrder(PayOrderReq) returns (PayOrderResp) {
+    option (api.post) = "/api/v1/orders/:id/pay";
+  }
+}

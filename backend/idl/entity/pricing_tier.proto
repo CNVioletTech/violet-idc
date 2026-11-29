@@ -1,0 +1,73 @@
+// idl/entity/pricing_tier.proto; 阶梯计价实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// PricingTier 阶梯计价表 - 阶梯定价规则
+message PricingTier {
+  option (orm.table) = "pricing_tiers";
+  option (orm.table_comment) = "阶梯计价表";
+  option (orm.indexes) = { name: "idx_pt_pricing_item_id" columns: "pricing_item_id" };
+  option (orm.foreign_keys) = { column: "pricing_item_id" foreign_table: "pricing_items" foreign_column: "id" on_delete: CASCADE };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 所属计价项ID
+  int64 pricing_item_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "所属计价项ID"
+  ];
+
+  // 阶梯起始量
+  string tier_start = 3 [
+    (orm.type) = "numeric(16,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "阶梯起始量"
+  ];
+
+  // 阶梯结束量
+  optional string tier_end = 4 [
+    (orm.type) = "numeric(16,4)",
+    (orm.comment) = "阶梯结束量"
+  ];
+
+  // 该阶梯单价
+  string unit_price = 5 [
+    (orm.type) = "numeric(12,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "该阶梯单价"
+  ];
+
+  // 固定费用
+  string flat_fee = 6 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "固定费用"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

@@ -1,0 +1,261 @@
+// idl/hertz/admin/admin.proto - 管理员HTTP API定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package admin;
+
+import "idl/base/api.proto";
+import "google/protobuf/empty.proto";
+import "idl/hertz/admin_menu/admin_menu.proto";
+import "idl/hertz/admin_role/admin_role.proto";
+
+option go_package = "hertz/admin";
+
+// ==================== 数据模型 ====================
+
+// AdminInfo 管理员信息（匹配 EleAdmin Plus 用户管理格式）
+message AdminInfo {
+  int64 userId = 1;
+  string username = 2;
+  string password = 3;
+  string nickname = 4;
+  string avatar = 5;
+  string sex = 6;
+  string phone = 7;
+  string email = 8;
+  int32 emailVerified = 9;
+  string realName = 10;
+  string idCard = 11;
+  string birthday = 12;
+  string introduction = 13;
+  int64 organizationId = 14;
+  int32 status = 15;
+  bool deleted = 16;
+  int64 tenantId = 17;
+  string createTime = 18;
+  string updateTime = 19;
+  string organizationName = 20;
+  string sexName = 21;
+  repeated admin_role.RoleInfo roles = 22;
+  repeated admin_menu.MenuInfo authorities = 23;
+  bool enabled = 24;
+  bool credentialsNonExpired = 25;
+  bool accountNonExpired = 26;
+  bool accountNonLocked = 27;
+  bool totpEnabled = 28;
+}
+
+// ==================== 请求消息 ====================
+
+// ListAdminReq 获取管理员列表请求
+message ListAdminReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"];
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"];
+  optional int32 status = 3 [(api.query) = "status"];
+  optional int64 roleId = 4 [(api.query) = "roleId"];
+  optional string username = 5 [(api.query) = "username"];
+  optional string email = 6 [(api.query) = "email"];
+  optional string nickname = 7 [(api.query) = "nickname"];
+  optional int64 organizationId = 8 [(api.query) = "organizationId"];
+  optional string sex = 9 [(api.query) = "sex"];
+}
+
+// ListAdminResp 获取管理员列表响应
+message ListAdminResp {
+  repeated AdminInfo list = 1;
+  int64 count = 2;
+}
+
+// GetAdminReq 获取单个管理员详情请求
+message GetAdminReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+// CreateAdminReq 创建管理员请求
+message CreateAdminReq {
+  string username = 1 [(api.body) = "username", (api.vd) = "len($)>=3 && len($)<=20"];
+  string password = 2 [(api.body) = "password", (api.vd) = "len($)>=6"];
+  optional string email = 3 [(api.body) = "email"];
+  optional string nickname = 4 [(api.body) = "nickname"];
+  optional int32 status = 5 [(api.body) = "status"];
+  optional int64 roleId = 7 [(api.body) = "roleId"];
+  optional int64 organizationId = 8 [(api.body) = "organizationId"];
+  optional string sex = 9 [(api.body) = "sex"];
+  optional string phone = 10 [(api.body) = "phone"];
+  optional string avatar = 11 [(api.body) = "avatar"];
+  optional string birthday = 12 [(api.body) = "birthday"];
+  optional string introduction = 13 [(api.body) = "introduction"];
+  optional int64 tenantId = 14 [(api.body) = "tenantId"];
+}
+
+// UpdateAdminReq 更新管理员请求
+message UpdateAdminReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+  optional string username = 2 [(api.body) = "username"];
+  optional string email = 3 [(api.body) = "email"];
+  optional string nickname = 4 [(api.body) = "nickname"];
+  optional int32 status = 5 [(api.body) = "status"];
+  optional int64 roleId = 7 [(api.body) = "roleId"];
+  optional int64 organizationId = 8 [(api.body) = "organizationId"];
+  optional string sex = 9 [(api.body) = "sex"];
+  optional string phone = 10 [(api.body) = "phone"];
+  optional string avatar = 11 [(api.body) = "avatar"];
+  optional string birthday = 12 [(api.body) = "birthday"];
+  optional string introduction = 13 [(api.body) = "introduction"];
+  optional string realName = 14 [(api.body) = "realName"];
+  optional string idCard = 15 [(api.body) = "idCard"];
+  optional int64 tenantId = 16 [(api.body) = "tenantId"];
+}
+
+// DeleteAdminReq 删除管理员请求
+message DeleteAdminReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+// ==================== 用户管理请求消息 ====================
+
+// AdminUpdateUserReq 管理员修改用户信息请求
+message AdminUpdateUserReq {
+  int64 user_id = 1 [(api.path) = "user_id", (api.vd) = "$>0"];
+  optional string nickname = 2 [(api.body) = "nickname"];
+  optional string username = 3 [(api.body) = "username"];
+}
+
+// AdminResetUserPasswordReq 管理员重置用户密码请求
+message AdminResetUserPasswordReq {
+  int64 user_id = 1 [(api.path) = "user_id", (api.vd) = "$>0"];
+  string newPassword = 2 [(api.body) = "newPassword", (api.vd) = "len($)>=6"];
+}
+
+// ==================== 登录相关消息 ====================
+
+// AdminLoginReq 管理员登录请求
+message AdminLoginReq {
+  string username = 1 [(api.body) = "username", (api.vd) = "len($)>=3"];
+  string password = 2 [(api.body) = "password", (api.vd) = "len($)>=6"];
+  optional string totpCode = 3 [(api.body) = "totpCode"];
+}
+
+// AdminLoginResp 管理员登录响应
+message AdminLoginResp {
+  string token = 1;
+  string expire = 2;
+  AdminInfo admin = 3;
+}
+
+// ==================== 管理员信息相关消息 ====================
+
+// AdminInfoResp 管理员详情响应（/admin/info 接口）
+message AdminInfoResp {
+  int64 userId = 1;
+  string username = 2;
+  string nickname = 4;
+  string avatar = 6;
+
+  string email = 7;
+  int32 emailVerified = 8;
+  string phone = 9;
+
+  string sex = 10;
+  string sexName = 11;
+  string birthday = 12;
+  string idCard = 13;
+  string introduction = 14;
+
+  int64 organizationId = 15;
+  string organizationName = 16;
+  int64 tenantId = 17;
+
+  int32 status = 18;
+  bool deleted = 19;
+  bool enabled = 20;
+  bool accountNonExpired = 21;
+  bool accountNonLocked = 22;
+  bool credentialsNonExpired = 23;
+
+  string createTime = 24;
+  string updateTime = 25;
+
+  repeated admin_role.RoleInfo roles = 26;
+  repeated admin_menu.MenuInfo authorities = 27;
+
+  bool totpEnabled = 28;
+}
+
+// ==================== TOTP 相关消息 ====================
+
+// SetupTotpResp TOTP绑定响应
+message SetupTotpResp {
+  string secret = 1;
+  string qrCodeUrl = 2;
+}
+
+// VerifyTotpReq TOTP验证请求（首次绑定确认）
+message VerifyTotpReq {
+  string totpCode = 1 [(api.body) = "totpCode", (api.vd) = "len($)==6"];
+}
+
+// ==================== 响应消息 ====================
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+// ==================== 服务定义 ====================
+
+service AdminService {
+  // AdminLogin 管理员登录
+  rpc AdminLogin(AdminLoginReq) returns (AdminLoginResp) {
+    option (api.post) = "/api/v1/admin/login";
+  }
+
+  // GetAdminInfo 获取当前管理员信息
+  rpc GetAdminInfo(google.protobuf.Empty) returns (AdminInfoResp) {
+    option (api.get) = "/api/v1/admin/info";
+  }
+
+  // ListAdmin 获取管理员列表
+  rpc ListAdmin(ListAdminReq) returns (ListAdminResp) {
+    option (api.get) = "/api/v1/admin/admins";
+  }
+
+  // GetAdmin 获取单个管理员详情
+  rpc GetAdmin(GetAdminReq) returns (AdminInfo) {
+    option (api.get) = "/api/v1/admin/admins/:id";
+  }
+
+  // CreateAdmin 创建新管理员
+  rpc CreateAdmin(CreateAdminReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/admins";
+  }
+
+  // UpdateAdmin 更新管理员信息
+  rpc UpdateAdmin(UpdateAdminReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/admins/:id";
+  }
+
+  // DeleteAdmin 删除管理员（软删除）
+  rpc DeleteAdmin(DeleteAdminReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/admins/:id";
+  }
+
+  // SetupTotp 生成TOTP密钥
+  rpc SetupTotp(google.protobuf.Empty) returns (SetupTotpResp) {
+    option (api.post) = "/api/v1/admin/totp/setup";
+  }
+
+  // VerifyTotp 验证并启用TOTP
+  rpc VerifyTotp(VerifyTotpReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/totp/verify";
+  }
+
+  // AdminUpdateUser 管理员修改用户信息（部分更新）
+  rpc AdminUpdateUser(AdminUpdateUserReq) returns (CommonResp) {
+    option (api.patch) = "/api/v1/admin/users/:user_id";
+  }
+
+  // AdminResetUserPassword 管理员重置用户密码
+  rpc AdminResetUserPassword(AdminResetUserPasswordReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/users/:user_id/reset-password";
+  }
+}

@@ -1,0 +1,87 @@
+package service_instance_service
+
+import (
+	"context"
+
+	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/service/renewal_policy"
+	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/money"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+)
+
+// RenewServiceInstance 用户端续费（两步式，architecture §5.2）：
+// 创建 type=renew 的待支付订单并返回订单号；用户支付成功后由
+// provisioning 延长周期 + 写入 pricing_snapshot。
+func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *app.RequestContext, req *service_instance.RenewServiceInstanceReq) (*service_instance.ChangeOrderResp, int) {
+	resp := &service_instance.ChangeOrderResp{}
+
+	existing := s.service_instanceRepo.FindByID(ctx, req.Id)
+	if existing == nil {
+		hlog.CtxWarnf(ctx, "ServiceInstance not found for renew, id=%v", req.Id)
+		return resp, code.ServiceInstanceNotFound
+	}
+	if existing.Status == 4 { // terminated
+		return resp, code.ServiceInstanceTerminated
+	}
+	if tid, ok := requireTenant(c); !ok || tid != existing.TenantId {
+		return resp, code.ServiceInstanceNotFound
+	}
+	// 按量付费没有「续几个周期」这回事：postpaid 由 invoice_generation 事后出账、
+	// hourly 由 billing_engine/hourly_billing 逐小时扣款，expires_at 不是"服务买到哪天"
+	// 而是下一个出账点。放行的话用户会按包周期单价预付一笔钱，实例照旧被按量扣第二遍，
+	// 而 expires_at 被平白推后 —— 双重收费 + 出账点错位。
+	if existing.BillingType == "postpaid" || string(existing.BillingCycle) == "hourly" {
+		hlog.CtxWarnf(ctx, "renew rejected: si=%d is pay-as-you-go (billing_type=%s cycle=%s)",
+			existing.Id, existing.BillingType, string(existing.BillingCycle))
+		return resp, code.RenewNotAllowed
+	}
+
+	periods := int32(1)
+	if req.Periods != nil && *req.Periods > 0 {
+		periods = *req.Periods
+	}
+
+	// 单周期价：方案配了 renewal_price 就按续费价算（首年优惠价 + 续费恢复原价），
+	// 没配则沿用实例现价；现价也为 0 时才回退到计价方案推算。
+	// 判定收敛在 renewal_policy 一处，与 RenewalPreview / 自动续费扣费同源，
+	// 避免"试算价"和"下单价"对不上。
+	rp := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+		ProductID:    existing.ProductId,
+		BillingType:  existing.BillingType,
+		BillingCycle: string(existing.BillingCycle),
+		CurrentPrice: existing.CurrentPrice,
+	})
+	perCycle := rp.PerCycle
+	if !money.IsPositive(perCycle) {
+		perCycle = computeCyclePrice(ctx, existing.ProductId)
+	}
+	total := applyCycleDiscount(perCycle, periods)
+
+	couponCode := ""
+	if req.CouponCode != nil {
+		couponCode = *req.CouponCode
+	}
+	// 续费一律沿用实例自身的计费周期：定价（上面 ResolvePerCycle）用的是
+	// existing.BillingCycle，延长周期也必须用同一个，否则客户端可传 billing_cycle=4
+	// 用「月付单价」买到「一年时长」。req.BillingCycle 不再参与，避免两端周期错配。
+	ord, bizCode := createChangeOrder(ctx, existing, &changeOrderParams{
+		orderType:    "renew",
+		quantity:     periods,
+		unitPrice:    perCycle,
+		amount:       total,
+		billingCycle: string(existing.BillingCycle),
+		couponCode:   couponCode,
+	})
+	if bizCode != code.Success {
+		hlog.CtxErrorf(ctx, "renew ServiceInstance create order failed, id=%v code=%d", req.Id, bizCode)
+		return resp, bizCode
+	}
+
+	resp.OrderId = ord.Id
+	resp.OrderNo = ord.OrderNo
+	resp.PayableAmount = ord.PayableAmount
+	return resp, code.Success
+}

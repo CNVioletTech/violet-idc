@@ -1,0 +1,863 @@
+<script lang="ts" setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+
+import { money } from '#/api/shop';
+import { parseDesc } from '#/api/storefront';
+import { editionHas } from '#/console/edition';
+import OsIcon from '#/views/instance/parts/os-icon.vue';
+
+import { useConfigure } from './use-configure';
+
+/**
+ * 配置并购买一个商品（登录后控制台里的版式）。
+ * 对应原型 reports/console-2026-11.prototype.html 的「选购页」：
+ * 左边分段选配，右边吸顶的配置概要，底部固定应付金额和两个按钮。
+ *
+ * 选配、组合规则联动、试算、加车和下单的逻辑都在 use-configure.ts，
+ * 和访客看到的官网版式（guest-configure.vue）共用，这里只管版式。
+ */
+const {
+  addonAmount,
+  addonOn,
+  addons,
+  busy,
+  chosenAddons,
+  cycles,
+  cycleText,
+  editingLine,
+  families,
+  fields,
+  form,
+  hi,
+  images,
+  inputs,
+  lines,
+  lo,
+  load,
+  loading,
+  MAX_QTY,
+  missing,
+  optionsOf,
+  originalTotal,
+  pickedImage,
+  pickFamily,
+  price,
+  product,
+  quoteError,
+  quoting,
+  regions,
+  resumed,
+  saved,
+  setQuantity,
+  setSpec,
+  specs,
+  specText,
+  stepOf,
+  stepSpec,
+  submit,
+  toggleAddon,
+  total,
+  versionCount,
+  versions,
+  visibleSpecs,
+} = useConfigure();
+
+/** 商品简介只取第一行：后面的「名称：值」行是给官网商品卡用的规格，不是一句话介绍 */
+const intro = computed(() => parseDesc(product.value?.description).intro);
+
+/* 底部价格条的左边界：等于内容区的左边界 */
+const root = ref<HTMLElement>();
+let ro: ResizeObserver | undefined;
+let dockTimers: Array<ReturnType<typeof setTimeout>> = [];
+function placeDock() {
+  const el = root.value;
+  if (el) {
+    el.style.setProperty(
+      '--dock-left',
+      `${Math.max(0, Math.round(el.getBoundingClientRect().left))}px`,
+    );
+  }
+}
+
+onMounted(() => {
+  load();
+  placeDock();
+  // 页面切换有一小段滑入动画，动画中量到的位置是偏的：动画结束时再量，
+  // 另外隔一会儿补量几次（动画被打断时收不到结束事件）
+  dockTimers = [300, 600, 1200].map((ms) => setTimeout(placeDock, ms));
+  window.addEventListener('transitionend', placeDock, true);
+  window.addEventListener('animationend', placeDock, true);
+  // 侧栏展开 / 收起、窗口缩放都会让内容区变宽变窄
+  if (root.value && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(placeDock);
+    ro.observe(root.value);
+  }
+  window.addEventListener('resize', placeDock);
+});
+onBeforeUnmount(() => {
+  dockTimers.forEach((t) => clearTimeout(t));
+  ro?.disconnect();
+  window.removeEventListener('transitionend', placeDock, true);
+  window.removeEventListener('animationend', placeDock, true);
+  window.removeEventListener('resize', placeDock);
+});
+</script>
+
+<template>
+  <div ref="root" v-loading="loading" class="cf">
+    <header class="cf-head">
+      <RouterLink class="cf-back" to="/buy">选购产品</RouterLink>
+      <template v-if="product">
+        <h1>{{ product.name }}</h1>
+        <p v-if="intro" class="sc-muted sc-small">{{ intro }}</p>
+      </template>
+    </header>
+
+    <div v-if="missing" class="sc-card cf-missing">
+      <p>这个商品不存在或已下架</p>
+      <RouterLink class="sc-btn" to="/buy">回到选购产品</RouterLink>
+    </div>
+
+    <div v-else-if="product" class="cf-body">
+      <div class="cf-main">
+        <p v-if="resumed" class="cf-resumed">
+          登录前选好的配置已经带回来了，价格按{{
+            editionHas('membership') ? '你的会员等级' : '你的账号'
+          }}重新算过。密码这类内容没有保存，要重新填。
+        </p>
+        <section v-if="regions.length > 0" class="sc-card cf-sec">
+          <h2>地域</h2>
+          <div class="cf-row">
+            <label>地域</label>
+            <div>
+              <div class="cf-opts">
+                <button
+                  v-for="r in regions"
+                  :key="r.id"
+                  class="cf-opt"
+                  :class="{ on: form.regionId === r.id }"
+                  type="button"
+                  @click="form.regionId = r.id"
+                >
+                  {{ r.name }}
+                </button>
+              </div>
+              <p class="cf-hint">购买后不能更换地域，选离你的用户近的。</p>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="visibleSpecs.length > 0" class="sc-card cf-sec">
+          <h2>规格</h2>
+          <div v-for="t in visibleSpecs" :key="t.code" class="cf-row">
+            <label>{{ t.name }}</label>
+            <div>
+              <div v-if="t.options?.length" class="cf-opts">
+                <button
+                  v-for="o in optionsOf(t)"
+                  :key="o.id"
+                  class="cf-opt"
+                  :class="{ on: String(specs[t.code]) === String(o.value) }"
+                  type="button"
+                  @click="specs[t.code] = String(o.value)"
+                >
+                  {{ o.label }}
+                </button>
+              </div>
+              <template v-else>
+                <span class="cf-stepper">
+                  <button
+                    :aria-label="`减少${t.name}`"
+                    type="button"
+                    @click="stepSpec(t, -1)"
+                  >
+                    −
+                  </button>
+                  <input
+                    :aria-label="t.name"
+                    inputmode="numeric"
+                    :value="specs[t.code]"
+                    @change="
+                      setSpec(
+                        t,
+                        Number(($event.target as HTMLInputElement).value),
+                      )
+                    "
+                  />
+                  <button
+                    :aria-label="`增加${t.name}`"
+                    type="button"
+                    @click="stepSpec(t, 1)"
+                  >
+                    +
+                  </button>
+                </span>
+                <span v-if="t.unit" class="cf-unit">{{ t.unit }}</span>
+                <p class="cf-hint">
+                  可选 {{ lo(t)
+                  }}<template v-if="hi(t) > 0"> 到 {{ hi(t) }}</template>
+                  <template v-if="stepOf(t) > 1"
+                    >，每次 {{ stepOf(t) }}</template
+                  >
+                </p>
+              </template>
+            </div>
+          </div>
+        </section>
+
+        <section
+          v-if="images.length > 0 || fields.length > 0"
+          class="sc-card cf-sec"
+        >
+          <h2>系统与登录</h2>
+          <template v-if="images.length > 0">
+            <div class="cf-row">
+              <label>操作系统</label>
+              <div class="cf-oses">
+                <button
+                  v-for="f in families"
+                  :key="f"
+                  class="cf-os"
+                  :class="{ on: form.osFamily === f }"
+                  type="button"
+                  @click="pickFamily(f)"
+                >
+                  <OsIcon bare :name="f" :size="26" />
+                  <span>
+                    <b>{{ f }}</b>
+                    <small>{{
+                      form.osFamily === f && pickedImage
+                        ? pickedImage.os_name
+                        : `${versionCount(f)} 个版本`
+                    }}</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+            <div class="cf-row">
+              <label>版本</label>
+              <div class="cf-opts">
+                <button
+                  v-for="v in versions"
+                  :key="v.os_id"
+                  class="cf-opt"
+                  :class="{ on: form.osId === v.os_id }"
+                  type="button"
+                  @click="form.osId = v.os_id"
+                >
+                  {{ v.os_name }}
+                </button>
+              </div>
+            </div>
+          </template>
+          <div v-for="f in fields" :key="f.key" class="cf-row">
+            <label :for="`f-${f.key}`"
+              >{{ f.label }}<i v-if="f.required">必填</i></label
+            >
+            <div>
+              <div v-if="f.type === 'select'" class="cf-opts">
+                <button
+                  v-for="o in f.options ?? []"
+                  :key="o.value"
+                  class="cf-opt"
+                  :class="{ on: inputs[f.key] === o.value }"
+                  type="button"
+                  @click="
+                    inputs[f.key] =
+                      inputs[f.key] === o.value && !f.required ? '' : o.value
+                  "
+                >
+                  {{ o.label }}
+                </button>
+              </div>
+              <textarea
+                v-else-if="f.type === 'textarea'"
+                :id="`f-${f.key}`"
+                v-model="inputs[f.key]"
+                class="cf-field"
+                rows="3"
+              ></textarea>
+              <input
+                v-else
+                :id="`f-${f.key}`"
+                v-model="inputs[f.key]"
+                autocomplete="off"
+                class="cf-field"
+                :placeholder="f.required ? '' : '留空自动生成'"
+                :type="f.type === 'password' ? 'password' : 'text'"
+              />
+              <p v-if="f.help" class="cf-hint">{{ f.help }}</p>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="addons.length > 0" class="sc-card cf-sec">
+          <h2>增值服务</h2>
+          <div class="cf-addons">
+            <button
+              v-for="a in addons"
+              :key="a.id"
+              :aria-pressed="addonOn(a)"
+              class="cf-addon"
+              :class="{ on: addonOn(a), fixed: a.required }"
+              type="button"
+              @click="toggleAddon(a)"
+            >
+              <span>
+                <b>{{ a.name }}</b>
+                <span v-if="a.required" class="sc-small sc-muted"
+                  >（必选）</span
+                >
+                <span
+                  v-if="a.description"
+                  class="sc-small sc-muted cf-addon-desc"
+                >
+                  {{ a.description }}
+                </span>
+              </span>
+              <span class="cf-addon-price">
+                ¥{{ money(a.price)
+                }}<small>{{
+                  a.billing_type === 3 ? ' 一次' : ' 每周期'
+                }}</small>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="sc-card cf-sec">
+          <h2>购买量</h2>
+          <div class="cf-row">
+            <label>时长</label>
+            <div>
+              <div v-if="cycles.length > 0" class="cf-opts">
+                <button
+                  v-for="c in cycles"
+                  :key="c.value"
+                  class="cf-opt"
+                  :class="{ on: form.cycle === c.value }"
+                  type="button"
+                  @click="form.cycle = c.value"
+                >
+                  {{ c.text }}
+                </button>
+              </div>
+              <p v-else class="cf-hint">
+                这个商品暂时没有可买的周期，请联系客服。
+              </p>
+            </div>
+          </div>
+          <div class="cf-row">
+            <label>数量</label>
+            <div>
+              <span class="cf-stepper">
+                <button
+                  aria-label="减少数量"
+                  type="button"
+                  @click="setQuantity(form.quantity - 1)"
+                >
+                  −
+                </button>
+                <input
+                  aria-label="数量"
+                  inputmode="numeric"
+                  :value="form.quantity"
+                  @change="
+                    setQuantity(
+                      Number(($event.target as HTMLInputElement).value),
+                    )
+                  "
+                />
+                <button
+                  aria-label="增加数量"
+                  type="button"
+                  @click="setQuantity(form.quantity + 1)"
+                >
+                  +
+                </button>
+              </span>
+              <span class="cf-unit">最多 {{ MAX_QTY }}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="sc-card cf-sum">
+        <h2>配置概要</h2>
+        <dl>
+          <template v-if="regions.length > 0">
+            <dt>地域</dt>
+            <dd>
+              <span>地域</span>
+              <span>{{
+                regions.find((r) => r.id === form.regionId)?.name
+              }}</span>
+            </dd>
+          </template>
+          <template v-if="visibleSpecs.length > 0">
+            <dt>规格</dt>
+            <dd v-for="t in visibleSpecs" :key="t.code">
+              <span>{{ t.name }}</span>
+              <span>{{ specText(t) }}</span>
+            </dd>
+          </template>
+          <template v-if="pickedImage || fields.length > 0">
+            <dt>系统与登录</dt>
+            <dd v-if="pickedImage">
+              <span>系统</span
+              ><span><OsIcon :name="pickedImage.os_name" /></span>
+            </dd>
+            <dd v-for="f in fields" :key="f.key">
+              <span>{{ f.label }}</span>
+              <span>
+                {{
+                  f.type === 'password'
+                    ? inputs[f.key]
+                      ? '已填写'
+                      : '自动生成'
+                    : inputs[f.key] || (f.required ? '未填写' : '自动生成')
+                }}
+              </span>
+            </dd>
+          </template>
+          <dt>购买量</dt>
+          <dd>
+            <span>时长</span><span>{{ cycleText || '未选' }}</span>
+          </dd>
+          <dd>
+            <span>数量</span><span>{{ form.quantity }}</span>
+          </dd>
+          <template v-if="price">
+            <dt>费用</dt>
+            <dd v-for="l in lines" :key="l.name">
+              <span>{{ l.name }}</span
+              ><span>¥{{ money(l.amount) }}</span>
+            </dd>
+            <dd v-for="a in chosenAddons" :key="a.id">
+              <span>{{ a.name }}</span
+              ><span>¥{{ money(addonAmount(a)) }}</span>
+            </dd>
+            <dd v-if="saved > 0" class="cf-saved">
+              <span>优惠</span><span>−¥{{ money(saved) }}</span>
+            </dd>
+            <dd class="cf-total">
+              <span>合计</span><b>¥{{ money(total) }}</b>
+            </dd>
+          </template>
+        </dl>
+      </aside>
+    </div>
+
+    <div v-if="product && !missing" class="cf-dock">
+      <div>
+        <div class="sc-muted sc-small">应付</div>
+        <div class="cf-price" :class="{ dim: quoting }">
+          {{ price ? `¥${money(total)}` : '—' }}
+        </div>
+      </div>
+      <div class="sc-muted sc-small cf-dock-note">
+        <template v-if="quoteError">{{ quoteError }}</template>
+        <template v-else-if="saved > 0">
+          原价 ¥{{ money(originalTotal) }}，已省 ¥{{ money(saved) }}
+        </template>
+      </div>
+      <span class="cf-sp"></span>
+      <button
+        class="sc-btn cf-big"
+        :disabled="busy !== ''"
+        type="button"
+        @click="submit('cart')"
+      >
+        {{ editingLine ? '保存到购物车' : '加入购物车' }}
+      </button>
+      <button
+        class="sc-btn sc-btn--pri cf-big"
+        :disabled="busy !== ''"
+        type="button"
+        @click="submit('buy')"
+      >
+        立即购买
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.cf {
+  min-height: 240px;
+  padding-bottom: 72px;
+  font-size: 14px;
+}
+
+.cf-head {
+  padding: 12px 16px 14px;
+  background: hsl(var(--card));
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.cf-back {
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-back::before {
+  content: '‹ ';
+}
+
+.cf-back:hover {
+  color: hsl(var(--primary));
+}
+
+.cf-head h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.cf-missing {
+  padding: 48px 16px;
+  margin: 16px;
+  text-align: center;
+}
+
+.cf-missing .sc-btn {
+  margin-top: 14px;
+}
+
+.cf-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+  padding: 16px;
+}
+
+.cf-sec {
+  padding-bottom: 6px;
+  margin-bottom: 12px;
+}
+
+.cf-sec:last-child {
+  margin-bottom: 0;
+}
+
+.cf-sec > h2,
+.cf-sum > h2 {
+  padding: 14px 16px 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cf-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 16px;
+}
+
+.cf-row > label {
+  padding-top: 6px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-row > label i {
+  margin-left: 4px;
+  font-size: 11px;
+  font-style: normal;
+  color: #b4540a;
+}
+
+.cf-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cf-opt {
+  min-width: 72px;
+  padding: 6px 14px;
+  text-align: center;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-opt:hover,
+.cf-os:hover,
+.cf-addon:hover {
+  border-color: hsl(var(--primary));
+}
+
+.cf-opt.on,
+.cf-os.on,
+.cf-addon.on {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+  border-color: hsl(var(--primary));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary));
+}
+
+.cf-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-stepper {
+  display: inline-flex;
+  overflow: hidden;
+  vertical-align: middle;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-stepper button {
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  background: hsl(var(--muted) / 45%);
+  border: 0;
+}
+
+.cf-stepper input {
+  width: 72px;
+  height: 32px;
+  color: inherit;
+  text-align: center;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 0;
+  border-right: 1px solid hsl(var(--border));
+  border-left: 1px solid hsl(var(--border));
+}
+
+.cf-unit {
+  margin-left: 8px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-oses {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  max-width: 860px;
+}
+
+.cf-os {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  text-align: left;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-os > span {
+  min-width: 0;
+}
+
+.cf-os b {
+  display: block;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.cf-os small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.3;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.cf-resumed {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 7%);
+  border-radius: 6px;
+}
+
+.cf-field {
+  width: 320px;
+  max-width: 100%;
+  padding: 6px 10px;
+  color: inherit;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-field:focus {
+  border-color: hsl(var(--primary));
+}
+
+.cf-addons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+  padding: 8px 16px 12px;
+}
+
+.cf-addon {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-addon.fixed {
+  cursor: default;
+}
+
+.cf-addon b {
+  font-weight: 600;
+}
+
+.cf-addon-desc {
+  display: block;
+}
+
+.cf-addon-price {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cf-addon-price small {
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 配置概要 */
+.cf-sum {
+  position: sticky;
+  top: 12px;
+}
+
+.cf-sum dl {
+  padding: 2px 16px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.cf-sum dt {
+  margin-top: 10px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-sum dd {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 2px 0;
+  margin: 0;
+}
+
+.cf-sum dd span:first-child {
+  flex: none;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-sum dd span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.cf-saved span:last-child {
+  color: #18794e;
+}
+
+.cf-total {
+  padding-top: 6px !important;
+  margin-top: 6px !important;
+  border-top: 1px solid hsl(var(--border));
+}
+
+.cf-total b {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/*
+ * 底部价格条固定在窗口底部。左边界跟着内容区走（侧栏展开、收起时宽度会变），
+ * 由脚本量出来写进 --dock-left。试过 sticky：布局里有一层 overflow:hidden 的容器，粘不住。
+ */
+.cf-dock {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: var(--dock-left, 0);
+  z-index: 20;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 10px 16px;
+  background: hsl(var(--card));
+  border-top: 1px solid hsl(var(--border));
+}
+
+.cf-price {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #c62f2f;
+}
+
+.cf-price.dim {
+  opacity: 0.5;
+}
+
+.cf-sp {
+  flex: 1;
+}
+
+.cf-big {
+  height: 40px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+@media (width <= 980px) {
+  .cf-body {
+    /* minmax(0, …)：单写 1fr 时列宽不会小于内容的最小宽度，窄屏会把卡片撑出屏幕 */
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cf-sum {
+    position: static;
+  }
+
+  .cf-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .cf-dock {
+    gap: 8px;
+  }
+
+  .cf-dock-note {
+    display: none;
+  }
+
+  .cf-big {
+    padding: 0 14px;
+  }
+}
+</style>

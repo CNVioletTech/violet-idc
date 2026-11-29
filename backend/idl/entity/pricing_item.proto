@@ -1,0 +1,136 @@
+// idl/entity/pricing_item.proto; 计价项实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// PricingItem 计价项表 - 计价方案的具体计价项
+message PricingItem {
+  option (orm.table) = "pricing_items";
+  option (orm.table_comment) = "计价项表";
+  option (orm.indexes) = { name: "idx_pi_plan_id" columns: "plan_id" };
+  option (orm.indexes) = { name: "idx_pi_spec_code" columns: "spec_code" };
+  option (orm.foreign_keys) = { column: "plan_id" foreign_table: "pricing_plans" foreign_column: "id" on_delete: CASCADE };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 所属计价方案ID
+  int64 plan_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "所属计价方案ID"
+  ];
+
+  // 对应的规格代码
+  string spec_code = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "对应的规格代码"
+  ];
+
+  // 规格值
+  string spec_value = 4 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "规格值"
+  ];
+
+  // 价格类型
+  string price_type = 5 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "价格类型: fixed/per_unit/tiered"
+  ];
+
+  // 单价
+  string unit_price = 6 [
+    (orm.type) = "numeric(12,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "单价"
+  ];
+
+  // 开通附加费
+  string setup_fee = 7 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "开通附加费"
+  ];
+
+  // 最小数量
+  int32 min_quantity = 8 [
+    (orm.type) = "integer",
+    (orm.default) = "1",
+    (orm.comment) = "最小数量"
+  ];
+
+  // 最大数量
+  optional int32 max_quantity = 9 [
+    (orm.type) = "integer",
+    (orm.comment) = "最大数量"
+  ];
+
+  // 描述
+  optional string description = 10 [
+    (orm.type) = "text",
+    (orm.comment) = "描述"
+  ];
+
+  // ==================== 关联与额度 (架构 §2 Domain 3) ====================
+
+  // 关联规格模板ID（与 spec_code 对照，可选）
+  optional int64 spec_template_id = 11 [
+    (orm.type) = "bigint",
+    (orm.comment) = "关联规格模板ID（spec_templates.id）"
+  ];
+
+  // 免费额度
+  string free_quota = 12 [
+    (orm.type) = "numeric(20,4)",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "免费额度"
+  ];
+
+  // 计价单位（如：元/核/月、元/GB/小时）
+  optional string unit = 13 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "计价单位"
+  ];
+
+  // 排序
+  int32 sort_order = 14 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "排序"
+  ];
+
+  // 元数据 (校验规则等)
+  optional string metadata = 15 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "元数据"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

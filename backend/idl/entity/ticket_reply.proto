@@ -1,0 +1,72 @@
+// idl/entity/ticket_reply.proto; 工单回复实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// TicketReply 工单回复表
+message TicketReply {
+  option (orm.table) = "ticket_replies";
+  option (orm.table_comment) = "工单回复表";
+  option (orm.indexes) = { name: "idx_ticket_replies_ticket" columns: "ticket_id" };
+
+  // 回复ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "回复ID"
+  ];
+
+  // 工单ID
+  int64 ticket_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "工单ID"
+  ];
+
+  // 回复方: 1用户 2管理员
+  int32 replier_type = 3 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.comment) = "回复方: 1用户 2管理员"
+  ];
+
+  // 回复人ID
+  int64 replier_id = 4 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "回复人ID"
+  ];
+
+  // 回复人名称（冗余展示）
+  string replier_name = 5 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "回复人名称"
+  ];
+
+  // 回复内容
+  string content = 6 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "回复内容"
+  ];
+
+  // 附件（URL 数组等）
+  optional string attachments = 7 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "附件"
+  ];
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

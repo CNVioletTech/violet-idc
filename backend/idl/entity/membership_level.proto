@@ -1,0 +1,94 @@
+// idl/entity/membership_level.proto; 会员等级实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// MembershipLevel 会员等级表（按 level 数值升序，租户累计消费达到
+// upgrade_threshold 自动升到对应 level；折扣作用于订购/续费计价）
+message MembershipLevel {
+  option (orm.table) = "membership_levels";
+  option (orm.table_comment) = "会员等级表";
+  option (orm.indexes) = { name: "idx_membership_levels_status" columns: "status" };
+
+  // 等级ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "等级ID"
+  ];
+
+  // 等级数值（唯一，越大越高）
+  int32 level = 2 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.unique) = true,
+    (orm.comment) = "等级数值"
+  ];
+
+  // 等级名称（如 白银会员）
+  string name = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "等级名称"
+  ];
+
+  // 折扣率（0.95=95折；1=不打折）
+  string discount = 4 [
+    (orm.type) = "numeric(5,4)",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "折扣率"
+  ];
+
+  // 升级门槛（累计消费达到该额度自动升级）
+  string upgrade_threshold = 5 [
+    (orm.type) = "numeric(18,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "升级门槛(累计消费)"
+  ];
+
+  // 图标
+  string icon = 6 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "图标"
+  ];
+
+  // 备注
+  string remark = 7 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "备注"
+  ];
+
+  // 状态: 1启用 2停用
+  int32 status = 8 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用"
+  ];
+
+  // 创建时间
+  int64 created_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

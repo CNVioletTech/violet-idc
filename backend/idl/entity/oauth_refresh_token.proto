@@ -1,0 +1,79 @@
+// idl/entity/oauth_refresh_token.proto; OAuth刷新令牌实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// OauthRefreshToken OAuth刷新令牌表
+message OauthRefreshToken {
+  option (orm.table) = "oauth_refresh_tokens";
+  option (orm.table_comment) = "OAuth刷新令牌表";
+  option (orm.indexes) = { name: "uk_oauth_refresh_tokens_hash" columns: "token_hash" unique: true };
+  option (orm.indexes) = { name: "idx_oauth_refresh_tokens_client_user" columns: "client_id,user_id" };
+  option (orm.indexes) = { name: "idx_oauth_refresh_tokens_expires_at" columns: "expires_at" };
+
+  // ==================== 核心字段 ====================
+
+  // 主键ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "主键ID"
+  ];
+
+  // 令牌哈希（SHA256）
+  string token_hash = 2 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "令牌哈希"
+  ];
+
+  // 客户端ID
+  string client_id = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "客户端ID"
+  ];
+
+  // 用户ID
+  int64 user_id = 4 [
+    (orm.not_null) = true,
+    (orm.comment) = "用户ID"
+  ];
+
+  // 权限范围
+  string scope = 5 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "权限范围"
+  ];
+
+  // ==================== 状态 ====================
+
+  // 过期时间
+  int64 expires_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "过期时间"
+  ];
+
+  // 是否已撤销
+  bool revoked = 7 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "是否已撤销"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

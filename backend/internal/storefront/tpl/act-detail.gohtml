@@ -1,0 +1,11 @@
+{{define "content"}}
+{{- $a := .ActItem}}
+<section class="phero dark"><div class="sf-in"><div>
+  <div class="crumb"><a href="/">首页</a> / <a href="/act/">最新活动</a> / {{$a.Title}}</div>
+  {{with $a.Tag}}<span class="chip chip-hot" style="margin-bottom:12px">{{.}}</span>{{end}}
+  <h1>{{$a.Title}}</h1>{{with $a.Desc}}<p>{{.}}</p>{{end}}
+  {{with $a.Note}}<p style="font-size:14px">{{.}}</p>{{end}}
+</div><img class="art" src="{{asset "img/hero-promo.webp"}}" alt=""></div></section>
+{{if $a.Products}}<section class="blk"><div class="sf-in"><h2 class="h2">活动商品</h2><div style="height:20px"></div><div class="pgrid pgrid-3">{{range $a.Products}}{{template "pcard" .}}{{end}}</div></div></section>{{end}}
+{{if $a.Content}}<section class="blk alt"><div class="sf-in"><h2 class="h2">活动说明</h2><div style="height:12px"></div><div class="prose">{{$a.Content}}</div></div></section>{{end}}
+{{end}}

@@ -1,0 +1,86 @@
+// idl/entity/invoice_item.proto; 账单项实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// InvoiceItem 账单项表 - 账单中的具体费用项
+message InvoiceItem {
+  option (orm.table) = "invoice_items";
+  option (orm.table_comment) = "账单项表";
+  option (orm.indexes) = { name: "idx_ii_invoice_id" columns: "invoice_id" };
+  option (orm.indexes) = { name: "idx_ii_service_instance_id" columns: "service_instance_id" };
+  option (orm.foreign_keys) = { column: "invoice_id" foreign_table: "invoices" foreign_column: "id" on_delete: CASCADE };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 账单ID
+  int64 invoice_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "账单ID"
+  ];
+
+  // 服务实例ID
+  optional int64 service_instance_id = 3 [
+    (orm.type) = "bigint",
+    (orm.comment) = "服务实例ID"
+  ];
+
+  // 描述
+  string description = 4 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "描述"
+  ];
+
+  // 金额
+  string amount = 5 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.comment) = "金额"
+  ];
+
+  // ==================== 用量信息 ====================
+
+  // 用量
+  optional string usage_quantity = 6 [
+    (orm.type) = "numeric(16,4)",
+    (orm.comment) = "用量"
+  ];
+
+  // 单价
+  optional string unit_price = 7 [
+    (orm.type) = "numeric(12,4)",
+    (orm.comment) = "单价"
+  ];
+
+  // 单位
+  optional string unit = 8 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "单位"
+  ];
+
+  // 计费类型
+  string billing_type = 9 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "计费类型"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

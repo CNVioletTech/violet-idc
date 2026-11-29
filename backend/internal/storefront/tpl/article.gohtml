@@ -1,0 +1,11 @@
+{{define "content"}}
+{{- $p := .Article}}{{$a := $p.Article}}
+<div class="sf-in nwrap" style="padding-top:28px"><article class="prose">
+  <div class="crumb"><a href="/">首页</a> / <a href="{{$p.ParentURL}}">{{$p.ParentName}}</a>{{with $a.Category}} / {{.}}{{end}}</div>
+  <h1>{{$a.Title}}</h1><div class="meta">{{with $a.Category}}<span class="chip">{{.}}</span>{{end}}{{with $a.Date}}<span>{{.}}</span>{{end}}<span>阅读 {{$a.Views}}</span></div>
+  {{with $a.Cover}}<div class="cover" style="background-image:url({{.}})"></div>{{end}}
+  {{if $p.Content}}{{$p.Content}}{{else}}<p>{{$a.Summary}}</p>{{end}}
+  <div class="acts" style="display:flex;gap:12px;margin-top:24px"><a class="btn btn-line" href="{{$p.ParentURL}}">返回列表</a></div>
+  {{if or $p.Prev $p.Next}}<div class="pn">{{with $p.Prev}}<a href="{{.URL}}"><small>‹ 上一篇</small>{{.Title}}</a>{{else}}<span></span>{{end}}{{with $p.Next}}<a href="{{.URL}}"><small>下一篇 ›</small>{{.Title}}</a>{{end}}</div>{{end}}
+</article>{{template "news-side" .}}</div>
+{{end}}

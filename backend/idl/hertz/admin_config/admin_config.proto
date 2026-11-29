@@ -1,0 +1,130 @@
+// idl/hertz/admin_config/admin_config.proto - 配置项HTTP API定义
+syntax = "proto3";
+
+package admin_config;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_config";
+
+// ==================== 数据模型 ====================
+
+// ConfigInfo 配置项信息
+message ConfigInfo {
+  string key = 1; // 配置项Key
+  string value = 2; // 配置项Value
+  string description = 3; // 配置项描述
+  string title = 4; // 标题
+  bool user_visible = 5; // 用户是否可见
+  optional string config_group = 6; // 分组名
+  string type = 7; // 配置项类型
+  optional string value_scope = 8; // 选择类型
+  optional string name_scope = 9; // 选择名
+  int32 sort_order = 10; // 排序
+  string created_at = 11; // 创建时间
+  string updated_at = 12; // 修改时间
+}
+
+// ==================== 请求消息 ====================
+
+// ListConfigReq 获取配置列表请求
+message ListConfigReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码（必填，必须大于0）
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量（必填，必须大于0）
+  optional string value = 3 [(api.query) = "value"]; // Value 模糊查询（可选）
+  optional string description = 4 [(api.query) = "description"]; // 描述模糊查询（可选）
+  optional string title = 5 [(api.query) = "title"]; // 标题模糊查询（可选）
+  optional bool user_visible = 6 [(api.query) = "user_visible"]; // 是否可见筛选（可选）
+  optional string config_group = 7 [(api.query) = "config_group"]; // 分组筛选（可选）
+  optional string type = 8 [(api.query) = "type"]; // 类型筛选（可选）
+  optional string value_scope = 9 [(api.query) = "value_scope"]; // 选择类型（可选）
+  optional string name_scope = 10 [(api.query) = "name_scope"]; // 选择名（可选）
+  optional int32 sort_order = 11 [(api.query) = "sort_order"]; // 排序（可选）
+}
+
+// ListConfigResp 获取配置列表响应
+message ListConfigResp {
+  repeated ConfigInfo list = 1; // 配置列表
+  int64 count = 2; // 总数量
+}
+
+// GetConfigReq 获取配置详情请求
+message GetConfigReq {
+  string key = 1 [(api.path) = "key", (api.vd) = "len($)>0"]; // 配置项Key（路径参数）
+}
+
+// CreateConfigReq 创建配置请求
+message CreateConfigReq {
+  string key = 1 [(api.body) = "key", (api.vd) = "len($)>0"]; // 配置项Key（必填）
+  string value = 2 [(api.body) = "value", (api.vd) = "len($)>0 && len($)<=64"]; // 配置项Value（必填）
+  string description = 3 [(api.body) = "description", (api.vd) = "len($)>0 && len($)<=64"]; // 配置项描述（必填）
+  string title = 4 [(api.body) = "title", (api.vd) = "len($)>0 && len($)<=32"]; // 标题（必填）
+  bool user_visible = 5 [(api.body) = "user_visible"]; // 用户是否可见（必填）
+  optional string config_group = 6 [(api.body) = "config_group", (api.vd) = "len($)<=32"]; // 分组名（可选）
+  string type = 7 [(api.body) = "type", (api.vd) = "len($)>0 && len($)<=16"]; // 配置项类型（必填）
+  optional string value_scope = 8 [(api.body) = "value_scope", (api.vd) = "len($)<=64"]; // 选择类型（可选）
+  optional string name_scope = 9 [(api.body) = "name_scope", (api.vd) = "len($)<=64"]; // 选择名（可选）
+  optional int32 sort_order = 10 [(api.body) = "sort_order"]; // 排序（可选）
+}
+
+// UpdateConfigReq 更新配置请求
+message UpdateConfigReq {
+  string key = 1 [(api.body) = "key", (api.vd) = "len($)>0"]; // 配置项Key（必填）
+  optional string value = 2 [(api.body) = "value"]; // 配置项Value（可选）
+  optional string description = 3 [(api.body) = "description"]; // 配置项描述（可选）
+  optional string title = 4 [(api.body) = "title"]; // 标题（可选）
+  optional bool user_visible = 5 [(api.body) = "user_visible"]; // 用户是否可见（可选）
+  optional string config_group = 6 [(api.body) = "config_group"]; // 分组名（可选）
+  optional string type = 7 [(api.body) = "type"]; // 配置项类型（可选）
+  optional string value_scope = 8 [(api.body) = "value_scope"]; // 选择类型（可选）
+  optional string name_scope = 9 [(api.body) = "name_scope"]; // 选择名（可选）
+  optional int32 sort_order = 10 [(api.body) = "sort_order"]; // 排序（可选）
+}
+
+// DeleteConfigReq 删除配置请求
+message DeleteConfigReq {
+  string key = 1 [(api.path) = "key", (api.vd) = "len($)>0"]; // 配置项Key（路径参数）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// AdminConfigService 配置管理服务
+service AdminConfigService {
+  // ListConfig 获取配置列表
+  // GET /api/v1/admin/config/list
+  rpc ListConfig(ListConfigReq) returns (ListConfigResp) {
+    option (api.get) = "/api/v1/admin/config/list";
+  }
+
+  // GetConfig 获取配置详情
+  // GET /api/v1/admin/config/:key
+  rpc GetConfig(GetConfigReq) returns (ConfigInfo) {
+    option (api.get) = "/api/v1/admin/config/:key";
+  }
+
+  // CreateConfig 创建配置
+  // POST /api/v1/admin/config
+  rpc CreateConfig(CreateConfigReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/config";
+  }
+
+  // UpdateConfig 更新配置
+  // PUT /api/v1/admin/config
+  rpc UpdateConfig(UpdateConfigReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/config";
+  }
+
+  // DeleteConfig 删除配置
+  // DELETE /api/v1/admin/config/:key
+  rpc DeleteConfig(DeleteConfigReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/config/:key";
+  }
+}

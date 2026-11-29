@@ -1,0 +1,119 @@
+import { ref } from 'vue';
+
+/**
+ * 管理后台页面的文案。旧页面的写法是 t('中文原文')、t('{v1} 条', { v1: 3 })：
+ * 中文原文就是 key，中文下查不到词条就按原文显示，所以中文不需要词表。
+ *
+ * 管理后台可以切成英文（客户端只出中文）：选的语言记在浏览器里，
+ * 英文词表很大，选了英文才去加载。切换语言会刷新页面——菜单和页面里有不少文字
+ * 是进页面时取一次就不再变的，刷新最省事也最不会漏。
+ */
+export type AdminLang = 'en' | 'zh_CN';
+
+export const ADMIN_LANGS: Array<{ key: AdminLang; text: string }> = [
+  { key: 'zh_CN', text: '简体中文' },
+  { key: 'en', text: 'English' },
+];
+
+/** 记住管理后台选的语言。键名和旧控制台不同：两套并行期间各记各的 */
+const LANG_KEY = 'smart_admin_lang';
+
+const dictionary: Record<string, Record<string, string>> = {
+  // 少数不是中文原文的 key
+  zh_CN: { 'greeting.sep': '，' },
+};
+
+/** 现在用的语言。只有管理后台会把它切成英文，见 admin/setup.ts 的 syncAdminLang */
+export const locale = ref<string>('zh_CN');
+
+/** 登记一种语言的词条 */
+export function addMessages(lang: string, messages: Record<string, string>) {
+  dictionary[lang] = { ...dictionary[lang], ...messages };
+}
+
+/** 管理员上次选的语言；没选过是中文 */
+export function savedAdminLang(): AdminLang {
+  try {
+    return localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'zh_CN';
+  } catch {
+    return 'zh_CN';
+  }
+}
+
+/** 窄侧栏上菜单组的英文短名，随英文词表一起加载 */
+let railNames: Record<string, string> = {};
+
+/**
+ * 英文词表：旧控制台搬来的业务词表，加上新外壳和新页面的补充（后者优先）。
+ * 用 glob 取：不选英文就不加载，客户端的打包也不会带上它们。
+ */
+const EN_FILES = import.meta.glob('../../adm/i18n/lang/en-*.ts');
+let enLoading: Promise<void> | undefined;
+
+function loadEnglish(): Promise<void> {
+  enLoading ??= (async () => {
+    const load = (name: string) =>
+      EN_FILES[`../../adm/i18n/lang/${name}.ts`]?.() as
+        | Promise<Record<string, Record<string, string>>>
+        | undefined;
+    const [biz, extra] = await Promise.all([
+      load('en-biz'),
+      load('en-console'),
+    ]);
+    addMessages('en', { ...biz?.enBiz, ...extra?.enConsole });
+    railNames = extra?.enRail ?? {};
+  })();
+  return enLoading;
+}
+
+/**
+ * 切到某种语言（只改这次页面加载里的显示，不记住）。英文词表这时才加载；
+ * 加载失败就留在中文，不让页面因为缺词表打不开。
+ */
+export async function setLocale(lang: AdminLang) {
+  if (lang === 'en') {
+    try {
+      await loadEnglish();
+    } catch {
+      enLoading = undefined;
+      locale.value = 'zh_CN';
+      return;
+    }
+  }
+  locale.value = lang;
+}
+
+/** 管理员在界面上换语言：记下来，然后刷新页面 */
+export function switchAdminLang(lang: AdminLang) {
+  try {
+    localStorage.setItem(LANG_KEY, lang);
+  } catch {
+    /* 记不住也照样切：刷新后会回到中文 */
+  }
+  window.location.reload();
+}
+
+export function t(
+  key: string,
+  params?: Record<string, unknown> | unknown[],
+): string {
+  const text = dictionary[locale.value]?.[key] ?? key;
+  if (!params) return text;
+  // 没给值的占位符显示成空（数据还没取回来时不该把 {v1} 露给人看）
+  return text.replaceAll(/\{(\w+)\}/g, (_, name: string) => {
+    const v = (params as Record<string, unknown>)[name];
+    return v === undefined || v === null ? '' : String(v);
+  });
+}
+
+/**
+ * 窄侧栏上菜单组的名字。那一栏很窄，英文下用专门的短名（按菜单组的 key 给），
+ * 没有短名或者是中文时按普通词条处理。
+ */
+export function railName(groupKey: string, title: string) {
+  return (locale.value === 'en' && railNames[groupKey]) || t(title);
+}
+
+export function useI18n() {
+  return { locale, t };
+}

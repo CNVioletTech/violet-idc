@@ -1,0 +1,86 @@
+// idl/hertz/admin_organization/admin_organization.proto - 组织机构HTTP API定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package admin_organization;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_organization";
+
+message OrganizationInfo {
+  int64 organizationId = 1;
+  int64 parentId = 2;
+  string organizationName = 3;
+  string organizationFullName = 4;
+  string organizationCode = 5;
+  string organizationType = 6;
+  optional int64 leaderId = 7;
+  int32 sortNumber = 8;
+  string comments = 9;
+  bool deleted = 10;
+  int64 tenantId = 11;
+  string createTime = 12;
+  string updateTime = 13;
+  string organizationTypeName = 14;
+  string leaderNickname = 15;
+  string leaderUsername = 16;
+  repeated OrganizationInfo children = 17;
+}
+
+message ListOrganizationReq {
+  optional int64 parentId = 1 [(api.query) = "parentId"];
+  optional int64 tenantId = 2 [(api.query) = "tenantId"];
+  optional string organizationName = 3 [(api.query) = "organizationName"];
+  optional string organizationType = 4 [(api.query) = "organizationType"];
+}
+
+message ListOrganizationResp {
+  repeated OrganizationInfo list = 1;
+  int64 count = 2;
+}
+
+message GetOrganizationReq {
+  int64 organizationId = 1 [(api.path) = "organizationId", (api.vd) = "$>0"];
+}
+
+message CreateOrganizationReq {
+  optional int64 parentId = 1 [(api.body) = "parentId"];
+  string organizationName = 2 [(api.body) = "organizationName", (api.vd) = "len($)>0 && len($)<=128"];
+  optional string organizationFullName = 3 [(api.body) = "organizationFullName"];
+  string organizationCode = 4 [(api.body) = "organizationCode", (api.vd) = "len($)>0 && len($)<=64"];
+  optional string organizationType = 5 [(api.body) = "organizationType"];
+  optional int64 leaderId = 6 [(api.body) = "leaderId"];
+  optional int32 sortNumber = 7 [(api.body) = "sortNumber"];
+  optional string comments = 8 [(api.body) = "comments"];
+  optional int64 tenantId = 9 [(api.body) = "tenantId"];
+}
+
+message UpdateOrganizationReq {
+  int64 organizationId = 1 [(api.path) = "organizationId", (api.vd) = "$>0"];
+  optional int64 parentId = 2 [(api.body) = "parentId"];
+  optional string organizationName = 3 [(api.body) = "organizationName"];
+  optional string organizationFullName = 4 [(api.body) = "organizationFullName"];
+  optional string organizationCode = 5 [(api.body) = "organizationCode"];
+  optional string organizationType = 6 [(api.body) = "organizationType"];
+  optional int64 leaderId = 7 [(api.body) = "leaderId"];
+  optional int32 sortNumber = 8 [(api.body) = "sortNumber"];
+  optional string comments = 9 [(api.body) = "comments"];
+  optional int64 tenantId = 10 [(api.body) = "tenantId"];
+}
+
+message DeleteOrganizationReq {
+  int64 organizationId = 1 [(api.path) = "organizationId", (api.vd) = "$>0"];
+}
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+service AdminOrganizationService {
+  rpc ListOrganization(ListOrganizationReq) returns (ListOrganizationResp) { option (api.get) = "/api/v1/admin/organizations"; }
+  rpc GetOrganization(GetOrganizationReq) returns (OrganizationInfo) { option (api.get) = "/api/v1/admin/organizations/:organizationId"; }
+  rpc CreateOrganization(CreateOrganizationReq) returns (CommonResp) { option (api.post) = "/api/v1/admin/organizations"; }
+  rpc UpdateOrganization(UpdateOrganizationReq) returns (CommonResp) { option (api.put) = "/api/v1/admin/organizations/:organizationId"; }
+  rpc DeleteOrganization(DeleteOrganizationReq) returns (CommonResp) { option (api.delete) = "/api/v1/admin/organizations/:organizationId"; }
+}

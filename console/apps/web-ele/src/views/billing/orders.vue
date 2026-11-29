@@ -1,0 +1,191 @@
+<script lang="ts" setup>
+import type { OrderRow } from '#/api/billing';
+
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+
+import { ElMessage, ElMessageBox } from 'element-plus';
+
+import {
+  cancelOrder,
+  FULFILLMENT,
+  getOrder,
+  listOrders,
+  ORDER_STATUS,
+  ORDER_TYPE,
+} from '#/api/billing';
+import { money } from '#/api/shop';
+import { iconUrl } from '#/console/lines';
+import { fmtDate } from '#/views/instance/parts/shared';
+
+import Pager from './parts/pager.vue';
+import { usePaged } from './parts/use-paged';
+
+/** 订单管理：我的全部订单，待支付的可以去付款或取消 */
+const TABS: Array<{ status?: number; text: string }> = [
+  { text: '全部' },
+  { status: 0, text: '待支付' },
+  { status: 1, text: '已支付' },
+  { status: 2, text: '已取消' },
+  { status: 3, text: '已退款' },
+];
+const tab = ref(0);
+
+/** 地址上带 ?id=订单ID 时只看这一张（顶栏搜索点进来的） */
+const route = useRoute();
+const router = useRouter();
+const focusId = computed(() => Number(route.query.id) || 0);
+
+const { limit, load, loading, page, reset, rows, total } = usePaged<OrderRow>(
+  async (p, l) => {
+    if (focusId.value) {
+      const one = await getOrder(focusId.value);
+      return { count: one ? 1 : 0, list: one ? [one] : [] };
+    }
+    return listOrders(p, l, TABS[tab.value]!.status);
+  },
+);
+
+function pick(i: number) {
+  tab.value = i;
+  if (focusId.value) router.replace({ path: route.path });
+  else reset();
+}
+watch(focusId, reset);
+
+async function cancel(o: OrderRow) {
+  try {
+    await ElMessageBox.confirm(
+      `取消订单 ${o.order_no}？取消后不能恢复，要买得重新下单。`,
+      '取消订单',
+      {
+        cancelButtonText: '不取消',
+        confirmButtonText: '取消订单',
+        type: 'warning',
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await cancelOrder(o.id);
+    ElMessage.success('订单已取消');
+    load();
+  } catch {
+    /* 已提示 */
+  }
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="pg">
+    <header class="pg-head">
+      <h1>订单管理</h1>
+      <span class="sp"></span>
+      <RouterLink class="sc-btn sc-btn--pri" to="/buy">选购产品</RouterLink>
+    </header>
+
+    <section v-loading="loading" class="sc-card pg-card">
+      <div class="pg-tabs" role="tablist">
+        <button
+          v-for="(t, i) in TABS"
+          :key="t.text"
+          :aria-selected="tab === i"
+          :class="{ on: tab === i }"
+          role="tab"
+          type="button"
+          @click="pick(i)"
+        >
+          {{ t.text }}
+        </button>
+      </div>
+      <p v-if="focusId" class="pg-focus">
+        只显示搜索到的这一张订单。
+        <button
+          class="sc-link"
+          type="button"
+          @click="router.replace({ path: route.path })"
+        >
+          查看全部订单
+        </button>
+      </p>
+
+      <div v-if="rows.length > 0" class="pg-scroll">
+        <table class="sc-table" style="min-width: 860px">
+          <thead>
+            <tr>
+              <th>订单号</th>
+              <th>类型</th>
+              <th>商品</th>
+              <th>下单时间</th>
+              <th class="is-right">应付</th>
+              <th>状态</th>
+              <th class="is-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="o in rows" :key="o.id">
+              <td class="sc-mono">{{ o.order_no }}</td>
+              <td>{{ ORDER_TYPE[String(o.order_type)] ?? '其他' }}</td>
+              <td>
+                {{ o.product_name || '多件商品' }}
+                <span v-if="o.quantity > 1" class="sc-muted"
+                  >× {{ o.quantity }}</span
+                >
+              </td>
+              <td>{{ fmtDate(o.created_at, true) }}</td>
+              <td class="is-right pg-money">
+                ¥{{ money(o.payable_amount) }}
+                <div
+                  v-if="Number(o.discount_amount) > 0"
+                  class="sc-small sc-muted"
+                  style="font-weight: 400"
+                >
+                  已优惠 ¥{{ money(o.discount_amount) }}
+                </div>
+              </td>
+              <td>
+                <span
+                  class="sc-hint"
+                  :class="`sc-hint--${ORDER_STATUS[o.status]?.kind ?? 'plain'}`"
+                >
+                  {{ ORDER_STATUS[o.status]?.text ?? '未知' }}
+                </span>
+                <span
+                  v-if="o.status === 1 && FULFILLMENT[o.fulfillment ?? '']"
+                  class="sc-hint"
+                  style="margin-left: 4px"
+                  :class="`sc-hint--${FULFILLMENT[o.fulfillment ?? '']!.kind}`"
+                >
+                  {{ FULFILLMENT[o.fulfillment ?? '']!.text }}
+                </span>
+              </td>
+              <td>
+                <div v-if="o.status === 0" class="pg-acts">
+                  <RouterLink class="sc-link" :to="`/pay/${o.order_no}`"
+                    >去支付</RouterLink
+                  >
+                  <button class="sc-link" type="button" @click="cancel(o)">
+                    取消
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-else-if="!loading" class="pg-empty">
+        <img :src="iconUrl('icons-promo-2')" alt="" />
+        <p>{{ tab === 0 ? '还没有订单' : '这个状态下没有订单' }}</p>
+        <RouterLink v-if="tab === 0" class="sc-btn sc-btn--pri" to="/buy"
+          >选购产品</RouterLink
+        >
+      </div>
+
+      <Pager v-model:page="page" :limit="limit" :total="total" />
+    </section>
+  </div>
+</template>

@@ -1,0 +1,301 @@
+// idl/hertz/resource/resource.proto - 资源管理HTTP API定义
+syntax = "proto3";
+
+package resource;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/resource";
+
+// ==================== 数据模型 ====================
+
+// ResourceDomainInfo 资源域信息（树形）
+message ResourceDomainInfo {
+  int64 id = 1; // 资源域ID
+  int64 parent_id = 2; // 父节点ID（0为顶级）
+  string name = 3; // 资源域名称
+  string code = 4; // 资源域编码
+  string description = 5; // 描述
+  string region = 6; // 区域（如cn-east-1）
+  string zone = 7; // 可用区
+  int32 status = 8; // 状态: 1启用 2禁用 3维护中
+  int32 sort_order = 9; // 排序
+  google.protobuf.Struct extra = 10; // 扩展信息（JSON）
+  repeated ResourceDomainInfo children = 11; // 子节点列表
+  string created_at = 12; // 创建时间
+  string updated_at = 13; // 更新时间
+}
+
+// ResourcePoolInfo 资源池信息
+message ResourcePoolInfo {
+  int64 id = 1; // 资源池ID
+  int64 domain_id = 2; // 所属资源域ID
+  string domain_name = 3; // 资源域名称
+  string name = 4; // 资源池名称
+  string code = 5; // 资源池编码
+  string resource_type = 6; // 资源类型（如compute/storage/network）
+  string description = 7; // 描述
+  string total_capacity = 8; // 总容量
+  string used_capacity = 9; // 已用容量
+  string reserved_capacity = 10; // 预留容量
+  string capacity_unit = 11; // 容量单位
+  int32 status = 12; // 状态: 1正常 2告警 3满载 4禁用
+  google.protobuf.Struct config = 13; // 配置信息（JSON）
+  google.protobuf.Struct extra = 14; // 扩展信息（JSON）
+  string created_at = 15; // 创建时间
+  string updated_at = 16; // 更新时间
+}
+
+// ResourceInstanceInfo 资源实例信息
+message ResourceInstanceInfo {
+  int64 id = 1; // 实例ID
+  int64 pool_id = 2; // 所属资源池ID
+  string pool_name = 3; // 资源池名称
+  string instance_id = 4; // 实例标识（外部ID）
+  string name = 5; // 实例名称
+  string resource_type = 6; // 资源类型
+  google.protobuf.Struct specs = 7; // 规格配置（JSON）
+  int32 status = 8; // 状态: 1可用 2已分配 3维护中 4故障 5已回收
+  int64 service_instance_id = 9; // 关联服务实例ID
+  int64 tenant_id = 10; // 所属租户ID
+  google.protobuf.Struct extra = 11; // 扩展信息（JSON）
+  string created_at = 12; // 创建时间
+  string updated_at = 13; // 更新时间
+}
+
+// ==================== 资源域请求 ====================
+
+// ListResourceDomainReq 资源域列表请求（管理端，树形）
+message ListResourceDomainReq {
+  optional int32 status = 1 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// ListResourceDomainResp 资源域列表响应
+message ListResourceDomainResp {
+  repeated ResourceDomainInfo list = 1; // 资源域树列表
+  int64 count = 2; // 总数
+}
+
+// CreateResourceDomainReq 创建资源域请求
+message CreateResourceDomainReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 2 [(api.body) = "code", (api.vd) = "len($)>=2"]; // 编码（必填）
+  optional int64 parent_id = 3 [(api.body) = "parent_id"]; // 父节点ID（可选，默认0顶级）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  optional string region = 5 [(api.body) = "region"]; // 区域（可选）
+  optional string zone = 6 [(api.body) = "zone"]; // 可用区（可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional int32 sort_order = 8 [(api.body) = "sort_order"]; // 排序（可选）
+  optional google.protobuf.Struct extra = 9 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// UpdateResourceDomainReq 更新资源域请求
+message UpdateResourceDomainReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 编码（可选）
+  optional int64 parent_id = 4 [(api.body) = "parent_id"]; // 父节点ID（可选）
+  optional string description = 5 [(api.body) = "description"]; // 描述（可选）
+  optional string region = 6 [(api.body) = "region"]; // 区域（可选）
+  optional string zone = 7 [(api.body) = "zone"]; // 可用区（可选）
+  optional int32 status = 8 [(api.body) = "status"]; // 状态（可选）
+  optional int32 sort_order = 9 [(api.body) = "sort_order"]; // 排序（可选）
+  optional google.protobuf.Struct extra = 10 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// DeleteResourceDomainReq 删除资源域请求
+message DeleteResourceDomainReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+}
+
+// ==================== 资源池请求 ====================
+
+// ListResourcePoolReq 资源池列表请求
+message ListResourcePoolReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 domain_id = 3 [(api.query) = "domain_id"]; // 资源域筛选（可选）
+  optional string resource_type = 4 [(api.query) = "resource_type"]; // 资源类型筛选（可选）
+  optional int32 status = 5 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string name = 6 [(api.query) = "name"]; // 名称筛选（可选）
+}
+
+// ListResourcePoolResp 资源池列表响应
+message ListResourcePoolResp {
+  repeated ResourcePoolInfo list = 1; // 资源池列表
+  int64 count = 2; // 总数
+}
+
+// CreateResourcePoolReq 创建资源池请求
+message CreateResourcePoolReq {
+  int64 domain_id = 1 [(api.body) = "domain_id", (api.vd) = "$>0"]; // 资源域ID（必填）
+  string name = 2 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 3 [(api.body) = "code", (api.vd) = "len($)>=2"]; // 编码（必填）
+  string resource_type = 4 [(api.body) = "resource_type", (api.vd) = "len($)>0"]; // 资源类型（必填）
+  optional string description = 5 [(api.body) = "description"]; // 描述（可选）
+  optional string total_capacity = 6 [(api.body) = "total_capacity"]; // 总容量（可选）
+  optional string capacity_unit = 7 [(api.body) = "capacity_unit"]; // 容量单位（可选）
+  optional int32 status = 8 [(api.body) = "status"]; // 状态（可选，默认1正常）
+  optional google.protobuf.Struct config = 9 [(api.body) = "config"]; // 配置信息（可选）
+  optional google.protobuf.Struct extra = 10 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// UpdateResourcePoolReq 更新资源池请求
+message UpdateResourcePoolReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+  optional int64 domain_id = 2 [(api.body) = "domain_id"]; // 资源域ID（可选）
+  optional string name = 3 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 4 [(api.body) = "code"]; // 编码（可选）
+  optional string resource_type = 5 [(api.body) = "resource_type"]; // 资源类型（可选）
+  optional string description = 6 [(api.body) = "description"]; // 描述（可选）
+  optional string total_capacity = 7 [(api.body) = "total_capacity"]; // 总容量（可选）
+  optional string capacity_unit = 8 [(api.body) = "capacity_unit"]; // 容量单位（可选）
+  optional int32 status = 9 [(api.body) = "status"]; // 状态（可选）
+  optional google.protobuf.Struct config = 10 [(api.body) = "config"]; // 配置信息（可选）
+  optional google.protobuf.Struct extra = 11 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// DeleteResourcePoolReq 删除资源池请求
+message DeleteResourcePoolReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+}
+
+// ==================== 资源实例请求 ====================
+
+// ListResourceInstanceReq 资源实例列表请求
+message ListResourceInstanceReq {
+  int64 pool_id = 1 [(api.path) = "poolId", (api.vd) = "$>0"]; // 资源池ID（路径参数）
+  int32 page = 2 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 3 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string name = 5 [(api.query) = "name"]; // 名称筛选（可选）
+}
+
+// ListResourceInstanceResp 资源实例列表响应
+message ListResourceInstanceResp {
+  repeated ResourceInstanceInfo list = 1; // 实例列表
+  int64 count = 2; // 总数
+}
+
+// CreateResourceInstanceReq 创建资源实例请求
+message CreateResourceInstanceReq {
+  int64 pool_id = 1 [(api.path) = "poolId", (api.vd) = "$>0"]; // 资源池ID（路径参数）
+  string name = 2 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  optional string instance_id = 3 [(api.body) = "instance_id"]; // 实例标识（可选）
+  optional string resource_type = 4 [(api.body) = "resource_type"]; // 资源类型（可选）
+  optional google.protobuf.Struct specs = 5 [(api.body) = "specs"]; // 规格配置（可选）
+  optional int32 status = 6 [(api.body) = "status"]; // 状态（可选，默认1可用）
+  optional google.protobuf.Struct extra = 7 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// UpdateResourceInstanceReq 更新资源实例请求
+message UpdateResourceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string instance_id = 3 [(api.body) = "instance_id"]; // 实例标识（可选）
+  optional string resource_type = 4 [(api.body) = "resource_type"]; // 资源类型（可选）
+  optional google.protobuf.Struct specs = 5 [(api.body) = "specs"]; // 规格配置（可选）
+  optional int32 status = 6 [(api.body) = "status"]; // 状态（可选）
+  optional int64 service_instance_id = 7 [(api.body) = "service_instance_id"]; // 关联服务实例ID（可选）
+  optional int64 tenant_id = 8 [(api.body) = "tenant_id"]; // 所属租户ID（可选）
+  optional google.protobuf.Struct extra = 9 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// DeleteResourceInstanceReq 删除资源实例请求
+message DeleteResourceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListPublicResourceDomainReq 用户端可用资源域列表请求
+message ListPublicResourceDomainReq {
+  optional string region = 1 [(api.query) = "region"]; // 区域筛选（可选）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// ResourceService 资源管理服务
+service ResourceService {
+  // ---- 资源域管理（管理端） ----
+
+  // ListResourceDomain 资源域列表（树形）
+  rpc ListResourceDomain(ListResourceDomainReq) returns (ListResourceDomainResp) {
+    option (api.get) = "/api/v1/admin/resource-domains";
+  }
+
+  // CreateResourceDomain 创建资源域
+  rpc CreateResourceDomain(CreateResourceDomainReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/resource-domains";
+  }
+
+  // UpdateResourceDomain 更新资源域
+  rpc UpdateResourceDomain(UpdateResourceDomainReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/resource-domains/:id";
+  }
+
+  // DeleteResourceDomain 删除资源域
+  rpc DeleteResourceDomain(DeleteResourceDomainReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/resource-domains/:id";
+  }
+
+  // ---- 资源池管理（管理端） ----
+
+  // ListResourcePool 资源池列表
+  rpc ListResourcePool(ListResourcePoolReq) returns (ListResourcePoolResp) {
+    option (api.get) = "/api/v1/admin/resource-pools";
+  }
+
+  // CreateResourcePool 创建资源池
+  rpc CreateResourcePool(CreateResourcePoolReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/resource-pools";
+  }
+
+  // UpdateResourcePool 更新资源池
+  rpc UpdateResourcePool(UpdateResourcePoolReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/resource-pools/:id";
+  }
+
+  // DeleteResourcePool 删除资源池
+  rpc DeleteResourcePool(DeleteResourcePoolReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/resource-pools/:id";
+  }
+
+  // ---- 资源实例管理（管理端） ----
+
+  // ListResourceInstance 资源实例列表
+  rpc ListResourceInstance(ListResourceInstanceReq) returns (ListResourceInstanceResp) {
+    option (api.get) = "/api/v1/admin/resource-pools/:poolId/instances";
+  }
+
+  // CreateResourceInstance 创建资源实例
+  rpc CreateResourceInstance(CreateResourceInstanceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/resource-pools/:poolId/instances";
+  }
+
+  // UpdateResourceInstance 更新资源实例
+  rpc UpdateResourceInstance(UpdateResourceInstanceReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/resource-instances/:id";
+  }
+
+  // DeleteResourceInstance 删除资源实例
+  rpc DeleteResourceInstance(DeleteResourceInstanceReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/resource-instances/:id";
+  }
+
+  // ---- 用户端 ----
+
+  // ListPublicResourceDomain 可用资源域列表
+  rpc ListPublicResourceDomain(ListPublicResourceDomainReq) returns (ListResourceDomainResp) {
+    option (api.get) = "/api/v1/resource-domains";
+  }
+}

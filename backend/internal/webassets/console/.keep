@@ -1,0 +1,2 @@
+# 占位：控制台 SPA 的构建产物（code_eleadmim 的 dist/）由 `make web-assets` 放到这里，
+# 内容不进仓库。没有这个文件 go:embed 找不到目录会编译失败。

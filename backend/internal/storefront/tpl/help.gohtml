@@ -1,0 +1,19 @@
+{{define "content"}}
+{{- $h := .Help}}
+<section class="phero center"><div class="sf-in"><div style="display:grid;justify-items:center">
+  <h1>有什么可以帮你？</h1><p>先看看文档和常见问题，解决不了随时找我们</p>
+  <form class="hsearch" action="/help/" method="get" role="search"><input type="search" name="q" value="{{$h.Query}}" placeholder="搜索问题，比如「重装系统」「发票」" aria-label="搜索帮助文档" maxlength="40"><button class="btn btn-primary" type="submit">搜索</button></form>
+  <div class="hot-kw"><a href="/console/support/tickets">找不到答案？提交工单</a>{{with .Site.Phone}}<a href="tel:{{.}}">{{.}}</a>{{end}}</div>
+</div></div></section>
+{{if $h.Query}}<section class="blk"><div class="sf-in"><h2 class="h2">「{{$h.Query}}」的搜索结果</h2><p class="h2sub">{{if $h.Results}}找到 {{len $h.Results}} 篇相关文档{{else}}没有找到相关文档，换个关键词试试，或者直接提交工单{{end}}　<a href="/help/" style="color:var(--brand)">查看全部文档</a></p>
+  <div class="sresults">{{range $h.Results}}<a class="sres rvx" href="{{.URL}}">{{with .Category}}<span class="chip">{{.}}</span>{{end}}<b>{{.Title}}</b>{{with .Summary}}<p>{{.}}</p>{{end}}</a>{{end}}</div>
+</div></section>{{else}}
+{{if or $h.Cards $h.Groups}}<section class="blk"><div class="sf-in">
+  {{if $h.Cards}}<div class="hrow">{{range $i, $c := $h.Cards}}<a class="hcard" href="{{url $c.Link}}"><img src="{{img $c.Icon (pick $i "icons-feature-3" "icons-feature-4" "icons-feature-2")}}" alt=""><div><b>{{$c.Title}}</b><span>{{$c.Desc}}</span></div></a>{{end}}</div>{{end}}
+  {{if $h.Groups}}<h2 class="h2">帮助文档</h2><p class="h2sub">共 {{$h.Total}} 篇，按主题整理</p>
+  <div class="kgrid">{{range $i, $g := $h.Groups}}<div class="kcard rvx"><header><img src="{{img $g.Icon (pick $i "icons-feature-1" "icons-promo-3" "icons-feature-2" "icons-product-3" "icons-feature-6" "icons-feature-5")}}" alt="" loading="lazy"><div><b>{{$g.Name}}</b><small>{{$g.Count}} 篇文档</small></div></header>{{range $g.Articles}}<a class="l" href="{{.URL}}">{{.Title}}</a>{{end}}</div>{{end}}</div>{{end}}
+</div></section>{{end}}
+{{if $h.FAQs}}<section class="blk alt"><div class="sf-in"><h2 class="h2">常见问题</h2><div style="height:20px"></div>
+  <div class="faq faq2">{{range $i, $f := $h.FAQs}}<details{{if lt $i 2}} open{{end}}><summary>{{$f.Q}}</summary><p>{{$f.A}}</p></details>{{end}}</div></div></section>{{end}}
+{{if not (or $h.Cards $h.Groups $h.FAQs)}}<div class="emptyp"><b>帮助内容正在整理中</b>有问题可以直接提交工单，我们会尽快回复。</div>{{end}}{{end}}
+{{end}}

@@ -1,0 +1,111 @@
+# 后端镜像：多阶段构建，产出单二进制（内嵌控制台 SPA 与官网）+ 运行所需静态资源
+#
+# 构建上下文是 /opt/smart（backend/ 与 web/ 的父目录），因为 Docker 不允许 COPY
+# 上下文之外的路径，而前端源码要在这里一起编进二进制。
+# 上下文里的 data/、node_modules、.env 由部署脚本写的 /opt/smart/.dockerignore 排除。
+
+# ---- 阶段 1：前端（控制台 SPA） ----
+FROM node:20-alpine AS webbuilder
+WORKDIR /src
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm config set registry "$NPM_REGISTRY"
+COPY web/package.json web/package-lock.json* ./
+RUN npm install --legacy-peer-deps
+COPY web/ .
+# 项目含 monaco/echarts 等大依赖, 默认 Node 堆内存不足以完成构建
+ENV NODE_OPTIONS=--max-old-space-size=6144
+
+# ---- 构建期注入 VITE_* ----
+# 前端仓的 .dockerignore 排除了 .env / .env.production（避免把 EleAdminPlus 授权码
+# 之类的私密值随上下文进镜像），所以镜像里 `vite build` **读不到任何 .env 文件**。
+# 不注入的后果是静默的：import.meta.env.VITE_API_URL === undefined
+#   → src/utils/request.ts 的 axios baseURL 为 undefined
+#   → 登录打到 /v1/admin/login（正确是 /api/v1/admin/login）→ 405，控制台完全不可用；
+# VITE_LICENSE 缺失则 EleAdminPlus 退回试用授权，界面出水印。
+#
+# Vite 的 loadEnv 会把 process.env 里带 VITE_ 前缀的变量并进 import.meta.env，
+# 所以这里 ARG → ENV 即可让 build 读到。默认值对齐 .env.production。
+#
+# 注意：VITE_LICENSE 是敏感值，用 ARG 传会留在 `docker history` 里。
+# 装了 buildx 的机器建议改成 --mount=type=secret；当前部署机只有 legacy builder。
+ARG VITE_API_URL=/api
+ARG VITE_APP_NAME="Smart Cloud"
+ARG VITE_LICENSE=
+ARG VITE_MAP_KEY=
+ARG VITE_MAP_SECRET=
+# 仅开发期的接口代理目标，生产必须为空（非空会让 vite 配置进入代理分支）。
+ARG VITE_API_PROXY_URL=
+ENV VITE_API_URL=$VITE_API_URL \
+    VITE_APP_NAME=$VITE_APP_NAME \
+    VITE_LICENSE=$VITE_LICENSE \
+    VITE_MAP_KEY=$VITE_MAP_KEY \
+    VITE_MAP_SECRET=$VITE_MAP_SECRET \
+    VITE_API_PROXY_URL=$VITE_API_PROXY_URL
+RUN test -n "$VITE_API_URL" || { echo "VITE_API_URL 为空：产物的 axios baseURL 会是 undefined，登录必然 405" >&2; exit 1; }
+RUN npx vite build
+
+# ---- 阶段 2：后端 ----
+FROM golang:1.25-alpine AS builder
+WORKDIR /src
+ENV GOPROXY=https://goproxy.cn,direct CGO_ENABLED=0
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/ .
+# 前端产物放进 go:embed 目录（internal/webassets）。仓库里这两个目录只有 .keep。
+COPY --from=webbuilder /src/dist ./internal/webassets/console/
+COPY web/homepage ./internal/webassets/homepage/
+
+# 版本号必须注入。不注入的话二进制自报 "dev"，而 dev 版**不参与在线更新**
+# （开发机上的程序不该被自动替换掉，且 "dev" 跟任何语义化版本比较都没意义）——
+# 于是整个升级功能在生产上是哑的，而且没有任何报错。
+#
+# 授权公钥同理：商业版把签发方的公钥编进二进制，客户改不了。
+# 留空则退回读 APP_LICENSE_PUBLIC_KEY，适合自建/开源部署。
+#
+# RELEASE_PUBLIC_KEY 是**另一把钥匙**：升级包的发布签名公钥（pkg/selfupdate）。
+# 不注入的话，非 local 构建会直接拒绝执行任何在线升级（fail-closed）——
+# 这是有意的：没有公钥就没法验签，而不验签的自更新等于把 root 交给更新服务器。
+# 不打算用在线更新的部署留空即可，其余功能不受影响。
+ARG APP_VERSION=0.0.0
+ARG GIT_COMMIT=""
+ARG LICENSE_PUBLIC_KEY=""
+ARG RELEASE_PUBLIC_KEY=""
+RUN LD="-s -w \
+  -X Printf/backend_template/internal/buildinfo.Version=${APP_VERSION} \
+  -X Printf/backend_template/internal/buildinfo.Commit=${GIT_COMMIT} \
+  -X Printf/backend_template/pkg/license.BuiltinPublicKey=${LICENSE_PUBLIC_KEY} \
+  -X Printf/backend_template/pkg/selfupdate.ReleasePublicKey=${RELEASE_PUBLIC_KEY}" \
+ && go build -ldflags "$LD" -o /out/server . \
+ && go build -ldflags "-s -w" -o /out/migrate ./tools/migrate \
+ && go build -ldflags "-s -w" -o /out/seed ./tools/seed \
+ && /out/server --version
+
+FROM alpine:3.20
+# APK_MIRROR 非空时把 apk 源换成镜像站（如 mirrors.aliyun.com）。
+# 国内服务器直连 dl-cdn.alpinelinux.org 会一直挂到超时，构建看起来像"卡死"，
+# 实际是这一行 apk add 在等。由 compose 的 build.args 从 /opt/smart/.env 透传。
+ARG APK_MIRROR=""
+RUN if [ -n "$APK_MIRROR" ]; then sed -i "s|dl-cdn.alpinelinux.org|$APK_MIRROR|g" /etc/apk/repositories; fi \
+ && apk add --no-cache ca-certificates tzdata postgresql16-client && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+WORKDIR /app
+# seed 仍然进镜像：首次部署要靠 `docker compose exec backend /app/seed --minimal`
+# 建超管和 RBAC 菜单（见 deploy/remote-deploy.sh）。
+# 但它能改写生产库（重置菜单、灌演示数据），所以非 local 环境下 seed 自身
+# 要求显式加 --i-know 才肯动手（见 tools/seed/main.go），防止误执行。
+COPY --from=builder /out/server /out/migrate /out/seed /app/
+COPY backend/deploy/docker/docker-entrypoint.sh /app/docker-entrypoint.sh
+
+# 非 root 运行。默认的 root 一旦被 RCE（模板包上传、图片处理、任意反序列化）
+# 就直接是容器内 root，配合内核提权面就能碰宿主。
+# storage 是唯一需要写权限的目录（上传与日志），只把它交给 app 用户；
+# /app 下的二进制与 i18n 文案保持 root 属主、应用只读。
+RUN addgroup -S app && adduser -S -G app app \
+ && mkdir -p /app/storage/uploads /app/storage/logs /app/storage/bin /app/storage/license /app/storage/backups \
+ && chown -R app:app /app/storage \
+ && chmod +x /app/docker-entrypoint.sh
+USER app
+EXPOSE 8848
+# 不直接 exec /app/server：在线更新（pkg/selfupdate）要能替换二进制，而 /app
+# 是 root 属主只读。入口脚本把镜像里的二进制放到可写卷 /app/storage/bin 再运行，
+# 并在镜像版本比卷里的新时（重新 --build 部署）用镜像的覆盖。见脚本注释。
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

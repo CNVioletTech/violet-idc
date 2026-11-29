@@ -1,0 +1,675 @@
+/*
+ * 控制台的基础观感：把 Vben 的默认字体、行高和颜色调成原型的那一套。
+ * 数值来自 reports/console-2026-11.prototype.html，逐项量过：
+ *   字体苹方优先、基础字号 14px、行高 1.6、正文深墨色、次要文字和边线偏蓝灰。
+ * 只改浅色主题；深色主题还没逐页看过，入口也关着。
+ */
+html:root {
+  --font-family:
+    'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans SC',
+    system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Vben 只在深色时给 html 加 .dark，浅色没有专门的类；
+ * 顶栏和侧栏各自带一个 .light 容器，会把颜色重设回默认值，所以也要盖 */
+html:root:not(.dark),
+html:root:not(.dark) .light {
+  /* 页面底色 #f4f5f7 */
+  --background-deep: 220 16% 96%;
+
+  /* 正文 #171a21 */
+  --foreground: 222 18% 11%;
+  --card-foreground: 222 18% 11%;
+  --popover-foreground: 222 18% 11%;
+
+  /* 次要文字：原型是 #8a90a0，小字对比度不够，取深一点的同色相灰 */
+  --muted-foreground: 222 10% 46%;
+
+  /* 边线 #e3e6ec */
+  --border: 220 19% 91%;
+  --input: 220 19% 88%;
+}
+
+body {
+  font-feature-settings: 'tnum';
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- 窄侧栏：对齐原型的 68px 图标栏 ----------
+ * 选择器都带 html body 前缀：Vben 的同名规则是组件内 scoped 样式（多一个属性选择器），
+ * 而且在懒加载的布局块里后加载，不加前缀盖不过去。 */
+
+/* 3D 图标按原尺寸显示；Vben 给图标套了固定高度的类，不盖掉会被压扁 */
+.line-icon {
+  width: 28px !important;
+  height: 28px !important;
+  max-height: none !important;
+  object-fit: contain;
+}
+
+/* 鼠标移上去时 Vben 会把图标放大 1.2 倍，图片图标放大后发糊，关掉 */
+html body .vben-normal-menu__item:hover .line-icon {
+  transform: none;
+}
+
+html body .vben-normal-menu .vben-normal-menu__item {
+  padding: 7px 0 5px;
+  margin-bottom: 2px;
+}
+
+html body .vben-normal-menu .vben-normal-menu__name {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+/* 选中：浅色底加主色文字。Vben 默认是整块主色底，3D 图标压在上面看不清 */
+html body .vben-normal-menu .vben-normal-menu__item.is-active {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+  box-shadow: none;
+}
+
+html
+  body
+  .vben-normal-menu
+  .vben-normal-menu__item.is-active
+  .vben-normal-menu__name,
+html
+  body
+  .vben-normal-menu
+  .vben-normal-menu__item.is-active
+  .vben-normal-menu__icon {
+  font-weight: 600;
+  color: hsl(var(--primary));
+}
+
+/* ---------- 外壳结构：顶栏通栏，窄侧栏在顶栏下面 ----------
+ * 原型是顶栏从最左边开始横贯整页，侧栏从顶栏下方开始。
+ * Vben 的「双列侧栏」布局相反：侧栏通高，顶栏只占右边。它的位置都写在行内样式里，
+ * 没有对应的配置项，所以只能用 !important 盖。50px 是顶栏高度（preferences.header.height 的默认值）。
+ */
+div:has(> header.bg-header) {
+  left: 0 !important;
+  width: 100% !important;
+}
+
+aside.fixed.left-0 {
+  top: 50px !important;
+  height: calc(100% - 50px) !important;
+}
+
+/* 第二列（产品线自己的菜单）同样从顶栏下方开始 */
+aside.fixed.left-0 > div.fixed.top-0 {
+  top: 50px !important;
+  height: calc(100% - 50px) !important;
+}
+
+/* 侧栏顶上原本留给 logo 的空位：logo 已经放进顶栏，这里不留白 */
+aside.fixed.left-0 > .bg-sidebar-deep > div:first-child:empty {
+  display: none !important;
+}
+
+header.bg-header {
+  padding-left: 16px !important;
+}
+
+/* ---------- 控制台各页面共用的小件 ----------
+ * sc- 前缀。按钮、状态标签、卡片、表格在每个页面都长一个样，统一放这里，
+ * 页面自己的 scoped 样式只管布局。数值来自原型。
+ */
+.sc-card {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.sc-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 14px;
+  color: hsl(var(--foreground));
+  white-space: nowrap;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.sc-btn:hover {
+  color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+}
+
+.sc-btn--pri,
+.sc-btn--pri:hover {
+  color: hsl(var(--primary-foreground));
+  background: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+}
+
+.sc-btn--pri:hover {
+  filter: brightness(0.92);
+}
+
+.sc-btn--sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.sc-btn:disabled,
+.sc-btn[aria-disabled='true'] {
+  color: hsl(var(--foreground));
+  cursor: not-allowed;
+  border-color: hsl(var(--border));
+  opacity: 0.45;
+  filter: none;
+}
+
+.sc-btn--pri:disabled {
+  color: hsl(var(--primary-foreground));
+  border-color: hsl(var(--primary));
+}
+
+.sc-link {
+  padding: 0;
+  font-size: inherit;
+  color: hsl(var(--primary));
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.sc-link:disabled {
+  color: hsl(var(--muted-foreground));
+  cursor: not-allowed;
+}
+
+/* 状态标签：圆点加文字 */
+.sc-tag {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 1px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 99px;
+}
+
+.sc-tag::before {
+  width: 6px;
+  height: 6px;
+  content: '';
+  background: currentcolor;
+  border-radius: 50%;
+}
+
+.sc-tag--running {
+  color: #18794e;
+  background: #e8f5ee;
+}
+
+.sc-tag--off,
+.sc-tag--terminated {
+  color: #4a5160;
+  background: #eef0f4;
+}
+
+.sc-tag--suspended {
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+.sc-tag--expired {
+  color: #c62f2f;
+  background: #fdecec;
+}
+
+/* 方角的小提示标签：N 天后到期、自动续费、已过期 */
+.sc-hint {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 3px;
+}
+
+.sc-hint--soon {
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+.sc-hint--auto {
+  color: #18794e;
+  background: #e8f5ee;
+}
+
+.sc-hint--expired {
+  color: #c62f2f;
+  background: #fdecec;
+}
+
+.sc-mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 13px;
+}
+
+.sc-muted {
+  color: hsl(var(--muted-foreground));
+}
+
+.sc-small {
+  font-size: 12px;
+}
+
+/* 表格 */
+.sc-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sc-table th {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  text-align: left;
+  white-space: nowrap;
+  background: hsl(var(--muted) / 45%);
+  border-top: 1px solid hsl(var(--border));
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.sc-table td {
+  padding: 11px 12px;
+  vertical-align: middle;
+  border-bottom: 1px solid hsl(var(--border) / 60%);
+}
+
+.sc-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.sc-table tbody tr:hover td {
+  background: hsl(var(--muted) / 35%);
+}
+
+.sc-table tbody tr.is-selected td {
+  background: hsl(var(--primary) / 7%);
+}
+
+.sc-table .is-right {
+  text-align: right;
+}
+
+/* 详情页各页签里的区块：带标题的边框块、块内表格、行内操作、空提示 */
+.tb-blk {
+  margin-bottom: 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.tb-blk:last-child {
+  margin-bottom: 0;
+}
+
+.tb-blk > h3 {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid hsl(var(--border) / 60%);
+}
+
+.tb-blk > h3 > span {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+.tb-blk .sc-table th {
+  border-top: 0;
+}
+
+.tb-scroll {
+  overflow-x: auto;
+}
+
+.tb-acts {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+.tb-none {
+  padding: 22px 16px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 中性的小标签（已取消、已关闭这类不需要强调的状态） */
+.sc-hint--plain {
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
+}
+
+/* ---------- 列表型页面的公共骨架（费用中心各页） ----------
+ * 页头（标题加右侧按钮）、带页签的卡片、底部翻页条。
+ */
+.pg {
+  padding: 16px;
+  font-size: 14px;
+}
+
+.pg-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.pg-head h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.pg-head .sp {
+  flex: 1;
+}
+
+.pg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px 12px 0;
+  overflow: hidden;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.pg-tabs button {
+  padding: 8px 12px;
+  margin-bottom: -1px;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.pg-tabs button.on {
+  font-weight: 600;
+  color: hsl(var(--primary));
+  border-bottom-color: hsl(var(--primary));
+}
+
+.pg-tabs + .pg-scroll .sc-table th {
+  border-top: 0;
+}
+
+.pg-scroll {
+  overflow-x: auto;
+}
+
+.pg-card > .pg-scroll:first-child .sc-table th {
+  border-top: 0;
+  border-radius: 8px 8px 0 0;
+}
+
+/* 列表只显示其中一条时（从顶栏搜索点进来）顶上的说明条 */
+.pg-focus {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--primary) / 5%);
+}
+
+.pg-empty {
+  padding: 56px 16px;
+  color: hsl(var(--muted-foreground));
+  text-align: center;
+}
+
+.pg-empty img {
+  display: block;
+  width: 88px;
+  height: 88px;
+  margin: 0 auto 8px;
+  object-fit: contain;
+}
+
+.pg-empty .sc-btn {
+  margin-top: 14px;
+}
+
+.pg-money {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pg-in {
+  color: #18794e;
+}
+
+.pg-acts {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+/* ---------- 表单件（账号中心、工单等） ---------- */
+.fm-row {
+  display: grid;
+
+  /* 标签列放得下「统一社会信用代码」八个字 */
+  grid-template-columns: 120px minmax(0, 420px);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+
+.fm-row > label,
+.fm-row > .fm-label {
+  padding-top: 6px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+
+  /* 放不下时折成均匀的两行，不在单个字处折行（「统一社会信用代 / 码」） */
+  text-wrap: balance;
+}
+
+.fm-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  font: inherit;
+  color: inherit;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.fm-input:focus {
+  border-color: hsl(var(--primary));
+}
+
+.fm-input:disabled {
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted) / 50%);
+}
+
+.fm-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.fm-err {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #c62f2f;
+}
+
+.fm-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fm-seg button {
+  min-width: 64px;
+  padding: 5px 14px;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.fm-seg button.on {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+  border-color: hsl(var(--primary));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary));
+}
+
+.fm-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+/* 一行一项的设置清单：左边标题和说明，右边状态和按钮 */
+.st-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 16px;
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.st-row:first-child {
+  border-top: 0;
+}
+
+.st-row > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.st-row b {
+  font-weight: 600;
+}
+
+.st-row .st-desc {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.st-ok {
+  font-size: 13px;
+  color: #18794e;
+  white-space: nowrap;
+}
+
+.st-todo {
+  font-size: 13px;
+  color: #b4540a;
+  white-space: nowrap;
+}
+
+/* 开关 */
+.sc-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 0;
+  vertical-align: middle;
+  cursor: pointer;
+  background: #c9ced8;
+  border: 0;
+  border-radius: 10px;
+}
+
+.sc-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  content: '';
+  background: #fff;
+  border-radius: 50%;
+  transition: left 0.15s;
+}
+
+.sc-switch.on {
+  background: hsl(var(--primary));
+}
+
+.sc-switch.on::after {
+  left: 16px;
+}
+
+.sc-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.pg-sec {
+  margin-bottom: 12px;
+}
+
+.pg-sec > h2 {
+  padding: 14px 16px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  border-bottom: 1px solid hsl(var(--border) / 60%);
+}
+
+.pg-sec > .pad {
+  padding: 16px;
+}
+
+@media (width <= 640px) {
+  .fm-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+/* ---------- 弹窗、抽屉在手机上不超出屏幕 ----------
+ * Element Plus 的弹窗没有最大宽度：width="480px" 这类写死的宽度（组件放在内联的 --el-dialog-width 里）
+ * 在 390 宽的手机上会左右出屏。这里统一限制到屏幕宽减两边各 16px；max-width 压得住内联的宽度，
+ * 居中（左右 margin: auto）和 align-center（外层 flex）照样居中，桌面宽度下弹窗大小不变。
+ * 全屏弹窗本来就占满屏幕，不限。这份样式全站都加载，后台的弹窗、抽屉也吃这几条。
+ * 确认框（el-message-box）外层自带 16px 边距、宽度本来就是 min(420px, 100%)，不用管。 */
+.el-dialog:not(.is-fullscreen) {
+  max-width: calc(100vw - 32px);
+}
+
+/* 抽屉：左右弹出的最多占满屏幕宽，上下弹出的最多占满屏幕高 */
+.el-drawer.ltr,
+.el-drawer.rtl {
+  max-width: 100%;
+}
+
+.el-drawer.ttb,
+.el-drawer.btt {
+  max-height: 100%;
+}

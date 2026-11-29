@@ -1,0 +1,178 @@
+// idl/hertz/user/user.proto - 管理员用户管理HTTP API定义
+syntax = "proto3";
+
+package user;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/user";
+
+// ==================== 数据模型 ====================
+
+// UserInfo 用户基本信息
+message UserInfo {
+  int64 id = 1; // 用户ID
+  string username = 2; // 用户名（登录账号）
+  int32 status = 3; // 用户状态: 1正常 2未激活 3禁用 4锁定 5待验证
+  int32 permission = 4; // 权限级别: 1访客 2用户 3运营 4管理员 5超管
+  string nickname = 5; // 昵称
+  string real_name = 6; // 真实姓名
+  string avatar = 7; // 头像URL
+  int32 sex = 8; // 性别: 0未知 1男 2女
+  string birthday = 9; // 生日（YYYY-MM-DD格式）
+  string phone = 10; // 手机号
+  string email = 11; // 邮箱
+  string last_login_ip = 12; // 最后登录IP
+  string last_login_at = 13; // 最后登录时间（Unix时间戳）
+  int32 login_fail_count = 14; // 登录失败次数
+  string wechat_openid = 15; // 微信OpenID
+  string wechat_unionid = 16; // 微信UnionID
+  string yige_id = 17; // 宜格服务ID
+  int32 score = 18; // 积分
+  int32 level = 19; // 等级
+  google.protobuf.Struct org_info = 20; // 组织信息（JSON对象）
+  google.protobuf.Struct setting = 21; // 用户设置（JSON对象）
+  string remark = 22; // 备注
+  google.protobuf.Struct extra = 23; // 扩展信息（JSON对象）
+  string created_at = 24; // 创建时间
+  string updated_at = 25; // 更新时间
+  bool deleted = 26; // 软删除标记
+  string deleted_at = 27; // 删除时间
+  google.protobuf.Value roles = 28; // 用户角色（可以是数组或对象）
+}
+
+// ==================== 请求消息 ====================
+
+// ListUserReq 获取用户列表请求
+message ListUserReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码（必填，必须大于0）
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量（必填，必须大于0）
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 permission = 4 [(api.query) = "permission"]; // 权限级别筛选（可选）
+  optional int32 level = 5 [(api.query) = "level"]; // 等级筛选（可选）
+  optional string username = 6 [(api.query) = "username"]; // 用户名模糊查询（可选）
+  optional string phone = 7 [(api.query) = "phone"]; // 手机号精确匹配（可选）
+  optional string email = 8 [(api.query) = "email"]; // 邮箱模糊查询（可选）
+  optional string nickname = 9 [(api.query) = "nickname"]; // 昵称模糊查询（可选）
+  optional string real_name = 10 [(api.query) = "real_name"]; // 真实姓名模糊查询（可选）
+}
+
+// ListUserResp 获取用户列表响应
+message ListUserResp {
+  repeated UserInfo list = 1; // 用户列表
+  int64 count = 2; // 总数量
+}
+
+// GetUserReq 获取单个用户详情请求
+message GetUserReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 用户ID（路径参数，必须大于0）
+}
+
+// RoleAssignment 角色分配
+message RoleAssignment {
+  int64 roleId = 1 [(api.body) = "roleId"]; // 角色ID
+}
+
+// CreateUserReq 创建用户请求
+message CreateUserReq {
+  string username = 1 [(api.body) = "username", (api.vd) = "len($)>=3 && len($)<=64"]; // 用户名（必填，3-64字符）
+  string password = 2 [(api.body) = "password", (api.vd) = "len($)>=6"]; // 密码（必填，至少6字符）
+  optional int32 status = 3 [(api.body) = "status"]; // 用户状态（可选，默认1正常）
+  optional int32 permission = 4 [(api.body) = "permission"]; // 权限级别（可选，默认2用户）
+  optional string nickname = 5 [(api.body) = "nickname"]; // 昵称（可选）
+  optional string real_name = 6 [(api.body) = "real_name"]; // 真实姓名（可选）
+  optional string avatar = 7 [(api.body) = "avatar"]; // 头像URL（可选）
+  optional int32 sex = 8 [(api.body) = "sex"]; // 性别（可选，默认0未知）
+  optional string birthday = 9 [(api.body) = "birthday"]; // 生日（可选，YYYY-MM-DD格式）
+  optional string phone = 10 [(api.body) = "phone"]; // 手机号（可选）
+  optional string email = 11 [(api.body) = "email"]; // 邮箱（可选）
+  optional string wechat_openid = 12 [(api.body) = "wechat_openid"]; // 微信OpenID（可选）
+  optional string wechat_unionid = 13 [(api.body) = "wechat_unionid"]; // 微信UnionID（可选）
+  optional string yige_id = 14 [(api.body) = "yige_id"]; // 一格ID（可选）
+  optional int32 score = 15 [(api.body) = "score"]; // 积分（可选，默认0）
+  optional int32 level = 16 [(api.body) = "level"]; // 等级（可选，默认1）
+  optional int64 organization_id = 17 [(api.body) = "organizationId"]; // 组织ID（可选）
+  optional string introduction = 18 [(api.body) = "introduction"]; // 个人简介（可选）
+  optional google.protobuf.Value roles = 19 [(api.body) = "roles"]; // 角色（可选，可以是数组或对象）
+  optional google.protobuf.Struct org_info = 20 [(api.body) = "org_info"]; // 组织信息（可选，JSON对象）
+  optional google.protobuf.Struct setting = 21 [(api.body) = "setting"]; // 用户设置（可选，JSON对象）
+  optional string remark = 22 [(api.body) = "remark"]; // 备注（可选）
+  optional google.protobuf.Struct extra = 23 [(api.body) = "extra"]; // 扩展信息（可选，JSON对象）
+}
+
+// UpdateUserReq 更新用户请求
+message UpdateUserReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 用户ID（路径参数，必须大于0）
+  optional string username = 2 [(api.body) = "username"]; // 用户名（可选）
+  optional string password = 3 [(api.body) = "password"]; // 密码（可选，至少6字符）
+  optional int32 status = 4 [(api.body) = "status"]; // 用户状态（可选）
+  optional int32 permission = 5 [(api.body) = "permission"]; // 权限级别（可选）
+  optional string nickname = 6 [(api.body) = "nickname"]; // 昵称（可选）
+  optional string real_name = 7 [(api.body) = "real_name"]; // 真实姓名（可选）
+  optional string avatar = 8 [(api.body) = "avatar"]; // 头像URL（可选）
+  optional int32 sex = 9 [(api.body) = "sex"]; // 性别（可选）
+  optional string birthday = 10 [(api.body) = "birthday"]; // 生日（可选，YYYY-MM-DD格式）
+  optional string phone = 11 [(api.body) = "phone"]; // 手机号（可选）
+  optional string email = 12 [(api.body) = "email"]; // 邮箱（可选）
+  optional string wechat_openid = 13 [(api.body) = "wechat_openid"]; // 微信OpenID（可选）
+  optional string wechat_unionid = 14 [(api.body) = "wechat_unionid"]; // 微信UnionID（可选）
+  optional string yige_id = 15 [(api.body) = "yige_id"]; // 一格ID（可选）
+  optional int32 score = 16 [(api.body) = "score"]; // 积分（可选）
+  optional int32 level = 17 [(api.body) = "level"]; // 等级（可选）
+  optional int64 organization_id = 18 [(api.body) = "organizationId"]; // 组织ID（可选）
+  optional string introduction = 19 [(api.body) = "introduction"]; // 个人简介（可选）
+  optional google.protobuf.Value roles = 20 [(api.body) = "roles"]; // 角色（可选，可以是数组或对象）
+  optional google.protobuf.Struct org_info = 21 [(api.body) = "org_info"]; // 组织信息（可选，JSON对象）
+  optional google.protobuf.Struct setting = 22 [(api.body) = "setting"]; // 用户设置（可选，JSON对象）
+  optional string remark = 23 [(api.body) = "remark"]; // 备注（可选）
+  optional google.protobuf.Struct extra = 24 [(api.body) = "extra"]; // 扩展信息（可选，JSON对象）
+}
+
+// DeleteUserReq 删除用户请求
+message DeleteUserReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 用户ID（路径参数，必须大于0）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// UserService 用户管理服务
+service UserService {
+  // ListUser 获取用户列表
+  // GET /api/v1/admin/users?page=1&page_size=20&username=xxx
+  rpc ListUser(ListUserReq) returns (ListUserResp) {
+    option (api.get) = "/api/v1/admin/users";
+  }
+
+  // GetUser 获取单个用户详情
+  // GET /api/v1/admin/users/:id
+  rpc GetUser(GetUserReq) returns (UserInfo) {
+    option (api.get) = "/api/v1/admin/users/:id";
+  }
+
+  // CreateUser 创建新用户
+  // POST /api/v1/admin/users
+  rpc CreateUser(CreateUserReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/users";
+  }
+
+  // UpdateUser 更新用户信息
+  // PUT /api/v1/admin/users/:id
+  rpc UpdateUser(UpdateUserReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/users/:id";
+  }
+
+  // DeleteUser 删除用户
+  // DELETE /api/v1/admin/users/:id
+  rpc DeleteUser(DeleteUserReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/users/:id";
+  }
+}

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="购物车">购物车</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<div id="sc-header"></div>
+<main class="sc-main">
+  <h1 class="sc-title" data-i18n="cart.title">购物车</h1>
+  <div class="sc-panel">
+    <table class="sc-table" id="tbl">
+      <thead><tr><th data-i18n="product.detail">商品</th><th data-i18n="product.config">配置</th><th data-i18n="product.cycle">周期</th><th data-i18n="product.qty">数量</th><th data-i18n="product.amount">金额</th><th></th></tr></thead>
+      <tbody id="body"><tr><td colspan="6" class="sc-empty" data-i18n="加载中…">加载中…</td></tr></tbody>
+    </table>
+    <div style="display:flex;justify-content:flex-end;align-items:center;gap:18px;margin-top:16px">
+      <span><span data-i18n="合计">合计</span> <span class="sc-total" id="total">¥0.00</span></span>
+      <button class="sc-btn" id="checkout" data-i18n="cart.checkout">结算</button>
+    </div>
+  </div>
+</main>
+<div class="sc-foot">Powered by Smart Cloud</div>
+<script src="shop.js"></script>
+<script>
+Shop.renderHeader('cart');
+function load() {
+  Shop.get('/cart').then(function (d) {
+    var list = (d && d.list) || [];
+    var body = document.getElementById('body');
+    document.getElementById('total').textContent = '¥' + Shop.fmtMoney(d.total);
+    if (!list.length) {
+      body.innerHTML = '<tr><td colspan="6" class="sc-empty">' + Shop.t('购物车是空的，') +
+        '<a href="index.html">' + Shop.t('去选购') + '</a></td></tr>';
+      return;
+    }
+    body.innerHTML = list.map(function (l) {
+      // 规格键因商品而异（云服务器是 cpu/内存，带宽包可能只有 mbps），一律按 key: value 平铺
+      var sp = l.specs || {};
+      var conf = Object.keys(sp).map(function (k) { return k + ': ' + sp[k]; }).join(' / ');
+      return '<tr><td>' + Shop.esc(l.product_name || ('#' + l.product_id)) + '</td>' +
+        '<td>' + Shop.esc(conf || '-') + '</td>' +
+        '<td>' + (Shop.CYCLES[l.billing_cycle] || '-') + '</td>' +
+        '<td>' + l.quantity + '</td>' +
+        '<td>¥' + Shop.fmtMoney(l.amount) + '</td>' +
+        '<td><a href="javascript:;" data-id="' + l.id + '" class="rm" style="color:#b3362b" data-i18n="删除">删除</a></td></tr>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('.rm'), function (a) {
+      a.onclick = function () {
+        Shop.del('/cart/' + a.dataset.id).then(load).catch(function (e) { Shop.toast(e.message); });
+      };
+    });
+  }).catch(function (e) {
+    if (Shop.requireLogin(e)) return;
+    document.getElementById('body').innerHTML = '<tr><td colspan="6" class="sc-empty">' + Shop.esc(e.message) + '</td></tr>';
+  });
+}
+load();
+document.getElementById('checkout').onclick = function () {
+  var btn = this; btn.disabled = true;
+  Shop.post('/cart/checkout')
+    .then(function () { location.href = 'orders.html?paynew=1'; })
+    .catch(function (e) { if (!Shop.requireLogin(e)) Shop.toast(e.message); btn.disabled = false; });
+};
+</script>
+</body>
+</html>

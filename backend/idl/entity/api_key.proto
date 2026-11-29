@@ -1,0 +1,120 @@
+// idl/entity/api_key.proto; 开放 API 密钥实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// ApiKey 开放 API 密钥（代理商供货对接：HMAC-SHA256 签名鉴权）
+message ApiKey {
+  option (orm.table) = "api_keys";
+  option (orm.table_comment) = "开放API密钥表";
+  option (orm.indexes) = { name: "uq_api_keys_key_id" columns: "key_id" unique: true };
+  option (orm.indexes) = { name: "idx_api_keys_tenant" columns: "tenant_id" };
+
+  // ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "ID"
+  ];
+
+  // 所属租户
+  int64 tenant_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // Key ID（公开标识）
+  string key_id = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "Key ID"
+  ];
+
+  // 密钥（HMAC 签名用；仅创建时下发一次）
+  string secret = 4 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "密钥"
+  ];
+
+  // 名称/用途
+  string name = 5 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "名称"
+  ];
+
+  // 状态: 1启用 2停用
+  int32 status = 6 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用"
+  ];
+
+  // ==================== 风控 ====================
+  //
+  // 一把 key 一旦签发就是全量商品、无额度、无频率限制的话，下游系统出个 bug
+  // 或者 key 泄露，损失是没有上界的。下面四个字段给出上界，
+  // 全部留空/0 表示不限制（兼容既有 key）。
+
+  // 每分钟最大请求数，0 = 用全局默认
+  int32 rate_limit = 10 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "每分钟请求上限(0=全局默认)"
+  ];
+
+  // 可售商品ID白名单（JSON 数组），空数组 = 不限制
+  string product_scope = 11 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.default) = "'[]'::jsonb",
+    (orm.comment) = "可售商品白名单"
+  ];
+
+  // 单笔订单金额上限（CNY），0 = 不限制
+  string max_order_amount = 12 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "单笔订单上限(0=不限)"
+  ];
+
+  // 单日累计下单金额上限（CNY），0 = 不限制
+  string daily_amount_limit = 13 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "单日下单上限(0=不限)"
+  ];
+
+  // 最后使用时间
+  optional int64 last_used_at = 7 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "最后使用时间"
+  ];
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

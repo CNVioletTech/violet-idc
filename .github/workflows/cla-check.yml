@@ -1,0 +1,79 @@
+# CLA 勾选检查：PR 描述里要勾上「我已阅读并同意 CLA.md」（PR 模板里那一行）。
+#
+# 为什么用 pull_request_target：工作流取自目标分支，PR 自己改不了这份检查；外部贡献者的首次运行也不用等维护者批准。
+# 代价是它带着目标仓库的身份运行，所以这里：
+#   - 不 checkout、不执行 PR 里的任何代码，只读事件里的 PR 描述；
+#   - permissions: {}，令牌什么权限都没有；
+#   - PR 描述经环境变量传进脚本。不要改成在 run 里直接写 ${{ github.event.pull_request.body }}，那样能被注入命令。
+# 不用任何第三方 Action。
+#
+# edited：在 PR 页面编辑描述、或在预览里点勾选框，都会触发重新检查；synchronize：推了新提交，状态挂到新的提交上。
+# 仓库所有者、组织成员和机器人账号的 PR 不检查。
+name: CLA
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cla:
+    name: CLA
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: 检查 PR 描述里的 CLA 勾选框
+        shell: bash
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          PR_AUTHOR_ASSOC: ${{ github.event.pull_request.author_association }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          if [ "${PR_AUTHOR_TYPE:-}" = "Bot" ]; then
+            echo "机器人账号 ${PR_AUTHOR:-} 的 PR，不检查 CLA。"
+            exit 0
+          fi
+          case "${PR_AUTHOR_ASSOC:-}" in
+            OWNER|MEMBER)
+              echo "${PR_AUTHOR:-} 是仓库所有者或组织成员，不检查 CLA。"
+              exit 0 ;;
+          esac
+          if [ -n "${REPO_OWNER:-}" ] && [ "${PR_AUTHOR:-}" = "${REPO_OWNER}" ]; then
+            echo "仓库所有者的 PR，不检查 CLA。"
+            exit 0
+          fi
+
+          # 去掉 \r 和 HTML 注释（模板里的说明写在注释里），找勾上的那一行：
+          # 「- [x] 我已阅读并同意 … CLA …」或「- [x] I have read and agree to the CLA」，x 大小写都认
+          body=$(printf '%s' "${PR_BODY:-}" | tr -d '\r' | perl -0777 -pe 's/<!--.*?-->//gs')
+          if printf '%s\n' "$body" \
+            | grep -Ei '^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+\[x\][[:space:]]+(我已阅读并同意.*CLA|I have read and agree to the CLA)' > /dev/null; then
+            echo "已勾选「我已阅读并同意 CLA.md」，通过。"
+            exit 0
+          fi
+
+          msg=$(cat <<'EOF'
+          ### 没有勾选 CLA
+
+          请编辑这个 PR 的描述（描述框右上角「…」→ Edit），把下面这行前面的 `[ ]` 改成 `[x]` 后保存；也可以在描述的预览里直接点勾选框：
+
+          `- [x] 我已阅读并同意 CLA.md（贡献者许可协议）`
+
+          描述里没有这一行的，把它整行加进去。保存后这项检查会自动重跑，不用重新提交代码。CLA 全文见仓库根目录的 CLA.md。
+
+          The CLA box is not ticked. Edit the PR description, change `[ ]` to `[x]` on the line
+          "我已阅读并同意 CLA.md / I have read and agree to the CLA", and save. This check re-runs automatically.
+          EOF
+          )
+          printf '%s\n' "$msg"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf '%s\n' "$msg" >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "::error title=没有勾选 CLA::编辑 PR 描述，勾上「我已阅读并同意 CLA.md」后保存，检查会自动重跑（Edit the PR description and tick the CLA box; this check re-runs automatically）。"
+          exit 1

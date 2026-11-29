@@ -1,0 +1,68 @@
+// idl/hertz/admin_operation_record/admin_operation_record.proto - 操作日志HTTP API定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package admin_operation_record;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_operation_record";
+
+message OperationRecordInfo {
+  int64 id = 1;
+  int64 userId = 2;
+  string module = 3;
+  string description = 4;
+  string url = 5;
+  string requestMethod = 6;
+  string method = 7;
+  string params = 8;
+  string result = 9;
+  string error = 10;
+  string comments = 11;
+  int32 spendTime = 12;
+  string os = 13;
+  string device = 14;
+  string browser = 15;
+  string ip = 16;
+  int32 status = 17;
+  int64 tenantId = 18;
+  string createTime = 19;
+  string updateTime = 20;
+  string nickname = 21;
+  string username = 22;
+}
+
+message ListOperationRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"];
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"];
+  optional int64 userId = 3 [(api.query) = "userId"];
+  optional string module = 4 [(api.query) = "module"];
+  optional int32 status = 5 [(api.query) = "status"];
+  optional string url = 6 [(api.query) = "url"];
+  optional string requestMethod = 7 [(api.query) = "requestMethod"];
+  optional int64 tenantId = 8 [(api.query) = "tenantId"];
+}
+
+message ListOperationRecordResp {
+  repeated OperationRecordInfo list = 1;
+  int64 count = 2;
+}
+
+message GetOperationRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+message DeleteOperationRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+service AdminOperationRecordService {
+  rpc ListOperationRecord(ListOperationRecordReq) returns (ListOperationRecordResp) { option (api.get) = "/api/v1/admin/operation-records"; }
+  rpc GetOperationRecord(GetOperationRecordReq) returns (OperationRecordInfo) { option (api.get) = "/api/v1/admin/operation-records/:id"; }
+  rpc DeleteOperationRecord(DeleteOperationRecordReq) returns (CommonResp) { option (api.delete) = "/api/v1/admin/operation-records/:id"; }
+}

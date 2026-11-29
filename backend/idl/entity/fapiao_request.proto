@@ -1,0 +1,153 @@
+// idl/entity/fapiao_request.proto; 开票申请实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// FapiaoRequest 开票申请表
+message FapiaoRequest {
+  option (orm.table) = "fapiao_requests";
+  option (orm.table_comment) = "开票申请表";
+  option (orm.indexes) = { name: "idx_fapiao_requests_tenant" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_fapiao_requests_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_fapiao_requests_invoice" columns: "invoice_id" };
+
+  // 申请ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "申请ID"
+  ];
+
+  // 申请单号
+  string request_no = 2 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.unique) = true,
+    (orm.comment) = "申请单号"
+  ];
+
+  // 所属租户
+  int64 tenant_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 申请用户
+  int64 user_id = 4 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "用户ID"
+  ];
+
+  // 关联账单
+  int64 invoice_id = 5 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "关联账单ID"
+  ];
+
+  // 账单号（冗余展示）
+  string invoice_no = 6 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "账单号"
+  ];
+
+  // 发票类型: 1电子普票 2纸质普票 3增值税专票
+  int32 fapiao_type = 7 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "发票类型: 1电子普票 2纸质普票 3增值税专票"
+  ];
+
+  // 开票金额
+  string amount = 8 [
+    (orm.type) = "numeric(18,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "开票金额"
+  ];
+
+  // 抬头快照（申请时的抬头信息）
+  optional string title_snapshot = 9 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "抬头快照"
+  ];
+
+  // 状态: 1待开票 2已开票 3已驳回 4已作废
+  int32 status = 10 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1待开票 2已开票 3已驳回 4已作废"
+  ];
+
+  // 驳回原因
+  string reject_reason = 11 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "驳回原因"
+  ];
+
+  // 电子发票文件地址
+  string file_url = 12 [
+    (orm.type) = "varchar(512)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "电子发票文件地址"
+  ];
+
+  // 快递公司（纸质）
+  string express_company = 13 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "快递公司"
+  ];
+
+  // 快递单号（纸质）
+  string express_no = 14 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "快递单号"
+  ];
+
+  // 备注
+  string remark = 15 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "备注"
+  ];
+
+  // 开票时间
+  optional int64 issued_at = 16 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "开票时间"
+  ];
+
+  // 创建时间
+  int64 created_at = 17 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 18 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

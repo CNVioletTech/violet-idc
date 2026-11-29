@@ -1,0 +1,161 @@
+{{define "content-top"}}{{with .Home.Notice}}<div class="notice" id="notice"><div class="sf-in"><b>HOT</b><span>{{.Title}}</span>{{if .URL}}<a class="go" href="{{url .URL}}">{{or .Desc "立即查看"}} ›</a>{{end}}<button class="x" aria-label="关闭" data-close-notice>✕</button></div></div>{{end}}{{end}}
+
+{{define "content"}}
+{{- $h := .Home}}
+{{/* ---------- 首屏轮播 ---------- */}}
+<section class="hero"><div class="slides" id="slides">
+{{- range $i, $s := $h.Slides}}
+  <div class="slide{{if eq $i 0}} on{{end}}" data-i="{{$i}}"><div class="sf-in">
+    <div class="txt">
+      {{with $s.Chip}}<span class="eb"><span class="chip{{if $s.ChipHot}} chip-hot{{end}}">{{.}}</span></span>{{end}}
+      {{if eq $i 0}}<h1 class="ht">{{template "title-lines" $s.Title}}</h1>{{else}}<h2 class="ht">{{template "title-lines" $s.Title}}</h2>{{end}}
+      {{with $s.Sub}}<p class="sub">{{.}}</p>{{end}}
+      {{if $s.Points}}<ul class="pts">{{range $s.Points}}<li><span class="tick">✓</span>{{.}}</li>{{end}}</ul>{{end}}
+      <div class="buy">{{if $s.Price}}<span class="price"><span class="cur">¥</span><span class="n">{{$s.Price}}</span>{{with $s.Cycle}}<span class="per">/{{.}}起</span>{{end}}</span>{{end}}<a class="btn btn-primary" href="{{url $s.BtnLink}}">{{or $s.BtnText "立即选购"}}</a><a class="btn btn-line" href="{{$.Site.CatalogURL}}">全部产品</a></div>
+    </div>
+    <div class="art"><img src="{{$s.Image}}" alt=""{{if $i}} loading="lazy"{{end}}>{{range $gi, $g := $s.Glass}}<div class="glass g{{$gi}}"><span class="dot"></span><div><b>{{$g.Title}}</b><small>{{$g.Desc}}</small></div></div>{{end}}</div>
+  </div></div>
+{{- end}}
+</div>
+{{if gt (len $h.Slides) 1}}<div class="htabs"><div class="sf-in" style="grid-template-columns:repeat({{len $h.Slides}},1fr)">{{range $i, $s := $h.Slides}}<button class="{{if eq $i 0}}on{{end}}" data-slide="{{$i}}"><i></i><b>{{$s.Tab}}</b><span>{{$s.TabSub}}</span></button>{{end}}</div></div>{{end}}
+</section>
+{{if $h.Perks}}<div class="perks"><div class="sf-in">{{range $i, $p := $h.Perks}}<a class="perk" href="{{url $p.Link}}"><img src="{{img $p.Icon (pick $i "icons-promo-1" "icons-promo-2" "icons-promo-3" "icons-promo-5")}}" alt=""><div><b>{{$p.Title}}</b><span>{{$p.Desc}}</span></div><span class="go">›</span></a>{{end}}</div></div>{{end}}
+
+{{/* ---------- 限时特惠 ---------- */}}
+{{with $h.Activity}}
+<section class="sec deals" id="deals"><div class="sf-in">
+  <div class="sec-head row"><div><div class="eyebrow" style="justify-content:flex-start">LIMITED OFFER</div><h2 style="margin:0">限时特惠</h2></div><a class="more" href="/act/">全部活动</a></div>
+  <div class="grid">
+    <div class="deal-main">{{with .Tag}}<span class="chip">{{.}}</span>{{end}}<h3>{{.Title}}</h3>{{with .Desc}}<p style="max-width:22em">{{.}}</p>{{end}}
+      {{if .EndsAt}}<div class="cd" data-countdown="{{.EndsAt}}"></div>{{end}}
+      <a class="btn btn-white" href="{{url .Link}}">立即参与</a><img src="{{asset "img/hero-promo.webp"}}" alt="" loading="lazy"></div>
+    {{range .Deals}}<div class="deal"><header><h4>{{.Title}}</h4>{{with .Tag}}<span class="chip chip-hot">{{.}}</span>{{end}}</header>
+      {{template "deal-desc" .Desc}}
+      {{if .Limit}}<div class="bar"><i style="width:{{.Pct}}%"></i></div><div class="stock"><span>已抢 {{.Pct}}%</span><span>限量 {{.Limit}} 台</span></div>{{end}}
+      <div class="row"><div>{{if .Price}}<span class="price"><span class="cur">¥</span><span class="n">{{.Price}}</span>{{with .Cycle}}<span class="per">/{{.}}起</span>{{end}}</span>{{else}}{{with .Note}}<span class="dnote">{{.}}</span>{{end}}{{end}}</div><a class="btn btn-hot btn-sm" href="{{url .Link}}">{{if .Price}}立即抢购{{else}}查看详情{{end}}</a></div></div>{{end}}
+  </div>
+</div></section>
+{{end}}
+
+{{/* ---------- 热门产品 ---------- */}}
+{{if $h.Categories}}
+<section class="sec products" id="products"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">PRODUCTS</div><h2>热门产品</h2><p>{{range $i, $c := $h.Categories}}{{if lt $i 4}}{{if $i}}、{{end}}{{$c.Name}}{{end}}{{end}}，下单后系统自动开通</p></div>
+  {{if gt (len $h.Categories) 1}}<div class="ptabs" role="tablist">{{range $i, $c := $h.Categories}}<button role="tab" data-ptab="{{$i}}" aria-selected="{{if eq $i 0}}true{{else}}false{{end}}"><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="">{{$c.Name}}</button>{{end}}</div>{{end}}
+  {{range $i, $c := $h.Categories}}
+  <div class="pwrap{{if eq $i 0}} on{{end}}{{if le (len $c.Products) 3}} few{{end}}" data-ppanel="{{$i}}">
+    <div class="pintro"><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="" loading="lazy"><div class="pinfo"><h3>{{$c.Name}}</h3>{{with $c.Tagline}}<p>{{.}}</p>{{end}}</div>
+      {{if $c.Points}}<ul>{{range $c.Points}}<li><span class="tick">✓</span>{{.}}</li>{{end}}</ul>{{end}}
+      <div class="pstat"><div><b>{{len $c.Products}}</b>款在售</div>{{with $c.MinPrice}}<div><b>¥{{.}}</b>起</div>{{end}}</div>
+      <div class="acts"><a class="btn btn-white btn-sm" href="/products.html?cat={{$c.Key}}">查看全部</a></div></div>
+    <div class="pgrid">{{range $j, $p := $c.Products}}{{if lt $j 6}}{{template "pcard" $p}}{{end}}{{end}}</div>
+  </div>
+  {{end}}
+  {{if $h.Images}}<div class="eco"><h6>支持的系统与应用<small>开通时任选，之后可随时重装</small></h6><div class="rail"><div class="track">{{range $h.Images}}{{template "os" .}}{{end}}{{range $h.Images}}{{template "os" .}}{{end}}</div></div></div>{{end}}
+</div></section>
+{{end}}
+
+{{/* ---------- 解决方案 ---------- */}}
+{{if $h.Solutions}}
+<section class="sec solutions dark" id="solutions"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">SOLUTIONS</div><h2>解决方案</h2><p>按业务场景推荐机房、线路和配置</p></div>
+  {{if gt (len $h.Solutions) 1}}<div class="stabs" role="tablist">{{range $i, $s := $h.Solutions}}<button role="tab" data-stab="{{$i}}" aria-selected="{{if eq $i 0}}true{{else}}false{{end}}">{{$s.Name}}</button>{{end}}</div>{{end}}
+  {{range $i, $s := $h.Solutions}}
+  <div class="spanel{{if eq $i 0}} on{{end}}" data-spanel="{{$i}}"><div><h3>{{$s.Title}}</h3>{{with $s.Desc}}<p>{{.}}</p>{{end}}
+    {{if $s.Points}}<div class="spts">{{range $j, $p := $s.Points}}<div class="spt"><i>{{pad2 (add $j 1)}}</i><div><b>{{$p.Title}}</b>{{with $p.Desc}}<span>{{.}}</span>{{end}}</div></div>{{end}}</div>{{end}}
+    {{if $s.Products}}<div class="srec">推荐产品：{{range $s.Products}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>{{end}}
+    <div style="display:flex;gap:12px"><a class="btn btn-primary" href="/solution/{{$s.Key}}.html">查看方案</a>{{with $.Site.Phone}}<a class="btn btn-glass" href="tel:{{.}}">咨询顾问</a>{{end}}</div></div>
+    <div class="art"><img src="{{img $s.Image (pick $i "sol-ecommerce" "sol-game" "sol-website" "sol-overseas" "sol-security" "sol-enterprise")}}" alt="" loading="lazy"></div></div>
+  {{end}}
+</div></section>
+{{end}}
+
+{{/* ---------- 为什么选择 + 控制台 + 上云步骤 ---------- */}}
+<section class="sec" id="why"><div class="sf-in">
+  {{if $h.Features}}
+  <div class="sec-head"><div class="eyebrow">WHY US</div><h2>为什么选择{{$.Site.Name}}</h2><p>从下单、开通到日常运维，每一步都替你省心</p></div>
+  <div class="fgrid">{{range $i, $f := $h.Features}}<div class="fcard"><img src="{{img $f.Icon (pick $i "icons-feature-1" "icons-feature-2" "icons-feature-3" "icons-feature-4" "icons-feature-5" "icons-feature-6")}}" alt="" loading="lazy"><h4>{{$f.Title}}</h4><p>{{$f.Desc}}</p>{{if $f.Tags}}<div class="tags">{{range $f.Tags}}<span class="chip">{{.}}</span>{{end}}</div>{{end}}</div>{{end}}</div>
+  {{end}}
+  {{/* 控制台能力和下单流程是系统本身的功能，不是演示内容，出厂就显示 */}}
+  <div class="console"{{if not $h.Features}} style="margin-top:0"{{end}}><img src="{{asset "img/dashboard.webp"}}" alt="" loading="lazy"><div>
+    <div class="eyebrow2">CONSOLE</div>
+    <h3>买完之后，在控制台里全都自己来</h3><p>不用发工单等人处理，常用操作在控制台点一下就完成。</p>
+    <ul>{{range lines "开机、关机、重启\n重装系统\n网页远程控制台\n修改密码\n用量监控图表\n续费、升级配置\n工单与发票\n余额与账单"}}<li><span class="tick">✓</span>{{.}}</li>{{end}}</ul>
+    <a class="btn btn-primary" href="/console/register">免费注册体验</a></div></div>
+  <div class="steps"><div class="sec-head"><div class="eyebrow">GET STARTED</div><h2>四步上云</h2><p>不用联系销售，也不用等人工，全程自己在线完成</p></div>
+    <div class="row">
+      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-6.webp"}}" alt="" loading="lazy"><em>1</em></div><b>注册账号</b><span>手机号或邮箱注册，几十秒完成</span></div>
+      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-2.webp"}}" alt="" loading="lazy"><em>2</em></div><b>选择配置</b><span>选好规格和时长，价格实时计算</span></div>
+      <div class="step"><div class="ic"><img src="{{asset "img/icons-promo-3.webp"}}" alt="" loading="lazy"><em>3</em></div><b>在线支付</b><span>在线付款或用账户余额支付</span></div>
+      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-1.webp"}}" alt="" loading="lazy"><em>4</em></div><b>自动开通</b><span>系统自动开通，在控制台里管理</span></div>
+    </div></div>
+</div></section>
+
+{{/* ---------- 全球基础设施 ---------- */}}
+{{if $h.Nodes}}
+<section class="sec infra" id="infrastructure"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">INFRASTRUCTURE</div><h2>全球基础设施</h2><p>{{len $h.Nodes}} 个机房，按你的用户所在地区选择</p></div>
+  <div class="map"><img class="base" src="{{asset "img/worldmap.webp"}}" alt="" loading="lazy">
+    {{with $hub := $h.Hub}}<svg class="arcs" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{{range $h.Nodes}}{{if not .Hub}}<path d="{{arc $hub .}}"/>{{end}}{{end}}</svg>{{end}}
+    {{range $h.Nodes}}<div class="pin{{if .LabelLeft}} l{{end}}{{if .Hub}} hub{{end}}" style="left:{{pct .X}}%;top:{{pct .Y}}%"><span class="d"></span><span class="lb"><b>{{.Name}}</b>{{with .Line}} · {{.}}{{end}}</span></div>{{end}}
+  </div>
+  {{if $h.HasHub}}<div class="legend"><span><i class="h"></i>核心机房</span><span><i></i>可用机房</span><span><i class="ln"></i>互联线路</span></div>{{end}}
+  <div class="nodes" style="margin-top:28px">{{range $i, $n := $h.Nodes}}<div class="node"><span class="fl">{{$n.Abbr}}</span><div><b>{{$n.Name}}</b><small>{{$n.Line}}</small></div>{{if $n.PingURL}}<div class="ms"><output data-ms="{{$i}}">—</output>延迟</div><button data-ping="{{$n.PingURL}}" data-ping-out="{{$i}}">测速</button>{{end}}</div>{{end}}</div>
+</div></section>
+{{end}}
+
+{{/* ---------- 数据带 ---------- */}}
+{{if $h.Stats}}
+<section class="band"><div class="bg" style="background-image:url({{asset "img/photo-dc.webp"}})"></div><div class="sf-in" style="grid-template-columns:repeat({{len $h.Stats}},1fr)">{{range $h.Stats}}<div class="it"><b><span data-count="{{.Value}}">{{.Value}}</span><small>{{.Unit}}</small></b><span>{{.Label}}</span></div>{{end}}</div></section>
+{{end}}
+
+{{/* ---------- 客户评价 ---------- */}}
+{{if $h.Cases}}
+<section class="sec cases" id="cases" style="background:var(--surface)"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">CUSTOMERS</div><h2>客户怎么说</h2></div>
+  <div class="grid">{{range $h.Cases}}<div class="case"><div class="stars">★★★★★</div><p>{{.Quote}}</p><footer><span class="av">{{.Initial}}</span><div><b>{{.Who}}</b><small>{{.Role}}</small></div>{{with .Product}}<span class="chip use">{{.}}</span>{{end}}</footer></div>{{end}}</div>
+</div></section>
+{{end}}
+
+{{/* ---------- 合作伙伴（后台默认不显示，运营确认合作属实后自己打开） ---------- */}}
+{{if $h.Partners}}
+<section class="sec partners" id="partners"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">PARTNERS</div><h2>{{or $h.PartnersTitle "合作伙伴"}}</h2></div>
+  <div class="plogos">{{range $h.Partners}}<div class="plogo rvx">{{if .URL}}<img src="{{.URL}}" alt="{{.Title}}" loading="lazy">{{else}}<b>{{.Title}}</b>{{end}}</div>{{end}}</div>
+</div></section>
+{{end}}
+
+{{/* ---------- 资质 ---------- */}}
+{{if $h.Certs}}
+<section class="sec certs" id="certs"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">QUALIFICATIONS</div><h2>资质与认证</h2><p>持证经营，合规可信</p></div>
+  <div class="cgrid">{{range $h.Certs}}{{template "cert" .}}{{end}}</div>
+</div></section>
+{{end}}
+
+{{/* ---------- 新闻 ---------- */}}
+{{if or $h.NewsFeature $h.NewsColumns}}
+<section class="sec news" id="news"><div class="sf-in">
+  <div class="sec-head row"><div><div class="eyebrow" style="justify-content:flex-start">NEWS</div><h2 style="margin:0">新闻与公告</h2></div><a class="more" href="/news.html">更多资讯</a></div>
+  <div class="grid ncols-{{len $h.NewsColumns}}">
+    {{with $h.NewsFeature}}<a class="nfeat" href="{{.URL}}" style="background-image:url({{if .Cover}}{{.Cover}}{{else}}{{asset "img/photo-noc.webp"}}{{end}})">{{with .Category}}<span class="chip">{{.}}</span>{{end}}<h3>{{.Title}}</h3><small>{{.Date}}</small></a>{{end}}
+    {{range $h.NewsColumns}}<div class="ncol"><h4>{{.Name}}<a class="more" href="/news.html?category={{.Name}}" style="font-size:13px;font-weight:400">更多</a></h4>{{range .Articles}}<a class="it" href="{{.URL}}"><span>{{.Title}}</span><time>{{.Date}}</time></a>{{end}}</div>{{end}}
+  </div>
+</div></section>
+{{end}}
+
+{{/* ---------- 帮助 ---------- */}}
+{{if or $h.HelpCards $h.FAQs}}
+<section class="sec help" id="support"><div class="sf-in">
+  <div class="sec-head"><div class="eyebrow">SUPPORT</div><h2>帮助与支持</h2><p>遇到问题先看文档，解决不了随时找我们</p></div>
+  <div class="grid{{if not $h.HelpCards}} one{{end}}{{if not $h.FAQs}} one{{end}}">
+    {{if $h.HelpCards}}<div class="hcards">{{range $i, $c := $h.HelpCards}}<a class="hcard" href="{{url $c.Link}}"><img src="{{img $c.Icon (pick $i "icons-feature-3" "icons-feature-4" "icons-feature-2")}}" alt="" loading="lazy"><div><b>{{$c.Title}}</b><span>{{$c.Desc}}</span></div>{{with $c.LinkText}}<span class="go">{{.}} →</span>{{end}}</a>{{end}}</div>{{end}}
+    {{if $h.FAQs}}<div class="faq"><h4>常见问题<a class="more" href="/help/" style="font-size:13px;font-weight:400">全部问题</a></h4>{{range $i, $f := $h.FAQs}}<details{{if eq $i 0}} open{{end}}><summary>{{$f.Q}}</summary><p>{{$f.A}}</p></details>{{end}}</div>{{end}}
+  </div>
+</div></section>
+{{end}}
+{{end}}
+
+{{define "os"}}<span class="os"><i style="background:{{.Color}}">{{if .Icon}}<img src="{{.Icon}}" alt="">{{else}}{{.Mark}}{{end}}</i>{{.Name}}{{with .Versions}}<small>{{.}}</small>{{end}}</span>{{end}}
+
+{{define "title-lines"}}{{range $j, $l := lines .}}{{if $j}}<br>{{end}}{{$l}}{{end}}{{end}}

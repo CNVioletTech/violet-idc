@@ -1,0 +1,97 @@
+// idl/entity/coupon.proto; 优惠券实例实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Coupon 优惠券实例表 - 已发放的优惠券
+message Coupon {
+  option (orm.table) = "coupons";
+  option (orm.table_comment) = "优惠券实例表";
+  option (orm.indexes) = { name: "uk_coupons_code" columns: "code" unique: true };
+  option (orm.indexes) = { name: "idx_coupons_template_id" columns: "template_id" };
+  option (orm.indexes) = { name: "idx_coupons_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_coupons_status" columns: "status" };
+  option (orm.foreign_keys) = { column: "template_id" foreign_table: "coupon_templates" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 模板ID
+  int64 template_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "模板ID"
+  ];
+
+  // 租户ID
+  optional int64 tenant_id = 3 [
+    (orm.type) = "bigint",
+    (orm.comment) = "租户ID"
+  ];
+
+  // 券码
+  string code = 4 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "券码"
+  ];
+
+  // 状态
+  int32 status = 5 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1可用 2已使用 3已过期 4已作废"
+  ];
+
+  // ==================== 使用信息 ====================
+
+  // 使用时间
+  optional int64 used_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "使用时间"
+  ];
+
+  // 使用时关联的订单ID
+  optional int64 order_id = 7 [
+    (orm.type) = "bigint",
+    (orm.comment) = "使用时关联的订单ID"
+  ];
+
+  // 实际优惠金额
+  optional string discount_amount = 8 [
+    (orm.type) = "numeric(12,2)",
+    (orm.comment) = "实际优惠金额"
+  ];
+
+  // ==================== 有效期 ====================
+
+  // 生效时间
+  int64 valid_from = 9 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "生效时间"
+  ];
+
+  // 失效时间
+  int64 valid_to = 10 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "失效时间"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

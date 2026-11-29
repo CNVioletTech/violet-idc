@@ -1,0 +1,232 @@
+// idl/entity/tenant.proto; 租户实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// Tenant 租户表 - 租户账户信息
+message Tenant {
+  option (orm.table) = "tenants";
+  option (orm.table_comment) = "租户表";
+  option (orm.indexes) = { name: "uk_tenants_user_id" columns: "user_id" unique: true };
+  option (orm.indexes) = { name: "idx_tenants_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_tenants_type" columns: "type" };
+  option (orm.indexes) = { name: "idx_tenants_sales_admin" columns: "sales_admin_id" };
+  option (orm.indexes) = { name: "idx_tenants_group" columns: "group_id" };
+  option (orm.foreign_keys) = { column: "user_id" foreign_table: "users" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 关联用户ID
+  int64 user_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "关联用户ID"
+  ];
+
+  // 租户名称
+  string name = 3 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "租户名称"
+  ];
+
+  // 租户类型
+  int32 type = 4 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.comment) = "租户类型: 1个人 2企业"
+  ];
+
+  // 状态
+  int32 status = 5 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1正常 2冻结 3欠费 4注销"
+  ];
+
+  // ==================== 实名认证 ====================
+
+  // 实名认证状态
+  int32 real_name_status = 6 [
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.comment) = "实名认证状态: 0未认证 1已认证 2审核中 3认证失败"
+  ];
+
+  // 实名认证信息
+  optional google.protobuf.Struct real_name_info = 7 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "实名认证信息"
+  ];
+
+  // ==================== 联系方式 ====================
+
+  // 联系邮箱
+  optional string contact_email = 8 [
+    (orm.type) = "varchar(128)",
+    (orm.comment) = "联系邮箱"
+  ];
+
+  // 联系电话
+  optional string contact_phone = 9 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "联系电话"
+  ];
+
+  // ==================== 财务设置 ====================
+
+  // 信用额度
+  string credit_limit = 10 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "信用额度"
+  ];
+
+  // 余额预警阈值
+  string balance_alert_threshold = 11 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "余额预警阈值"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 备注
+  optional string remark = 12 [
+    (orm.type) = "text",
+    (orm.comment) = "备注"
+  ];
+
+  // 扩展信息
+  optional string extra = 13 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扩展信息"
+  ];
+
+  // ==================== 计费档案 (架构 §2 Domain 1) ====================
+
+  // 企业名称（type=2 时建议填写）
+  optional string company_name = 14 [
+    (orm.type) = "varchar(256)",
+    (orm.comment) = "企业名称"
+  ];
+
+  // 默认结算币种
+  string currency = 15 [
+    (orm.type) = "varchar(8)",
+    (orm.default) = "'CNY'",
+    (orm.not_null) = true,
+    (orm.comment) = "默认结算币种 CNY/USD/HKD"
+  ];
+
+  // 账单日 (1-28，0 表示未设置)
+  int32 billing_cycle_day = 16 [
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.comment) = "账单日 1-28，0 未设置"
+  ];
+
+  // 税号
+  optional string tax_id = 17 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "税号 / 统一社会信用代码"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  // 会员等级（0=普通；对应 membership_levels.level）
+  int32 level = 18 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "会员等级"
+  ];
+
+  // 累计消费（升级依据）
+  string total_spent = 19 [
+    (orm.type) = "numeric(18,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "累计消费"
+  ];
+
+  // 销售归属（admins.id，0 未分配）。CRM 字段
+  int64 sales_admin_id = 20 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "销售归属管理员ID 0未分配"
+  ];
+
+  // 客户分组（customer_groups.id，0 未分组）
+  int64 group_id = 21 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "客户分组ID 0未分组"
+  ];
+
+  // 了解途径 / 客户来源
+  string source = 22 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "了解途径/客户来源"
+  ];
+
+  // 是否接收营销信息
+  int32 marketing_opt_in = 23 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "接收营销信息 1是 0否"
+  ];
+
+  // 关闭邮件/短信通知
+  int32 notify_muted = 24 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "关闭邮件短信通知 1关闭 0正常"
+  ];
+
+  // 内部/测试账号：渠道统计等经营报表不计入
+  int32 is_internal = 25 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "内部/测试账号 1是 0否（不计入渠道统计）"
+  ];
+
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // ==================== 软删除 ====================
+
+  // 删除时间
+  optional int64 deleted_at = 30 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Title}}{{.Title}} - {{.Site.Name}}{{else if .Site.SEOTitle}}{{.Site.SEOTitle}}{{else}}{{.Site.Name}}{{if .Site.Slogan}} - {{.Site.Slogan}}{{end}}{{end}}</title>
+{{with or .Desc .Site.SEODesc}}<meta name="description" content="{{.}}">{{end}}
+{{with .Site.SEOKeywords}}<meta name="keywords" content="{{.}}">{{end}}
+{{with .Canonical}}<link rel="canonical" href="{{.}}">{{end}}
+{{with .Site.Favicon}}<link rel="icon" href="{{.}}">{{end}}
+<meta property="og:site_name" content="{{.Site.Name}}">
+<meta property="og:title" content="{{if .Title}}{{.Title}}{{else}}{{.Site.Name}}{{end}}">
+{{/* 页头登录态的预判：上一页 site.js 确认过已登录，就先按已登录画页头，免得「登录」一闪而过；
+     这一页 site.js 问完 /api/v1/user/me 会纠正。3 秒还没结论（接口慢、脚本没加载）就退回访客样式，不让按钮一直藏着。
+     必须是内联脚本、放在样式表前面：site.js 是 defer，等它跑的时候页头早画出来了。 */}}
+<script>(function(d){try{if(localStorage.getItem('sf-authed')==='1'){d.classList.add('sf-authed');setTimeout(function(){if(!d.hasAttribute('data-auth-state'))d.classList.remove('sf-authed')},3000)}}catch(e){}})(document.documentElement)</script>
+<link rel="stylesheet" href="{{asset "css/site.css"}}">
+{{with .CSS}}<style>{{.}}</style>{{end}}
+</head>
+<body class="page-{{.Page}}">
+{{template "content-top" .}}
+{{template "shell-header" .}}
+<main>
+{{template "content" .}}
+</main>
+<section class="cta"><div class="bg" style="background-image:url({{asset "img/photo-city.webp"}})"></div><div class="sf-in">
+  <div><h2>{{.CTA.Title}}</h2>{{with .CTA.Sub}}<p>{{.}}</p>{{end}}</div>
+  {{if .CTA.Gift}}<img class="gift" src="{{asset "img/hero-promo.webp"}}" alt="" loading="lazy">{{end}}
+  <div class="acts"><a class="btn btn-white" href="/console/register">免费注册</a>{{if .Site.Phone}}<a class="btn btn-glass" href="tel:{{.Site.Phone}}">联系销售</a>{{else}}<a class="btn btn-glass" href="{{.Site.CatalogURL}}">查看全部产品</a>{{end}}</div>
+</div></section>
+{{template "shell-footer" .}}
+<div class="float" id="float">
+  {{with .Site.ServiceURL}}<a class="first" href="{{.}}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg>在线咨询</a>{{end}}
+  <a{{if not .Site.ServiceURL}} class="first"{{end}} href="/console/support/tickets"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/></svg>提交工单</a>
+  {{with .Site.Phone}}<a href="tel:{{.}}" title="{{.}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h4l2 5-2.5 1.500a11 11 0 0 0 5 5L16 12l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z"/></svg>电话</a>{{end}}
+  {{with .Site.QQ}}<a href="https://wpa.qq.com/msgrd?v=3&uin={{.}}&site=qq&menu=yes" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M8.500 14.500a4 4 0 0 0 7 0M9 10h.01M15 10h.01"/></svg>QQ</a>{{end}}
+  {{if .QRs}}{{with index .QRs 0}}<span class="fqr" tabindex="0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/></svg>微信<span class="fqr-pop"><img src="{{.URL}}" alt="{{.Title}}" loading="lazy"><b>{{.Title}}</b></span></span>{{end}}{{end}}
+  <a href="#" data-top><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19V6M6 11l6-6 6 6M5 3h14"/></svg>顶部</a>
+</div>
+<script src="{{asset "js/site.js"}}" defer></script>
+</body>
+</html>
+{{define "content-top"}}{{end}}

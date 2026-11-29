@@ -1,0 +1,122 @@
+/* 登录、注册、找回密码三个表单共用的样式 */
+.af h2 {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.af-sub {
+  margin: 4px 0 24px;
+  color: hsl(var(--muted-foreground));
+}
+
+.af-tabs {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.af-tabs button {
+  padding: 0 0 10px;
+  margin-bottom: -1px;
+  font-size: 15px;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+
+.af-tabs button.on {
+  font-weight: 600;
+  color: hsl(var(--primary));
+  border-bottom-color: hsl(var(--primary));
+}
+
+.af-field {
+  display: block;
+  margin-bottom: 16px;
+}
+
+.af-field > span:first-child {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+.af-field > span:first-child i {
+  margin-left: 4px;
+  font-size: 11px;
+  font-style: normal;
+  color: #b4540a;
+}
+
+.af-field .fm-input {
+  height: 40px;
+}
+
+.af-code {
+  display: flex;
+  gap: 8px;
+}
+
+.af-code .sc-btn {
+  flex: none;
+  justify-content: center;
+  min-width: 112px;
+  height: 40px;
+}
+
+.af-submit {
+  justify-content: center;
+  width: 100%;
+  height: 42px;
+  margin-top: 8px;
+  font-size: 15px;
+}
+
+.af-links {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 16px;
+  font-size: 13px;
+}
+
+.af-links a {
+  color: hsl(var(--primary));
+}
+
+.af-notice,
+.af-block {
+  padding: 10px 12px;
+  margin-bottom: 18px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  border-radius: 6px;
+}
+
+.af-notice {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 8%);
+}
+
+.af-block {
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+.af-agree {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 4px 0 12px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.af-agree input {
+  margin-top: 3px;
+  accent-color: hsl(var(--primary));
+}

@@ -1,0 +1,79 @@
+// idl/entity/tenant_health_score.proto; 客户健康分快照
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// TenantHealthScore 客户健康分（每日快照，便于看走势与回溯）。
+//
+// 特征全部取自既有数据：用量趋势(instance_metrics)、续费与升降配行为(orders)、
+// 逾期次数(invoices)、工单量与评分(tickets)、余额(asset_accounts)、
+// 暂停/终止历史(service_instances)。
+message TenantHealthScore {
+  option (orm.table) = "tenant_health_scores";
+  option (orm.table_comment) = "客户健康分快照";
+  option (orm.indexes) = { name: "uq_health_tenant_date" columns: "tenant_id,computed_on" unique: true };
+  option (orm.indexes) = { name: "idx_health_risk" columns: "risk_level" };
+
+  // 记录ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "记录ID"
+  ];
+
+  // 租户
+  int64 tenant_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 健康分 0-100（越高越健康）
+  int32 score = 3 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "100",
+    (orm.comment) = "健康分0-100"
+  ];
+
+  // 风险等级: 1健康 2观察 3高风险
+  int32 risk_level = 4 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "风险等级: 1健康 2观察 3高风险"
+  ];
+
+  // 扣分归因明细（数组：{factor,label,delta}）
+  optional string factors = 5 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扣分归因"
+  ];
+
+  // 建议动作
+  string suggestion = 6 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "建议动作"
+  ];
+
+  // 统计日期（每租户每天一条）
+  string computed_on = 7 [
+    (orm.type) = "varchar(10)",
+    (orm.not_null) = true,
+    (orm.comment) = "统计日期"
+  ];
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

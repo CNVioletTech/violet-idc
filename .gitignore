@@ -1,0 +1,27 @@
+# 依赖与构建产物
+node_modules/
+dist/
+# 后端的安装包模板（install.sh、smart.conf.example）是源码，不是构建产物
+!backend/deploy/dist/
+dist.zip
+.turbo/
+backend/smart
+backend/internal/webassets/console/*
+!backend/internal/webassets/console/.keep
+
+# 本地配置与数据（不要提交口令和密钥）
+.env
+# 控制台的 Vite 构建参数（VITE_* 都会编进前端产物，不是口令），构建要用
+!console/apps/web-ele/.env
+*.local
+smart.conf
+backend/storage/*
+!backend/storage/scripts/
+!backend/storage/yaml/
+# 日志目录只留占位，日志本身由 backend/storage/logs/.gitignore 忽略
+!backend/storage/logs/
+*.pem
+*.key
+
+# 导出脚本的标记文件
+.smart-community-export

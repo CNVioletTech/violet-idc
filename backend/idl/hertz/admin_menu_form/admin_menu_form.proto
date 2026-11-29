@@ -1,0 +1,116 @@
+// idl/hertz/admin_menu_form/admin_menu_form.proto - 菜单表单HTTP API定义
+syntax = "proto3";
+
+package admin_menu_form;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/admin_menu_form";
+
+// ==================== 数据模型 ====================
+
+// MenuFormInfo 菜单表单信息
+message MenuFormInfo {
+  int64 id = 1; // 主键ID
+  int64 menu_id = 2; // 关联菜单ID
+  string schema = 3; // 表单构建器源码
+  google.protobuf.Struct extra_info = 4; // 额外信息(JSON对象)
+  string created_at = 5; // 创建时间
+  string updated_at = 6; // 更新时间
+  optional string deleted_at = 7; // 删除时间
+}
+
+// ==================== 请求消息 ====================
+
+// ListMenuFormReq 获取菜单表单列表请求
+message ListMenuFormReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码(必填)
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量(必填)
+  optional int64 menu_id = 3 [(api.query) = "menu_id"]; // 菜单ID筛选(可选)
+}
+
+// ListMenuFormResp 获取菜单表单列表响应
+message ListMenuFormResp {
+  repeated MenuFormInfo list = 1; // 菜单表单列表
+  int64 count = 2; // 总数量
+}
+
+// GetMenuFormReq 获取菜单表单详情请求
+message GetMenuFormReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 主键ID(路径参数，必须大于0)
+}
+
+// GetMenuFormByMenuIdReq 根据菜单ID获取菜单表单详情请求
+message GetMenuFormByMenuIdReq {
+  int64 menu_id = 1 [(api.path) = "menu_id", (api.vd) = "$>0"]; // 菜单ID(路径参数，必须大于0)
+}
+
+// CreateMenuFormReq 创建菜单表单请求
+message CreateMenuFormReq {
+  int64 menu_id = 1 [(api.body) = "menu_id", (api.vd) = "$>0"]; // 关联菜单ID(必填)
+  optional string schema = 2 [(api.body) = "schema"]; // 表单构建器源码(可选)
+  optional google.protobuf.Struct extra_info = 3 [(api.body) = "extra_info"]; // 额外信息(可选，JSON对象)
+}
+
+// UpdateMenuFormReq 更新菜单表单请求
+message UpdateMenuFormReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 主键ID(路径参数，必须大于0)
+  optional int64 menu_id = 2 [(api.body) = "menu_id"]; // 关联菜单ID(可选)
+  optional string schema = 3 [(api.body) = "schema"]; // 表单构建器源码(可选)
+  optional google.protobuf.Struct extra_info = 4 [(api.body) = "extra_info"]; // 额外信息(可选，JSON对象)
+}
+
+// DeleteMenuFormReq 删除菜单表单请求
+message DeleteMenuFormReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 主键ID(路径参数，必须大于0)
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码(0表示成功)
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// AdminMenuFormService 菜单表单管理服务
+service AdminMenuFormService {
+  // ListMenuForm 获取菜单表单列表
+  // GET /api/v1/admin/menu-forms?page=1&limit=20&menu_id=1
+  rpc ListMenuForm(ListMenuFormReq) returns (ListMenuFormResp) {
+    option (api.get) = "/api/v1/admin/menu-forms";
+  }
+
+  // GetMenuForm 获取菜单表单详情
+  // GET /api/v1/admin/menu-forms/:id
+  rpc GetMenuForm(GetMenuFormReq) returns (MenuFormInfo) {
+    option (api.get) = "/api/v1/admin/menu-forms/:id";
+  }
+
+  // GetMenuFormByMenuId 根据菜单ID获取菜单表单详情
+  // GET /api/v1/admin/menu-forms/by-menu/:menu_id
+  rpc GetMenuFormByMenuId(GetMenuFormByMenuIdReq) returns (MenuFormInfo) {
+    option (api.get) = "/api/v1/admin/menu-forms/by-menu/:menu_id";
+  }
+
+  // CreateMenuForm 创建菜单表单
+  // POST /api/v1/admin/menu-forms
+  rpc CreateMenuForm(CreateMenuFormReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/menu-forms";
+  }
+
+  // UpdateMenuForm 更新菜单表单
+  // PUT /api/v1/admin/menu-forms/:id
+  rpc UpdateMenuForm(UpdateMenuFormReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/menu-forms/:id";
+  }
+
+  // DeleteMenuForm 删除菜单表单
+  // DELETE /api/v1/admin/menu-forms/:id
+  rpc DeleteMenuForm(DeleteMenuFormReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/menu-forms/:id";
+  }
+}

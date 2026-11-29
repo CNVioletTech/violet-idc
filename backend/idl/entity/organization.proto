@@ -1,0 +1,128 @@
+// idl/entity/organization.proto; 组织机构实体定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Organization 组织机构表
+message Organization {
+  option (orm.table) = "organizations";
+  option (orm.table_comment) = "组织机构表";
+  option (orm.indexes) = { name: "uk_organizations_code" columns: "code" unique: true };
+  option (orm.indexes) = { name: "idx_organizations_parent_id" columns: "parent_id" };
+  option (orm.indexes) = { name: "idx_organizations_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_organizations_created_at" columns: "created_at" };
+  option (orm.foreign_keys) = {
+    column: "leader_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: SET_NULL
+  };
+
+  // 组织机构ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "组织机构ID", (orm.json_name) = "organizationId"];
+
+  // 父级ID（0表示顶级）
+  int64 parent_id = 4 [
+    (orm.json_name) = "parentId",
+    (orm.type) = "bigint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "父级ID"
+  ];
+
+  // 组织名称
+  string name = 2 [
+    (orm.json_name) = "organizationName",
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "组织名称"
+  ];
+
+  // 组织全称
+  optional string full_name = 10 [
+    (orm.json_name) = "organizationFullName",
+    (orm.type) = "varchar(255)",
+    (orm.comment) = "组织全称"
+  ];
+
+  // 组织编码
+  string code = 3 [
+    (orm.json_name) = "organizationCode",
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "组织编码"
+  ];
+
+  // 组织类型: "1"公司 "2"部门 等
+  optional string organization_type = 11 [
+    (orm.json_name) = "organizationType",
+    (orm.type) = "varchar(8)",
+    (orm.comment) = "组织类型"
+  ];
+
+  // 负责人ID
+  optional int64 leader_id = 12 [
+    (orm.json_name) = "leaderId",
+    (orm.type) = "bigint",
+    (orm.comment) = "负责人ID"
+  ];
+
+  // 排序号
+  int32 sort_number = 6 [
+    (orm.json_name) = "sortNumber",
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "排序号"
+  ];
+
+  // 备注
+  optional string comments = 13 [
+    (orm.type) = "text",
+    (orm.comment) = "备注"
+  ];
+
+  // 是否已删除
+  bool deleted = 14 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "软删除标记"
+  ];
+
+  // 租户ID
+  int64 tenant_id = 15 [
+    (orm.json_name) = "tenantId",
+    (orm.type) = "bigint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 创建时间
+  int64 created_at = 16 [
+    (orm.json_name) = "createTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 17 [
+    (orm.json_name) = "updateTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 子组织（非数据库字段，用于前端树形渲染）
+  optional string children = 18 [
+    (orm.type) = "jsonb",
+    (orm.ignore) = true,
+    (orm.comment) = "子组织(非数据库字段)"
+  ];
+}

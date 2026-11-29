@@ -1,0 +1,13 @@
+# 写入方向抑制清单（write.go）。格式与另外两张表一致：
+#   <reqpkg>.<ReqType>.<Field> -> <entitypkg>.<Entity> | 理由
+# 理由以 TODO: 开头 = 已知存量缺口，只提示不阻塞；否则 = 判断过确认无需处理的永久豁免。
+# 条目不再命中（问题修好了 / 字段被删）会报 stale，必须删掉那一行。
+#
+# 首次接入登记 3 条，全部集中在 AdminUpdateTenant：admin_update_tenant.go 的
+# CopyInto(existing, req) 搬不动这三个字段（tenants 表无对应列），而它也没像
+# submit_real_name.go 那样显式把它们塞进 extra JSONB —— 管理员在租户编辑页填了
+# 联系人/地址/信用等级，保存后会静默丢失。留作存量待办，等产品确认这三项是否
+# 允许管理员编辑后，再决定「补 extra 写入」还是「从表单去掉」。
+tenant.AdminUpdateTenantReq.Address -> entity.Tenant | TODO: 存量缺口，CopyInto 搬不动（tenants 无 address 列）且未显式落 extra，管理员编辑会静默丢弃
+tenant.AdminUpdateTenantReq.ContactName -> entity.Tenant | TODO: 存量缺口，CopyInto 搬不动（tenants 无 contact_name 列）且未显式落 extra，管理员编辑会静默丢弃
+tenant.AdminUpdateTenantReq.CreditLevel -> entity.Tenant | TODO: 存量缺口，CopyInto 搬不动（tenants 无 credit_level 列）且未显式落 extra，管理员编辑会静默丢弃

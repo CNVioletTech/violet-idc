@@ -1,0 +1,13 @@
+{{define "content"}}
+{{- $s := .Search}}
+<section class="phero center"><div class="sf-in"><div style="display:grid;justify-items:center">
+  <h1>搜索</h1><p>在商品、帮助文档和新闻里找</p>
+  <form class="hsearch" action="/search.html" method="get" role="search"><input type="search" name="q" value="{{$s.Query}}" placeholder="输入关键词，比如「香港」「重装系统」" aria-label="搜索" maxlength="40" autofocus><button class="btn btn-primary" type="submit">搜索</button></form>
+</div></div></section>
+{{if $s.Query}}
+{{if $s.Empty}}<div class="emptyp"><b>没有找到和「{{$s.Query}}」相关的内容</b>换个关键词试试，或者<a href="{{.Site.CatalogURL}}" style="color:var(--brand)">看看全部产品</a>。</div>{{end}}
+{{if $s.Products}}<section class="blk"><div class="sf-in"><h2 class="h2">商品</h2><div style="height:16px"></div><div class="pgrid pgrid-3">{{range $s.Products}}{{template "pcard" .}}{{end}}</div></div></section>{{end}}
+{{if $s.Docs}}<section class="blk alt"><div class="sf-in"><h2 class="h2">帮助文档</h2><div style="height:16px"></div><div class="sresults">{{range $s.Docs}}<a class="sres" href="{{.URL}}">{{with .Category}}<span class="chip">{{.}}</span>{{end}}<b>{{.Title}}</b>{{with .Summary}}<p>{{.}}</p>{{end}}</a>{{end}}</div></div></section>{{end}}
+{{if $s.News}}<section class="blk"><div class="sf-in"><h2 class="h2">新闻与公告</h2><div style="height:16px"></div><div class="sresults">{{range $s.News}}<a class="sres" href="{{.URL}}">{{with .Category}}<span class="chip">{{.}}</span>{{end}}<b>{{.Title}}</b>{{with .Summary}}<p>{{.}}</p>{{end}}</a>{{end}}</div></div></section>{{end}}
+{{end}}
+{{end}}

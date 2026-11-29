@@ -1,0 +1,376 @@
+// idl/hertz/ticket/ticket.proto - 工单/知识库 HTTP API定义
+syntax = "proto3";
+
+package ticket;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/ticket";
+
+// ==================== 数据模型 ====================
+
+// TicketInfo 工单信息
+message TicketInfo {
+  int64 id = 1; // 工单ID
+  string ticket_no = 2; // 工单号
+  int64 tenant_id = 3; // 租户ID
+  int64 user_id = 4; // 用户ID
+  string user_name = 5; // 用户名（冗余展示）
+  int64 category_id = 6; // 分类ID
+  string category_name = 7; // 分类名称
+  string title = 8; // 标题
+  string content = 9; // 问题描述
+  int32 priority = 10; // 优先级: 1低 2中 3高 4紧急
+  int32 status = 11; // 状态: 1待处理 2处理中 3已回复 4已关闭
+  int64 assigned_admin_id = 12; // 受理管理员ID
+  string assigned_admin_name = 13; // 受理管理员名称
+  string related_type = 14; // 关联业务类型
+  int64 related_id = 15; // 关联业务ID
+  string last_reply_at = 16; // 最后回复时间
+  string closed_at = 17; // 关闭时间
+  int32 rating = 18; // 评价: 0未评 1-5星
+  int32 reply_count = 19; // 回复条数
+  string created_at = 20; // 创建时间
+  string updated_at = 21; // 更新时间
+  string attachments = 22; // 正文附件 JSON：[{"id","name","size","mime","kind"}]，无附件为空串
+}
+
+// TicketReplyInfo 工单回复
+message TicketReplyInfo {
+  int64 id = 1; // 回复ID
+  int64 ticket_id = 2; // 工单ID
+  int32 replier_type = 3; // 回复方: 1用户 2管理员
+  int64 replier_id = 4; // 回复人ID
+  string replier_name = 5; // 回复人名称
+  string content = 6; // 内容
+  string attachments = 7; // 附件 JSON：[{"id","name","size","mime","kind"}]（老数据可能是 [{"name","url","size"}]）
+  string created_at = 8; // 时间
+}
+
+// TicketCategoryInfo 工单分类
+message TicketCategoryInfo {
+  int64 id = 1; // 分类ID
+  string name = 2; // 名称
+  int32 sort_order = 3; // 排序
+  int32 status = 4; // 状态: 1启用 2停用
+}
+
+// KbArticleInfo 知识库文章
+message KbArticleInfo {
+  int64 id = 1; // 文章ID
+  string category = 2; // 分类
+  string title = 3; // 标题
+  string content = 4; // 内容（列表接口不返回）
+  int32 views = 5; // 浏览量
+  int32 sort_order = 6; // 排序
+  int32 status = 7; // 状态: 1发布 2草稿
+  string created_at = 8; // 创建时间
+  string updated_at = 9; // 更新时间
+}
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码
+  string msg = 2; // 响应消息
+}
+
+// ==================== 用户端请求/响应 ====================
+
+// CreateTicketReq 新建工单
+message CreateTicketReq {
+  string title = 1 [(api.body) = "title", (api.vd) = "len($)>=2"]; // 标题
+  string content = 2 [(api.body) = "content", (api.vd) = "len($)>=2"]; // 问题描述
+  optional int64 category_id = 3 [(api.body) = "category_id"]; // 分类
+  optional int32 priority = 4 [(api.body) = "priority"]; // 优先级(默认2)
+  optional string related_type = 5 [(api.body) = "related_type"]; // 关联业务类型
+  optional int64 related_id = 6 [(api.body) = "related_id"]; // 关联业务ID
+  optional string attachments = 7 [(api.body) = "attachments"]; // 附件 ID 列表 JSON 串，如 "[12,13]"（先 POST /api/v1/ticket-attachments 上传）
+}
+
+message CreateTicketResp {
+  int64 id = 1; // 工单ID
+  string ticket_no = 2; // 工单号
+}
+
+// ListTicketReq 我的工单
+message ListTicketReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选
+  optional string keyword = 4 [(api.query) = "keyword"]; // 标题关键字
+}
+
+message ListTicketResp {
+  repeated TicketInfo list = 1; // 工单列表
+  int64 count = 2; // 总数
+}
+
+// GetTicketReq 工单详情（含回复）
+message GetTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+}
+
+message GetTicketResp {
+  TicketInfo ticket = 1; // 工单
+  repeated TicketReplyInfo replies = 2; // 回复列表
+}
+
+// ReplyTicketReq 用户回复
+message ReplyTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+  string content = 2 [(api.body) = "content", (api.vd) = "len($)>=1"]; // 内容
+  optional string attachments = 3 [(api.body) = "attachments"]; // 附件 ID 列表 JSON 串，如 "[12,13]"
+}
+
+// CloseTicketReq 用户关闭工单
+message CloseTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+}
+
+// RateTicketReq 评价已关闭工单
+message RateTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+  int32 rating = 2 [(api.body) = "rating", (api.vd) = "$>=1&&$<=5"]; // 1-5星
+}
+
+// ListTicketCategoryReq 工单分类（公开）
+message ListTicketCategoryReq {
+}
+
+message ListTicketCategoryResp {
+  repeated TicketCategoryInfo list = 1; // 分类列表
+}
+
+// ListKbArticleReq 知识库列表（公开）
+message ListKbArticleReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string category = 3 [(api.query) = "category"]; // 分类
+  optional string keyword = 4 [(api.query) = "keyword"]; // 关键字
+}
+
+message ListKbArticleResp {
+  repeated KbArticleInfo list = 1; // 文章列表（不含正文）
+  int64 count = 2; // 总数
+}
+
+// GetKbArticleReq 文章详情（公开）
+message GetKbArticleReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 文章ID
+}
+
+message GetKbArticleResp {
+  KbArticleInfo article = 1; // 文章
+}
+
+// ==================== 管理端请求/响应 ====================
+
+// AdminListTicketReq 管理端工单列表
+message AdminListTicketReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态
+  optional int32 priority = 4 [(api.query) = "priority"]; // 优先级
+  optional int64 assigned_admin_id = 5 [(api.query) = "assigned_admin_id"]; // 受理人
+  optional int64 tenant_id = 6 [(api.query) = "tenant_id"]; // 租户
+  optional string keyword = 7 [(api.query) = "keyword"]; // 标题/工单号
+  optional int64 category_id = 8 [(api.query) = "category_id"]; // 分类
+}
+
+// AdminReplyTicketReq 管理端回复
+message AdminReplyTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+  string content = 2 [(api.body) = "content", (api.vd) = "len($)>=1"]; // 内容
+  optional string attachments = 3 [(api.body) = "attachments"]; // 附件 ID 列表 JSON 串，如 "[12,13]"
+}
+
+// AdminAssignTicketReq 分配受理人
+message AdminAssignTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+  int64 admin_id = 2 [(api.body) = "admin_id", (api.vd) = "$>0"]; // 管理员ID
+}
+
+// AdminUpdateTicketReq 更新状态/优先级
+message AdminUpdateTicketReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 工单ID
+  optional int32 status = 2 [(api.body) = "status"]; // 状态
+  optional int32 priority = 3 [(api.body) = "priority"]; // 优先级
+  optional int64 category_id = 4 [(api.body) = "category_id"]; // 分类
+}
+
+// AdminCreateTicketCategoryReq 新建分类
+message AdminCreateTicketCategoryReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=1"]; // 名称
+  optional int32 sort_order = 2 [(api.body) = "sort_order"]; // 排序
+  optional int32 status = 3 [(api.body) = "status"]; // 状态
+}
+
+// AdminUpdateTicketCategoryReq 更新分类
+message AdminUpdateTicketCategoryReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 分类ID
+  optional string name = 2 [(api.body) = "name"]; // 名称
+  optional int32 sort_order = 3 [(api.body) = "sort_order"]; // 排序
+  optional int32 status = 4 [(api.body) = "status"]; // 状态
+}
+
+// AdminDeleteTicketCategoryReq 删除分类
+message AdminDeleteTicketCategoryReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 分类ID
+}
+
+// AdminListKbArticleReq 管理端知识库列表
+message AdminListKbArticleReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string category = 3 [(api.query) = "category"]; // 分类
+  optional int32 status = 4 [(api.query) = "status"]; // 状态
+  optional string keyword = 5 [(api.query) = "keyword"]; // 关键字
+}
+
+// AdminCreateKbArticleReq 新建文章
+message AdminCreateKbArticleReq {
+  string title = 1 [(api.body) = "title", (api.vd) = "len($)>=2"]; // 标题
+  string content = 2 [(api.body) = "content", (api.vd) = "len($)>=1"]; // 内容
+  optional string category = 3 [(api.body) = "category"]; // 分类
+  optional int32 sort_order = 4 [(api.body) = "sort_order"]; // 排序
+  optional int32 status = 5 [(api.body) = "status"]; // 状态(默认草稿)
+}
+
+// AdminUpdateKbArticleReq 更新文章
+message AdminUpdateKbArticleReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 文章ID
+  optional string title = 2 [(api.body) = "title"]; // 标题
+  optional string content = 3 [(api.body) = "content"]; // 内容
+  optional string category = 4 [(api.body) = "category"]; // 分类
+  optional int32 sort_order = 5 [(api.body) = "sort_order"]; // 排序
+  optional int32 status = 6 [(api.body) = "status"]; // 状态
+}
+
+// AdminDeleteKbArticleReq 删除文章
+message AdminDeleteKbArticleReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 文章ID
+}
+
+// ==================== 服务定义 ====================
+
+// TicketService 工单/知识库服务
+service TicketService {
+  // ---- 用户端 ----
+
+  // CreateTicket 新建工单
+  rpc CreateTicket(CreateTicketReq) returns (CreateTicketResp) {
+    option (api.post) = "/api/v1/tickets";
+  }
+
+  // ListTicket 我的工单
+  rpc ListTicket(ListTicketReq) returns (ListTicketResp) {
+    option (api.get) = "/api/v1/tickets";
+  }
+
+  // GetTicket 工单详情（含回复）
+  rpc GetTicket(GetTicketReq) returns (GetTicketResp) {
+    option (api.get) = "/api/v1/tickets/:id";
+  }
+
+  // ReplyTicket 用户回复
+  rpc ReplyTicket(ReplyTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/tickets/:id/reply";
+  }
+
+  // CloseTicket 用户关闭
+  rpc CloseTicket(CloseTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/tickets/:id/close";
+  }
+
+  // RateTicket 评价
+  rpc RateTicket(RateTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/tickets/:id/rate";
+  }
+
+  // ListTicketCategory 工单分类（公开）
+  rpc ListTicketCategory(ListTicketCategoryReq) returns (ListTicketCategoryResp) {
+    option (api.get) = "/api/v1/ticket-categories";
+  }
+
+  // ListKbArticle 知识库文章列表（公开）
+  rpc ListKbArticle(ListKbArticleReq) returns (ListKbArticleResp) {
+    option (api.get) = "/api/v1/kb/articles";
+  }
+
+  // GetKbArticle 知识库文章详情（公开）
+  rpc GetKbArticle(GetKbArticleReq) returns (GetKbArticleResp) {
+    option (api.get) = "/api/v1/kb/articles/:id";
+  }
+
+  // ---- 管理端 ----
+
+  // AdminListTicket 管理端工单列表
+  rpc AdminListTicket(AdminListTicketReq) returns (ListTicketResp) {
+    option (api.get) = "/api/v1/admin/tickets";
+  }
+
+  // AdminGetTicket 管理端工单详情
+  rpc AdminGetTicket(GetTicketReq) returns (GetTicketResp) {
+    option (api.get) = "/api/v1/admin/tickets/:id";
+  }
+
+  // AdminReplyTicket 管理端回复
+  rpc AdminReplyTicket(AdminReplyTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/tickets/:id/reply";
+  }
+
+  // AdminAssignTicket 分配受理人
+  rpc AdminAssignTicket(AdminAssignTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/tickets/:id/assign";
+  }
+
+  // AdminUpdateTicket 更新状态/优先级/分类
+  rpc AdminUpdateTicket(AdminUpdateTicketReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/tickets/:id";
+  }
+
+  // AdminCloseTicket 管理端关闭
+  rpc AdminCloseTicket(CloseTicketReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/tickets/:id/close";
+  }
+
+  // AdminListTicketCategory 管理端分类列表（含停用）
+  rpc AdminListTicketCategory(ListTicketCategoryReq) returns (ListTicketCategoryResp) {
+    option (api.get) = "/api/v1/admin/ticket-categories";
+  }
+
+  // AdminCreateTicketCategory 新建分类
+  rpc AdminCreateTicketCategory(AdminCreateTicketCategoryReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/ticket-categories";
+  }
+
+  // AdminUpdateTicketCategory 更新分类
+  rpc AdminUpdateTicketCategory(AdminUpdateTicketCategoryReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/ticket-categories/:id";
+  }
+
+  // AdminDeleteTicketCategory 删除分类
+  rpc AdminDeleteTicketCategory(AdminDeleteTicketCategoryReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/ticket-categories/:id";
+  }
+
+  // AdminListKbArticle 管理端知识库列表
+  rpc AdminListKbArticle(AdminListKbArticleReq) returns (ListKbArticleResp) {
+    option (api.get) = "/api/v1/admin/kb/articles";
+  }
+
+  // AdminCreateKbArticle 新建文章
+  rpc AdminCreateKbArticle(AdminCreateKbArticleReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/kb/articles";
+  }
+
+  // AdminUpdateKbArticle 更新文章
+  rpc AdminUpdateKbArticle(AdminUpdateKbArticleReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/kb/articles/:id";
+  }
+
+  // AdminDeleteKbArticle 删除文章
+  rpc AdminDeleteKbArticle(AdminDeleteKbArticleReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/kb/articles/:id";
+  }
+}

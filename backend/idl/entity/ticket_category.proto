@@ -1,0 +1,61 @@
+// idl/entity/ticket_category.proto; 工单分类实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// TicketCategory 工单分类表
+message TicketCategory {
+  option (orm.table) = "ticket_categories";
+  option (orm.table_comment) = "工单分类表";
+  option (orm.indexes) = { name: "idx_ticket_categories_status" columns: "status" };
+
+  // 分类ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "分类ID"
+  ];
+
+  // 分类名称
+  string name = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "分类名称"
+  ];
+
+  // 排序
+  int32 sort_order = 3 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "排序"
+  ];
+
+  // 状态: 1启用 2停用
+  int32 status = 4 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用"
+  ];
+
+  // 创建时间
+  int64 created_at = 5 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

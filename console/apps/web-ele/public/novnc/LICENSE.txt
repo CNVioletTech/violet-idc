@@ -1,0 +1,24 @@
+本目录的许可说明
+================
+
+本目录是实例「VNC 远程控制台」的网页，后端发给浏览器的地址是
+/console/novnc/console.html?token=…（见后端 service_instance_service/console_proxy.go）。
+由三部分组成，各自的许可如下。
+
+1. console.html
+   本项目自己写的页面（连接后端的 WebSocket 代理、顶栏按钮），随本项目的许可发布。
+
+2. core/ —— noVNC（HTML5 VNC 客户端）
+   Copyright (C) The noVNC Authors
+   以 Mozilla Public License 2.0（MPL-2.0）发布，全文见同目录的 LICENSE.MPL-2.0。
+   每个文件开头的版权与许可声明保持原样。
+   core/des.js 里另有 AT&T Laboratories Cambridge、Widget Workshop 与 Jef Poskanzer（ACME Labs）
+   的 DES 实现版权声明，也保持原样。
+   上游项目：https://github.com/novnc/noVNC
+
+3. vendor/pako/ —— pako（zlib 的 JavaScript 移植）
+   Copyright (C) 2014-2016 by Vitaly Puzrin
+   以 MIT 许可发布，全文见 vendor/pako/LICENSE。
+
+按 MPL-2.0 第 3.1、3.2 节：分发这些文件（含修改过的版本）时，core/ 下的文件仍按 MPL-2.0
+提供源码，不能去掉文件里的许可声明。

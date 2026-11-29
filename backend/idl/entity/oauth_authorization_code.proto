@@ -1,0 +1,99 @@
+// idl/entity/oauth_authorization_code.proto; OAuth授权码实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// OauthAuthorizationCode OAuth授权码表
+message OauthAuthorizationCode {
+  option (orm.table) = "oauth_authorization_codes";
+  option (orm.table_comment) = "OAuth授权码表";
+  option (orm.indexes) = { name: "uk_oauth_codes_code" columns: "code" unique: true };
+  option (orm.indexes) = { name: "idx_oauth_codes_expires_at" columns: "expires_at" };
+
+  // ==================== 核心字段 ====================
+
+  // 主键ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "主键ID"
+  ];
+
+  // 授权码
+  string code = 2 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "授权码"
+  ];
+
+  // 客户端ID
+  string client_id = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "客户端ID"
+  ];
+
+  // 授权用户ID
+  int64 user_id = 4 [
+    (orm.not_null) = true,
+    (orm.comment) = "授权用户ID"
+  ];
+
+  // 授权回调地址
+  string redirect_uri = 5 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "回调地址"
+  ];
+
+  // 授权的权限范围
+  string scope = 6 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "权限范围"
+  ];
+
+  // ==================== PKCE ====================
+
+  // PKCE code_challenge
+  optional string code_challenge = 7 [
+    (orm.type) = "varchar(128)",
+    (orm.comment) = "PKCE code_challenge"
+  ];
+
+  // PKCE code_challenge_method (S256)
+  optional string code_challenge_method = 8 [
+    (orm.type) = "varchar(16)",
+    (orm.comment) = "PKCE方法"
+  ];
+
+  // ==================== 状态 ====================
+
+  // 过期时间
+  int64 expires_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "过期时间"
+  ];
+
+  // 是否已使用
+  bool used = 10 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "是否已使用"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

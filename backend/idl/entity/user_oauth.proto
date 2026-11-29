@@ -1,0 +1,56 @@
+// idl/entity/user_oauth.proto; 用户第三方登录实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// UserOauth 用户第三方登录表
+message UserOauth {
+  option (orm.table) = "user_oauth";
+  option (orm.table_comment) = "用户第三方登录表";
+  option (orm.indexes) = { name: "uk_user_oauth_provider_uid" columns: "provider,provider_uid" unique: true };
+  option (orm.foreign_keys) = { column: "user_id" foreign_table: "users" foreign_column: "id" on_delete: CASCADE };
+
+  // ==================== 核心字段 ====================
+
+  // 自增ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "自增ID"
+  ];
+
+  // 用户ID (关联users表)
+  int64 user_id = 2 [
+    (orm.not_null) = true,
+    (orm.comment) = "用户ID",
+    (orm.references) = "users(id)"
+  ];
+
+  // 第三方平台标识 (qq, wechat, google, github)
+  string provider = 3 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "第三方平台标识"
+  ];
+
+  // 第三方平台的唯一ID (如QQ openid)
+  string provider_uid = 4 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "第三方平台唯一ID"
+  ];
+
+  // ==================== 时间类 ====================
+
+  // 创建时间
+  int64 created_at = 5 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

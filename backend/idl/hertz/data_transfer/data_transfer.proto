@@ -1,0 +1,186 @@
+// idl/hertz/data_transfer/data_transfer.proto - 万能数据导入导出 API
+syntax = "proto3";
+
+package data_transfer;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/data_transfer";
+
+// ==================== 数据模型 ====================
+
+message TemplateInfo {
+  int64 id = 1;
+  string name = 2;
+  string table_name = 3;
+  string type = 4;
+  string columns = 5;       // JSON string
+  optional string filters = 6;
+  optional string sort_by = 7;
+  string created_at = 8;
+  string updated_at = 9;
+}
+
+// 列定义（用于 columns JSON 内的单个元素）
+message ColumnDef {
+  string header = 1;         // Excel 表头名称
+  string field = 2;          // 数据库字段名
+  double width = 3;          // Excel 列宽
+  string import_field = 4;   // 导入时映射的字段名（可选，默认同 field）
+}
+
+// ==================== 模板 CRUD ====================
+
+message ListTemplateReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"];
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"];
+  optional string name = 3 [(api.query) = "name"];
+  optional string table_name = 4 [(api.query) = "table_name"];
+  optional string type = 5 [(api.query) = "type"];
+}
+
+message ListTemplateResp {
+  repeated TemplateInfo list = 1;
+  int64 count = 2;
+}
+
+message GetTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+message CreateTemplateReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>0"];
+  string table_name = 2 [(api.body) = "table_name", (api.vd) = "len($)>0"];
+  string type = 3 [(api.body) = "type", (api.vd) = "len($)>0"];
+  string columns = 4 [(api.body) = "columns", (api.vd) = "len($)>0"]; // JSON string
+  optional string filters = 5 [(api.body) = "filters"];
+  optional string sort_by = 6 [(api.body) = "sort_by"];
+}
+
+message UpdateTemplateReq {
+  int64 id = 1 [(api.body) = "id", (api.vd) = "$>0"];
+  optional string name = 2 [(api.body) = "name"];
+  optional string table_name = 3 [(api.body) = "table_name"];
+  optional string type = 4 [(api.body) = "type"];
+  optional string columns = 5 [(api.body) = "columns"];
+  optional string filters = 6 [(api.body) = "filters"];
+  optional string sort_by = 7 [(api.body) = "sort_by"];
+}
+
+message DeleteTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+// ==================== 导出 ====================
+
+message ExportDataReq {
+  int64 template_id = 1 [(api.body) = "template_id", (api.vd) = "$>0"];
+  optional string filters = 2 [(api.body) = "filters"];   // 运行时额外过滤 JSON
+  optional string sort_by = 3 [(api.body) = "sort_by"];
+  optional int32 page = 4 [(api.body) = "page"];
+  optional int32 limit = 5 [(api.body) = "limit"];
+}
+
+message ExportDataResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+// ==================== 导入 ====================
+
+message ImportPreviewReq {
+  int64 template_id = 1 [(api.form) = "template_id"];
+  // file 通过 multipart form 上传，不在 proto 中定义
+}
+
+message ImportPreviewResp {
+  repeated ImportRow rows = 1;
+  int32 total = 2;
+  int32 error_count = 3;
+  repeated string errors = 4;
+}
+
+message ImportRow {
+  int32 row_number = 1;
+  map<string, string> data = 2;
+  bool has_error = 3;
+  string error_msg = 4;
+}
+
+message ImportConfirmReq {
+  int64 template_id = 1 [(api.body) = "template_id", (api.vd) = "$>0"];
+  string data = 2 [(api.body) = "data", (api.vd) = "len($)>0"]; // JSON array of row data
+}
+
+message ImportConfirmResp {
+  int32 code = 1;
+  string msg = 2;
+  int32 success_count = 3;
+  int32 fail_count = 4;
+  repeated string errors = 5;
+}
+
+// ==================== 表结构查询 ====================
+
+message GetTableSchemaReq {
+  string table_name = 1 [(api.query) = "table_name", (api.vd) = "len($)>0"];
+}
+
+message TableColumnInfo {
+  string column_name = 1;
+  string data_type = 2;
+  bool is_nullable = 3;
+  bool is_pk = 4;
+  string comment = 5;
+}
+
+message GetTableSchemaResp {
+  string table_name = 1;
+  repeated TableColumnInfo columns = 2;
+}
+
+// ==================== 通用响应 ====================
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+// ==================== 服务定义 ====================
+
+service DataTransferService {
+  // 模板管理
+  rpc ListTemplate(ListTemplateReq) returns (ListTemplateResp) {
+    option (api.get) = "/api/v1/admin/data/template/list";
+  }
+  rpc GetTemplate(GetTemplateReq) returns (TemplateInfo) {
+    option (api.get) = "/api/v1/admin/data/template/:id";
+  }
+  rpc CreateTemplate(CreateTemplateReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/data/template";
+  }
+  rpc UpdateTemplate(UpdateTemplateReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/data/template";
+  }
+  rpc DeleteTemplate(DeleteTemplateReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/data/template/:id";
+  }
+
+  // 表结构
+  rpc GetTableSchema(GetTableSchemaReq) returns (GetTableSchemaResp) {
+    option (api.get) = "/api/v1/admin/data/schema";
+  }
+
+  // 导出（POST 因为可能有复杂 filter body）
+  rpc ExportData(ExportDataReq) returns (ExportDataResp) {
+    option (api.post) = "/api/v1/admin/data/export";
+  }
+
+  // 导入
+  rpc ImportPreview(ImportPreviewReq) returns (ImportPreviewResp) {
+    option (api.post) = "/api/v1/admin/data/import/preview";
+  }
+  rpc ImportConfirm(ImportConfirmReq) returns (ImportConfirmResp) {
+    option (api.post) = "/api/v1/admin/data/import";
+  }
+}

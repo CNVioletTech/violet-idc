@@ -1,0 +1,160 @@
+// idl/entity/message.proto; 站内信实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Message 站内信表 - 系统消息与待办通知
+message Message {
+  option (orm.table) = "messages";
+  option (orm.table_comment) = "站内信表";
+  option (orm.indexes) = { name: "idx_messages_type" columns: "type" };
+  option (orm.indexes) = { name: "idx_messages_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_messages_creator_id" columns: "creator_id" };
+  option (orm.indexes) = { name: "idx_messages_admin_id" columns: "admin_id" };
+  option (orm.indexes) = { name: "idx_messages_target_id" columns: "target_id" };
+  option (orm.indexes) = { name: "idx_messages_created_at" columns: "created_at" };
+  option (orm.indexes) = { name: "idx_messages_notice_at" columns: "notice_at" };
+  option (orm.foreign_keys) = {
+    column: "creator_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+  option (orm.foreign_keys) = {
+    column: "admin_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+  option (orm.foreign_keys) = {
+    column: "target_id"
+    foreign_table: "users"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 站内信类型
+  string type = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "站内信类型"
+  ];
+
+  // 状态
+  int32 status = 3 [
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "状态"
+  ];
+
+  // 标题
+  string title = 4 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "标题"
+  ];
+
+  // ==================== 内容字段 ====================
+
+  // 内容
+  optional string content = 5 [
+    (orm.type) = "text",
+    (orm.comment) = "内容"
+  ];
+
+  // 待办内容
+  optional string description = 6 [
+    (orm.type) = "text",
+    (orm.comment) = "待办内容"
+  ];
+
+  // ==================== 关联字段 ====================
+
+  // 创建者ID（管理员ID）
+  int64 creator_id = 7 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "创建者ID(管理员)"
+  ];
+
+  // 管理员ID
+  optional int64 admin_id = 8 [
+    (orm.type) = "bigint",
+    (orm.comment) = "管理员ID"
+  ];
+
+  // 操作对象ID（用户ID）
+  optional int64 target_id = 9 [
+    (orm.type) = "bigint",
+    (orm.comment) = "操作对象ID(用户)"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 备注
+  optional string remark = 10 [
+    (orm.type) = "text",
+    (orm.comment) = "备注"
+  ];
+
+  // 元数据
+  optional string metadata = 11 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "元数据"
+  ];
+
+  // ==================== 时间字段 ====================
+
+  // 阅读时间
+  optional int64 read_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "阅读时间"
+  ];
+
+  // 预警时间
+  optional int64 notice_at = 13 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "预警时间"
+  ];
+
+  // 创建时间
+  int64 created_at = 14 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 15 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 待办完成时间
+  optional int64 completed_at = 16 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "待办完成时间"
+  ];
+
+  // 删除时间
+  optional int64 deleted_at = 17 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

@@ -1,0 +1,54 @@
+# listfiltercheck 响应方向登记表
+#
+# 格式:  <dstpkg>.<DtoType>.<Field> <- <srcpkg>.<SrcType> | <理由>
+#
+# 含义：这个 DTO 字段在源结构里找不到同名字段（utils.Copy 按字段名配对），
+#       service 里也没人显式赋值，所以它在接口返回里恒为零值。
+#
+# 理由以 TODO: 开头  = 已知存量缺口，工具只提示不阻塞，等着被修
+# 理由不以 TODO: 开头 = 经过判断确认无需处理的永久豁免（例如该字段本就由前端忽略）
+#
+# 规则：
+#   1. 新增条目必须写理由，空理由直接报错
+#   2. 条目一旦不再命中（说明补上了显式赋值或源字段改名对上了）工具会报 stale，必须删掉该行
+#   3. 往这里加一行就能让检查通过 —— 所以这个文件的 diff 必须在 review 里被看到
+#
+# 首次接入（2026-07）扫出的存量全部按 TODO 登记。修的办法只有两条：
+#   a) 在 service 里补显式赋值（推荐，参考 payment_service.fillTransactionTypes）
+#   b) 整个接口改成显式 mapper（参考 coupon_service/mapper.go）
+admin.AdminInfo.AccountNonExpired <- entity.Admin | 框架模板遗留字段（Spring Security 账号状态四件套），admins 表无对应列；本项目用 status 表达账号状态，前端只读 status
+admin.AdminInfo.AccountNonLocked <- entity.Admin | 框架模板遗留字段（同 AccountNonExpired）；是否锁定由 admins.locked_until 表达，只有 /admin/info 为当前登录者单独算一次
+admin.AdminInfo.Authorities <- entity.Admin | 权限菜单树只有 /admin/info 需要（当前登录者鉴权用，那边是手写映射）；管理员列表/详情页不展示权限树，没有消费方
+admin.AdminInfo.CredentialsNonExpired <- entity.Admin | 框架模板遗留字段（同 AccountNonExpired），本项目没有口令过期策略
+admin.AdminInfo.Enabled <- entity.Admin | 框架模板遗留字段（同 AccountNonExpired），与 status 表达同一件事，前端只读 status
+admin.AdminInfo.Roles <- entity.Admin | 角色要 admins.role_id 关联 roles 才有；管理员列表页只展示 用户名/昵称/邮箱/状态/创建时间，没有消费方，角色由 /admin/role/list 单独下发
+admin_menu.MenuInfo.CreateTime <- entity.MenuInfo | 库里无此列：源是 roles.menu 这个权限快照 JSON（entity.MenuInfo），只存渲染与鉴权要用的字段、不含时间戳；/admin/info 的 authorities 是权限树，前端不读时间
+admin_menu.MenuInfo.UpdateTime <- entity.MenuInfo | 库里无此列：同 CreateTime，roles.menu 权限快照 JSON 里没有时间戳
+admin_user.UserInfo.Deleted <- entity.User | users 用 deleted_at 软删、没有 deleted 列；仓储层每条查询都带 deleted_at IS NULL，返回的行必然未删除，deleted 恒 false 就是正确值
+admin_user.UserInfo.OauthBindings <- entity.User | TODO: 真缺口，第三方绑定在 user_oauth 表里，需按 user_id 关联；不过 admin_user 这套接口没有 handler 也没注册路由，当前不可达
+admin_user.UserInfo.UserId <- entity.User | TODO: 存量缺口，源结构里没有可配对的同名字段，该字段恒为零值（首见于 biz/service/admin_user_service/get_admin_user.go:22）
+asset.AssetTransactionInfo.Extra <- entity.AssetTransaction | 库里无此列：asset_transactions 表没有 extra 列，proto 设计超前于表结构；前端资产流水页也不读
+asset.AssetTransactionInfo.Operator <- entity.AssetTransaction | TODO: 真缺口，asset_transactions.operator_id 有值，操作人名字要关联 admins/users 才有；前端资产流水页当前未展示该列
+asset.AssetTransactionInfo.Remark <- entity.AssetTransaction | 库里无此列：asset_transactions 只有 description（已映射到 Description），没有第二个备注列
+asset.AssetTransactionInfo.TransactionNo <- entity.AssetTransaction | 库里无此列：asset_transactions 没有流水号列，主键 id 就是唯一标识；前端已用 #id 兜底显示
+billing.InvoiceInfo.DiscountAmount <- repo.InvoiceView | 库里无此列：invoices 有 total/paid/adjustment/subtotal/tax，没有折扣列（折扣在下单时已打进订单金额）；adjustment_amount 是调整不是折扣，不能顶替
+coupon.CouponInfo.Currency <- entity.Coupon | 库里无此列：coupons 表没有币种列，proto 设计超前于表结构。币种是租户级的（tenants.currency），系统事实上单币种；前端各页均不读该字段
+coupon.CouponInfo.UpdatedAt <- entity.Coupon | 库里无此列：coupons 只有 created_at 与 used_at，没有 updated_at
+order.OrderInfo.CompletedAt <- entity.Order | 库里无此列：orders 只有 paid_at / cancelled_at / expires_at，没有完成时间；不拿 paid_at 冒充
+order.OrderInfo.CouponCode <- entity.Order | TODO: 真缺口，orders.coupon_id 有值，券码在 coupons.code；coupon_id 已返回，前端订单页当前只用 coupon_id
+order.OrderInfo.DomainId <- entity.Order | 库里无此列：orders 表没有域名列；域名挂在 service_instances.domain_id 上，是实例属性不是订单属性
+order.OrderInfo.DomainName <- entity.Order | 库里无此列：同 DomainId；前端 domain_name 的用法都在资源池/实例页，订单页不读
+payment.PaymentInfo.InvoiceNo <- entity.Payment | TODO: 真缺口，related_type='invoice' 时 related_id 指向 invoices，单号要联表；invoice_id 已由 fillPaymentRelatedOne 摊平出来
+payment.RefundInfo.Currency <- entity.Refund | 库里无此列：refunds 表没有币种列（同上），系统事实上单币种，前端退款页不读
+payment.RefundInfo.OrderNo <- entity.Refund | TODO: 真缺口，refunds.order_id 有值，单号在 orders.order_no。前端「我的退款」的「关联订单」列恒显示 '-'
+payment.RefundInfo.PaymentNo <- entity.Refund | TODO: 真缺口，refunds.payment_id 有值，单号在 payments.payment_no；退款详情看不到原支付单号
+payment.RefundInfo.RefundMethod <- entity.Refund | 库里无此列：refunds 没有退款方式列，退款按原路返回、方式跟随原支付单 payments.payment_method；前端退款页不读该字段
+payment.TransactionRecordInfo.BalanceAfter <- entity.TransactionRecord | 库里无此列：transaction_records 不存余额快照（存快照的是 asset_transactions，那是另一个 DTO 且已正确），两张表没有行级对应关系，取不到
+payment.TransactionRecordInfo.BalanceBefore <- entity.TransactionRecord | 库里无此列：同 BalanceAfter，transaction_records 没有余额快照列
+payment.TransactionRecordInfo.Currency <- entity.TransactionRecord | 库里无此列：transaction_records 表没有币种列（同上），系统事实上单币种
+payment.TransactionRecordInfo.Extra <- entity.TransactionRecord | 库里无此列：transaction_records 表没有 extra 列，proto 设计超前于表结构
+payment.TransactionRecordInfo.PayMethod <- entity.TransactionRecord | TODO: 真缺口，transaction_records.payment_id 有值，支付方式在 payments.payment_method；前端管理端流水页当前未展示该列
+payment.TransactionRecordInfo.TransactionNo <- entity.TransactionRecord | 库里无此列：transaction_records 没有流水号列，主键 id 即唯一标识；前端管理端流水页展示的是 id
+tenant.TenantInfo.Code <- entity.Tenant | 库里无此列：tenants 没有租户编码列，对外标识就是 id
+tenant.TenantInfo.CreditLevel <- entity.Tenant | 库里无此列：tenants 有 credit_limit（信用额度，金额），没有 credit_level（信用等级），语义不同不能顶替。前端「租户详情」在展示并可编辑，恒为 0
+user.UserInfo.Deleted <- entity.User | 同 admin_user.UserInfo.Deleted：users 没有 deleted 列，仓储层一律过滤 deleted_at IS NULL，恒 false 即正确值

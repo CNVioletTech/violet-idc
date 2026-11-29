@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="选购">选购</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<div id="sc-header"></div>
+<main class="sc-main">
+  <h1 class="sc-title" id="pname" data-i18n="选购">选购</h1>
+  <div class="sc-row">
+    <div class="grow sc-panel sc-form">
+      <p id="pdesc" style="color:var(--sc-ink-2);margin-top:0"></p>
+      <!-- 规格项按商品的规格模板动态渲染，不写死 CPU/内存：
+           不同商品（云服务器/对象存储/带宽包）规格项完全不同 -->
+      <div id="specs"></div>
+      <div id="osWrap" style="display:none">
+        <label data-i18n="操作系统">操作系统</label>
+        <select id="os"></select>
+      </div>
+      <label data-i18n="计费周期">计费周期</label>
+      <select id="cycle"></select>
+      <label data-i18n="product.qty">数量</label>
+      <div class="sc-qty"><input id="qty" type="number" min="1" max="20" value="1"></div>
+    </div>
+    <div class="side sc-panel">
+      <table class="sc-summary" style="width:100%">
+        <tr><td data-i18n="单价">单价</td><td id="unit">--</td></tr>
+        <tr><td data-i18n="数量">数量</td><td id="qtyShow">1</td></tr>
+        <tr><td data-i18n="应付">应付</td><td class="sc-total" id="total">--</td></tr>
+      </table>
+      <div style="display:flex;gap:10px;margin-top:14px">
+        <button class="sc-btn ghost" id="addCart" style="flex:1" data-i18n="product.add_cart">加入购物车</button>
+        <button class="sc-btn" id="buyNow" style="flex:1" data-i18n="product.buy">立即购买</button>
+      </div>
+      <p style="font-size:12px;color:var(--sc-ink-2);margin-bottom:0" id="hint" data-i18n="价格随配置实时计算">价格随配置实时计算</p>
+    </div>
+  </div>
+</main>
+<div class="sc-foot">Powered by Smart Cloud</div>
+<script src="shop.js"></script>
+<script>
+Shop.renderHeader('index');
+var pid = Number(Shop.qs('id'));
+if (!pid) location.href = 'index.html';
+
+/* 计价方案里的周期是字符串，下单接口要的是枚举值 */
+var CYCLE_CODE = { monthly: 1, quarterly: 2, half_year: 3, semiannual: 3, yearly: 4, annually: 4, hourly: 5 };
+var specTpls = [];
+
+Shop.get('/products/' + pid).then(function (d) {
+  var p = (d && d.product) || {};
+  document.getElementById('pname').textContent = p.name || Shop.t('选购');
+  document.getElementById('pdesc').textContent = p.description || p.short_description || '';
+  if (p.name) document.title = p.name;
+  specTpls = ((d && d.spec_templates) || []).slice().sort(function (a, b) {
+    return (a.sort_order || 0) - (b.sort_order || 0);
+  });
+  renderSpecs();
+  renderCycles((d && d.pricing_plans) || []);
+  calc();
+}).catch(function (e) { document.getElementById('hint').textContent = e.message; });
+
+function renderSpecs() {
+  var box = document.getElementById('specs');
+  if (!specTpls.length) { box.innerHTML = ''; return; }
+  box.innerHTML = specTpls.map(function (s) {
+    var label = Shop.esc(s.name || s.code) + (s.unit ? '（' + Shop.esc(s.unit) + '）' : '');
+    var id = 'spec_' + s.code;
+    var opts = s.options || [];
+    if (opts.length) {
+      var body = opts.map(function (o) {
+        var v = typeof o === 'object' ? (o.value != null ? o.value : o.code) : o;
+        var t = typeof o === 'object' ? (o.label || o.name || v) : o;
+        var sel = String(v) === String(s.default_value) ? ' selected' : '';
+        return '<option value="' + Shop.esc(v) + '"' + sel + '>' + Shop.esc(t) + '</option>';
+      }).join('');
+      return '<label>' + label + '</label><select id="' + id + '" data-code="' + Shop.esc(s.code) + '">' + body + '</select>';
+    }
+    return '<label>' + label + '</label><input id="' + id + '" data-code="' + Shop.esc(s.code) + '"' +
+      ' type="number" value="' + Shop.esc(s.default_value || s.min_value || 1) + '"' +
+      (s.min_value ? ' min="' + Shop.esc(s.min_value) + '"' : '') +
+      (s.max_value ? ' max="' + Shop.esc(s.max_value) + '"' : '') +
+      (s.step ? ' step="' + Shop.esc(s.step) + '"' : '') + '>';
+  }).join('');
+  Array.prototype.forEach.call(box.querySelectorAll('[data-code]'), function (el) {
+    el.addEventListener('change', calc);
+  });
+}
+
+/* 商品配了计价方案就只放开方案覆盖的周期，否则给常见三档 */
+function renderCycles(plans) {
+  var sel = document.getElementById('cycle');
+  var codes = [];
+  plans.forEach(function (p) {
+    var c = CYCLE_CODE[String(p.billing_cycle || '').toLowerCase()];
+    if (c && codes.indexOf(c) < 0) codes.push(c);
+  });
+  if (!codes.length) codes = [1, 2, 4];
+  codes.sort();
+  sel.innerHTML = codes.map(function (c, i) {
+    return '<option value="' + c + '"' + (i === 0 ? ' selected' : '') + '>' + Shop.CYCLES[c] + '</option>';
+  }).join('');
+}
+
+function specs() {
+  var s = {};
+  specTpls.forEach(function (t) {
+    var el = document.getElementById('spec_' + t.code);
+    if (!el) return;
+    var v = el.value;
+    s[t.code] = v !== '' && !isNaN(Number(v)) ? Number(v) : v;
+  });
+  var osSel = document.getElementById('os');
+  if (document.getElementById('osWrap').style.display !== 'none' && osSel.value) s.os = osSel.value;
+  return s;
+}
+function cycle() { return Number(document.getElementById('cycle').value) || 1; }
+function qty() { return Math.max(1, Number(document.getElementById('qty').value) || 1); }
+
+/* 商品可选镜像（有则显示系统下拉，os 随规格提交） */
+Shop.get('/products/' + pid + '/images').then(function (d) {
+  var list = (d && d.list) || [];
+  if (!list.length) return;
+  var sel = document.getElementById('os');
+  sel.innerHTML = list.map(function (i) {
+    return '<option value="' + Shop.esc(i.os_id || i.id) + '">' + Shop.esc(i.os_name || i.name) + '</option>';
+  }).join('');
+  document.getElementById('osWrap').style.display = '';
+}).catch(function () {});
+
+var calcTimer;
+function calc() {
+  clearTimeout(calcTimer);
+  document.getElementById('qtyShow').textContent = String(qty());
+  calcTimer = setTimeout(function () {
+    Shop.post('/pricing/calculate', {
+      product_id: pid, specs: specs(), billing_type: 1,
+      billing_cycle: cycle(), quantity: 1
+    }).then(function (d) {
+      var unit = Number(d.final_price || 0);
+      document.getElementById('unit').textContent = '¥' + Shop.fmtMoney(unit) + ' / ' + Shop.CYCLES[cycle()];
+      document.getElementById('total').textContent = '¥' + Shop.fmtMoney(unit * qty());
+      document.getElementById('hint').textContent = Shop.t('价格随配置实时计算');
+    }).catch(function (e) {
+      document.getElementById('unit').textContent = '--';
+      document.getElementById('total').textContent = '--';
+      document.getElementById('hint').textContent = e.message;
+    });
+  }, 250);
+}
+['cycle', 'qty', 'os'].forEach(function (id) {
+  var el = document.getElementById(id);
+  if (el) el.addEventListener('change', calc);
+});
+document.getElementById('qty').addEventListener('input', calc);
+
+document.getElementById('buyNow').onclick = function () {
+  var btn = this; btn.disabled = true;
+  Shop.post('/orders', {
+    product_id: pid, specs: specs(), billing_type: 2,
+    billing_cycle: cycle(), quantity: qty()
+  }).then(function () {
+    location.href = 'orders.html?paynew=1';
+  }).catch(function (e) {
+    if (!Shop.requireLogin(e)) Shop.toast(e.message);
+    btn.disabled = false;
+  });
+};
+document.getElementById('addCart').onclick = function () {
+  var btn = this; btn.disabled = true;
+  Shop.post('/cart', {
+    product_id: pid, specs: specs(), quantity: qty(),
+    billing_type: 2, billing_cycle: cycle()
+  }).then(function () { Shop.toast(Shop.t('已加入购物车')); })
+    .catch(function (e) { if (!Shop.requireLogin(e)) Shop.toast(e.message); })
+    .then(function () { btn.disabled = false; });
+};
+</script>
+</body>
+</html>

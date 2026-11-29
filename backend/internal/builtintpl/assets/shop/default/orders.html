@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="我的订单">我的订单</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<div id="sc-header"></div>
+<main class="sc-main">
+  <h1 class="sc-title" data-i18n="order.title">我的订单</h1>
+  <div class="sc-panel">
+    <table class="sc-table">
+      <thead><tr><th data-i18n="order.no">订单号</th><th data-i18n="product.amount">金额</th><th data-i18n="order.status">状态</th><th data-i18n="时间">时间</th><th style="width:220px" data-i18n="order.action">操作</th></tr></thead>
+      <tbody id="body"><tr><td colspan="5" class="sc-empty" data-i18n="加载中…">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</main>
+<div class="sc-foot">Powered by Smart Cloud</div>
+<script src="shop.js"></script>
+<script>
+Shop.renderHeader('orders');
+var payMethods = [];
+Shop.get('/payment-methods').then(function (d) { payMethods = (d && d.list) || []; }).catch(function () {});
+
+function load() {
+  Shop.get('/orders?page=1&limit=30').then(function (d) {
+    var list = (d && d.list) || [];
+    var body = document.getElementById('body');
+    if (!list.length) {
+      body.innerHTML = '<tr><td colspan="5" class="sc-empty">' + Shop.t('还没有订单，') +
+        '<a href="index.html">' + Shop.t('去选购') + '</a></td></tr>';
+      return;
+    }
+    body.innerHTML = list.map(function (o) {
+      var st = Shop.ORDER_STATUS[o.status] || [String(o.status), ''];
+      var ops = '';
+      if (o.status === 0) {
+        ops = payMethods.map(function (m) {
+          return '<button class="sc-btn sm pay" data-id="' + o.id + '" data-m="' + Shop.esc(m.name) + '"' +
+            (m.name === 'balance' ? '' : ' style="background:#fff;color:var(--sc-primary);border:1px solid var(--sc-primary)"') +
+            '>' + Shop.esc(m.title || m.name) + '</button>';
+        }).join(' ') +
+        ' <button class="sc-btn sm danger cancel" data-id="' + o.id + '" data-i18n="取消">取消</button>';
+      } else if (o.status === 1 || o.status === 2) {
+        ops = '<a href="' + Shop.consoleUrl() + '" target="_blank" data-i18n="去控制台管理">去控制台管理</a>';
+      }
+      return '<tr><td>' + Shop.esc(o.order_no) + '</td>' +
+        '<td>¥' + Shop.fmtMoney(o.payable_amount || o.total_amount) + '</td>' +
+        '<td><span class="sc-tag ' + st[1] + '">' + st[0] + '</span></td>' +
+        '<td>' + Shop.esc((o.created_at || '').slice(0, 16)) + '</td>' +
+        '<td>' + ops + '</td></tr>';
+    }).join('');
+
+    Array.prototype.forEach.call(document.querySelectorAll('.pay'), function (b) {
+      b.onclick = function () {
+        b.disabled = true;
+        Shop.post('/orders/' + b.dataset.id + '/pay', { pay_method: b.dataset.m })
+          .then(function (r) {
+            if (r && r.pay_status === 'paid') { Shop.toast(Shop.t('支付成功')); load(); return; }
+            if (r && r.pay_url) { location.href = r.pay_url; return; }
+            if (r && r.instructions) { alert(r.instructions); load(); return; }
+            Shop.toast(Shop.t('已创建支付，请按指引完成付款')); load();
+          })
+          .catch(function (e) { Shop.toast(e.message); b.disabled = false; });
+      };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.cancel'), function (b) {
+      b.onclick = function () {
+        if (!confirm(Shop.t('取消该订单？'))) return;
+        Shop.post('/orders/' + b.dataset.id + '/cancel')
+          .then(load).catch(function (e) { Shop.toast(e.message); });
+      };
+    });
+  }).catch(function (e) {
+    if (Shop.requireLogin(e)) return;
+    document.getElementById('body').innerHTML = '<tr><td colspan="5" class="sc-empty">' + Shop.esc(e.message) + '</td></tr>';
+  });
+}
+// 等模板配置到位再画表格：行里的「去控制台管理」链接取自配置
+Shop.ready.then(load);
+if (Shop.qs('paynew')) Shop.toast(Shop.t('订单已创建，请完成支付'));
+</script>
+</body>
+</html>

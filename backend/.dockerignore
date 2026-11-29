@@ -1,0 +1,67 @@
+# 构建上下文白名单之外的东西一律不进镜像。
+#
+# 没有这个文件时，`COPY . .` 会把仓库根目录**整个**塞进 builder 层：
+#   - .env / .env.local 里是生产数据库口令、JWT 密钥、支付商户私钥 —— 它们会永久
+#     留在镜像的某一层里，`docker history` / `docker save` 都能扒出来，
+#     哪怕后续层把文件删了也一样（层是只读叠加的）；
+#   - .git 带着全部历史，包括历史上误提交过又删掉的密钥；
+#   - storage/uploads 是客户上传的文件（含实名证件照），
+#     storage/logs 是含请求参数的日志。
+# 顺带还能让构建快一个量级：上下文从几百 MB 降到几 MB。
+
+# ---- 密钥与本地配置 ----
+.env
+.env.*
+!.env*.example
+
+# ---- 版本控制与 IDE ----
+.git
+.gitignore
+.github
+.idea
+.vscode
+*.swp
+
+# ---- 运行期数据（绝不能进镜像）----
+storage/uploads
+storage/logs
+storage/templates
+data
+
+# ---- 前端/Node 产物（后端镜像用不到；前端镜像自己重新装）----
+node_modules
+dist
+
+# ---- 构建产物与临时文件 ----
+*.exe
+*.test
+*.out
+*.prof
+coverage.*
+tmp
+bin
+
+# 仓库根目录的本地编译产物。
+#
+# 这些名字在 .gitignore 里已经排除了，但 .dockerignore 是一份**独立**的清单，
+# 不会去读 .gitignore —— 于是 `git status` 干干净净的工作区，构建上下文里
+# 照样躺着一个 26MB 的 seed 二进制（本地 `make seed` 留下的），
+# 每次 docker build 都把它传给 daemon 再烤进 builder 层。
+#
+# 除了体积，seed 本身还是个风险：它带着把库刷成演示数据的能力，
+# 不该出现在任何一个交付出去的镜像里。
+/seed
+/notification
+/migrate
+/listfiltercheck
+/enumgen
+/envcheck
+/licprobe
+smart-server-local
+
+# ---- 本地工具配置（不影响构建）----
+# docs/ 刻意不排除：后台「开发文档」页（sitecms.AdminListDocs）是从磁盘读它的，
+# 将来若把 docs 复制进运行镜像，排除掉会让那个页面空着。
+.ai
+.claude
+.hz

@@ -1,0 +1,84 @@
+// idl/entity/data_template.proto; 数据传输模板实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "Printf/backend_template/biz/model/entity";
+
+import "idl/base/orm.proto";
+
+// DataTemplate 数据传输模板表
+message DataTemplate {
+  option (orm.table) = "data_templates";
+  option (orm.table_comment) = "数据传输模板表";
+
+  // ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "ID"
+  ];
+
+  // 模板名称
+  string name = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "模板名称"
+  ];
+
+  // 目标表名
+  string table_name = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "目标表名"
+  ];
+
+  // 模板类型: export, import, both
+  string type = 4 [
+    (orm.type) = "varchar(16)",
+    (orm.not_null) = true,
+    (orm.default) = "'both'",
+    (orm.comment) = "模板类型"
+  ];
+
+  // 列定义 JSON: [{header, field, width, import_field}]
+  string columns = 5 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "列定义"
+  ];
+
+  // 预设过滤条件 JSON
+  optional string filters = 6 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "预设过滤条件"
+  ];
+
+  // 默认排序
+  optional string sort_by = 7 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "默认排序"
+  ];
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.default) = "now()",
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.default) = "now()",
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间
+  optional int64 deleted_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

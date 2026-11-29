@@ -1,0 +1,61 @@
+// idl/hertz/admin_login_record/admin_login_record.proto - 登录日志HTTP API定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package admin_login_record;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_login_record";
+
+message LoginRecordInfo {
+  int64 id = 1;
+  string username = 2;
+  string os = 3;
+  string device = 4;
+  string browser = 5;
+  string ip = 6;
+  int32 loginType = 7;
+  string comments = 8;
+  int64 tenantId = 9;
+  string createTime = 10;
+  string updateTime = 11;
+  int64 userId = 12;
+  string nickname = 13;
+  int32 result = 14;
+  string failReason = 15;
+  string subjectType = 16;
+}
+
+message ListLoginRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"];
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"];
+  optional string username = 3 [(api.query) = "username"];
+  optional int64 userId = 4 [(api.query) = "userId"];
+  optional int32 loginType = 5 [(api.query) = "loginType"];
+  optional int64 tenantId = 6 [(api.query) = "tenantId"];
+  optional int32 result = 7 [(api.query) = "result"];
+}
+
+message ListLoginRecordResp {
+  repeated LoginRecordInfo list = 1;
+  int64 count = 2;
+}
+
+message GetLoginRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+message DeleteLoginRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+}
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+service AdminLoginRecordService {
+  rpc ListLoginRecord(ListLoginRecordReq) returns (ListLoginRecordResp) { option (api.get) = "/api/v1/admin/login-records"; }
+  rpc GetLoginRecord(GetLoginRecordReq) returns (LoginRecordInfo) { option (api.get) = "/api/v1/admin/login-records/:id"; }
+  rpc DeleteLoginRecord(DeleteLoginRecordReq) returns (CommonResp) { option (api.delete) = "/api/v1/admin/login-records/:id"; }
+}

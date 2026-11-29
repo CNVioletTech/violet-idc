@@ -1,0 +1,75 @@
+// idl/entity/menu_form.proto; 菜单表单实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// MenuForm 菜单表单表 - 菜单关联的表单配置
+message MenuForm {
+  option (orm.table) = "menu_forms";
+  option (orm.table_comment) = "菜单表单表";
+  option (orm.indexes) = { name: "idx_menu_forms_menu_id" columns: "menu_id" };
+  option (orm.indexes) = { name: "idx_menu_forms_created_at" columns: "created_at" };
+  option (orm.foreign_keys) = {
+    column        : "menu_id"
+    foreign_table : "menus"
+    foreign_column: "id"
+    on_delete     : CASCADE
+    on_update     : CASCADE
+  };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 关联菜单ID
+  int64 menu_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "关联菜单ID"
+  ];
+
+  // ==================== 表单配置 ====================
+
+  // 表单构建器源码(可空)
+  optional string schema = 3 [
+    (orm.type) = "text",
+    (orm.comment) = "表单构建器源码"
+  ];
+
+  // 额外信息（可空）
+  optional string extra_info = 4 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "额外信息"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 5 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // ==================== 软删除 ====================
+
+  // 删除时间
+  optional int64 deleted_at = 7 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Real 实名认证表
+message Real {
+  option (orm.table) = "real";
+  option (orm.table_comment) = "实名认证表";
+  option (orm.indexes) = { name: "idx_real_r_user_id" columns: "r_user_id" };
+  option (orm.indexes) = { name: "idx_real_r_kyc" columns: "r_kyc" };
+  option (orm.foreign_keys) = {
+    column: "r_user_id"
+    foreign_table: "users"
+    foreign_column: "id"
+    on_delete: RESTRICT
+  };
+
+  // 主键ID
+  int64 r_id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 用户ID
+  int64 r_user_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "用户ID"
+  ];
+
+  // 用户姓名
+  string r_name = 3 [
+    (orm.type) = "varchar(10)",
+    (orm.not_null) = true,
+    (orm.comment) = "用户姓名"
+  ];
+
+  // 身份证密文
+  bytes r_kyc = 4 [
+    (orm.type) = "bytea",
+    (orm.not_null) = true,
+    (orm.comment) = "身份证密文"
+  ];
+
+  // 可用次数
+  int32 r_times = 5 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.comment) = "可用次数"
+  ];
+
+  // 实名结果
+  bool r_status = 6 [
+    (orm.not_null) = true,
+    (orm.comment) = "实名结果"
+  ];
+
+  // 创建时间
+  int64 created_at = 7 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间
+  optional int64 deleted_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

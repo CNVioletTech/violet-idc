@@ -1,0 +1,185 @@
+// idl/hertz/billing/billing.proto - 账单管理HTTP API定义
+syntax = "proto3";
+
+package billing;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/billing";
+
+// ==================== 数据模型 ====================
+
+// InvoiceInfo 账单信息
+message InvoiceInfo {
+  int64 id = 1; // 账单ID
+  string invoice_no = 2; // 账单编号
+  int64 tenant_id = 3; // 租户ID
+  string tenant_name = 4; // 租户名称
+  int64 user_id = 5; // 用户ID
+  string username = 6; // 用户名
+  int32 invoice_type = 7; // 账单类型: 1周期账单 2按量账单 3调整账单
+  string billing_period_start = 8; // 计费周期开始
+  string billing_period_end = 9; // 计费周期结束
+  string total_amount = 10; // 总金额
+  string discount_amount = 11; // 优惠金额
+  string adjustment_amount = 12; // 调整金额
+  string payable_amount = 13; // 应付金额
+  string paid_amount = 14; // 已付金额
+  string currency = 15; // 货币
+  int32 status = 16; // 状态: 1待支付 2已支付 3已逾期 4已作废
+  string due_date = 17; // 到期日
+  string paid_at = 18; // 支付时间
+  string remark = 19; // 备注
+  google.protobuf.Struct extra = 20; // 扩展信息（JSON）
+  repeated InvoiceItemInfo items = 21; // 账单明细
+  string created_at = 22; // 创建时间
+  string updated_at = 23; // 更新时间
+}
+
+// InvoiceItemInfo 账单明细信息
+message InvoiceItemInfo {
+  int64 id = 1; // 明细ID
+  int64 invoice_id = 2; // 所属账单ID
+  int64 service_instance_id = 3; // 服务实例ID
+  string service_instance_name = 4; // 服务实例名称
+  int64 product_id = 5; // 商品ID
+  string product_name = 6; // 商品名称
+  string description = 7; // 描述
+  string quantity = 8; // 数量
+  string unit_price = 9; // 单价
+  string amount = 10; // 金额
+  string discount_amount = 11; // 优惠金额
+  string subtotal = 12; // 小计
+  google.protobuf.Struct extra = 13; // 扩展信息（JSON）
+  string created_at = 14; // 创建时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListInvoiceReq 管理端账单列表请求
+message AdminListInvoiceReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional string invoice_no = 5 [(api.query) = "invoice_no"]; // 账单编号筛选（可选）
+  optional int32 invoice_type = 6 [(api.query) = "invoice_type"]; // 账单类型筛选（可选）
+  optional int32 status = 7 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 8 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 9 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListInvoiceResp 管理端账单列表响应
+message AdminListInvoiceResp {
+  repeated InvoiceInfo list = 1; // 账单列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetInvoiceReq 管理端账单详情请求（含明细）
+message AdminGetInvoiceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账单ID（路径参数）
+}
+
+// AdminVoidInvoiceReq 管理端作废账单请求
+message AdminVoidInvoiceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账单ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 作废原因（可选）
+}
+
+// AdminAdjustInvoiceReq 管理端调整账单请求
+message AdminAdjustInvoiceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账单ID（路径参数）
+  string adjustment_amount = 2 [(api.body) = "adjustment_amount", (api.vd) = "len($)>0"]; // 调整金额（必填，正数加负数减）
+  string reason = 3 [(api.body) = "reason", (api.vd) = "len($)>0"]; // 调整原因（必填）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListInvoiceReq 用户端账单列表请求
+message ListInvoiceReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 invoice_type = 3 [(api.query) = "invoice_type"]; // 账单类型筛选（可选）
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 5 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 6 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListInvoiceResp 用户端账单列表响应
+message ListInvoiceResp {
+  repeated InvoiceInfo list = 1; // 账单列表
+  int64 count = 2; // 总数
+}
+
+// GetInvoiceReq 用户端账单详情请求
+message GetInvoiceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账单ID（路径参数）
+}
+
+// PayInvoiceReq 支付账单请求
+message PayInvoiceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账单ID（路径参数）
+  string pay_method = 2 [(api.body) = "pay_method", (api.vd) = "len($)>0"]; // 支付方式（必填: balance/alipay/wechat）
+  optional string return_url = 3 [(api.body) = "return_url"]; // 支付回调URL（可选）
+}
+
+// PayInvoiceResp 支付账单响应
+message PayInvoiceResp {
+  string invoice_no = 1; // 账单编号
+  string pay_url = 2; // 支付链接（第三方支付时返回）
+  string pay_status = 3; // 支付状态
+  string amount = 4; // 支付金额
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// BillingService 账单管理服务
+service BillingService {
+  // ---- 管理端 ----
+
+  // AdminListInvoice 管理端账单列表
+  rpc AdminListInvoice(AdminListInvoiceReq) returns (AdminListInvoiceResp) {
+    option (api.get) = "/api/v1/admin/invoices";
+  }
+
+  // AdminGetInvoice 管理端账单详情（含明细）
+  rpc AdminGetInvoice(AdminGetInvoiceReq) returns (InvoiceInfo) {
+    option (api.get) = "/api/v1/admin/invoices/:id";
+  }
+
+  // AdminVoidInvoice 管理端作废账单
+  rpc AdminVoidInvoice(AdminVoidInvoiceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/invoices/:id/void";
+  }
+
+  // AdminAdjustInvoice 管理端调整账单
+  rpc AdminAdjustInvoice(AdminAdjustInvoiceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/invoices/:id/adjust";
+  }
+
+  // ---- 用户端 ----
+
+  // ListInvoice 我的账单
+  rpc ListInvoice(ListInvoiceReq) returns (ListInvoiceResp) {
+    option (api.get) = "/api/v1/invoices";
+  }
+
+  // GetInvoice 账单详情
+  rpc GetInvoice(GetInvoiceReq) returns (InvoiceInfo) {
+    option (api.get) = "/api/v1/invoices/:id";
+  }
+
+  // PayInvoice 支付账单
+  rpc PayInvoice(PayInvoiceReq) returns (PayInvoiceResp) {
+    option (api.post) = "/api/v1/invoices/:id/pay";
+  }
+}

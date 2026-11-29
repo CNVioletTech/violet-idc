@@ -1,0 +1,300 @@
+// idl/hertz/payment/payment.proto - 支付管理HTTP API定义
+syntax = "proto3";
+
+package payment;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/payment";
+
+// ==================== 数据模型 ====================
+
+// PaymentInfo 支付记录信息
+message PaymentInfo {
+  int64 id = 1; // 支付记录ID
+  string payment_no = 2; // 支付流水号
+  int64 tenant_id = 3; // 租户ID
+  string tenant_name = 4; // 租户名称
+  int64 user_id = 5; // 用户ID
+  string username = 6; // 用户名
+  int64 order_id = 7; // 关联订单ID
+  string order_no = 8; // 关联订单编号
+  int64 invoice_id = 9; // 关联账单ID
+  string invoice_no = 10; // 关联账单编号
+  string amount = 11; // 支付金额
+  string currency = 12; // 网关实际扣款币种（记账金额恒为 CNY）
+  string foreign_amount = 22; // 网关实际扣款金额（原币），对账用
+  string pay_method = 13; // 支付方式: balance/alipay/wechat/bank
+  string third_party_no = 14; // 第三方交易号
+  int32 status = 15; // 状态: 1处理中 2成功 3失败 4已退款
+  string paid_at = 16; // 支付时间
+  string remark = 17; // 备注
+  google.protobuf.Struct extra = 18; // 扩展信息（JSON）
+  string created_at = 19; // 创建时间
+  string updated_at = 20; // 更新时间
+  string voucher_url = 21; // 用户上传的付款凭证（线下渠道）
+}
+
+// RefundInfo 退款信息
+message RefundInfo {
+  int64 id = 1; // 退款ID
+  string refund_no = 2; // 退款编号
+  int64 tenant_id = 3; // 租户ID
+  string tenant_name = 4; // 租户名称
+  int64 user_id = 5; // 用户ID
+  string username = 6; // 用户名
+  int64 payment_id = 7; // 关联支付记录ID
+  string payment_no = 8; // 关联支付流水号
+  int64 order_id = 9; // 关联订单ID
+  string order_no = 10; // 关联订单编号
+  string refund_amount = 11; // 退款金额
+  string currency = 12; // 货币
+  string refund_method = 13; // 退款方式: original/balance
+  int32 status = 14; // 状态: 1待审批 2审批通过 3退款中 4已退款 5已拒绝
+  string reason = 15; // 退款原因
+  string reject_reason = 16; // 拒绝原因
+  string approved_at = 17; // 审批时间
+  string refunded_at = 18; // 退款时间
+  string remark = 19; // 备注
+  google.protobuf.Struct extra = 20; // 扩展信息（JSON）
+  string created_at = 21; // 创建时间
+  string updated_at = 22; // 更新时间
+}
+
+// TransactionRecordInfo 交易流水信息
+message TransactionRecordInfo {
+  int64 id = 1; // 流水ID
+  string transaction_no = 2; // 交易流水号
+  int64 tenant_id = 3; // 租户ID
+  int64 user_id = 4; // 用户ID
+  int32 transaction_type = 5; // 交易类型: 1支付 2退款 3充值 4扣款 5调整
+  string amount = 6; // 交易金额（正入负出）
+  string balance_before = 7; // 交易前余额
+  string balance_after = 8; // 交易后余额
+  string currency = 9; // 货币
+  string pay_method = 10; // 支付方式
+  int64 related_id = 11; // 关联ID（订单/账单/退款等）
+  string related_type = 12; // 关联类型（order/invoice/refund）
+  string description = 13; // 描述
+  google.protobuf.Struct extra = 14; // 扩展信息（JSON）
+  string created_at = 15; // 创建时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListPaymentReq 管理端支付记录列表请求
+message AdminListPaymentReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional string payment_no = 5 [(api.query) = "payment_no"]; // 支付流水号筛选（可选）
+  optional string pay_method = 6 [(api.query) = "pay_method"]; // 支付方式筛选（可选）
+  optional int32 status = 7 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 8 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 9 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListPaymentResp 管理端支付记录列表响应
+message AdminListPaymentResp {
+  repeated PaymentInfo list = 1; // 支付记录列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetPaymentReq 管理端支付详情请求
+// AdminSyncPaymentReq 网关对账补单请求
+message AdminSyncPaymentReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 支付记录ID（路径参数）
+}
+
+message AdminGetPaymentReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 支付记录ID（路径参数）
+}
+
+// AdminListRefundReq 管理端退款列表请求
+message AdminListRefundReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional string refund_no = 5 [(api.query) = "refund_no"]; // 退款编号筛选（可选）
+  optional int32 status = 6 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 7 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 8 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListRefundResp 管理端退款列表响应
+message AdminListRefundResp {
+  repeated RefundInfo list = 1; // 退款列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetRefundReq 管理端退款详情请求
+message AdminGetRefundReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 退款ID（路径参数）
+}
+
+// AdminApproveRefundReq 管理端审批退款请求
+message AdminApproveRefundReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 退款ID（路径参数）
+  optional string remark = 2 [(api.body) = "remark"]; // 审批备注（可选）
+}
+
+// AdminRejectRefundReq 管理端拒绝退款请求
+message AdminRejectRefundReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 退款ID（路径参数）
+  string reject_reason = 2 [(api.body) = "reject_reason", (api.vd) = "len($)>0"]; // 拒绝原因（必填）
+}
+
+// AdminListTransactionRecordReq 管理端交易流水请求
+message AdminListTransactionRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional int32 transaction_type = 5 [(api.query) = "transaction_type"]; // 交易类型筛选（可选）
+  optional string pay_method = 6 [(api.query) = "pay_method"]; // 支付方式筛选（可选）
+  optional string start_time = 7 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 8 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListTransactionRecordResp 管理端交易流水响应
+message AdminListTransactionRecordResp {
+  repeated TransactionRecordInfo list = 1; // 交易流水列表
+  int64 count = 2; // 总数
+}
+
+// ==================== 用户端请求 ====================
+
+// ListPaymentReq 用户端支付记录列表请求
+message ListPaymentReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string pay_method = 3 [(api.query) = "pay_method"]; // 支付方式筛选（可选）
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 5 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 6 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListPaymentResp 用户端支付记录列表响应
+message ListPaymentResp {
+  repeated PaymentInfo list = 1; // 支付记录列表
+  int64 count = 2; // 总数
+}
+
+// CreateRefundReq 用户端申请退款请求
+message CreateRefundReq {
+  int64 payment_id = 1 [(api.body) = "payment_id", (api.vd) = "$>0"]; // 支付记录ID（必填）
+  string refund_amount = 2 [(api.body) = "refund_amount", (api.vd) = "len($)>0"]; // 退款金额（必填）
+  string reason = 3 [(api.body) = "reason", (api.vd) = "len($)>0"]; // 退款原因（必填）
+  optional string refund_method = 4 [(api.body) = "refund_method"]; // 退款方式（可选，默认original）
+}
+
+// ListRefundReq 用户端退款记录列表请求
+message ListRefundReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string start_time = 4 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 5 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListRefundResp 用户端退款记录列表响应
+message ListRefundResp {
+  repeated RefundInfo list = 1; // 退款列表
+  int64 count = 2; // 总数
+}
+
+// ListTransactionRecordReq 用户端交易流水请求
+message ListTransactionRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 transaction_type = 3 [(api.query) = "transaction_type"]; // 交易类型筛选（可选）
+  optional string start_time = 4 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 5 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListTransactionRecordResp 用户端交易流水响应
+message ListTransactionRecordResp {
+  repeated TransactionRecordInfo list = 1; // 交易流水列表
+  int64 count = 2; // 总数
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// PaymentService 支付管理服务
+service PaymentService {
+  // ---- 管理端 ----
+
+  // AdminListPayment 管理端支付记录列表
+  rpc AdminListPayment(AdminListPaymentReq) returns (AdminListPaymentResp) {
+    option (api.get) = "/api/v1/admin/payments";
+  }
+
+  // AdminGetPayment 管理端支付详情
+  rpc AdminGetPayment(AdminGetPaymentReq) returns (PaymentInfo) {
+    option (api.get) = "/api/v1/admin/payments/:id";
+  }
+
+  // AdminSyncPayment 向网关查单并补记支付结果（回调丢失兜底）
+  // POST /api/v1/admin/payments/:id/sync
+  rpc AdminSyncPayment(AdminSyncPaymentReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/payments/:id/sync";
+  }
+
+  // AdminListRefund 管理端退款列表
+  rpc AdminListRefund(AdminListRefundReq) returns (AdminListRefundResp) {
+    option (api.get) = "/api/v1/admin/refunds";
+  }
+
+  // AdminGetRefund 管理端退款详情
+  rpc AdminGetRefund(AdminGetRefundReq) returns (RefundInfo) {
+    option (api.get) = "/api/v1/admin/refunds/:id";
+  }
+
+  // AdminApproveRefund 管理端审批退款
+  rpc AdminApproveRefund(AdminApproveRefundReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/refunds/:id/approve";
+  }
+
+  // AdminRejectRefund 管理端拒绝退款
+  rpc AdminRejectRefund(AdminRejectRefundReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/refunds/:id/reject";
+  }
+
+  // AdminListTransactionRecord 管理端交易流水
+  rpc AdminListTransactionRecord(AdminListTransactionRecordReq) returns (AdminListTransactionRecordResp) {
+    option (api.get) = "/api/v1/admin/transaction-records";
+  }
+
+  // ---- 用户端 ----
+
+  // ListPayment 我的支付记录
+  rpc ListPayment(ListPaymentReq) returns (ListPaymentResp) {
+    option (api.get) = "/api/v1/payments";
+  }
+
+  // CreateRefund 申请退款
+  rpc CreateRefund(CreateRefundReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/refunds";
+  }
+
+  // ListRefund 我的退款记录
+  rpc ListRefund(ListRefundReq) returns (ListRefundResp) {
+    option (api.get) = "/api/v1/refunds";
+  }
+
+  // ListTransactionRecord 我的交易流水
+  rpc ListTransactionRecord(ListTransactionRecordReq) returns (ListTransactionRecordResp) {
+    option (api.get) = "/api/v1/transaction-records";
+  }
+}

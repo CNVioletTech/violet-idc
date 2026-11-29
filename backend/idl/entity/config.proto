@@ -1,0 +1,101 @@
+// idl/entity/config.proto; 配置项实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Config 配置项表
+message Config {
+  option (orm.table) = "config";
+  option (orm.table_comment) = "配置项表";
+
+  // 配置项Key
+  string key = 1 [
+    (orm.type) = "text",
+    (orm.pk) = true,
+    (orm.not_null) = true,
+    (orm.comment) = "配置项Key"
+  ];
+
+  // 配置项Value
+  string value = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "配置项Value"
+  ];
+
+  // 配置项描述
+  string description = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "配置项描述"
+  ];
+
+  // 标题
+  string title = 4 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "标题"
+  ];
+
+  // 用户是否可见
+  bool user_visible = 5 [
+    (orm.not_null) = true,
+    (orm.comment) = "用户是否可见"
+  ];
+
+  // 分组名
+  optional string config_group = 6 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "分组名"
+  ];
+
+  // 配置项类型
+  string type = 7 [
+    (orm.type) = "varchar(16)",
+    (orm.not_null) = true,
+    (orm.comment) = "配置项类型"
+  ];
+
+  // 选择类型
+  optional string value_scope = 8 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "选择类型"
+  ];
+
+  // 选择名
+  optional string name_scope = 9 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "选择名"
+  ];
+
+  // 排序
+  int32 sort_order = 10 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.comment) = "排序"
+  ];
+
+  // 创建时间
+  int64 created_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间
+  optional int64 deleted_at = 13 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

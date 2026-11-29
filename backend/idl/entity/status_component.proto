@@ -1,0 +1,44 @@
+// idl/entity/status_component.proto; 状态页组件
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// StatusComponent 状态页组件（如"香港节点""控制台""支付网关"）。
+message StatusComponent {
+  option (orm.table) = "status_components";
+  option (orm.table_comment) = "状态页组件";
+
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "组件ID"];
+
+  string name = 2 [(orm.type) = "varchar(128)", (orm.not_null) = true, (orm.comment) = "组件名称"];
+
+  string description = 3 [
+    (orm.type) = "varchar(255)", (orm.not_null) = true, (orm.default) = "''", (orm.comment) = "描述"
+  ];
+
+  // 状态: 1正常 2性能下降 3部分故障 4重大故障 5维护中
+  int32 status = 4 [
+    (orm.type) = "smallint", (orm.not_null) = true, (orm.default) = "1",
+    (orm.comment) = "状态: 1正常 2性能下降 3部分故障 4重大故障 5维护中"
+  ];
+
+  int32 sort_order = 5 [
+    (orm.type) = "integer", (orm.not_null) = true, (orm.default) = "0", (orm.comment) = "排序"
+  ];
+
+  // 是否公开展示
+  bool visible = 6 [
+    (orm.type) = "boolean", (orm.not_null) = true, (orm.default) = "true", (orm.comment) = "是否公开"
+  ];
+
+  int64 created_at = 7 [
+    (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "创建时间"
+  ];
+  int64 updated_at = 8 [
+    (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "更新时间"
+  ];
+}

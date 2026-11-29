@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 报告安全漏洞
+    url: https://github.com/CNVioletTech/violet-idc/blob/main/SECURITY.md
+    about: 安全漏洞请不要提公开 Issue，按 SECURITY.md 里的私密渠道报告。
+  - name: 商业版与授权咨询
+    url: https://www.violettech.cn/
+    about: 商业版、授权与部署服务请走官网，或发邮件到 contact@violettech.cn。使用交流 QQ 群 801338965。

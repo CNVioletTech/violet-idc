@@ -1,0 +1,137 @@
+// idl/entity/menu.proto; 菜单实体定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Menu 菜单表 - 后台管理系统菜单配置
+message Menu {
+  option (orm.table) = "menus";
+  option (orm.table_comment) = "菜单表";
+  option (orm.indexes) = { name: "idx_menus_parent_id" columns: "parent_id" };
+  option (orm.indexes) = { name: "idx_menus_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_menus_sort" columns: "sort_number" };
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID", (orm.json_name) = "menuId"];
+
+  // 父菜单ID（0表示顶级菜单）
+  int64 parent_id = 2 [
+    (orm.json_name) = "parentId",
+    (orm.type) = "bigint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "父菜单ID"
+  ];
+
+  // 菜单标题
+  string title = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "菜单标题"
+  ];
+
+  // 路由路径
+  optional string path = 5 [
+    (orm.type) = "varchar(255)",
+    (orm.comment) = "路由路径"
+  ];
+
+  // 组件路径
+  optional string component = 6 [
+    (orm.type) = "varchar(255)",
+    (orm.comment) = "组件路径"
+  ];
+
+  // 菜单类型: 0目录/菜单 1按钮/权限
+  int32 menu_type = 7 [
+    (orm.json_name) = "menuType",
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "菜单类型: 0目录/菜单 1按钮/权限"
+  ];
+
+  // 排序号（越小越靠前）
+  int32 sort_number = 8 [
+    (orm.json_name) = "sortNumber",
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "排序号"
+  ];
+
+  // 权限标识
+  optional string authority = 9 [
+    (orm.type) = "varchar(128)",
+    (orm.comment) = "权限标识"
+  ];
+
+  // 菜单图标
+  optional string icon = 10 [
+    (orm.type) = "varchar(128)",
+    (orm.comment) = "菜单图标"
+  ];
+
+  // 是否隐藏
+  bool hide = 11 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "是否隐藏"
+  ];
+
+  // 元数据（JSON格式，用于存储额外配置）
+  optional string meta = 12 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "元数据"
+  ];
+
+  // 是否已删除
+  bool deleted = 13 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "软删除标记"
+  ];
+
+  // 租户ID
+  int64 tenant_id = 14 [
+    (orm.json_name) = "tenantId",
+    (orm.type) = "bigint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 创建时间
+  int64 created_at = 15 [
+    (orm.json_name) = "createTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 16 [
+    (orm.json_name) = "updateTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 子菜单（非数据库字段，用于前端树形渲染）
+  optional string children = 17 [
+    (orm.type) = "jsonb",
+    (orm.ignore) = true,
+    (orm.comment) = "子菜单(非数据库字段)"
+  ];
+
+  // 选中状态（非数据库字段，用于角色菜单分配UI）
+  optional bool checked = 18 [
+    (orm.ignore) = true,
+    (orm.comment) = "选中状态(非数据库字段)"
+  ];
+}

@@ -1,0 +1,159 @@
+# 紫薇 IDC 业务管理系统社区版
+
+[English](./README.en.md)
+
+紫薇 IDC 业务管理系统（英文名 Violet IDC，原名 Smart Cloud）是面向 IDC 与云服务商的自研云业务与财务系统，用于销售和管理云服务器、物理机、SSL 证书等产品，覆盖商品、定价、订单、账单、续费、工单与资源开通流程。系统供客户自行部署，交付物为单个可执行文件（前端控制台、官网、内置商店模板与多语言文案均编译嵌入二进制）。
+
+> **重要声明**
+>
+> 1. **名称与标识不随代码授权**：「紫薇」「紫薇科技」「VioletTech」「紫薇 IDC 业务管理系统」「Violet IDC」等名称及相关官方 logo 归临沂市紫薇网络科技有限公司所有（目前未注册商标，项目方保留其作为商号与品牌名称的权利），不在本仓库 AGPL-3.0 代码许可范围内。基于本代码修改或二次分发的项目不得使用上述名称及官方 logo 冒充官方版本，详见 [TRADEMARK.md](./TRADEMARK.md)。
+> 2. **官方收费插件不在开源范围内**：官方收费插件、闭源功能模块及官方商业主题采用独立商业授权与签名解锁机制，不在本仓库开源范围内。
+
+## 仓库与发布说明
+
+- **主仓库（GitHub）**：https://github.com/CNVioletTech/violet-idc
+- **镜像仓库（Gitee）**：https://gitee.com/CNVioletTech/violet-idc
+- **官方网站**：https://www.violettech.cn/
+- **发行版下载**：https://github.com/CNVioletTech/violet-idc/releases （官网产品页 https://www.violettech.cn/products/smart 也提供下载）
+- **开发者文档**：
+  - 使用手册：https://www.violettech.cn/docs/smart-community-manual/
+  - 安装手册：https://www.violettech.cn/docs/smart-community-install/
+  - 开放接口文档：https://www.violettech.cn/docs/smart-community-api/
+
+本仓库不含内部开发提交历史，由导出脚本定期从内部仓库同步快照发布。社区版功能固定落后商业版 **2 个功能版本**；商业版独有功能不下放至社区版。高危及严重安全漏洞不受该周期限制，将为社区版单独补发修复版本。
+
+## 社区版功能范围
+
+- **商品与财务**：商品管理、规格配置、定价方案、订单、账单、续费、优惠券
+- **组织与服务**：租户、用户、权限管理（RBAC）、工单系统、公告管理
+- **官网与控制台**：服务端渲染新官网、基于 Vue Vben Admin 5 重写的新控制台、访客选购与购物车流程、内置商店模板
+- **支付与通知**：支付宝、易支付、线下支付；邮件、短信、Webhook 通知；平台内置验证码
+- **资源开通与远程管理**：Proxmox VE（直连）、PVE 云、HTTP 开通驱动、手动开通，支持平台代理的 noVNC 远程控制台
+- **扩展体系**：插件市场，支持第三方 WASM 插件（基于 wazero 运行时）与进程外外部插件（HTTP 签名契约）
+
+商业版独有能力（上游对接、数据迁移、代理分销/渠道码/会员/推荐、实名认证、电子发票、合同、风控、数据分析、OEM 回调、多租户上限等）及新功能下放规则，请参阅 [EDITIONS.md](./EDITIONS.md)。
+
+## 授权与在线更新
+
+- **免激活使用开源功能**：社区版不强制激活授权，未激活状态下可使用全部开源功能。
+- **在线更新校验**：社区版保留授权校验，仅用于在线更新与已购插件解锁。如需使用一键在线更新，可在官网免费申请社区授权码（单码绑定 1 个域名、不限机器数量，支持官网自助换绑：https://www.violettech.cn/console/store/me/community）。
+- **官方插件解锁**：官方编译发布的社区版安装包预置了官方闭源插件模块，插件市场在售插件均可单独购买，购买后通过签名授权解锁即可使用。从本仓库源码自行编译的版本仅包含开源代码，不含官方闭源插件。
+
+## 版本号与命名
+
+版本号采用四段式结构：`代.功能.小版.修复`（开源社区版首发版本为 `2.5.0.0`）。
+
+- 界面版本标识显示为「`<版本号> 社区版`」（例如 `2.5.0.0 社区版`）
+- 官方安装包命名：社区版为 `smart-community-<版本号>`（例如 `smart-community-2.5.0.0`），商业版为 `smart-pro-<版本号>`（例如 `smart-pro-2.5.0.0`）
+
+详见 [EDITIONS.md](./EDITIONS.md)。
+
+## 技术栈与交付形态
+
+| 层次 | 主要技术 |
+| --- | --- |
+| 后端服务 | Go 1.25+、CloudWeGo Hertz（HTTP）、自研 ORM（基于 `pgx/v5`） |
+| 数据存储 | PostgreSQL 14+（推荐 16；仅支持 PostgreSQL，不支持 MySQL） |
+| 缓存与队列 | 默认内置内存缓存、无需外部队列；可选配 Redis 7 与 NATS 2.10 |
+| 插件运行时 | wazero（WASM 插件）、HTTP 签名契约（进程外外部插件） |
+| 前端控制台 | Vue 3、TypeScript、Vue Vben Admin 5（5.7.0）、Element Plus、Vite、Pinia、Tailwind CSS、Apache ECharts、noVNC |
+| 官网与模板 | 服务端渲染新官网、内置商店模板，与控制台产物一并通过 `go:embed` 嵌入单二进制 |
+
+## 快速开始
+
+> 说明：本系统的内部代号和可执行文件名为 `smart`，安装包名仍为 `smart-community-<版本号>` / `smart-pro-<版本号>`，命令行子命令为 `smart`（例如 `./smart migrate`）。
+
+### 方式一：使用官方单文件包部署（推荐）
+
+生产环境需准备 Linux x86_64 主机、PostgreSQL 14+ 及 Nginx（用于反向代理与 HTTPS 终结）。
+
+1. 从 GitHub Releases（https://github.com/CNVioletTech/violet-idc/releases ，官网产品页 https://www.violettech.cn/products/smart 也提供下载）下载 `smart-community-<版本号>` 压缩包并解压，目录内包含主程序 `smart` 与配置模板 `smart.conf`。
+2. 编辑 `smart.conf`，配置数据库连接（`APP_DATABASE_URL`）、监听端口（`APP_SERVER_PORT`，如 `8848`）及站点域名（如需启用在线更新，填写 `APP_LICENSE_DOMAIN`）。可使用内置命令校验配置：
+
+```bash
+./smart envcheck smart.conf
+```
+
+3. 启动程序：
+
+```bash
+./smart -c ./smart.conf
+```
+
+空库首次启动会自动执行数据库迁移并初始化权限点与超级管理员账号，初始账号、随机密码及管理端随机入口码会输出在启动日志中，同时写入 `install-info.txt`。
+
+4. 配置 Nginx 反向代理（含 HTTPS 与 WebSocket 升级头，供站内通知及 noVNC 远程控制台使用）。以示例域名 `https://cloud.example.com` 为例，部署完成后包含三个入口：
+
+| 入口 | 访问路径示例 | 说明 |
+| --- | --- | --- |
+| 官网 | `https://cloud.example.com/` | 面向访客的门户首页、商品目录与帮助中心 |
+| 用户端 | `https://cloud.example.com/console/` | 客户登录、下单、账单、工单与实例管理 |
+| 管理端 | `https://cloud.example.com/console/e/<入口码>` | 运营与管理员后台（不带入口码的访问返回 404） |
+
+常用主程序子命令：
+
+```bash
+./smart --version             # 查看版本信息
+./smart initdb                # 数据库准备（建库/建用户/补齐权限）
+./smart migrate               # 执行数据库结构迁移
+./smart backup --keep 30      # 备份数据库（保留最近 30 份）
+./smart admin reset-password  # 重置管理员密码
+```
+
+### 方式二：从源码构建
+
+编译环境需要：Go 1.25+、Node.js 22.18+（或 24）、pnpm 10+、PostgreSQL 14+。
+
+仓库目录：
+
+| 目录 | 内容 |
+| --- | --- |
+| `backend/` | Go 后端（单文件可执行程序的源码） |
+| `console/` | 前端控制台（Vue Vben Admin 5 工作区，应用在 `console/apps/web-ele`） |
+| 根目录 | 本说明、许可协议、`Makefile` |
+
+```bash
+# 一条命令：构建控制台 → 放进后端内嵌目录 → 编出 backend/smart
+make
+
+# 或者分步：
+cd console && pnpm install && pnpm run build:ele && cd ..
+cp -r console/apps/web-ele/dist/. backend/internal/webassets/console/
+cd backend && go build -o smart . && ./smart --version   # 输出带「社区版」
+
+# 准备本地环境并运行（在 backend/ 下）
+cp .env.example .env
+# 如需本地快速拉起依赖容器（PostgreSQL / Redis / NATS）：
+docker compose up -d
+./smart
+```
+
+本仓库的源码编出来就是社区版（内部代号和可执行文件名为 `smart`），不需要额外的编译参数；不含官方收费插件。
+
+## 文档导航
+
+- [版本对比与下放规则](./EDITIONS.md)
+- [参与贡献指南](./CONTRIBUTING.md)
+- [个人贡献者许可协议（CLA）](./CLA.md)
+- [安全漏洞报告政策](./SECURITY.md)
+- [名称与 Logo 使用规则](./TRADEMARK.md)
+- [版权声明与第三方开源组件致谢](./NOTICE)
+- [开源许可协议（AGPL-3.0）](./LICENSE)
+
+## 开源许可与商业授权
+
+本仓库源代码采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 许可协议发布，详见 [LICENSE](./LICENSE)。
+
+依据 AGPL-3.0 协议，如果您修改了本软件并通过网络向用户提供服务，您必须依照 AGPL-3.0 条款向网络交互用户提供相应修改后的完整源代码。同时，您必须遵守 [NOTICE](./NOTICE) 中列出的第三方组件许可声明及 [TRADEMARK.md](./TRADEMARK.md) 中的品牌标识规则。
+
+如需在非 AGPL-3.0 条款下进行闭源二次开发、获取商业版独有功能或购买官方收费插件，请查阅插件市场（https://www.violettech.cn/plugins）与商业版说明（https://www.violettech.cn/products/smart），或联系 contact@violettech.cn。
+
+## 社区与反馈
+
+- 问题反馈与功能建议：https://github.com/CNVioletTech/violet-idc/issues
+- 社区交流：QQ 群：801338965（GitHub 上的问题与建议走 Issues）
+- 安全漏洞报告：请勿提交公开 Issue，详见 [SECURITY.md](./SECURITY.md)（联系邮箱：`contact@violettech.cn`）
+
+---
+
+Copyright © 2025–2026 临沂市紫薇网络科技有限公司.

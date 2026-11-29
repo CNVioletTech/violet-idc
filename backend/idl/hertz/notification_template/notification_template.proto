@@ -1,0 +1,113 @@
+// idl/hertz_notification_template_notification_template.proto - 通知/推送模板 HTTP API 定义
+syntax = "proto3";
+
+package notification_template;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/notification_template";
+
+// ==================== 数据模型 ====================
+
+// NotificationTemplateInfo 模板信息
+message NotificationTemplateInfo {
+  int64 id = 1; // 模板ID
+  int64 creator_id = 2; // 创建者ID（管理员）
+  string configname = 3; // 推送渠道（如 sms/email/dingtalk/wecom）
+  string code = 4; // 模板编码（渠道内唯一）
+  string name = 5; // 模板名称
+  optional string metadata = 6; // 模板内容（JSON）
+  int32 status = 7; // 模板状态: 0禁用 1启用
+  string created_at = 8; // 创建时间
+  string updated_at = 9; // 修改时间
+  optional string deleted_at = 10; // 删除时间（软删除）
+}
+
+// ==================== 请求/响应 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// CreateNotificationTemplateReq 创建模板请求
+message CreateNotificationTemplateReq {
+  int64 creator_id = 1 [(api.body) = "creator_id", (api.vd) = "$>0"]; // 创建者ID（管理员）
+  string configname = 2 [(api.body) = "configname", (api.vd) = "len($)>0 && len($)<=64"]; // 推送渠道
+  string code = 3 [(api.body) = "code", (api.vd) = "len($)>0 && len($)<=128"]; // 模板编码
+  string name = 4 [(api.body) = "name", (api.vd) = "len($)>0 && len($)<=128"]; // 模板名称
+  optional string metadata = 5 [(api.body) = "metadata"]; // 模板内容（JSON，可选）
+  optional int32 status = 6 [(api.body) = "status"]; // 模板状态（可选，默认由后端处理）
+}
+
+// GetNotificationTemplateReq 获取模板详情请求
+message GetNotificationTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+}
+
+// ListNotificationTemplateReq 获取模板列表请求
+message ListNotificationTemplateReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string configname = 3 [(api.query) = "configname"]; // 推送渠道筛选（可选）
+  optional string code = 4 [(api.query) = "code"]; // 模板编码筛选（可选）
+  optional string name = 5 [(api.query) = "name"]; // 模板名称筛选（可选，支持模糊）
+  optional int32 status = 6 [(api.query) = "status"]; // 模板状态筛选（可选）
+}
+
+// ListNotificationTemplateResp 获取模板列表响应
+message ListNotificationTemplateResp {
+  repeated NotificationTemplateInfo list = 1; // 模板列表
+  int64 count = 2; // 总数量
+}
+
+// UpdateNotificationTemplateReq 更新模板请求
+message UpdateNotificationTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  optional int64 creator_id = 2 [(api.body) = "creator_id"]; // 创建者ID（可选）
+  optional string configname = 3 [(api.body) = "configname"]; // 推送渠道（可选）
+  optional string code = 4 [(api.body) = "code"]; // 模板编码（可选）
+  optional string name = 5 [(api.body) = "name"]; // 模板名称（可选）
+  optional string metadata = 6 [(api.body) = "metadata"]; // 模板内容（JSON，可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 模板状态（可选）
+}
+
+// DeleteNotificationTemplateReq 删除模板请求（软删除）
+message DeleteNotificationTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+}
+
+// ==================== 服务定义 ====================
+
+service NotificationTemplateService {
+  // CreateNotificationTemplate 创建模板
+  // POST /api/v1/admin/notification-templates
+  rpc CreateNotificationTemplate(CreateNotificationTemplateReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/notification-templates"; 
+  }
+
+  // GetNotificationTemplate 获取模板详情
+  // GET /api/v1/admin/notification-templates/:id
+  rpc GetNotificationTemplate(GetNotificationTemplateReq) returns (NotificationTemplateInfo) {
+    option (api.get) = "/api/v1/admin/notification-templates/:id";
+  }
+
+  // ListNotificationTemplate 获取模板列表
+  // GET /api/v1/admin/notification-templates?page=1&limit=20
+  rpc ListNotificationTemplate(ListNotificationTemplateReq) returns (ListNotificationTemplateResp) {
+    option (api.get) = "/api/v1/admin/notification-templates";
+  }
+
+  // UpdateNotificationTemplate 更新模板
+  // PUT /api/v1/admin/notification-templates/:id
+  rpc UpdateNotificationTemplate(UpdateNotificationTemplateReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/notification-templates/:id";
+  }
+
+  // DeleteNotificationTemplate 删除模板（软删除）
+  // DELETE /api/v1/admin/notification-templates/:id
+  rpc DeleteNotificationTemplate(DeleteNotificationTemplateReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/notification-templates/:id";
+  }
+}

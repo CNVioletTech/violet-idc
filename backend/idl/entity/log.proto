@@ -1,0 +1,101 @@
+// idl/entity/log.proto; API操作日志实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Log API操作日志表
+message Log {
+  option (orm.table) = "log";
+  option (orm.table_comment) = "API操作日志表";
+  option (orm.indexes) = { name: "idx_log_created_at" columns: "created_at" };
+  option (orm.indexes) = { name: "idx_log_route" columns: "route" };
+  option (orm.indexes) = { name: "idx_log_method" columns: "method" };
+  option (orm.indexes) = { name: "idx_log_ip" columns: "ip" };
+  option (orm.indexes) = { name: "uk_log_request_id" columns: "request_id" unique: true };
+  option (orm.indexes) = { name: "idx_log_method_route" columns: "method" columns: "route" };
+  option (orm.foreign_keys) = {
+    column: "user_id"
+    foreign_table: "users"
+    foreign_column: "id"
+    on_delete: SET_NULL
+  };
+  option (orm.foreign_keys) = {
+    column: "admin_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: SET_NULL
+  };
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 请求ID
+  string request_id = 11 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "请求ID"
+  ];
+
+  // 用户ID【可空】
+  optional int64 user_id = 2 [
+    (orm.type) = "bigint",
+    (orm.comment) = "用户ID"
+  ];
+
+  // 管理员ID【可空】
+  optional int64 admin_id = 3 [
+    (orm.type) = "bigint",
+    (orm.comment) = "管理员ID"
+  ];
+
+  // IP
+  string ip = 4 [
+    (orm.type) = "inet",
+    (orm.not_null) = true,
+    (orm.comment) = "IP"
+  ];
+
+  // HTTP Method
+  string method = 5 [
+    (orm.type) = "varchar(16)",
+    (orm.not_null) = true,
+    (orm.comment) = "HTTP Method"
+  ];
+
+  // 路径
+  string route = 6 [
+    (orm.type) = "varchar(512)",
+    (orm.not_null) = true,
+    (orm.comment) = "路径"
+  ];
+
+  // 请求头【可空】
+  optional string headers = 7 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "请求头"
+  ];
+
+  // 请求体【可空】
+  optional string request = 8 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "请求体"
+  ];
+
+  // 响应【可空】
+  optional string response = 9 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "响应"
+  ];
+
+  // 创建时间
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

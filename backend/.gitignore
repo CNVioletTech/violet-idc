@@ -1,0 +1,72 @@
+*.o
+*.a
+*.so
+_obj
+_test
+*.[568vq]
+[568vq].out
+*.cgo1.go
+*.cgo2.c
+_cgo_defun.c
+_cgo_gotypes.go
+_cgo_export.*
+_testmain.go
+*.exe
+*.exe~
+*.test
+*.prof
+*.rar
+*.zip
+*.gz
+*.psd
+*.bmd
+*.cfg
+*.pptx
+*.log
+*.env
+*nohup.out
+*settings.pyc
+*.sublime-project
+*.sublime-workspace
+!.gitkeep
+.DS_Store
+/.idea
+/.vscode
+/bin/
+/output
+*.local.yml
+dumped_hertz_remote_config.json
+/migrate
+
+# 本地编译产物 (services/notification 的二进制)
+/notification
+
+# 本地 compose 端口等覆盖
+docker-compose.override.yml
+
+# 本地编译产物
+/seed
+smart-server-local
+
+# 工具编译产物
+/listfiltercheck
+/enumgen
+
+# 内置商店模板的运行时释放目录（源在 internal/builtintpl/assets，启动时写出）
+/storage/templates/shop/
+licprobe
+/envcheck
+
+# 前端产物内嵌目录：由 make web-assets 填充，只提交占位文件
+internal/webassets/console/*
+!internal/webassets/console/.keep
+
+# make dist 产物
+/dist/
+
+# 发布签名私钥，绝不进仓库
+release-key.pem
+*.pem
+
+# Claude Code 本机权限配置（会带上本机命令里的口令），不进仓库
+.claude/settings.local.json

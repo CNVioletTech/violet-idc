@@ -1,0 +1,29 @@
+# listfiltercheck 登记表
+#
+# 格式:  <pkg>.<ReqType>.<Field> | <理由>
+#
+# 理由以 TODO: 开头  = 已知存量缺口，工具只提示不阻塞，等着被修
+# 理由不以 TODO: 开头 = 经过判断确认无需处理的永久豁免（例如该字段本来就不是筛选条件）
+#
+# 规则：
+#   1. 新增条目必须写理由，空理由直接报错
+#   2. 条目一旦不再命中（说明问题修好了）工具会报 stale，必须删掉该行
+#   3. 往这里加一行就能让检查通过 —— 所以这个文件的 diff 必须在 review 里被看到
+
+admin.ListAdminReq.Email | TODO: 存量缺口，admins.email 有唯一索引不在 AdminFindListReq 里，需走 FindByEmail 单条查询再与其它条件交叉校验；前端 sys/admins 无搜索框，暂无 UI 调用方
+admin.ListAdminReq.Username | TODO: 存量缺口，同 Email（uk_admins_username），需走 FindByUsername；前端 sys/admins 无搜索框，暂无 UI 调用方
+admin_log.ListLogReq.Id | TODO: 存量缺口，LogFindListReq 无同名字段；且 ListLog 未在 biz/router 注册、logs 表也不存在，接口不可达，无 UI 调用方
+admin_log.ListLogReq.RequestId | TODO: 存量缺口，同 Id，接口未注册路由且 logs 表不存在，无 UI 调用方
+admin_user.ListAdminUserReq.Username | TODO: 存量缺口，ListAdminUser 未在 biz/router 注册（/v1/admin/users 走的是已修好的 user.ListUser），死代码，无 UI 调用方
+billing.PayInvoiceReq.ReturnUrl | TODO: 存量缺口，字段在本函数内既没有被显式读取，也没有同名的仓储字段可供泛型拷贝搬运
+coupon.AdminListCouponReq.CouponCode | TODO: 存量缺口，coupons.code 有唯一索引（uk_coupons_code）不在 CouponFindListReq 里，需走 FindByCode 单条查询再交叉校验；前端 catalog/coupons 无搜索框，暂无 UI 调用方
+coupon.ListCouponReq.CouponType | TODO: 存量缺口，类型存在 coupon_templates 上、coupons 表无该列，需 join 后过滤；前端 market/coupons 无筛选，暂无 UI 调用方
+notification_config.ListNotificationConfigReq.Configname | TODO: 存量缺口，configname 有唯一索引不在 NotificationConfigFindListReq（只有 Enabled）里，需走单条查询；前端 ops/notify-configs 无搜索框，暂无 UI 调用方
+notification_config.ListNotificationConfigReq.IncludeDeleted | TODO: 存量缺口，要改的是 FindList 的 deleted_at 软删过滤而非搬运一个筛选值；无 UI 调用方
+payment.AdminListTransactionRecordReq.PayMethod | TODO: 存量缺口，transaction_records 表没有 pay_method 列，接不上；需要先决定改表还是下线该参数
+payment.ListTransactionRecordReq.TransactionType | TODO: 存量缺口，改法同管理端（transactionTypeName 转成字符串后挂 repo 的 Type）；用户端 /v1/transaction-records 前端没有任何调用方，故未随管理端一起修
+pricing.ListPricingPlanReq.BillingType | TODO: 存量缺口，HTTP 是 int32 而 pricing_plans.billing_type 是字符串，需转换后挂 PricingPlanFindListReq.BillingType；前端 catalog/pricing 无筛选，暂无 UI 调用方
+product.ListProductReq.BillingType | TODO: 存量缺口，products 存的是 billing_types(jsonb 数组) 且 HTTP 是 int32，需转换 + jsonb 包含查询；前端 catalog/products 只筛名称与状态，暂无 UI 调用方
+service_instance.AdminListServiceInstanceReq.BillingType | TODO: 存量缺口，HTTP 是 int32 而 service_instances.billing_type 是字符串，需转换后挂 ServiceInstanceFindListReq.BillingType；前端 admin-tenant/instances 只筛状态，暂无 UI 调用方
+tenant.AdminListTenantReq.Code | TODO: 存量缺口，tenants 表没有 code 列，接不上；需要先决定改表还是下线该参数
+usage.AdminCreateUsageRecordReq.Extra | TODO: 存量缺口，字段在本函数内既没有被显式读取，也没有同名的仓储字段可供泛型拷贝搬运

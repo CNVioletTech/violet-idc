@@ -1,0 +1,10 @@
+{{define "content"}}
+{{- $n := .News}}
+<section class="phero photo"><div class="bg" style="background-image:url({{asset "img/photo-noc.webp"}})"></div><div class="sf-in" style="min-height:240px"><div>
+  <div class="crumb"><a href="/">首页</a> / 新闻与公告</div><h1>新闻与公告</h1><p>产品上新、维护通知和活动消息都在这里</p></div></div></section>
+<div class="sf-in nwrap"><div>
+  {{if $n.Categories}}<div class="ntabs fchips"><a href="/news.html"{{if not $n.Cur}} aria-current="true"{{end}}>全部</a>{{range $n.Categories}}<a href="/news.html?category={{.}}"{{if eq . $n.Cur}} aria-current="true"{{end}}>{{.}}</a>{{end}}</div>{{end}}
+  {{range $n.Articles}}<a class="nitem" href="{{.URL}}"><div class="th" style="background-image:url({{if .Cover}}{{.Cover}}{{else}}{{asset "img/photo-dc.webp"}}{{end}})"></div><div>{{with .Category}}<span class="chip">{{.}}</span>{{end}}<h3>{{.Title}}</h3>{{with .Summary}}<p>{{.}}</p>{{end}}<div class="meta"><span>{{.Date}}</span><span>阅读 {{.Views}}</span></div></div></a>{{else}}<div class="lempty">这个分类下还没有文章</div>{{end}}
+  {{if gt (len $n.Pages) 1}}<div class="pager">{{if $n.Prev}}<a href="/news.html?{{with $n.Cur}}category={{.}}&{{end}}page={{$n.Prev}}">‹</a>{{end}}{{range $n.Pages}}<a href="/news.html?{{with $n.Cur}}category={{.}}&{{end}}page={{.}}"{{if eq . $n.Page}} class="on"{{end}}>{{.}}</a>{{end}}{{if $n.Next}}<a href="/news.html?{{with $n.Cur}}category={{.}}&{{end}}page={{$n.Next}}">›</a>{{end}}</div>{{end}}
+</div>{{template "news-side" .}}</div>
+{{end}}

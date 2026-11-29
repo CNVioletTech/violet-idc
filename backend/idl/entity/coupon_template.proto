@@ -1,0 +1,154 @@
+// idl/entity/coupon_template.proto; 优惠券模板实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// CouponTemplate 优惠券模板表 - 优惠券发放规则定义
+message CouponTemplate {
+  option (orm.table) = "coupon_templates";
+  option (orm.table_comment) = "优惠券模板表";
+  option (orm.indexes) = { name: "idx_ct_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_ct_type" columns: "type" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 模板名称
+  string name = 2 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "模板名称"
+  ];
+
+  // 优惠类型
+  string type = 3 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "优惠类型: discount_rate/discount_amount/credit/free_trial"
+  ];
+
+  // 面值/折扣率
+  string value = 4 [
+    (orm.type) = "numeric(12,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "面值/折扣率"
+  ];
+
+  // 最低消费
+  string min_order_amount = 5 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "最低消费"
+  ];
+
+  // ==================== 适用范围 ====================
+
+  // 适用商品列表
+  optional google.protobuf.Struct applicable_products = 6 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "适用商品列表"
+  ];
+
+  // 适用分类
+  optional google.protobuf.Struct applicable_categories = 7 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "适用分类"
+  ];
+
+  // ==================== 发放限制 ====================
+
+  // 总发放量
+  int32 max_uses_total = 8 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "总发放量(0无限)"
+  ];
+
+  // 每用户限领
+  int32 max_uses_per_user = 9 [
+    (orm.type) = "integer",
+    (orm.default) = "1",
+    (orm.comment) = "每用户限领"
+  ];
+
+  // 已使用数量
+  int32 used_count = 10 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "已使用数量"
+  ];
+
+  // 已发放数量
+  int32 issued_count = 11 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "已发放数量"
+  ];
+
+  // 是否可叠加
+  bool stackable = 12 [
+    (orm.type) = "boolean",
+    (orm.default) = "false",
+    (orm.comment) = "是否可叠加"
+  ];
+
+  // ==================== 有效期 ====================
+
+  // 领取后有效天数
+  optional int32 valid_days = 13 [
+    (orm.type) = "integer",
+    (orm.comment) = "领取后有效天数"
+  ];
+
+  // 固定生效时间
+  optional int64 valid_from = 14 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "固定生效时间"
+  ];
+
+  // 固定失效时间
+  optional int64 valid_to = 15 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "固定失效时间"
+  ];
+
+  // 状态
+  int32 status = 16 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用 3已过期"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 扩展信息
+  optional string extra = 17 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扩展信息"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

@@ -1,0 +1,110 @@
+// idl/entity/NotificationTemplate.proto; 通知/推送模板实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// NotificationTemplate 通知/推送模板表
+message NotificationTemplate {
+  option (orm.table) = "notification_templates";
+  option (orm.table_comment) = "通知/推送模板表";
+
+  option (orm.indexes) = { name: "uk_notification_templates_configname_code" columns: "configname" columns: "code" unique: true };
+  option (orm.indexes) = { name: "idx_notification_templates_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_notification_templates_created_at" columns: "created_at" };
+  option (orm.indexes) = { name: "idx_notification_templates_deleted_at" columns: "deleted_at" };
+
+  option (orm.checks) = { name: "chk_notification_templates_status" expr: "status in (0,1)" };
+
+  option (orm.foreign_keys) = {
+    column: "creator"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  option (orm.foreign_keys) = {
+    column: "configname"
+    foreign_table: "notification_config"
+    foreign_column: "configname"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 创建者(管理员ID)
+  int64 creator_id = 2 [
+    (orm.column) = "creator",
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "创建者(管理员ID)"
+  ];
+
+  // 推送渠道（外键到 notification_config.configname）
+  string configname = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "推送渠道"
+  ];
+
+  // 模板编码(渠道内唯一)
+  string code = 4 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "模板编码(渠道内唯一)"
+  ];
+
+  // 模板名称
+  string name = 5 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "模板名称"
+  ];
+
+  // 模板内容（JSON）
+  optional string metadata = 6 [
+    (orm.column) = "matedata",
+    (orm.type) = "jsonb",
+    (orm.comment) = "模板内容(JSON)"
+  ];
+
+  // 模板状态:
+  int32 status = 7 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.not_null) = true,
+    (orm.comment) = "模板状态: 0禁用 1启用"
+  ];
+
+  // ==================== 时间字段 ====================
+
+  // 创建时间
+  int64 created_at = 8 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 修改时间
+  int64 updated_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间（软删除）
+  optional int64 deleted_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间(软删除)"
+  ];
+}

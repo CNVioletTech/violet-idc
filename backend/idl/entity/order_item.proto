@@ -1,0 +1,136 @@
+// idl/entity/order_item.proto; 订单项实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// OrderItem 订单项表 - 订单中的具体商品项
+message OrderItem {
+  option (orm.table) = "order_items";
+  option (orm.table_comment) = "订单项表";
+  option (orm.indexes) = { name: "idx_oi_order_id" columns: "order_id" };
+  option (orm.indexes) = { name: "idx_oi_service_instance_id" columns: "service_instance_id" };
+  option (orm.indexes) = { name: "idx_oi_product_id" columns: "product_id" };
+  option (orm.foreign_keys) = { column: "order_id" foreign_table: "orders" foreign_column: "id" on_delete: CASCADE };
+  option (orm.foreign_keys) = { column: "product_id" foreign_table: "products" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 订单ID
+  int64 order_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "订单ID"
+  ];
+
+  // 关联的服务实例ID
+  optional int64 service_instance_id = 3 [
+    (orm.type) = "bigint",
+    (orm.comment) = "关联的服务实例ID"
+  ];
+
+  // 商品ID
+  int64 product_id = 4 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "商品ID"
+  ];
+
+  // 商品名称快照
+  string product_name = 5 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "商品名称快照"
+  ];
+
+  // ==================== 规格与计价快照 ====================
+
+  // 规格快照
+  google.protobuf.Struct specs_snapshot = 6 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "规格快照"
+  ];
+
+  // 计价快照
+  google.protobuf.Struct pricing_snapshot = 7 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "计价快照"
+  ];
+
+  // ==================== 价格信息 ====================
+
+  // 数量
+  int32 quantity = 8 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "数量"
+  ];
+
+  // 单价
+  string unit_price = 9 [
+    (orm.type) = "numeric(12,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "单价"
+  ];
+
+  // 金额
+  string amount = 10 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.comment) = "金额"
+  ];
+
+  // ==================== 计费信息 ====================
+
+  // 订单项类型
+  string type = 11 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "订单项类型: new/renew/upgrade/downgrade"
+  ];
+
+  // 计费类型
+  string billing_type = 12 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "计费类型"
+  ];
+
+  // 计费周期
+  optional string billing_cycle = 13 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "计费周期"
+  ];
+
+  // 计费周期开始
+  optional int64 billing_period_start = 14 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "计费周期开始"
+  ];
+
+  // 计费周期结束
+  optional int64 billing_period_end = 15 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "计费周期结束"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

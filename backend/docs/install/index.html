@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Cloud 安装部署手册</title>
+<meta name="description" content="Smart Cloud 的安装、配置、HTTPS、授权激活、备份、升级与排错：从一台空的 Linux 服务器到可对外营业的站点。">
+<link rel="stylesheet" href="docs.css">
+<style>[hidden]{display:none!important}</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><div class="brand-mark">SC</div><div><div class="brand-name">Smart Cloud</div><div class="brand-sub">安装部署手册</div></div></div>
+  <input class="nav-search" id="nav-search" type="search" placeholder="搜索本手册…" aria-label="搜索">
+  <nav class="nav" id="nav">
+    <div class="nav-group"><div class="nav-group-title">开始</div>
+      <a href="#overview">装完你会得到什么</a>
+      <a href="#requirements">环境要求</a>
+      <a href="#baota">安装（一）宝塔面板</a>
+      <a href="#quickstart">安装（二）Docker 一键包</a>
+      <a href="#firstrun">首次初始化与登录</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">配置</div>
+      <a href="#config">两个配置文件</a>
+      <a href="#tls">域名与 HTTPS</a>
+      <a href="#cdn">前置 CDN / 反向代理</a>
+      <a href="#license">授权激活</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">日常运维</div>
+      <a href="#layout">目录与数据</a>
+      <a href="#ops">启停与查日志</a>
+      <a href="#backup">备份与恢复</a>
+      <a href="#upgrade">升级与回滚</a>
+      <a href="#migrate">从旧系统迁移</a>
+      <a href="#uninstall">卸载</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">出问题时</div>
+      <a href="#troubleshoot">排错手册</a>
+      <a href="#checklist">上线检查表</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">供应商</div>
+      <a href="#build">从源码打包</a>
+      <a href="#remote">开发机一键部署</a>
+    </div>
+  </nav>
+</aside>
+<main class="main">
+<button class="menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">☰ 目录</button>
+
+<section>
+<div class="eyebrow">Smart Cloud · 安装部署</div>
+<h1 id="overview">安装部署手册</h1>
+<p class="lede">从一台空的 Linux 服务器，到一个能对外接单、自动开通、自动出账的站点。全程用官方安装包，一条命令，不需要懂 Go、不需要自己配 Nginx 和数据库。</p>
+<div class="meta-row"><span>适用版本 <b>1.9.x</b></span><span>目标系统 <b>Linux x86_64</b></span><span>安装方式 <b>宝塔面板（单文件）/ Docker</b></span><span>预计耗时 <b>10–20 分钟</b></span></div>
+<div class="callout"><span class="t">两条安装路线，选一条</span><p><b>宝塔面板（单文件）</b>：上传一个可执行文件、改两行配置、在面板里点「添加 Go 项目」。数据库用面板的 PostgreSQL，证书用面板的一键 SSL。装惯了面板就走这条。<br><b>Docker 一键包</b>：一条 <code>install.sh</code> 起五个容器（含数据库、缓存、队列、Nginx、certbot），依赖全在包里，机器上只需要 Docker。要求环境干净、追求与我们测过的环境完全一致就走这条。<br>两条路线用的是<b>同一个程序</b>，功能没有差别，后续都能一键在线更新。</p></div>
+
+<h2 id="overview-1">装完之后有三个入口</h2>
+<div class="tbl"><table>
+<thead><tr><th>入口</th><th>地址</th><th>给谁用</th></tr></thead>
+<tbody>
+<tr><td class="f">官网</td><td><code>https://你的域名/</code></td><td>访客。首页、商品、活动、公告，内容全部在后台可改</td></tr>
+<tr><td class="f">用户端</td><td><code>https://你的域名/console/</code></td><td>你的客户：下单、续费、管理自己的实例与账单</td></tr>
+<tr><td class="f">管理端</td><td><code>https://你的域名/console/e/&lt;入口码&gt;</code></td><td>你和你的员工。<b>只有带入口码的地址能打开管理员登录页</b></td></tr>
+</tbody></table></div>
+<div class="callout"><span class="t">为什么管理端要带入口码</span><p>公开的 <code>/console/login</code> 只登录普通用户；管理员登录页藏在一段随机入口码后面，不带码的请求一律 404，扫描器扫不到后台。入口码在首次安装时随机生成，安装脚本最后会打印出来，也可以随时在管理端 <span class="ui">系统管理 › 后台入口</span> 里更换。</p></div>
+
+<h2 id="overview-2">装出来的是什么</h2>
+<p>一套 Docker Compose 编排的六个容器，全部落在同一台机器上：</p>
+<div class="tbl"><table>
+<thead><tr><th>容器</th><th>作用</th><th>数据落在</th></tr></thead>
+<tbody>
+<tr><td class="f">smart-web</td><td>Nginx：对外的 80 / 443，静态站与反向代理，TLS 终结</td><td>—</td></tr>
+<tr><td class="f">smart-backend</td><td>主程序：官网/用户端/管理端的接口、计费任务、开通调度</td><td><code>data/uploads</code>、<code>data/logs</code></td></tr>
+<tr><td class="f">smart-postgres</td><td>PostgreSQL 16：业务数据的唯一真相</td><td><code>data/postgres</code></td></tr>
+<tr><td class="f">smart-redis</td><td>缓存与限流</td><td><code>data/redis</code></td></tr>
+<tr><td class="f">smart-nats</td><td>消息队列：通知投递、异步开通</td><td><code>data/nats</code></td></tr>
+<tr><td class="f">smart-certbot</td><td>Let's Encrypt 证书续期（每 12 小时检查一次）</td><td><code>data/letsencrypt</code></td></tr>
+</tbody></table></div>
+<p>控制台与官网的前端产物编译进了主程序二进制，没有单独的前端容器，也不需要单独发布前端。</p>
+</section>
+
+<section>
+<h2 id="requirements">环境要求</h2>
+<div class="two-col">
+<div class="card"><h4>机器</h4><ul>
+<li>Linux <b>x86_64</b>（脚本会先检查，arm 机器装不了）</li>
+<li>Docker Engine + <b>compose v2 插件</b>（<code>docker compose version</code> 能输出版本）</li>
+<li><b>root</b> 权限：要给数据目录设属主</li>
+<li>建议 2 核 4G 起、磁盘 40G 以上；跑得动之后按客户量加</li>
+</ul></div>
+<div class="card"><h4>网络</h4><ul>
+<li>入站放行 <b>80 / 443</b>（80 不能省：Let's Encrypt 的 HTTP-01 校验和 http→https 跳转都走它）</li>
+<li>出站要能访问：授权服务器（激活与在线更新）、Let's Encrypt、Docker 镜像源</li>
+<li>要上 HTTPS 就先把域名 A 记录解析到这台机器的公网 IP</li>
+<li>服务器时间要准（建议开 NTP）：签名与定时任务都按时间算</li>
+</ul></div>
+</div>
+<div class="callout warn"><span class="t">先想清楚域名</span><p>域名不只是给证书用的：<b>授权与域名绑定</b>。Docker 安装脚本会把 <code>.env</code> 里的 <code>DOMAIN</code> 同步成后端的 <code>APP_LICENSE_DOMAIN</code>；单文件部署则是你自己在 <code>smart.conf</code> 里填 <code>APP_LICENSE_DOMAIN</code>。启用了授权却没填域名，程序会拒绝启动。先把域名定下来再装，比装完再改省事。</p></div>
+<h3 id="requirements-1">走宝塔面板时的额外要求</h3>
+<ul>
+<li>宝塔面板 Linux 版（8.x 及以上），能进「软件商店」</li>
+<li>软件商店安装 <b>PostgreSQL 14 或更高版本</b>。<b>不是 MySQL</b>——这套系统只支持 PostgreSQL。装完不用手工建库，安装第 1 步有一条 <code>./smart initdb</code> 全包了</li>
+<li>软件商店安装 <b>Nginx</b>（建站与反代要用，面板默认就装了）</li>
+<li>磁盘留 1G 以上：主程序单文件约 130MB，加上上传文件与日志</li>
+<li>不需要 Docker，也不需要 Go 环境——交付的是编译好的可执行文件</li>
+</ul>
+</section>
+
+
+<section>
+<h2 id="baota">安装（一）：宝塔面板（单文件）</h2>
+<p>整个交付物只有两个文件：主程序 <code>smart</code> 和配置文件 <code>smart.conf</code>。控制台、官网、商店模板、多语言文案全部编译在主程序里，所以不需要单独部署前端，也没有第二个可执行文件要跑。</p>
+
+<ol class="steps">
+
+<li><b>装 PostgreSQL、建库，并给库授权</b>
+<p>面板 <span class="ui">软件商店</span> 搜索 PostgreSQL 安装（选 14 及以上）。装好后在它的管理页里建一个数据库和一个用户，记下<b>库名、用户名、密码</b>。</p>
+<p>建库和授权<b>不用你操心</b>：把库名、用户名、密码想好填进 <code>smart.conf</code>（下一步），程序<b>第一次启动时会自己准备好</b>——库不存在就建、用户不存在就建、补上建表权限，然后继续启动。</p>
+<p>你只需要知道一件事：<b>程序得有一个"有授权能力的身份"才能做这件事</b>，二选一——</p>
+<div class="tbl"><table>
+<thead><tr><th>你的情况</th><th>要做什么</th></tr></thead>
+<tbody>
+<tr><td>程序以 <b>root</b> 运行（systemd 默认、面板里运行用户填 root）</td><td><b>什么都不用做</b>。程序直接用本机的 <code>postgres</code> 超级用户</td></tr>
+<tr><td>程序以 <b>www</b> 运行（宝塔 Go 项目的默认）</td><td>在 <code>smart.conf</code> 里填一行超级用户连接串（面板的 PostgreSQL 管理页里能看到口令）：<br><code>APP_DATABASE_SUPERUSER_URL=postgres://postgres:口令@127.0.0.1:5432/postgres</code><br><b>用完程序会把这一行自己删掉</b>，超级用户口令不会留在磁盘上</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="t">为什么要这一步</span><p>PostgreSQL <b>15 起 <code>public</code> 模式不再允许普通用户建表</b>，而面板建库的做法通常是「建库 + 建用户 + <code>GRANT ALL ON DATABASE</code>」——那句给的是<b>库级</b>权限，不含模式级的建表权限。结果是连得上、也读得到，但一建表就被拒（<code>permission denied for schema public</code>）。而<b>授权只能由有权限的身份来做</b>，应用账号给不了自己权限——上面那两条正是把这个身份交给程序的两种方式。</p></div>
+<p>想在启动前先确认，或事后手动补一次：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">./smart initdb --check                                              # 只看不改
+sudo ./smart initdb                                                 # 用本机 postgres 超级用户修
+./smart initdb --dsn 'postgres://postgres:口令@127.0.0.1:5432/postgres'   # 库在别的机器上时</pre></div>
+</li>
+
+<li><b>上传并解压程序</b>
+<p>面板 <span class="ui">文件</span> → 进入 <code>/www/wwwroot</code> → 新建目录 <code>smart</code> → 上传安装包 → 右键解压。解压后目录里应该有 <code>smart</code>、<code>smart.conf</code>、<code>README.md</code>。</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart
+tar xzf smart-1.9.0-single.tar.gz --strip-components=1
+chmod +x smart
+chown -R www:www /www/wwwroot/smart</pre></div>
+<div class="callout warn"><span class="t">目录属主必须改成 www</span><p>程序以 <code>www</code> 用户运行，要往这个目录写上传文件、日志，<b>在线更新时还要替换掉它自己那个文件</b>。属主不对的表现是：能启动、能打开页面，但一上传就失败、一升级就回滚。</p></div>
+</li>
+
+<li><b>改配置：只有两处必填</b>
+<p>面板里双击 <code>smart.conf</code> 编辑，或用命令行 <code>vi</code>。格式是一行一个 <code>变量名=值</code>，等号两边不要加空格，值不要加引号。</p>
+<div class="code"><span class="lang">ini</span><pre data-lang="ini"># 数据库：把用户名、密码、库名换成上一步建的
+APP_DATABASE_URL=postgres://smart:你的密码@127.0.0.1:5432/smart?sslmode=disable
+
+# 站点域名，不带 http:// 和端口。授权与它绑定，必须填对
+APP_LICENSE_DOMAIN=cloud.example.com</pre></div>
+<p>其余保持原样。<b>JWT 等密钥留空即可</b>——首次启动时程序会自己生成随机密钥并写回这个文件。密码里带 <code>@ : / ? #</code> 这类字符时要按 URL 编码写（<code>@</code> 写成 <code>%40</code>）。</p>
+<div class="callout"><span class="t">端口在两个地方，必须一致</span><p><code>smart.conf</code> 里的 <code>APP_SERVER_PORT</code>（默认 8848）与下一步面板「Go 项目」里填的<b>项目端口</b>必须是同一个数字。填四位数、挑一个没被占用的（<code>ss -lntp | grep 8848</code> 看有没有人占）。这是这条安装路线上最容易错的一处。</p></div>
+</li>
+
+<li><b>在面板里添加 Go 项目</b>
+<p><span class="ui">网站 › Go 项目 › 添加项目</span>，按下表填：</p>
+<div class="tbl"><table>
+<thead><tr><th>字段</th><th>填什么</th></tr></thead>
+<tbody>
+<tr><td class="f">项目执行文件</td><td><code>/www/wwwroot/smart/smart</code></td></tr>
+<tr><td class="f">项目名称</td><td><code>smart</code>（随意）</td></tr>
+<tr><td class="f">项目端口</td><td><code>8848</code>，与 <code>smart.conf</code> 里一致；勾上「放行端口」</td></tr>
+<tr><td class="f">执行命令</td><td><code>/www/wwwroot/smart/smart</code>（就是执行文件本身，不带参数）</td></tr>
+<tr><td class="f">环境变量</td><td>选「无」。配置从 <code>smart.conf</code> 读，不用在这里填</td></tr>
+<tr><td class="f">运行用户</td><td><code>www</code></td></tr>
+<tr><td class="f">开机启动</td><td><b>勾上</b>。面板自带守护进程，每 120 秒检查一次，挂了会自动拉起</td></tr>
+<tr><td class="f">绑定域名</td><td>填已解析到这台机器的域名。面板会自动建一个反代站点</td></tr>
+</tbody></table></div>
+<p>首次要装 Go SDK 时，面板会在 <span class="ui">Go 项目 › SDK版本管理</span> 里提示——本程序是编译好的，<b>不需要装 Go SDK</b>，装了也不影响。</p>
+</li>
+
+<li><b>启动，然后看日志抄账号</b>
+<p>点「启动」。第一次启动会自动建表（几十秒）、生成密钥、创建超级管理员，并把登录信息打在<b>项目日志</b>里：</p>
+<div class="code"><span class="lang">text</span><pre data-lang="text">====================================================
+  初始化完成。以下信息只显示这一次，请立即保存。
+
+  管理员账号: admin
+  管理员密码: xxxxxxxxxxxxxxxxxxxxxxxx
+  后台入口码: 7f3c2a
+  后台地址:   https://&lt;你的域名&gt;/console/e/7f3c2a
+  用户端:     https://&lt;你的域名&gt;/console/
+====================================================</pre></div>
+<p>同样的内容会写一份到 <code>/www/wwwroot/smart/install-info.txt</code>（权限 600）。<b>改完密码后请把它删掉。</b></p>
+<div class="callout warn"><span class="t">不带入口码打不开后台</span><p><code>/console/e/&lt;入口码&gt;</code> 才是管理端登录页，不带码的请求一律 404 —— 扫描器看不到后台，这是有意设计的。入口码丢了可以在服务器上看 <code>install-info.txt</code>，或者登录后在 <span class="ui">系统管理 › 后台入口</span> 里改一个新的。</p></div>
+</li>
+
+<li><b>补反代配置，然后开 HTTPS</b>
+<p>面板生成的站点配置只是最基本的反代，要补几处，否则会出现「站点能打开、但某个功能坏了」这种最难查的故障。打开 <span class="ui">网站 › 你的站点 › 配置文件</span>（Go 项目在 <span class="ui">Go 项目 › 设置 › 配置文件</span>），分两步：</p>
+<p><b>① 在面板已有的 <code>location / {</code> 里加一行</b>（面板在「HTTP反向代理相关配置」那一段里已经生成过 <code>location /</code>，<b>不要再粘一份新的</b>——同一个站点出现两段 <code>location /</code>，保存时会报 <code>duplicate location "/"</code>）。找到它里面的 <code>proxy_set_header X-Forwarded-For …;</code>，在下面加：</p>
+<div class="code"><span class="lang">nginx</span><pre data-lang="nginx"># 少了它：站点是 https，程序却以为自己在 http 上，
+# 支付回调地址、登录 Cookie 的 Secure 标记全部会错
+proxy_set_header X-Forwarded-Proto $scheme;</pre></div>
+<p><b>② 把下面这几段粘进 <code>server { … }</code> 里</b>（放在面板那段 <code>location /</code> 的后面、<code>server</code> 结尾的 <code>}</code> 之前）：</p>
+<div class="code"><span class="lang">nginx</span><pre data-lang="nginx"># 少了它：模板包、数据迁移文件上传报 413（面板默认通常只有 50m）
+client_max_body_size 64m;
+
+# 少了这段：控制台的实时刷新退回 60 秒轮询（页面「有点卡」但不报错），
+# noVNC 远程控制台直接连不上
+location ~ ^/api/v1/(admin/ws|ws|console/ws/) {
+    proxy_pass http://127.0.0.1:8848;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+# 只有把本站作为供应商对接魔方时才需要：
+# 魔方财务 3.x 会拼出 /zjmf//cart/all 这样的双斜杠，要按合并后的路径转发
+location /zjmf/ {
+    rewrite ^ $uri break;
+    proxy_pass http://127.0.0.1:8848;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}</pre></div>
+<p>保存（面板会先检查配置，通过才会生效）。再到 <span class="ui">网站 › 你的站点 › SSL</span> 用 Let's Encrypt 一键签发，勾上「强制 HTTPS」。证书续期由面板负责，不用管。</p>
+<p class="hint">以后在面板里改项目端口、域名时，面板可能重新生成那段 <code>location /</code>，第 ① 步加的那行会丢。不用自己记着查：少了它，后台首页的部署引导条会直接提示。</p>
+</li>
+
+</ol>
+
+<h3 id="baota-1">装完自查三件事</h3>
+<div class="callout ok"><span class="t">反代配错了程序会自己报</span><p>后台首页的部署引导条会显示<b>从真实流量里认出来</b>的反代问题：少传 <code>X-Forwarded-Proto</code>（会被 https 页面发来的请求认出来）、少传 WebSocket 升级头（会被降级成普通请求的 ws 连接认出来），每条都直接给出要粘进站点配置的那一行。改好后 24 小时内提示自动消失。<b>不会报</b>的只有 <code>client_max_body_size</code>——那种请求在 nginx 就被拒了，压根到不了程序这里。</p></div>
+<div class="tbl"><table>
+<thead><tr><th>查什么</th><th>怎么查</th><th>不对的话</th></tr></thead>
+<tbody>
+<tr><td>程序在跑</td><td><code>curl -s http://127.0.0.1:8848/health</code> 返回 <code>{"status":"ok"}</code></td><td>看面板的项目日志，多半是数据库连不上</td></tr>
+<tr><td>反代通了</td><td>浏览器打开 <code>https://域名/</code> 能看到官网</td><td>检查项目端口与站点配置里的 <code>proxy_pass</code> 是不是同一个端口</td></tr>
+<tr><td>协议头对了</td><td>登录后台后不会莫名其妙掉登录</td><td>站点配置里补 <code>X-Forwarded-Proto $scheme</code></td></tr>
+</tbody></table></div>
+
+<h3 id="baota-2">不用面板：systemd</h3>
+<p>没装宝塔的机器，用 systemd 守护也一样，反代自己配一份 Nginx：</p>
+<div class="code"><span class="lang">ini</span><pre data-lang="ini"># /etc/systemd/system/smart.service
+[Unit]
+Description=Smart Cloud
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=www
+WorkingDirectory=/www/wwwroot/smart
+ExecStart=/www/wwwroot/smart/smart
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target</pre></div>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo systemctl daemon-reload
+sudo systemctl enable --now smart
+journalctl -u smart -f</pre></div>
+</section>
+
+<section>
+<h2 id="quickstart">安装（二）：Docker 一键包</h2>
+<ol class="steps">
+<li><b>上传并解开安装包</b>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">tar xzf smart-1.9.0-linux-amd64.tar.gz
+cd smart-1.9.0-linux-amd64</pre></div></li>
+
+<li><b>先跑一次，生成配置</b>
+<p>第一次运行会生成 <code>/opt/smart/.env</code> 与 <code>/opt/smart/backend.env</code>（数据库口令、JWT 密钥等随机生成）。如果你还没填域名而这套包启用了授权，脚本会在这一步停下来，提示你去填 <code>DOMAIN</code>。</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo ./install.sh</pre></div></li>
+
+<li><b>填域名与邮箱</b>
+<p>编辑 <code>/opt/smart/.env</code>：</p>
+<div class="code"><span class="lang">ini</span><pre data-lang="ini"># 已解析到本机公网 IP 的域名；同时是授权绑定的域名
+DOMAIN=cloud.example.com
+# 证书到期提醒邮箱
+EMAIL=ops@example.com</pre></div>
+<p>80 或 443 被别的服务占着，就同时改 <code>HTTP_PORT</code> / <code>HTTPS_PORT</code>。</p></li>
+
+<li><b>再跑一次，完成安装</b>
+<p>脚本会构建镜像、启动全部容器、等后端健康、初始化空系统、签发证书。首次要拉基础镜像，慢的机器十几分钟属于正常。</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo ./install.sh</pre></div></li>
+
+<li><b>保存最后打印的那几行</b>
+<p>管理员账号密码<b>只显示这一次</b>，管理端入口码也在这里。抄下来再关终端。</p>
+<div class="code"><span class="lang">text</span><pre data-lang="text">==&gt; 完成。
+   官网:       https://cloud.example.com/
+   管理端登录: https://cloud.example.com/console/e/7f3c…   ← 只有带入口码的地址能打开登录页，请保存
+   用户端:     https://cloud.example.com/console/</pre></div></li>
+</ol>
+<div class="callout ok"><span class="t">重复执行是安全的</span><p><code>install.sh</code> 可以在同一台机器上反复跑：口令与密钥只在首次生成，之后保留；数据目录不动。换一个新版本的包再跑一次，就是升级。</p></div>
+</section>
+
+<section>
+<h2 id="firstrun">首次初始化与登录</h2>
+<p>两条路线都是<b>自动完成</b>的：建立权限点与菜单、创建超级管理员（随机密码）、生成后台入口码。</p>
+<div class="tbl"><table>
+<thead><tr><th>路线</th><th>什么时候做</th><th>账号密码在哪看</th></tr></thead>
+<tbody>
+<tr><td>宝塔 / 单文件</td><td>程序第一次启动、发现管理员表是空的</td><td>面板的<b>项目日志</b>，以及程序目录下的 <code>install-info.txt</code>（权限 600，改完密码请删掉）</td></tr>
+<tr><td>Docker</td><td><code>install.sh</code> 首次启动成功后执行一次（<code>seed --minimal</code>），靠 <code>/opt/smart/.seeded</code> 标记只跑一次</td><td>安装脚本最后打印的那几行</td></tr>
+</tbody></table></div>
+<p>判据是<b>管理员表为空</b>，所以重启、升级、换机器恢复数据都不会重新初始化，<b>更不会重置已有账号的密码</b>。误删了全部管理员时，可以在服务器上手动补一次：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart seed --i-know     # 单文件
+docker exec smart-backend /app/seed --minimal --i-know   # Docker</pre></div>
+<div class="callout warn"><span class="t">别用带演示数据的初始化</span><p>不带 <code>--minimal</code> 的初始化会造出固定密码的演示账号（<code>admin</code> / <code>demo</code>）和示例商品，只用于开发联调。生产环境永远走 <code>--minimal</code>——安装脚本已经这么做了，你不需要手动执行它。</p></div>
+<h3 id="firstrun-1">登录后先做四件事</h3>
+<ol class="steps">
+<li><b>改掉管理员密码</b>，并在 <span class="ui">系统管理 › 管理员</span> 里给每个同事开各自的账号，不要共用。</li>
+<li><b>激活授权</b>：<span class="ui">系统管理 › 系统授权</span>，见 <a href="#license">授权激活</a>。</li>
+<li><b>换一次后台入口码</b>（可选）：<span class="ui">系统管理 › 后台入口</span>。安装日志里那串码在终端记录、聊天记录里可能到处都是。</li>
+<li><b>按业务把系统配起来</b>：站点信息、支付与通知插件、商品与定价。这部分见《Smart Cloud 使用手册》。</li>
+</ol>
+</section>
+
+<section>
+<h2 id="config">配置文件</h2>
+<p>单文件部署只有一个 <code>smart.conf</code>；Docker 部署有 <code>.env</code> 与 <code>backend.env</code> 两个。两边的变量名是同一套，含义完全一致。</p>
+
+<h3 id="config-0"><code>smart.conf</code> —— 单文件部署</h3>
+<p>放在主程序<b>同一个目录</b>下，启动时自动读取；也可以 <code>./smart -c /别的路径/smart.conf</code> 指定。改完要重启程序（面板：Go 项目 → 重启）。</p>
+<div class="tbl"><table>
+<thead><tr><th>变量</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td class="f">APP_DATABASE_URL</td><td><b>必填</b>。<code>postgres://用户:密码@127.0.0.1:5432/库名?sslmode=disable</code>，密码里的特殊字符要 URL 编码</td></tr>
+<tr><td class="f">APP_LICENSE_DOMAIN</td><td><b>必填</b>。站点域名，不带 <code>http://</code> 和端口。授权与它绑定</td></tr>
+<tr><td class="f">APP_SERVER_HOST<br>APP_SERVER_PORT</td><td>默认只监听 <code>127.0.0.1:8848</code>，对外靠面板的站点反代。端口要与面板「Go 项目」里填的一致</td></tr>
+<tr><td class="f">APP_SECURITY_JWT_SECRET<br>APP_SECURITY_JWT_ADMIN_SECRET<br>APP_SECURITY_REAL_KYC_KEY / _IV</td><td>留空即可：<b>首次启动自动生成并写回本文件</b>。生成之后这个文件等同于本站的钥匙，要备份、权限保持 600，<b>不要手改也不要拷到别的机器</b></td></tr>
+<tr><td class="f">APP_DATA_DIR</td><td>上传文件、日志、模板、授权证书的存放目录。留空 = 配置文件所在目录；数据盘在别处时填绝对路径</td></tr>
+<tr><td class="f">APP_UPDATE_AUTO_RESTART</td><td>保持 <code>true</code>：在线更新替换完程序后自行退出，由面板守护进程拉起新版本</td></tr>
+<tr><td class="f">APP_KITEX_ENABLED</td><td>单机部署保持 <code>false</code>，开着只是白占一个端口</td></tr>
+<tr><td class="f">APP_CACHE_DRIVER<br>APP_MQ_ENABLED</td><td>默认 <code>memory</code> / <code>false</code>：不需要 Redis 与 NATS。装了想用再改</td></tr>
+</tbody></table></div>
+<p>改完心里没底就校验一下变量名（<b>写错不会报错，只会静默退回默认值</b>）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">./smart envcheck smart.conf</pre></div>
+
+<h3 id="config-4">Docker 部署的两个文件</h3>
+<p>都在 <code>/opt/smart</code> 下，权限 600，改完要重启相应容器才生效。</p>
+
+<h3 id="config-1"><code>.env</code> —— 给 Docker Compose 用</h3>
+<div class="tbl"><table>
+<thead><tr><th>变量</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td class="f">DB_PASSWORD<br>REDIS_PASSWORD</td><td>首次安装随机生成。改了要同时清库或改容器里的口令，一般不要动</td></tr>
+<tr><td class="f">HTTP_PORT<br>HTTPS_PORT</td><td>宿主机端口，默认 80 / 443。容器内 Nginx 以非 root 跑在 8080 / 8443</td></tr>
+<tr><td class="f">DOMAIN</td><td>站点域名。<b>同时是授权绑定的域名</b>，安装脚本会同步到 <code>backend.env</code> 的 <code>APP_LICENSE_DOMAIN</code></td></tr>
+<tr><td class="f">EMAIL</td><td>Let's Encrypt 到期提醒邮箱。与 DOMAIN 任一为空就不启用 TLS</td></tr>
+<tr><td class="f">TRUSTED_PROXY_CIDRS</td><td>前置 CDN 时填回源节点网段（空格分隔），见 <a href="#cdn">前置 CDN</a></td></tr>
+<tr><td class="f">APK_MIRROR</td><td>构建运行镜像时的 alpine 软件源，默认阿里云；海外机器留空更快</td></tr>
+<tr><td class="f">APP_VERSION<br>GIT_COMMIT<br>SMART_ROOT<br>*_BUILD_CONTEXT</td><td>由 <code>install.sh</code> 维护，不要手改</td></tr>
+</tbody></table></div>
+
+<h3 id="config-2"><code>backend.env</code> —— 给主程序用</h3>
+<p>变量名必须与程序配置项<b>完全一致</b>：写错不会报错，只会静默退回默认值。安装脚本每次都会用 <code>bin/envcheck</code> 校验这个文件，校验不过就中止。</p>
+<div class="tbl"><table>
+<thead><tr><th>变量</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td class="f">APP_PROJECT_ENV</td><td><code>production</code>。别改成 local，很多安全开关看它</td></tr>
+<tr><td class="f">APP_DATABASE_AUTO_MIGRATE</td><td>启动时自动建表与迁移，保持 <code>true</code>，升级才能自动生效</td></tr>
+<tr><td class="f">APP_SECURITY_JWT_SECRET<br>APP_SECURITY_JWT_ADMIN_SECRET</td><td>用户端与管理端各一把签名密钥，首次随机生成。改了等于让所有人重新登录</td></tr>
+<tr><td class="f">APP_SECURITY_REAL_KYC_KEY / _IV</td><td>实名信息落库前的加密密钥。<b>改了旧数据就解不开</b>，务必随备份一起保管</td></tr>
+<tr><td class="f">APP_SECURITY_RATE_LIMIT_ENABLED</td><td>接口限流，保持 <code>true</code></td></tr>
+<tr><td class="f">APP_SERVER_SWAGGER_ENABLED</td><td>接口调试页。生产必须 <code>false</code>：它把全部接口结构匿名公开</td></tr>
+<tr><td class="f">APP_MODULE_BILLING_ENABLED<br>APP_BILLING_JOBS_ENABLED</td><td>计费模块与计费定时任务（出账、扣款、到期处理）。关掉就不会自动出账</td></tr>
+<tr><td class="f">APP_LICENSE_ENABLED<br>APP_LICENSE_SERVER_URL<br>APP_LICENSE_DOMAIN</td><td>授权开关、授权服务器地址、绑定域名。域名由 <code>install.sh</code> 从 <code>.env</code> 同步，不要手改</td></tr>
+<tr><td class="f">APP_UPDATE_CHANNEL</td><td>在线更新通道：<code>stable</code> 或 <code>beta</code></td></tr>
+<tr><td class="f">APP_OBSERVABILITY_METRICS_*</td><td>Prometheus 指标。默认关；开了就绑回环地址或配上 Basic Auth——<code>/metrics</code> 是匿名可读的</td></tr>
+<tr><td class="f">APP_OAUTH_&lt;PROVIDER&gt;_*</td><td>第三方社交登录的 ID 与密钥。这是唯一需要写在环境变量里的第三方配置</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="t">支付、短信、实名、开通渠道不在这里配</span><p>它们全部是插件，在管理端 <span class="ui">平台运维 › 插件管理</span> 里填，保存即生效，不用重启。写进环境变量的只有社交登录。</p></div>
+
+<h3 id="config-3">改完怎么生效</h3>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
+# 改了 backend.env：重启后端即可
+docker compose -f release/deploy/docker-compose.yml --env-file .env restart backend
+# 改了 .env（端口、域名、CDN 网段）：要重新应用编排
+docker compose -f release/deploy/docker-compose.yml --env-file .env up -d</pre></div>
+</section>
+
+<section>
+<h2 id="tls">域名与 HTTPS</h2>
+<p>证书由 Let's Encrypt 自动签发，不需要你买证书、也不需要手动配 Nginx。</p>
+<ol class="steps">
+<li><b>解析域名</b>到这台机器的公网 IP，确认 80 端口从公网可达。</li>
+<li><b>填 <code>DOMAIN</code> 与 <code>EMAIL</code></b>（<code>/opt/smart/.env</code>）。</li>
+<li><b>重跑 <code>sudo ./install.sh</code></b>：脚本会用一次性的 certbot 容器完成首次签发，然后重启 Nginx。</li>
+</ol>
+<p>签发成功后，证书在 <code>/opt/smart/data/letsencrypt/live/&lt;域名&gt;/</code>，续期交给常驻的 <code>smart-certbot</code> 容器：每 12 小时检查一次，剩余有效期不足 30 天才真正续期，续成功后自动把证书属主改回 Nginx 能读的用户。</p>
+<div class="callout warn"><span class="t">签发失败最常见的三个原因</span><p>① 域名还没解析到这台机器，或解析没生效；② 80 端口被防火墙/安全组挡住，ACME 校验访问不到；③ 同一域名短时间内反复失败，撞上 Let's Encrypt 的频率限制——等一小时再试。站点在证书签好之前仍以 http 正常提供，修好后重跑安装脚本即可。</p></div>
+<h3 id="tls-1">用自己买的证书</h3>
+<p>把证书按 Let's Encrypt 的目录结构放到 <code>data/letsencrypt/live/&lt;域名&gt;/</code>（<code>fullchain.pem</code> 与 <code>privkey.pem</code>），属主设成 <code>101:101</code>、权限 <code>u=rwX,g=,o=</code>，然后重启 <code>web</code> 容器。此时不要填 <code>EMAIL</code>，避免脚本再去签发。</p>
+</section>
+
+<section>
+<h2 id="cdn">前置 CDN / 反向代理</h2>
+<p>站点前面挂了 CDN 或另一层 Nginx 时，把回源节点的网段填进 <code>.env</code> 的 <code>TRUSTED_PROXY_CIDRS</code>（空格分隔），Nginx 才会把 <code>X-Forwarded-For</code> 当客户端 IP。<b>宝塔 / 单文件部署</b>没有这层 Nginx，改 <code>smart.conf</code> 的 <code>APP_SECURITY_TRUSTED_PROXY_CIDRS</code>（空格分隔，可填单个 IP）后重启程序；CDN 节点通常不止一个，后台首页「部署问题」提示里会列出见过的对端 IP，按 CDN 服务商公布的回源网段填。<b>不填就是直连对端是客户端</b>——这是故意的：对任何人都信任转发头，等于让所有人都能伪造来源 IP，风控与登录日志会全部失真。</p>
+<div class="callout warn"><span class="t">CDN 会挡大文件上传</span><p>升级包、文档包这类几十上百 MB 的上传常被 CDN 的请求体积限制拦掉。遇到这种情况在服务器本机直连后端上传（<code>http://127.0.0.1:…</code>），不要为此放开 CDN 的全局限制。</p></div>
+</section>
+
+<section>
+<h2 id="license">授权激活</h2>
+<p>授权与<b>本机机器码 + 域名</b>双绑定。管理端 <span class="ui">系统管理 › 系统授权</span> 里能看到本机机器码、当前授权状态与到期时间。</p>
+<div class="two-col">
+<div class="card"><h4>在线激活</h4><p>把供应商给的一串 32 位授权码填进去即可。需要这台服务器能访问授权服务器；激活后每 7 天自动续期一次。</p></div>
+<div class="card"><h4>离线激活</h4><p>服务器不能出网时用：把页面上的机器码发给供应商，换回一份授权证书（<code>eyJhbGciOiJFZERTQSIs…</code>），整段粘贴进「离线激活」页签。</p></div>
+</div>
+<h3 id="license-1">断网了会怎样</h3>
+<p>续期失败不会立刻停机：从最后一次成功回连算起有 <b>14 天宽限期</b>，宽限期内一切照常；超过之后进入<b>只读降级</b>——已有业务继续跑，但下单、开通这类写操作会被拦住。恢复出网并成功续期后自动解除。</p>
+<div class="callout"><span class="t">换机器或换域名</span><p>机器码跟着硬件走，域名写在 <code>.env</code> 里。迁移服务器或更换域名后授权会失配，需要联系供应商重新签发——先联系再迁，别在迁移当天才发现。</p></div>
+</section>
+
+<section>
+<h2 id="layout">目录与数据</h2>
+<h3 id="layout-1">单文件部署</h3>
+<p>全部在程序所在目录下（<code>APP_DATA_DIR</code> 可以改到数据盘）：</p>
+<div class="tbl"><table>
+<thead><tr><th>路径</th><th>内容</th><th>要备份</th></tr></thead>
+<tbody>
+<tr><td class="f">smart</td><td>主程序。升级时被替换，旧版留成 <code>smart.bak-&lt;时间戳&gt;</code></td><td class="badge-no">否</td></tr>
+<tr><td class="f">smart.conf</td><td>配置与全部密钥</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">storage/uploads</td><td>上传的图片、附件、合同</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">storage/templates</td><td>官网/商店模板包</td><td>建议</td></tr>
+<tr><td class="f">storage/license.json</td><td>授权状态与缓存的证书</td><td>建议</td></tr>
+<tr><td class="f">storage/logs</td><td>运行日志</td><td class="badge-no">否</td></tr>
+<tr><td class="f">install-info.txt</td><td>首次初始化打印的账号密码。<b>改完密码就删</b></td><td class="badge-no">否</td></tr>
+</tbody></table></div>
+<p>数据库不在这个目录里，它由 PostgreSQL 自己管；备份必须<b>两样都备</b>，只备一样恢复不出来。目录属主要保持运行用户（面板默认 <code>www</code>）。</p>
+
+<h3 id="layout-2">Docker 部署</h3>
+<div class="tbl"><table>
+<thead><tr><th>路径</th><th>内容</th><th>要备份</th></tr></thead>
+<tbody>
+<tr><td class="f">/opt/smart/.env</td><td>端口、域名、数据库口令</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">/opt/smart/backend.env</td><td>JWT 与实名加密密钥、授权配置</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">data/postgres</td><td>数据库（全部业务数据）</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">data/uploads</td><td>上传的图片、附件、合同</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">data/letsencrypt</td><td>TLS 证书</td><td>建议</td></tr>
+<tr><td class="f">data/license</td><td>授权状态与缓存的证书</td><td>建议</td></tr>
+<tr><td class="f">data/templates</td><td>官网/商店模板包</td><td>建议</td></tr>
+<tr><td class="f">data/logs</td><td>应用日志</td><td class="badge-no">否</td></tr>
+<tr><td class="f">data/redis、data/nats</td><td>缓存与队列，可重建</td><td class="badge-no">否</td></tr>
+<tr><td class="f">release/</td><td>当前版本的程序与编排文件，由安装脚本整体替换</td><td class="badge-no">否</td></tr>
+</tbody></table></div>
+<p><code>data</code> 下的 uploads、logs、templates 等目录属主是容器内的非 root 用户（<code>100:101</code>）。手动往里放文件之后，记得把属主改回去，否则程序写不进。</p>
+</section>
+
+<section>
+<h2 id="ops">启停与查日志</h2>
+<h3 id="ops-1">单文件部署</h3>
+<p>宝塔面板：<span class="ui">网站 › Go 项目</span> 里有启动/停止/重启和「项目日志」。命令行：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart
+curl -s http://127.0.0.1:8848/health      # 健康检查
+tail -f storage/logs/app.log              # 应用日志
+./smart --version                         # 当前版本
+
+# 用 systemd 守护时
+sudo systemctl restart smart
+journalctl -u smart -f</pre></div>
+
+<h3 id="ops-2">Docker 部署</h3>
+<p>为省事，先把 compose 命令存成一个变量：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
+COMPOSE="docker compose -f release/deploy/docker-compose.yml --env-file .env"
+
+$COMPOSE ps                 # 各容器状态与健康
+$COMPOSE restart backend    # 只重启后端
+$COMPOSE up -d              # 应用编排改动 / 拉起停掉的容器
+$COMPOSE down               # 全部停止（数据保留）
+
+docker logs -f smart-backend        # 后端日志（最常看的）
+docker logs --tail 100 smart-web    # Nginx
+docker stats --no-stream            # 资源占用</pre></div>
+<p>健康检查：后端容器内 <code>/health</code>，Nginx 对外 <code>/healthz</code>。<code>$COMPOSE ps</code> 里 <code>healthy</code> 就是好的。</p>
+</section>
+
+<section>
+<h2 id="backup">备份与恢复</h2>
+<p>数据库是唯一不可再生的东西，上传文件次之，两份密钥文件丢了等于所有人的登录态与实名数据作废。</p>
+<h3 id="backup-0">备份（单文件部署）</h3>
+<p>数据库备份用程序自带的子命令，不用自己拼 <code>pg_dump</code>（连接串从 <code>smart.conf</code> 里读，口令不会出现在命令行和计划任务的日志里）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart
+./smart backup                # 备份到 storage/backups/，默认保留最近 30 份
+./smart backup --keep 7       # 只保留 7 份
+./smart backup --oss          # 顺便传一份到对象存储（需配 APP_STORAGE_DRIVER=oss）</pre></div>
+<p>产物与后台 <span class="ui">平台运维 › 数据备份</span> 是同一批文件：命令行跑出来的这份，后台能看到、能下载。</p>
+<p>连同数据目录一起备走，挂到宝塔的 <span class="ui">计划任务</span>（类型选 Shell 脚本）或 crontab，时间避开计费任务（出账 01:00、自动扣款 02:00）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">#!/usr/bin/env bash
+# /www/wwwroot/smart/backup.sh —— 每天备份数据库与数据目录
+set -euo pipefail
+APP=/www/wwwroot/smart
+DIR=/www/backup/smart
+mkdir -p "$DIR"
+
+cd "$APP" &amp;&amp; ./smart backup --keep 30
+tar czf "$DIR/data-$(date +%Y%m%d-%H%M).tar.gz" -C "$APP" storage smart.conf
+find "$DIR" -type f -mtime +30 -delete</pre></div>
+<div class="callout warn"><span class="t">smart.conf 一定要一起备</span><p>里面是首次启动生成的 JWT 与实名加密密钥。丢了：所有人的登录态作废（还能重新登录），<b>已加密的实名证件永久解不开</b>（没有补救办法）。同理，恢复到另一台机器时必须把这个文件一起还原。</p></div>
+
+<h3 id="backup-1">备份（Docker 部署）</h3>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">#!/usr/bin/env bash
+# /opt/smart/backup.sh —— 每天备份数据库与上传文件，保留 30 天
+set -euo pipefail
+DIR=/opt/smart/data/backups
+STAMP=$(date +%Y%m%d-%H%M)
+mkdir -p "$DIR"
+
+docker exec smart-postgres pg_dump -U backend -d backend_template \
+  | gzip > "$DIR/db-$STAMP.sql.gz"
+tar czf "$DIR/uploads-$STAMP.tar.gz" -C /opt/smart/data uploads
+cp /opt/smart/.env "$DIR/env-$STAMP.bak"
+cp /opt/smart/backend.env "$DIR/backend-env-$STAMP.bak"
+
+find "$DIR" -type f -mtime +30 -delete</pre></div>
+<p>装进 crontab，时间避开计费任务（出账在 01:00、自动扣款在 02:00）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">chmod +x /opt/smart/backup.sh
+( crontab -l 2>/dev/null; echo "30 3 * * * /opt/smart/backup.sh >> /var/log/smart-backup.log 2>&1" ) | crontab -</pre></div>
+<div class="callout warn"><span class="t">备份要放到别的机器上</span><p>备份文件和数据库在同一块盘上，磁盘坏了就一起没了。至少定期同步一份到对象存储或另一台服务器。</p></div>
+<h3 id="backup-2">恢复</h3>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
+COMPOSE="docker compose -f release/deploy/docker-compose.yml --env-file .env"
+$COMPOSE stop backend                       # 先停写入方
+gunzip -c data/backups/db-20260907-0330.sql.gz \
+  | docker exec -i smart-postgres psql -U backend -d backend_template
+tar xzf data/backups/uploads-20260907-0330.tar.gz -C data
+chown -R 100:101 data/uploads
+$COMPOSE up -d</pre></div>
+<p>恢复到<b>另一台</b>机器时，把 <code>.env</code> 与 <code>backend.env</code> 一起还原（否则 JWT 与实名数据解不开），并记得授权是绑机器码的，需要重新签发。</p>
+</section>
+
+<section>
+<h2 id="upgrade">升级与回滚</h2>
+<div class="two-col">
+<div class="card"><h4>在线更新（推荐）</h4>
+<p>管理端 <span class="ui">系统管理 › 在线更新</span>：检查更新 → 升级。程序自动下载、验签、替换并重启，大约 30 秒。升级包带发布签名，<b>验签失败一律不执行</b>。</p>
+<p>同一页面有「回滚到上一版本」，以及升级前自动留下的备份。</p></div>
+<div class="card"><h4>离线包</h4>
+<p>拿到新版本安装包，重复安装步骤：<code>tar xzf</code> → <code>sudo ./install.sh</code>。脚本保留全部数据与配置，只换程序并做数据库迁移。</p>
+<p>回滚就是用旧版本的包再跑一次安装脚本。</p></div>
+</div>
+<h3 id="upgrade-2">单文件部署的三个前提</h3>
+<ul>
+<li>配置里 <code>APP_UPDATE_AUTO_RESTART=true</code>（出厂已开）。否则程序换完文件不会退出，看起来像是「升级没生效」。</li>
+<li>运行用户对程序目录<b>有写权限</b>——在线更新替换的是它自己那个文件。宝塔上传后记得 <code>chown -R www:www</code>。</li>
+<li>宝塔的守护进程<b>每 120 秒检查一次</b>，所以升级后最长有两分钟站点不可用，这是正常的，不要在这两分钟里反复点。用 systemd 的话是秒级拉起。</li>
+</ul>
+<p>手动升级：停掉项目 → 把新版本的 <code>smart</code> 覆盖上去（<code>smart.conf</code> 与 <code>storage/</code> 不要动）→ 启动。回滚就是把 <code>smart.bak-&lt;时间戳&gt;</code> 改回 <code>smart</code> 再重启。</p>
+<p>在线更新会自动清掉更早的备份，<b>只留最近两份</b>（一份给这次回滚，一份是它的上一版）。每份 130MB，不清的话升十次就吃掉 1.3G，而磁盘满的第一个症状通常是数据库写不进去，看起来跟升级毫无关系。</p>
+<div class="callout danger"><span class="t">回滚不会撤销数据库迁移</span><p>新版本启动时执行的建表/改表不会随回滚撤回。所以：<b>升级前先备份数据库</b>，回滚后如果出现字段对不上的报错，用升级前的备份恢复。跨多个版本升级时不要跳版本——中间版本可能有必须依次执行的迁移。</p></div>
+<h3 id="upgrade-1">升级前的三分钟</h3>
+<ul>
+<li>跑一次备份脚本，确认 <code>db-*.sql.gz</code> 真的生成了、大小正常。</li>
+<li>看一眼发布说明里的「最低版本」要求：低于它的版本不能直升。</li>
+<li>避开出账窗口（01:00–03:00）和客户的下单高峰。</li>
+</ul>
+</section>
+
+<section>
+<h2 id="migrate">从旧系统迁移</h2>
+<p>支持从<b>魔方财务 3.x</b> 与<b>魔方业务管理系统 v10</b> 的数据库备份导入：客户、订单、实例、余额都会带过来，导入的每条记录都登记了来源，重复执行只补缺、不产生重复。</p>
+<ol class="steps">
+<li><b>拿到旧系统的数据库备份</b>（<code>.sql</code> 或打包后的 <code>.tar.gz</code>）。</li>
+<li><b>探测</b>：管理端 <span class="ui">平台运维 › 数据迁移</span> 上传备份，向导会先识别来源系统、列出表与行数。</li>
+<li><b>预演</b>：先跑一次不写库的预演，看报告里的条数与警告，确认映射符合预期。</li>
+<li><b>正式导入</b>，然后抽查若干客户的余额与实例到期时间。</li>
+</ol>
+<p>老客户的密码不需要重设：系统保留了旧密码的校验方式，客户用原密码就能登录，首次登录后按新规则重新加密保存。</p>
+<div class="callout"><span class="t">期初余额怎么进来</span><p>余额是走管理端调账的同一条路径入账的，账目两边都记，不会破坏三表对账。也就是说，导入之后的对账报表仍然是可信的。</p></div>
+</section>
+
+<section>
+<h2 id="uninstall">卸载</h2>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
+docker compose -f release/deploy/docker-compose.yml --env-file .env down
+# 确认已经备份之后再删——这一步会删掉数据库、上传文件与密钥
+sudo rm -rf /opt/smart</pre></div>
+</section>
+
+<section>
+<h2 id="troubleshoot">排错手册</h2>
+
+<h3 id="troubleshoot-1">安装脚本卡在「等待后端就绪」后失败</h3>
+<p>脚本会自动打印最后 40 行后端日志。最常见的是数据库还在初始化（第一次建库慢，再跑一次脚本即可）或 <code>backend.env</code> 有问题。手动看全量日志：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">docker logs smart-backend --tail 200</pre></div>
+
+<h3 id="troubleshoot-2">提示 backend.env 校验未通过</h3>
+<p>变量名写错了。<code>bin/envcheck</code> 会指出是哪一行——注意它<b>只查名字</b>，值写错它管不了。手动再跑一次：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">/opt/smart/release/bin/envcheck /opt/smart/backend.env</pre></div>
+
+<h3 id="troubleshoot-3">80 / 443 被占用</h3>
+<p><code>docker compose up</code> 报端口占用：先看谁占着（<code>ss -lntp | grep -E ':80|:443'</code>），停掉它，或者改 <code>.env</code> 里的 <code>HTTP_PORT</code> / <code>HTTPS_PORT</code> 再 <code>up -d</code>。注意改了端口就没法用 Let's Encrypt 的 HTTP-01 校验签证书。</p>
+
+<h3 id="troubleshoot-30">启动失败：permission denied for schema public (42501)</h3>
+<p><b>数据库连上了，是没有建表权限</b>（PostgreSQL 15 起 <code>public</code> 模式不再默认对普通用户开放）。程序启动时本来会自己修，走到这一步说明它当时手上没有可用的授权身份——日志里那段「任选其一」写了怎么给它一个。最省事的一条：在 <code>smart.conf</code> 里加上超级用户连接串再重启，</p>
+<div class="code"><span class="lang">ini</span><pre data-lang="ini">APP_DATABASE_SUPERUSER_URL=postgres://postgres:超级用户口令@127.0.0.1:5432/postgres</pre></div>
+<p>程序会用它把库准备好，然后<b>自动删掉这一行</b>。或者用 root 执行一次（日志里会给出带你实际安装目录的整条命令，直接复制即可）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart initdb
+# 提示口令认证失败时，带上超级用户口令（宝塔：数据库 → PgSQL 管理页里能看到）：
+cd /www/wwwroot/smart &amp;&amp; ./smart initdb --dsn 'postgres://postgres:超级用户口令@127.0.0.1:5432/postgres'</pre></div>
+<p>不用重装、也不会丢数据（此时库里本来就是空的）。想自己用 psql 授权的话注意：<b>宝塔装的 PostgreSQL 不在 PATH 里</b>，直接敲 <code>psql</code> 会提示 <code>command not found</code>，要写全路径 <code>/www/server/pgsql/bin/psql</code>（日志里的手工命令已经按这台机器的实际路径给出）。</p>
+
+<h3 id="troubleshoot-29">「系统授权」页 404，激活码提交不了，其它页面正常</h3>
+<p><b>2.2.1 起不会再出现</b>：授权页改为 <code>/console/sys/authorization</code>，授权接口也换了不以 license 结尾的地址，宝塔站点默认的这条规则拦不到了。下面的说明给更早的版本。</p>
+<p>先看 404 页是谁回的：正文里有 <code>&lt;center&gt;nginx&lt;/center&gt;</code> 就是 nginx 在程序之前拦掉了。常见于站点配置里有一条「禁止访问敏感文件」的规则，写成了不锚定开头、只锚定结尾的样子：</p>
+<div class="code"><span class="lang">nginx</span><pre data-lang="nginx">location ~* (\.user.ini|\.htaccess|\.env.*|LICENSE|README\.md|…)$ { return 404; }</pre></div>
+<p>这是<b>新版宝塔建站时默认带的</b>「禁止访问敏感文件」规则。它本意是挡源码目录里的 <code>LICENSE</code> 文件，但 <code>~*</code> 加上只锚定结尾，<b>任何以 <code>license</code> 结尾的 URL 都会被拦</b>——恰好包括授权页 <code>/console/sys/license</code> 和激活接口 <code>/api/v1/admin/license</code>。全反代的站点根本没有这些文件，把 <code>LICENSE|</code> 从那一串里删掉即可（或给整条规则加上 <code>^/</code> 锚定，只挡根目录下的文件）。改完 <code>nginx -t</code> 再 reload。</p>
+<p>快速确认：<code>curl -sk https://你的域名/api/v1/admin/license</code>，回 JSON（哪怕是"未登录"）就通了；回 nginx 的 404 页就还没。</p>
+
+<h3 id="troubleshoot-31">面板里项目启动后立刻变成「未运行」</h3>
+<p>看 <span class="ui">Go 项目 › 项目日志</span>，几乎都是这三种：① 数据库连不上（连接串里的密码/库名不对，或 PostgreSQL 没起）；② 端口被占用（<code>ss -lntp | grep 8848</code>）；③ 配置文件没找到，日志里会写「未找到配置文件，全部取自环境变量」，然后卡在密钥校验上——确认 <code>smart.conf</code> 和 <code>smart</code> 在同一个目录里。</p>
+
+<h3 id="troubleshoot-32">站点打得开，但控制台一直转圈 / 远程控制台连不上</h3>
+<p>反代少了 WebSocket 升级头。见 <a href="#baota">宝塔安装第 6 步</a>的那段 <code>location ~ ^/api/v1/(admin/ws|ws|console/ws/)</code>。这种情况后台首页的引导条也会直接点出来，并给出要粘贴的配置。</p>
+
+<h3 id="troubleshoot-33">登录后过一会儿就掉登录 / 支付回调地址是 http</h3>
+<p>反代少了 <code>proxy_set_header X-Forwarded-Proto $scheme;</code>：站点是 https，程序却以为自己在明文上，于是登录 Cookie 不带 <code>Secure</code>、回调地址拼成 http。</p>
+
+<h3 id="troubleshoot-34">上传模板包报 413</h3>
+<p>站点配置里加 <code>client_max_body_size 64m;</code>（面板默认通常是 50m）。</p>
+
+<h3 id="troubleshoot-35">在线更新点了没反应 / 升完自动回滚</h3>
+<p>程序目录属主不对，它替换不了自己：<code>chown -R www:www /www/wwwroot/smart</code>。另外确认配置里 <code>APP_UPDATE_AUTO_RESTART=true</code>，以及面板的守护进程是 120 秒一检——先等满两分钟再判断。</p>
+
+<h3 id="troubleshoot-4">忘了管理端入口码</h3>
+<p>单文件部署先看程序目录下的 <code>install-info.txt</code>。已经删了的话查数据库：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">psql -h 127.0.0.1 -U smart -d smart -tAc \
+  "SELECT value FROM config WHERE key='admin.entry_code' AND deleted_at IS NULL"</pre></div>
+<p>Docker 部署：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">docker exec smart-postgres psql -U backend -d backend_template -tAc \
+  "SELECT value FROM config WHERE key='admin.entry_code' AND deleted_at IS NULL"</pre></div>
+
+<h3 id="troubleshoot-5">管理员密码丢了 / 重装后日志里没有账号密码</h3>
+<p>让另一个有权限的管理员在 <span class="ui">系统管理 › 管理员</span> 里重置。所有管理员都进不去时，单文件部署直接在服务器上重置（新密码只打印一次，入口码不变）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart admin reset-password</pre></div>
+<p><b>重装后日志里没有账号密码</b>是同一件事：首次初始化只在<b>数据库里一个管理员都没有</b>时才做。删掉面板里的项目不会删数据库，程序启动看到库里已有管理员就跳过（日志里会有一行说明），密码还是首次安装时那一份。找不回来就用上面的命令重置；或者库里本来没数据的话，执行 <code>DELETE FROM admins;</code> 后重启项目，会重新初始化并打印新账号。</p>
+
+<h3 id="troubleshoot-6">上传文件失败、日志写不进</h3>
+<p>多半是数据目录属主不对（手工放过文件、或没用 root 跑安装脚本）：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo chown -R 100:101 /opt/smart/data/{uploads,logs,templates,nats,bin,license,backups}</pre></div>
+
+<h3 id="troubleshoot-7">页面能开，但下单/开通报「只读」</h3>
+<p>授权已过宽限期进入只读降级。检查这台服务器能否访问授权服务器，然后到 <span class="ui">系统管理 › 系统授权</span> 看状态与最后回连时间。</p>
+
+<h3 id="troubleshoot-8">客户 IP 全变成同一个</h3>
+<p>前面挂了 CDN 但没配 <code>TRUSTED_PROXY_CIDRS</code>，见 <a href="#cdn">前置 CDN</a>。</p>
+
+<h3 id="troubleshoot-9">没有自动出账 / 到期没停机</h3>
+<p>先确认 <code>backend.env</code> 里 <code>APP_MODULE_BILLING_ENABLED</code> 与 <code>APP_BILLING_JOBS_ENABLED</code> 都是 <code>true</code>，再到管理端 <span class="ui">平台运维 › 计费任务</span> 看任务的最近执行时间与结果。</p>
+</section>
+
+<section>
+<h2 id="checklist">上线检查表</h2>
+<div class="tbl"><table>
+<thead><tr><th>项</th><th>怎么确认</th></tr></thead>
+<tbody>
+<tr><td>HTTPS 生效、http 自动跳转</td><td>浏览器打开 <code>http://域名</code> 应跳到 https，证书有效期正常</td></tr>
+<tr><td>授权已激活</td><td><span class="ui">系统管理 › 系统授权</span> 状态正常、有下次续期时间</td></tr>
+<tr><td>Swagger 已关闭</td><td><code>APP_SERVER_SWAGGER_ENABLED=false</code>，访问 <code>/swagger/index.html</code> 应打不开</td></tr>
+<tr><td>后台入口码已更换并记录</td><td><span class="ui">系统管理 › 后台入口</span></td></tr>
+<tr><td>每个管理员有独立账号</td><td><span class="ui">系统管理 › 管理员</span>，删掉共用账号</td></tr>
+<tr><td>备份任务已生效</td><td><code>crontab -l</code> 有那一行，且备份目录里已经有文件</td></tr>
+<tr><td>支付、通知渠道能用</td><td>用小额真实下单跑通一次：下单 → 支付 → 自动开通 → 收到通知</td></tr>
+<tr><td>计费任务在跑</td><td><span class="ui">平台运维 › 计费任务</span> 有近期执行记录</td></tr>
+<tr><td>没有演示数据残留</td><td>商品、租户、账号里没有 <code>demo</code> 之类的测试数据</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2 id="build">从源码打包（供应商）</h2>
+<p>客户不需要这一节。发版方在开发机上执行：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash"># Docker 离线安装包
+make dist VERSION=1.9.0 \
+     RELEASE_KEY=release-key.pem \
+     LICENSE_SERVER_URL=https://auth.example.com
+
+# 单文件包（宝塔面板 / systemd）
+make dist-single VERSION=1.9.0 \
+     RELEASE_KEY=release-key.pem \
+     LICENSE_SERVER_URL=https://auth.example.com</pre></div>
+<p>产物在 <code>dist/</code>：</p>
+<div class="tbl"><table>
+<tbody>
+<tr><td class="f">smart-&lt;ver&gt;-linux-amd64.tar.gz</td><td>Docker 离线安装包，交付给客户</td></tr>
+<tr><td class="f">smart-&lt;ver&gt;-single.tar.gz</td><td>单文件包（约 60MB）：主程序 + <code>smart.conf</code> + 说明，交付给用面板的客户</td></tr>
+<tr><td class="f">smart-&lt;ver&gt;-update.tar.gz</td><td>在线更新包，传到下载地址后在授权服务器登记</td></tr>
+<tr><td class="f">smart-&lt;ver&gt;-release.json</td><td>版本号、SHA256 与发布签名，登记发布记录时用</td></tr>
+</tbody></table></div>
+<ul>
+<li><code>RELEASE_KEY</code> 决定客户端能不能在线更新：公钥编进二进制，客户端只认这把签名。缺了它打出来的包永远只能上门装。</li>
+<li><code>LICENSE_SERVER_URL</code> 决定客户包默认是否启用授权；缺授权公钥的包等于免费送。这两项在正式发版路径上是硬失败，不是警告。</li>
+<li><code>SAVE_IMAGES=1</code> 把基础镜像一起打进包（约 +300MB），给完全离线的客户机器用（仅 <code>make dist</code>）。</li>
+<li>两种包里是<b>同一个二进制</b>，在线更新包也只有一份：客户装的是哪条路线都能用同一个版本升级。</li>
+<li>版本号<b>逢十进一</b>：<code>1.0.9</code> 的下一个是 <code>1.1.0</code>，<code>1.9.x</code> 的下一个是 <code>2.0.0</code>。打包脚本会拦住不合规的版本号。</li>
+</ul>
+<p>发版与文档发布：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">make publish VERSION=1.9.0 AUTH_URL=https://auth.example.com AUTH_ADMIN_TOKEN=…
+# 发版后会自动上传 docs/ 下的文档包；只想发文档时：
+make publish-docs VERSION=1.9.0 AUTH_URL=… AUTH_ADMIN_TOKEN=…</pre></div>
+</section>
+
+<section>
+<h2 id="remote">开发机一键部署（供应商）</h2>
+<p>内部测试环境可以不打包，直接从开发机推到服务器：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">SERVER=root@1.2.3.4 ./deploy/remote-deploy.sh          # 首次与增量通用
+SERVER=root@1.2.3.4 SEED=1 ./deploy/remote-deploy.sh   # 首次部署，顺便初始化空系统</pre></div>
+<p>要求服务器已装 docker 与 compose 插件、本机能免密 ssh。目录约定与安装包一致（<code>/opt/smart</code>）。这条路径不适合交付给客户：它需要源码和构建环境。</p>
+</section>
+
+<footer>
+Smart Cloud 安装部署手册 · 与产品同版本发布 · 日常使用见《Smart Cloud 使用手册》，二次开发见《开放接口文档》
+</footer>
+</main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

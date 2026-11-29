@@ -1,0 +1,210 @@
+// idl/entity/service_instance.proto; 服务实例实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// ServiceInstance 服务实例表 - 租户购买的服务实例
+message ServiceInstance {
+  option (orm.table) = "service_instances";
+  option (orm.table_comment) = "服务实例表";
+  option (orm.indexes) = { name: "idx_si_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_si_product_id" columns: "product_id" };
+  option (orm.indexes) = { name: "idx_si_domain_id" columns: "domain_id" };
+  option (orm.indexes) = { name: "idx_si_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_si_expires_at" columns: "expires_at" };
+  option (orm.indexes) = { name: "idx_si_next_billing_at" columns: "next_billing_at" };
+  option (orm.foreign_keys) = { column: "tenant_id" foreign_table: "tenants" foreign_column: "id" };
+  option (orm.foreign_keys) = { column: "product_id" foreign_table: "products" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 租户ID
+  int64 tenant_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 商品ID
+  int64 product_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "商品ID"
+  ];
+
+  // 资源域ID
+  optional int64 domain_id = 4 [
+    (orm.type) = "bigint",
+    (orm.comment) = "资源域ID"
+  ];
+
+  // 实例名称
+  string name = 5 [
+    (orm.type) = "varchar(256)",
+    (orm.not_null) = true,
+    (orm.comment) = "实例名称"
+  ];
+
+  // 外部资源标识
+  optional string identifier = 6 [
+    (orm.type) = "varchar(256)",
+    (orm.comment) = "外部资源标识"
+  ];
+
+  // 当前规格快照
+  google.protobuf.Struct specs = 7 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "当前规格快照"
+  ];
+
+  // ==================== 状态与计费 ====================
+
+  // 状态
+  int32 status = 8 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "状态: 0待开通 1运行中 2已暂停 3已过期 4已终止"
+  ];
+
+  // 计费类型
+  string billing_type = 9 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "计费类型: prepaid/postpaid/one_time"
+  ];
+
+  // 计费周期
+  optional string billing_cycle = 10 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "计费周期"
+  ];
+
+  // 计价快照ID
+  optional int64 pricing_snapshot_id = 11 [
+    (orm.type) = "bigint",
+    (orm.comment) = "计价快照ID"
+  ];
+
+  // 当前周期价格
+  string current_price = 12 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "当前周期价格"
+  ];
+
+  // 是否自动续费
+  bool auto_renew = 13 [
+    (orm.type) = "boolean",
+    (orm.default) = "false",
+    (orm.comment) = "是否自动续费"
+  ];
+
+  // ==================== 时间节点 ====================
+
+  // 购买时间
+  optional int64 purchased_at = 14 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "购买时间"
+  ];
+
+  // 到期时间
+  optional int64 expires_at = 15 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "到期时间"
+  ];
+
+  // 下次计费时间
+  optional int64 next_billing_at = 16 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "下次计费时间"
+  ];
+
+  // 当前计费周期开始 (架构 §2 Domain 5)
+  optional int64 current_cycle_start = 22 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "当前计费周期起"
+  ];
+
+  // 当前计费周期结束
+  optional int64 current_cycle_end = 23 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "当前计费周期止"
+  ];
+
+  // 计费状态 (与 status 区分，反映欠费/宽限期等)
+  string billing_status = 24 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.default) = "'normal'",
+    (orm.comment) = "计费状态: normal/overdue/grace_period/cancelled"
+  ];
+
+  // 暂停时间
+  optional int64 suspended_at = 17 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "暂停时间"
+  ];
+
+  // 终止时间
+  optional int64 terminated_at = 18 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "终止时间"
+  ];
+
+  // 终止原因
+  optional string termination_reason = 19 [
+    (orm.type) = "text",
+    (orm.comment) = "终止原因"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 管理员备注
+  optional string admin_notes = 20 [
+    (orm.type) = "text",
+    (orm.comment) = "管理员备注"
+  ];
+
+  // 扩展信息
+  optional string extra = 21 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扩展信息"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // ==================== 软删除 ====================
+
+  // 删除时间
+  optional int64 deleted_at = 30 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

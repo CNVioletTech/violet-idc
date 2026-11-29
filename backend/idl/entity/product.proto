@@ -1,0 +1,187 @@
+// idl/entity/product.proto; 商品实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// Product 商品表 - 平台商品定义
+message Product {
+  option (orm.table) = "products";
+  option (orm.table_comment) = "商品表";
+  option (orm.indexes) = { name: "uk_products_code" columns: "code" unique: true };
+  option (orm.indexes) = { name: "idx_products_category_id" columns: "category_id" };
+  option (orm.indexes) = { name: "idx_products_resource_type_id" columns: "resource_type_id" };
+  option (orm.indexes) = { name: "idx_products_status" columns: "status" };
+  option (orm.foreign_keys) = { column: "category_id" foreign_table: "product_categories" foreign_column: "id" };
+  option (orm.foreign_keys) = { column: "resource_type_id" foreign_table: "cloud_resource_types" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 商品分类ID
+  int64 category_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "商品分类ID"
+  ];
+
+  // 云资源类型ID
+  int64 resource_type_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "云资源类型ID"
+  ];
+
+  // 商品名称
+  string name = 4 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "商品名称"
+  ];
+
+  // 商品代码
+  string code = 5 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "商品代码"
+  ];
+
+  // 描述
+  optional string description = 6 [
+    (orm.type) = "text",
+    (orm.comment) = "描述"
+  ];
+
+  // 详细描述/富文本
+  optional string detail = 7 [
+    (orm.type) = "text",
+    (orm.comment) = "详细描述/富文本"
+  ];
+
+  // 封面图
+  optional string cover_image = 8 [
+    (orm.type) = "varchar(512)",
+    (orm.comment) = "封面图"
+  ];
+
+  // ==================== 计费配置 ====================
+
+  // 支持的计费类型
+  google.protobuf.Struct billing_types = 9 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "支持的计费类型"
+  ];
+
+  // 支持的计费周期
+  optional google.protobuf.Struct billing_cycles = 10 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "支持的计费周期"
+  ];
+
+  // 开通费
+  string setup_fee = 11 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "开通费"
+  ];
+
+  // ==================== 购买限制 ====================
+
+  // 最小购买数量
+  int32 min_purchase_quantity = 12 [
+    (orm.type) = "integer",
+    (orm.default) = "1",
+    (orm.comment) = "最小购买数量"
+  ];
+
+  // 最大购买数量
+  int32 max_purchase_quantity = 13 [
+    (orm.type) = "integer",
+    (orm.default) = "999",
+    (orm.comment) = "最大购买数量"
+  ];
+
+  // 是否自动开通
+  bool auto_provision = 14 [
+    (orm.type) = "boolean",
+    (orm.default) = "true",
+    (orm.comment) = "是否自动开通"
+  ];
+
+  // 排序
+  int32 sort_order = 15 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "排序"
+  ];
+
+  // 状态
+  int32 status = 16 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1上架 2下架 3维护"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 扩展信息
+  optional string extra = 17 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扩展信息"
+  ];
+
+  // ==================== 续费/试用 (架构 §2 Domain 2) ====================
+
+  // 试用天数 (0 表示无试用)
+  int32 trial_days = 18 [
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "试用天数 0=无试用"
+  ];
+
+  // 默认自动续费
+  bool auto_renew_default = 19 [
+    (orm.type) = "boolean",
+    (orm.default) = "false",
+    (orm.comment) = "默认自动续费"
+  ];
+
+  // 开通参数 (provisioner 用，如魔方云的 os/region/node)
+  optional string provision_params = 20 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "开通参数"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 29 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // ==================== 软删除 ====================
+
+  // 删除时间
+  optional int64 deleted_at = 30 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

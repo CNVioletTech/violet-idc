@@ -1,0 +1,41 @@
+# 443 server 模板。nginx-entrypoint.sh 把 __DOMAIN__ 替换成实际域名后
+# 写到 /etc/nginx/conf.d/tls.conf —— 只在证书文件真的存在时才写。
+#
+# 为什么用模板而不是直接在配置里写 ${DOMAIN}：nginx 配置**不做环境变量展开**，
+# 写 ${DOMAIN} 会被当成字面量路径，报 "no such file or directory"。
+
+server {
+    # 非 root 的 nginx 绑不了 443，用 8443；compose 里映射 "443:8443"。
+    listen 8443 ssl default_server;
+    http2 on;
+    server_name _;
+
+    ssl_certificate     /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+
+    # 只留 TLS 1.2/1.3。1.0/1.1 早已被主流浏览器与 PCI DSS 拒绝，
+    # 留着只服务于降级攻击。
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    # 会话票据默认开，但票据密钥在 nginx 重启前不轮换，等于把前向保密削掉一半。
+    ssl_session_tickets off;
+
+    # 与 80 一致：健康检查不进站点片段，避免被任何 location 规则影响。
+    location = /healthz {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 "ok\n";
+    }
+
+    # 续期校验默认走 80，但 Let's Encrypt 会跟随 301 到 https，
+    # 所以这边也要能提供校验文件。
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        access_log off;
+    }
+
+    include /etc/nginx/snippets/site.conf;
+}

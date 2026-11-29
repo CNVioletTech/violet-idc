@@ -1,0 +1,123 @@
+// idl/entity/pricing_snapshot.proto; 计价快照实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// PricingSnapshot 计价快照表 - 服务实例的计价历史快照
+message PricingSnapshot {
+  option (orm.table) = "pricing_snapshots";
+  option (orm.table_comment) = "计价快照表";
+  option (orm.indexes) = { name: "idx_ps_service_instance_id" columns: "service_instance_id" };
+  option (orm.indexes) = { name: "idx_ps_effective" columns: "effective_from,effective_to" };
+  option (orm.foreign_keys) = { column: "service_instance_id" foreign_table: "service_instances" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 服务实例ID
+  int64 service_instance_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "服务实例ID"
+  ];
+
+  // ==================== 快照数据 ====================
+
+  // 计价方案快照
+  google.protobuf.Struct plan_snapshot = 3 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "计价方案快照"
+  ];
+
+  // 计价项快照
+  google.protobuf.Struct items_snapshot = 4 [
+    (orm.type) = "jsonb",
+    (orm.not_null) = true,
+    (orm.comment) = "计价项快照"
+  ];
+
+  // ==================== 价格信息 ====================
+
+  // 基础价格
+  string base_price = 5 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.comment) = "基础价格"
+  ];
+
+  // 优惠金额
+  string discount_amount = 6 [
+    (orm.type) = "numeric(12,2)",
+    (orm.default) = "0",
+    (orm.comment) = "优惠金额"
+  ];
+
+  // 最终价格
+  string final_price = 7 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.comment) = "最终价格"
+  ];
+
+  // ==================== 计费信息 ====================
+
+  // 计费类型
+  string billing_type = 8 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "计费类型"
+  ];
+
+  // 计费周期
+  optional string billing_cycle = 9 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "计费周期"
+  ];
+
+  // 下次计费时间
+  optional int64 next_billing_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "下次计费时间"
+  ];
+
+  // ==================== 版本与生效期 ====================
+
+  // 版本
+  int32 version = 11 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "版本"
+  ];
+
+  // 生效开始时间
+  int64 effective_from = 12 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "生效开始时间"
+  ];
+
+  // 生效结束时间
+  optional int64 effective_to = 13 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "生效结束时间"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>控制台</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #111418; color: #d7dde3; font: 13px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #1b2026; border-bottom: 1px solid #2a323b; z-index: 2; }
+  #bar .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar .status { color: #8a95a1; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar .status.ok { color: #6cc28f; } #bar .status.err { color: #e07a7a; }
+  #bar button { background: #262d36; color: #d7dde3; border: 1px solid #3a4550; border-radius: 4px; padding: 3px 10px; cursor: pointer; font-size: 12px; }
+  #bar button:hover { background: #303945; }
+  #screen { position: absolute; top: 36px; left: 0; right: 0; bottom: 0; background: #000; }
+  #hint { position: absolute; inset: 36px 0 0 0; display: flex; align-items: center; justify-content: center; color: #8a95a1; pointer-events: none; }
+  /* display:flex 会压过浏览器默认的 [hidden]{display:none}——不加这条，
+     "连接已断开"从页面加载起就常驻屏幕中央，跟连接状态无关 */
+  #hint[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <span class="name" id="name">控制台</span>
+  <span class="status" id="status">连接中…</span>
+  <button id="cad" title="发送 Ctrl+Alt+Del">Ctrl+Alt+Del</button>
+  <button id="clip" title="把剪贴板文字发到远端（逐键输入）">粘贴</button>
+  <button id="scale">缩放: 自适应</button>
+  <button id="full">全屏</button>
+  <button id="reconnect">重连</button>
+</div>
+<div id="screen"></div>
+<div id="hint" hidden>连接已断开</div>
+<script type="module">
+  import RFB from './core/rfb.js';
+
+  const q = new URLSearchParams(location.search);
+  const token = q.get('token') || '';
+  const password = q.get('password') || '';
+  const name = q.get('name') || '控制台';
+  document.title = name + ' - 控制台';
+  document.getElementById('name').textContent = name;
+  // 票据只用一次：从地址栏抹掉，避免刷新/分享时泄漏
+  try { history.replaceState(null, '', location.pathname + '?name=' + encodeURIComponent(name)); } catch (e) {}
+
+  const statusEl = document.getElementById('status');
+  const hint = document.getElementById('hint');
+  const setStatus = (text, cls) => { statusEl.textContent = text; statusEl.className = 'status ' + (cls || ''); };
+
+  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/v1/console/ws/' + encodeURIComponent(token);
+  let rfb = null;
+  let scaleLocal = true;
+  let used = false;
+
+  function connect() {
+    if (!token) { setStatus('缺少控制台票据，请从实例详情重新打开', 'err'); return; }
+    if (used) { setStatus('票据已使用，请从实例详情重新打开控制台', 'err'); return; }
+    used = true;
+    hint.hidden = true;
+    setStatus('连接中…');
+    rfb = new RFB(document.getElementById('screen'), wsUrl, { credentials: { password }, wsProtocols: ['binary'] });
+    rfb.scaleViewport = scaleLocal;
+    rfb.resizeSession = false;
+    rfb.background = '#000';
+    rfb.addEventListener('connect', () => setStatus('已连接', 'ok'));
+    rfb.addEventListener('disconnect', (e) => {
+      setStatus(e.detail && e.detail.clean ? '连接已断开' : '连接异常断开（票据 60 秒内有效且只能用一次，请重新打开）', 'err');
+      hint.hidden = false;
+    });
+    rfb.addEventListener('credentialsrequired', () => rfb.sendCredentials({ password }));
+    rfb.addEventListener('securityfailure', (e) => setStatus('鉴权失败: ' + (e.detail && e.detail.reason || ''), 'err'));
+  }
+
+  document.getElementById('cad').onclick = () => rfb && rfb.sendCtrlAltDel();
+  document.getElementById('scale').onclick = (ev) => {
+    scaleLocal = !scaleLocal;
+    if (rfb) rfb.scaleViewport = scaleLocal;
+    ev.currentTarget.textContent = '缩放: ' + (scaleLocal ? '自适应' : '原始');
+  };
+  document.getElementById('full').onclick = () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen();
+  };
+  document.getElementById('reconnect').onclick = () => {
+    // 票据一次性：重连只能回到实例详情重新签发
+    if (window.opener && !window.opener.closed) { window.close(); } else { setStatus('请回到实例详情重新点击「VNC」', 'err'); }
+  };
+  document.getElementById('clip').onclick = async () => {
+    if (!rfb) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      for (const ch of text) {
+        const code = ch.charCodeAt(0);
+        if (ch === '\n') { rfb.sendKey(0xff0d, 'Enter'); continue; }
+        rfb.sendKey(code, null);
+      }
+    } catch (e) { setStatus('读取剪贴板失败: ' + e.message, 'err'); }
+  };
+  connect();
+</script>
+</body>
+</html>

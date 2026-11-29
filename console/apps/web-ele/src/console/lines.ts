@@ -1,0 +1,492 @@
+import type { Component } from 'vue';
+
+import type { ProductLine } from '#/api/product-line';
+
+import { computed, defineComponent, h, shallowRef } from 'vue';
+import { useRoute } from 'vue-router';
+
+import { listProductLines } from '#/api/product-line';
+import { requestClient } from '#/api/request';
+
+import { editionHas } from './edition';
+import { isAdminMode } from './mode';
+
+/**
+ * 产品线与服务目录。
+ *
+ * 窄侧栏、九宫格面板、总览页的「我的产品」都从这一份数据出，分两部分：
+ *
+ *  - 产品线：来自后端 GET /v1/product-lines（后台「产品线配置」里管理员可改名称、图标、排序、是否显示）。
+ *    资源类型线（云服务器、物理机、证书……）按面板种类 kind 套一套内置的页面结构，见 KIND_PANELS；
+ *    固定线（域名、企业邮箱）不是资源类型，页面是各自写的，页面结构登记在 FIXED_LINES 里，
+ *    后端说可用（available）才显示。
+ *  - 各个中心（费用、支持、账号）：写在代码里，见 centerGroups。
+ *
+ * 产品线登录后取一次（router/guard.ts 生成菜单之前），之后改了后台配置要刷新页面才生效。
+ * 访客页（选购、域名查询）也会取：这个接口不登录也能调。
+ */
+
+const iconFiles = import.meta.glob('../assets/line/*.webp', {
+  eager: true,
+  import: 'default',
+}) as Record<string, string>;
+
+function iconUrl(name: string) {
+  return iconFiles[`../assets/line/${name}.webp`] ?? '';
+}
+
+/** 一张图片包成组件：Vben 的菜单图标只认组件、图标名或 http 地址，不认打包后的本地路径 */
+function imageIcon(src: string, name: string): Component {
+  return defineComponent({
+    name: `LineIcon-${name}`,
+    setup() {
+      return () => h('img', { alt: '', class: 'line-icon', src });
+    },
+  });
+}
+
+/** 内置 3D 图标（src/assets/line 下的文件名，不带扩展名）包成组件 */
+export function lineIcon(name: string): Component {
+  return imageIcon(iconUrl(name), name);
+}
+
+export interface ServiceItem {
+  /**
+   * 只进商业版的功能（docs/editions.md 的功能键）：这一版没有时不显示。
+   * 有站点开关的用 feature 就够了（featureOn 已经带上版本），没有开关的写这个。
+   */
+  edition?: string;
+  /** 受哪个功能开关控制（后台关掉这个功能时不显示）。见 console/site.ts 的 features */
+  feature?: string;
+  /** 运营在「菜单定制」里加的外部链接：点了在新标签页打开这个地址，不走控制台的路由 */
+  href?: string;
+  /**
+   * 这一页沿用从旧控制台搬来的页面（src/adm/views 下的目录）。
+   * 这几页用的是后台那套组件，观感和新做的页面不完全一致，以后重做时去掉这个字段。
+   */
+  legacy?: string;
+  /**
+   * 产品线面板里的内置页面（overview / instances / activities），
+   * 路由按它找组件，见 router/routes/modules/console.ts 的 linePages。
+   */
+  page?: string;
+  path: string;
+  title: string;
+}
+
+export interface ServiceGroup {
+  /** 这条产品线下本客户有多少（来自后端的 instance_count）。各个中心没有 */
+  count?: number;
+  /** 系统自带的固定产品线（域名、企业邮箱）：值是后端产品线的 key */
+  fixed?: string;
+  /** 内置图标的文件名（src/assets/line 下，不带扩展名） */
+  icon: string;
+  /** 管理员上传的图标图片地址；有它就不用 icon */
+  iconSrc?: string;
+  items: ServiceItem[];
+  key: string;
+  /** 面板种类（vm / dedicated / ssl / generic / domain / mail） */
+  kind?: string;
+  /** 是不是一条可售卖的产品线（总览页「我的产品」只列这些） */
+  product?: boolean;
+  /** 资源类型线对应的资源类型 ID（按产品线筛实例、筛操作记录时用） */
+  resourceTypeId?: number;
+  /** 窄侧栏上显示的短名 */
+  short: string;
+  title: string;
+  /** 量词：证书论「张」，机器论「台」 */
+  unit?: string;
+}
+
+/* ---------- 面板种类 → 内置页面结构 ---------- */
+
+export interface KindPanel {
+  /** 默认图标（后端没给图标时用） */
+  icon: string;
+  /** 菜单：page 是内置页面的名字，路径是 /<产品线 key>/<page> */
+  pages: Array<{ page: string; title: string }>;
+  unit: string;
+}
+
+/**
+ * 按面板种类选页面结构。后端的 kind 是管理员手选或自动识别出来的；
+ * 不认识的种类按 generic 处理。三种机器类的面板现在页面一样，区别在量词和「实例」这一项叫什么，
+ * 以后哪一种要加自己的页面（比如证书的「验证记录」），在这里加一项、在 linePages 里登记组件即可。
+ */
+export const KIND_PANELS: Record<string, KindPanel> = {
+  dedicated: {
+    icon: 'icons-product-2',
+    pages: [
+      { page: 'overview', title: '总览' },
+      { page: 'instances', title: '实例' },
+      { page: 'activities', title: '操作记录' },
+    ],
+    unit: '台',
+  },
+  generic: {
+    icon: 'icons-product-5',
+    pages: [
+      { page: 'overview', title: '总览' },
+      { page: 'instances', title: '实例' },
+      { page: 'activities', title: '操作记录' },
+    ],
+    unit: '个',
+  },
+  ssl: {
+    icon: 'icons-product-6',
+    pages: [
+      { page: 'overview', title: '总览' },
+      { page: 'instances', title: '我的证书' },
+      { page: 'activities', title: '操作记录' },
+    ],
+    unit: '张',
+  },
+  vm: {
+    icon: 'icons-product-1',
+    pages: [
+      { page: 'overview', title: '总览' },
+      { page: 'instances', title: '实例' },
+      { page: 'activities', title: '操作记录' },
+    ],
+    unit: '台',
+  },
+};
+
+export const panelOf = (kind?: string) =>
+  KIND_PANELS[kind ?? ''] ?? KIND_PANELS.generic!;
+
+/* ---------- 固定产品线（域名、企业邮箱）→ 页面结构 ---------- */
+
+export interface FixedLine {
+  /** 默认图标（后端没给内置图标时用；和后端按种类给的默认图标一致） */
+  icon: string;
+  /**
+   * 菜单项。路径自己定（如 /domain/list），对应的页面组件登记在
+   * router/routes/modules/console.ts 的 pages 表里，详情页这类不进菜单的放 hidden 表。
+   */
+  items: ServiceItem[];
+  /** 窄侧栏上的短名；不给就用后端的名称 */
+  short?: string;
+  unit?: string;
+}
+
+/**
+ * 固定产品线的页面结构：key 是后端产品线的 key（domain、mail）。
+ * 名称、图标、排序、显示不显示都以后端为准，这里只管「这条线下面有哪些页面」。
+ * 没登记页面结构的固定线不出现在菜单里（没有页面可进）。
+ *
+ * 以后再有固定线照这两条的样子加一项，页面组件登记到 router/routes/modules/console.ts 的 pages / hidden。
+ */
+export const FIXED_LINES: Record<string, FixedLine> = {
+  domain: {
+    icon: 'icons-product-3',
+    items: [
+      { path: '/domain/overview', title: '总览' },
+      { path: '/domain/list', title: '域名列表' },
+      { path: '/domain/register', title: '注册域名' },
+      { path: '/domain/transfer', title: '域名转入' },
+      { path: '/domain/contacts', title: '信息模板' },
+      { path: '/domain/tasks', title: '操作记录' },
+    ],
+    short: '域名',
+  },
+  mail: {
+    icon: 'icons-product-mail',
+    items: [
+      { path: '/mail/overview', title: '总览' },
+      { path: '/mail/list', title: '邮箱列表' },
+      { path: '/mail/buy', title: '购买邮箱' },
+      { path: '/mail/tasks', title: '操作记录' },
+    ],
+    short: '邮箱',
+  },
+};
+
+/* ---------- 各个中心：写在代码里 ---------- */
+
+export const centerGroups: ServiceGroup[] = [
+  {
+    icon: 'icons-promo-3',
+    key: 'billing',
+    short: '费用',
+    title: '费用中心',
+    items: [
+      { path: '/billing/overview', title: '费用总览' },
+      { path: '/billing/orders', title: '订单管理' },
+      { path: '/billing/renewals', title: '续费管理' },
+      { path: '/billing/recharge', title: '充值' },
+      { path: '/billing/transactions', title: '收支明细' },
+      { path: '/billing/bills', title: '账单管理' },
+      { feature: 'invoice', path: '/billing/invoices', title: '发票管理' },
+      { path: '/billing/coupons', title: '优惠券' },
+      { legacy: '/resource/usage', path: '/billing/usage', title: '用量记录' },
+      {
+        edition: 'analytics',
+        legacy: '/resource/insight',
+        path: '/billing/insight',
+        title: '资源洞察',
+      },
+      {
+        edition: 'referral',
+        legacy: '/market/referral',
+        path: '/billing/referral',
+        title: '推广返佣',
+      },
+      {
+        feature: 'reseller',
+        legacy: '/market/reseller',
+        path: '/billing/reseller',
+        title: '代理商中心',
+      },
+    ],
+  },
+  {
+    icon: 'icons-feature-4',
+    key: 'support',
+    short: '工单',
+    title: '支持与服务',
+    items: [
+      { path: '/support/tickets', title: '我的工单' },
+      { path: '/support/messages', title: '站内信' },
+      { path: '/support/notices', title: '服务公告' },
+      { legacy: '/market/kb', path: '/support/kb', title: '帮助文档' },
+      { legacy: '/support/status', path: '/support/status', title: '服务状态' },
+    ],
+  },
+  {
+    icon: 'icons-feature-6',
+    key: 'account',
+    short: '账号',
+    title: '账号中心',
+    items: [
+      { path: '/account/profile', title: '基本信息' },
+      { feature: 'realname', path: '/account/realname', title: '实名认证' },
+      { path: '/account/security', title: '安全设置' },
+      { path: '/account/notify', title: '消息接收设置' },
+      { path: '/account/members', title: '子账号与权限' },
+      {
+        feature: 'access_key',
+        path: '/account/access-keys',
+        title: '访问密钥',
+      },
+      {
+        feature: 'instance_transfer',
+        path: '/account/transfers',
+        title: '实例过户',
+      },
+      { path: '/account/activities', title: '操作记录' },
+      {
+        feature: 'contract',
+        legacy: '/account/contracts',
+        path: '/account/contracts',
+        title: '我的合同',
+      },
+      {
+        feature: 'icp',
+        legacy: '/account/icp',
+        path: '/account/icp',
+        title: '备案申请',
+      },
+    ],
+  },
+];
+
+/* ---------- 后端的产品线 ---------- */
+
+/** 后端返回的产品线原样留着：总览页要数量，域名页要 detail */
+export const productLines = shallowRef<ProductLine[]>([]);
+
+/**
+ * productLines 现在是哪一份：客户端和访客用的公开接口（只有显示的线），
+ * 还是管理后台那份全的（含对客户隐藏的线、还没开通的固定线）。见 lineGroups。
+ */
+const linesFrom = shallowRef<'admin' | 'public'>('public');
+
+/** 只认本站上传目录或 https 地址（后端也校验过，这里再挡一道） */
+const safeImage = (v: string) =>
+  /^(?:https:\/\/|\/uploads\/)/.test(v) ? v : '';
+
+/** full：管理后台那份，还没开通的固定线也要（见 lineGroups） */
+function groupOf(line: ProductLine, full = false): null | ServiceGroup {
+  const title = line.name || line.title || line.key;
+  const image = line.icon?.type === 'image' ? safeImage(line.icon.value) : '';
+  const builtin =
+    line.icon?.type === 'builtin' && iconUrl(line.icon.value)
+      ? line.icon.value
+      : '';
+  const common = {
+    count: Number(line.instance_count) || 0,
+    ...(image ? { iconSrc: image } : {}),
+    key: line.key,
+    kind: line.kind,
+    product: true,
+    title,
+  };
+  // 固定线：后端标了 type=fixed；key 不是 rt-<数字> 的也算（域名模块早先单独发布的格式里没有 type）
+  if (line.type === 'fixed' || !/^rt-\d+$/.test(line.key)) {
+    // 固定线的 key 就是版本功能键（domain、mail）：这一版没有就整条不出现
+    if (!editionHas(line.key)) return null;
+    const fixed = FIXED_LINES[line.key];
+    // 不可用（没启用上游插件、没东西可卖）或还没有页面的固定线不显示。
+    // 可用不可用只看产品线接口的 available，和 lineOn 是同一个口径
+    if ((!full && !line.available) || !fixed || fixed.items.length === 0)
+      return null;
+    return {
+      ...common,
+      fixed: line.key,
+      icon: builtin || fixed.icon,
+      items: fixed.items,
+      short: fixed.short || title,
+      unit: fixed.unit ?? '个',
+    };
+  }
+  const panel = panelOf(line.kind);
+  return {
+    ...common,
+    icon: builtin || panel.icon,
+    items: panel.pages.map((p) => ({
+      page: p.page,
+      path: `/${line.key}/${p.page}`,
+      title: p.title,
+    })),
+    resourceTypeId: line.resource_type_id,
+    short: title,
+    unit: panel.unit,
+  };
+}
+
+/**
+ * 产品线那几组（顺序是后端排好的）。客户端只有显示的、可用的。
+ *
+ * 管理后台取的是全的那份（菜单定制页画客户端菜单树用）：对客户隐藏的线、还没开通的固定线也在树上。
+ * 不然管理员在这些线上做过的菜单定制，换算时会被当成「对不上的条目」去掉，一保存就丢了。
+ */
+export const lineGroups = computed<ServiceGroup[]>(() => {
+  const full = linesFrom.value === 'admin';
+  return productLines.value
+    .filter((l) => full || l.visible !== false)
+    .map((l) => groupOf(l, full))
+    .filter((g): g is ServiceGroup => g !== null);
+});
+
+/** 全部分组：产品线在前，各个中心在后 */
+export const serviceGroups = computed<ServiceGroup[]>(() => [
+  ...lineGroups.value,
+  ...centerGroups,
+]);
+
+let pending: Promise<ProductLine[]> | undefined;
+
+/**
+ * 取产品线。取不到时当作一条都没有（各个中心照常能用），下次再调会重新取。
+ * force：重新取一次（总览页刷新数量时用）。
+ */
+export function loadLines(force = false): Promise<ProductLine[]> {
+  if (force) pending = undefined;
+  pending ??= listProductLines()
+    .then((list) => {
+      productLines.value = list;
+      linesFrom.value = 'public';
+      return list;
+    })
+    .catch(() => {
+      pending = undefined;
+      return productLines.value;
+    });
+  return pending;
+}
+
+let adminPending: Promise<void> | undefined;
+
+/**
+ * 管理后台用：取后台那份完整的产品线（含隐藏的、还没有客户买的、不可用的固定线）。
+ * 两个地方要：后台的菜单按「后端有没有这条固定线」决定域名那一组显不显示（lineInstalled）——
+ * 管理员把域名设成对客户隐藏时，公开的那个接口就不返回它了，后台不能跟着没了入口；
+ * 菜单定制页要画客户端的菜单树。
+ * 没有「产品线配置」权限的管理员取不到，退回公开的那个接口（这时对客户隐藏了的固定线，后台也看不到它那一组）。
+ * force：重新取一次（登录后生成菜单前、菜单定制页每次打开都要最新的：
+ * 同一个标签页里可能先以客户身份登录过，管理员也可能刚改过产品线配置）。
+ */
+export function loadLinesForAdmin(force = false): Promise<void> {
+  if (force) adminPending = undefined;
+  adminPending ??= requestClient
+    .get<{ list: ProductLine[] }>('/v1/admin/product-lines', {
+      silent: true,
+    } as any)
+    .then((d) => {
+      productLines.value = d?.list ?? [];
+      linesFrom.value = 'admin';
+    })
+    .catch(async () => {
+      await loadLines(true);
+    });
+  return adminPending;
+}
+
+/**
+ * 固定产品线（域名、企业邮箱）现在能不能用：后端的产品线里有它、而且 available。
+ * 没取到之前、取不到的时候都当不可用（不摆点进去用不了的入口）。不是固定线（没有 key）的一直能用。
+ * 客户端的路由（meta.line）、访客页头、购物车里的域名入口都看它。
+ */
+export const lineOn = (key?: string) =>
+  !key ||
+  (editionHas(key) &&
+    productLines.value.some(
+      (l) => l.key === key && l.available && l.visible !== false,
+    ));
+
+/**
+ * 后端有没有这条固定产品线（模块编进来了就有，不管开没开通、对客户显不显示）。
+ * 管理后台用：还没开通（没启用注册商、没上架后缀）也要能进去配置，所以不看 lineOn。
+ */
+export const lineInstalled = (key?: string) =>
+  !key || (editionHas(key) && productLines.value.some((l) => l.key === key));
+
+/**
+ * 取固定产品线的可用性。和产品线是同一个接口：管理后台取后台那份，客户端和访客取公开的那份。
+ */
+export const loadFixedLines = (): Promise<void> =>
+  isAdminMode() ? loadLinesForAdmin() : loadLines().then(() => {});
+
+export function groupIconUrl(group: ServiceGroup) {
+  return group.iconSrc || iconUrl(group.icon);
+}
+
+/** 分组的图标组件（窄侧栏用） */
+export function groupIcon(group: ServiceGroup): Component {
+  return group.iconSrc
+    ? imageIcon(group.iconSrc, group.key)
+    : lineIcon(group.icon);
+}
+
+/* ---------- 页面里用的小工具 ---------- */
+
+/** 当前页面挂在哪条产品线下面：地址的第一段就是产品线的 key */
+export function useLine() {
+  const route = useRoute();
+  const key = computed(() => route.path.split('/')[1] || '');
+  const group = computed(() =>
+    lineGroups.value.find((g) => g.key === key.value),
+  );
+  const base = computed(() => `/${key.value}`);
+  return { base, group, key };
+}
+
+/** 某种面板的第一条产品线；不指定种类就是第一条带实例列表的 */
+export function firstLine(kind?: string): ServiceGroup | undefined {
+  const withList = lineGroups.value.filter((g) => g.resourceTypeId);
+  return (kind && withList.find((g) => g.kind === kind)) || withList[0];
+}
+
+/**
+ * 一台实例的详情地址。知道它在哪条产品线（搜索结果、操作记录里后端给了 product_line）
+ * 而且这条线在菜单里，就直接去；否则走 /instances/:id，由那一页查出产品线再跳。
+ */
+export function instancePath(id: number, line?: string) {
+  return line &&
+    lineGroups.value.some((g) => g.key === line && g.resourceTypeId)
+    ? `/${line}/instances/${id}`
+    : `/instances/${id}`;
+}
+
+export { iconUrl };

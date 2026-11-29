@@ -1,0 +1,83 @@
+layouts:
+  - path: handler.go
+    body: |-
+      package {{.PackageName}}
+      import (
+        {{- range $k, $v := .Imports}}
+          "{{$v.Package}}"
+        {{- end}}
+        "{{$.ProjPackage}}/biz/service/{{.PackageName}}_service"
+        "{{$.ProjPackage}}/biz/utils"
+        "context"
+      
+        _ "{{$.ProjPackage}}/biz/service"
+      
+        "github.com/cloudwego/hertz/pkg/app"
+      )
+      {{range $_, $MethodInfo := .Methods}}
+      // {{$MethodInfo.Name}} .
+      // @Summary {{$MethodInfo.Name}}
+      {{- if ne $MethodInfo.Comment ""}}
+      // @Description {{$MethodInfo.Comment}}
+      {{- else}}
+      // @Description {{$MethodInfo.Name}} API
+      {{- end}}
+      // @Tags {{$.PackageName}}
+      {{- if or (eq $MethodInfo.HTTPMethod "POST") (eq $MethodInfo.HTTPMethod "PUT") (eq $MethodInfo.HTTPMethod "PATCH")}}
+      // @Accept json
+      {{- end}}
+      // @Produce json
+      {{- if and (ne $MethodInfo.RequestTypeName "") (ne $MethodInfo.RequestTypeName "emptypb.Empty")}}
+      {{- $hasPathParam := or (contains ":" $MethodInfo.Path) (contains "{" $MethodInfo.Path)}}
+      {{- if eq $MethodInfo.HTTPMethod "GET"}}
+      {{- if $hasPathParam}}
+      // @Param id path integer true "资源ID"
+      {{- end}}
+      // @Param req query {{$MethodInfo.RequestTypeName}} true "查询参数"
+      {{- else if eq $MethodInfo.HTTPMethod "DELETE"}}
+      {{- if $hasPathParam}}
+      // @Param id path integer true "资源ID"
+      {{- end}}
+      {{- if ne $MethodInfo.RequestTypeName ""}}
+      // @Param req body {{$MethodInfo.RequestTypeName}} false "请求体参数（可选）"
+      {{- end}}
+      {{- else}}
+      {{- if $hasPathParam}}
+      // @Param id path integer true "资源ID"
+      {{- end}}
+      // @Param req body {{$MethodInfo.RequestTypeName}} true "请求体参数"
+      {{- end}}
+      {{- end}}
+      {{- $isList := hasPrefix "List" $MethodInfo.Name}}
+      {{- if $isList}}
+      // @Success 200 {object} utils.ApiResult{data={{$MethodInfo.ReturnTypeName}}} "成功返回分页列表"
+      {{- else}}
+      // @Success 200 {object} utils.ApiResult{data={{$MethodInfo.ReturnTypeName}}} "成功返回"
+      {{- end}}
+      // @Failure 400 {object} utils.ApiResult "请求参数错误"
+      func {{$MethodInfo.Name}}(ctx context.Context, c *app.RequestContext) {
+        {{if and (ne $MethodInfo.RequestTypeName "") (ne $MethodInfo.RequestTypeName "emptypb.Empty") -}}
+        var req {{$MethodInfo.RequestTypeName}}
+        if err := c.BindAndValidate(&req); err != nil {
+          utils.BadRequest(ctx, c, err)
+          return
+        }
+
+        resp, code := {{$.PackageName}}_service.Get().{{$MethodInfo.Name}}(ctx, c, &req)
+        {{- else -}}
+        resp, code := {{$.PackageName}}_service.Get().{{$MethodInfo.Name}}(ctx, c)
+        {{- end}}
+        utils.Ok(ctx, c, code, resp)
+      }
+      {{end}}
+    update_behavior:
+      import_tpl:
+        - |-
+          {{$OutDirs := GetUniqueHandlerOutDir .Methods}}
+          {{- range $_, $OutDir := $OutDirs}}
+            {{if eq $OutDir "" -}}
+              "{{$.ProjPackage}}/biz/service"
+            {{- else -}}
+              "{{$.ProjPackage}}/biz/service/{{$OutDir}}"
+            {{end}}
+          {{- end}}

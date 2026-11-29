@@ -1,0 +1,163 @@
+package notify_service
+
+// 事件目录：后台「邮件模板 / 短信模板 / 发送设置」页面据此分组展示，
+// 也是系统内置模板的种子来源。事件键与各处 Dispatch 调用的 Notice.Event 逐字一致。
+//
+// 变量表是给运营看的（编辑模板时的可用变量提示），真正可用的键取决于调用方
+// 传进 Notice.Vars 的内容；tenant_name / subject / content 三个由 Dispatch 自动补齐。
+
+// VarDef 一个模板变量。
+type VarDef struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
+// EventDef 一个通知事件。
+type EventDef struct {
+	Key      string   `json:"key"`
+	Label    string   `json:"label"`
+	Category string   `json:"category"`
+	Vars     []VarDef `json:"vars"`
+	// Ops 运营侧事件（发给管理员而不是客户），短信不适用
+	Ops bool `json:"ops,omitempty"`
+}
+
+// CategoryDef 事件分类。
+type CategoryDef struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// 事件键常量（新增触发点用；历史事件的字面量散落在各调用方，这里只列新加的）
+const (
+	EventOrderCreated     = "order.created"
+	EventOrderPaid        = "order.paid"
+	EventServiceActivated = "service.activated"
+	EventServiceRenewed   = "service.renewed"
+	EventServiceUpgraded  = "service.upgraded"
+	EventTicketReplied    = "ticket.replied"
+	EventRealNameApproved = "realname.approved"
+	EventRealNameRejected = "realname.rejected"
+	// EventVerifyCode 邮件/短信验证码（登录、注册、绑定、重置 / 设置密码）。收件人多半还不是租户，TenantID 为 0；
+	// {tenant_name} 在这里是账号昵称（还没有账号的注册场景为「用户」），见 verify_code_service.Send。
+	EventVerifyCode = "account.verify_code"
+	// EventNotifyTest 后台「通知测试」按钮发的事件。登记成 Ops 事件是为了让钉钉/企微/Webhook
+	// 也能收到测试消息：运营渠道只推白名单事件（opsWantsEvent），不登记的话测试永远到不了群里，
+	// 也不会留日志，管理员分不清是"没配好"还是"没发"。
+	EventNotifyTest = "notify.test"
+	// EventSiteLead 官网「关于我们」页收到一条新留言（2.5.0.0）。运营侧事件：发到客服邮箱和钉钉 / 企微 / Webhook。
+	EventSiteLead = "site.lead"
+)
+
+// 自动补齐的变量
+var commonVars = []VarDef{
+	{Name: "tenant_name", Label: "客户名称"},
+	{Name: "subject", Label: "默认标题"},
+	{Name: "content", Label: "默认正文"},
+}
+
+var categories = []CategoryDef{
+	{Key: "product", Label: "产品服务"},
+	{Key: "invoice", Label: "订单账单"},
+	{Key: "ticket", Label: "工单"},
+	{Key: "account", Label: "账户"},
+	{Key: "notice", Label: "通知公告"},
+	{Key: "admin", Label: "运营提醒"},
+}
+
+var events = []EventDef{
+	// ---- 产品服务 ----
+	{Key: EventServiceActivated, Label: "产品开通成功", Category: "product", Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "identifier", Label: "实例标识"},
+		{Name: "expires_at", Label: "到期时间"}, {Name: "order_no", Label: "订单号"}}},
+	{Key: EventServiceRenewed, Label: "产品续费成功", Category: "product", Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "expires_at", Label: "新到期时间"}, {Name: "order_no", Label: "订单号"}}},
+	{Key: EventServiceUpgraded, Label: "产品变配完成", Category: "product", Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "change_type", Label: "变配类型"}, {Name: "order_no", Label: "订单号"}}},
+	{Key: "service.expiring", Label: "产品即将到期", Category: "product", Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "days", Label: "剩余天数"}}},
+	{Key: "service.suspended", Label: "产品欠费暂停", Category: "product", Vars: []VarDef{
+		{Name: "instance_id", Label: "实例ID"}}},
+	{Key: "service.traffic_over", Label: "流量超出配额", Category: "product", Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "used", Label: "已用流量(GB)"},
+		{Name: "quota", Label: "配额(GB)"}, {Name: "action", Label: "已执行动作"}}},
+	// ---- 订单账单 ----
+	{Key: EventOrderCreated, Label: "新订单已创建", Category: "invoice", Vars: []VarDef{
+		{Name: "order_no", Label: "订单号"}, {Name: "amount", Label: "应付金额"}, {Name: "expires_at", Label: "付款截止时间"}}},
+	{Key: EventOrderPaid, Label: "订单支付成功", Category: "invoice", Vars: []VarDef{
+		{Name: "order_no", Label: "订单号"}, {Name: "amount", Label: "支付金额"}, {Name: "pay_method", Label: "支付方式"}}},
+	{Key: "invoice.generated", Label: "新账单生成", Category: "invoice", Vars: []VarDef{
+		{Name: "invoice_no", Label: "账单号"}, {Name: "amount", Label: "应付金额"}}},
+	{Key: "invoice.overdue", Label: "账单逾期", Category: "invoice", Vars: []VarDef{
+		{Name: "invoice_no", Label: "账单号"}}},
+	// ---- 工单 ----
+	{Key: EventTicketReplied, Label: "工单已回复", Category: "ticket", Vars: []VarDef{
+		{Name: "ticket_no", Label: "工单号"}, {Name: "title", Label: "工单标题"}, {Name: "replier", Label: "回复人"}}},
+	// ---- 账户 ----
+	{Key: "account.low_balance", Label: "余额不足", Category: "account", Vars: []VarDef{
+		{Name: "balance", Label: "当前余额"}}},
+	{Key: EventVerifyCode, Label: "验证码", Category: "account", Vars: []VarDef{
+		{Name: "code", Label: "验证码"}, {Name: "ttl_minutes", Label: "有效分钟数"}, {Name: "purpose", Label: "用途（登录/注册/绑定/重置密码/设置密码）"}}},
+	{Key: EventRealNameApproved, Label: "实名认证通过", Category: "account"},
+	{Key: EventRealNameRejected, Label: "实名认证驳回", Category: "account", Vars: []VarDef{
+		{Name: "reason", Label: "驳回原因"}}},
+	// ---- 通知公告 ----
+	{Key: "status.incident", Label: "服务状态事件", Category: "notice", Vars: []VarDef{
+		{Name: "title", Label: "事件标题"}, {Name: "detail", Label: "事件说明"}}},
+	{Key: "insight.idle", Label: "优化建议-闲置", Category: "notice", Vars: []VarDef{
+		{Name: "title", Label: "建议标题"}, {Name: "detail", Label: "建议详情"}}},
+	{Key: "insight.downsize", Label: "优化建议-降配", Category: "notice", Vars: []VarDef{
+		{Name: "title", Label: "建议标题"}, {Name: "detail", Label: "建议详情"}}},
+	{Key: "insight.upsize", Label: "优化建议-升配", Category: "notice", Vars: []VarDef{
+		{Name: "title", Label: "建议标题"}, {Name: "detail", Label: "建议详情"}}},
+	{Key: "insight.traffic", Label: "优化建议-流量", Category: "notice", Vars: []VarDef{
+		{Name: "title", Label: "建议标题"}, {Name: "detail", Label: "建议详情"}}},
+	// ---- 运营提醒（发给管理员） ----
+	{Key: "health.high_risk", Label: "客户流失预警", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "count", Label: "高风险客户数"}, {Name: "detail", Label: "客户清单"}}},
+	{Key: EventNotifyTest, Label: "通知渠道测试", Category: "admin", Ops: true},
+	{Key: EventSiteLead, Label: "官网新留言", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "lead_name", Label: "称呼"}, {Name: "lead_contact", Label: "联系方式"}, {Name: "lead_message", Label: "需求描述"}}},
+}
+
+// Catalog 返回事件目录（含自动变量）。
+func Catalog() (cats []CategoryDef, evs []EventDef) {
+	cats = append(cats, categories...)
+	for _, e := range events {
+		e.Vars = append(append([]VarDef{}, e.Vars...), commonVars...)
+		evs = append(evs, e)
+	}
+	return
+}
+
+// eventDef 查事件定义；未登记返回 nil（仍可发送，只是后台没法配模板）。
+func eventDef(key string) *EventDef {
+	for i := range events {
+		if events[i].Key == key {
+			return &events[i]
+		}
+	}
+	return nil
+}
+
+// IsKnownEvent 事件是否在目录里。
+func IsKnownEvent(key string) bool { return eventDef(key) != nil }
+
+// SampleVars 给模板测试发送用的示例变量。
+func SampleVars(event string) map[string]string {
+	v := map[string]string{
+		"tenant_name": "示例客户", "subject": "示例标题", "content": "这是一条测试通知的默认正文。",
+		"name": "示例云服务器-01", "identifier": "vm-demo01", "expires_at": "2026-12-31 23:59:59",
+		"order_no": "SO20260901000001", "amount": "199.00", "pay_method": "支付宝",
+		"days": "3", "instance_id": "1001", "used": "1024.5", "quota": "1000", "action": "已发送提醒",
+		"invoice_no": "INV20260901000001", "ticket_no": "TK20260901000001",
+		"title": "示例标题", "replier": "客服小云", "balance": "12.50", "reason": "证件照片不清晰，请重新上传",
+		"detail": "示例详情内容", "change_type": "升配", "count": "3",
+		"code": "483920", "ttl_minutes": "10", "purpose": "登录",
+		"lead_name": "张先生", "lead_contact": "sales@example.com", "lead_message": "需要 10 台香港云服务器，带宽 50M 以上",
+	}
+	if d := eventDef(event); d != nil {
+		v["subject"] = d.Label
+	}
+	return v
+}

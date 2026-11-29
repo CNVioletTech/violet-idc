@@ -1,0 +1,88 @@
+// idl/entity/cart_item.proto; 购物车条目实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// CartItem 购物车条目（按租户维度，无独立车头表）
+message CartItem {
+  option (orm.table) = "cart_items";
+  option (orm.table_comment) = "购物车条目表";
+  option (orm.indexes) = { name: "idx_cart_items_tenant" columns: "tenant_id" };
+
+  // 条目ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "条目ID"
+  ];
+
+  // 所属租户
+  int64 tenant_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 商品
+  int64 product_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "商品ID"
+  ];
+
+  // 规格选择（含镜像 os 等开通参数）
+  optional string specs = 4 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "规格选择"
+  ];
+
+  // 数量（包周期时为周期数）
+  int32 quantity = 5 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "数量"
+  ];
+
+  // 计费类型: 1包周期 2按量 3一次性
+  int32 billing_type = 6 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "计费类型"
+  ];
+
+  // 计费周期: 1月 2季 3半年 4年
+  int32 billing_cycle = 7 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "计费周期"
+  ];
+
+  // 选中的增值服务ID列表（product_addons.id 数组）
+  optional string addon_ids = 8 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "选中的增值服务ID列表"
+  ];
+
+  // 创建时间
+  int64 created_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

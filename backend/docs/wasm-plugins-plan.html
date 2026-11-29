@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Cloud WASM 插件方案</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#f5f7f9; --paper:#ffffff; --ink:#1b2430; --ink-2:#4a5563; --muted:#7a8494;
+  --line:#dde3ea; --accent:#5b4b9a; --accent-soft:#ebe7f6; --warn:#b7791f; --warn-soft:#fbf3e3;
+  --ok:#2f7d5a; --code-bg:#eef2f5;
+  --sans:"IBM Plex Sans","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+  --mono:"IBM Plex Mono","SF Mono",Menlo,Consolas,"Noto Sans Mono CJK SC",monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#141721; --paper:#1b1f2c; --ink:#e6e8f0; --ink-2:#b8bcca; --muted:#8a90a3;
+    --line:#2c3142; --accent:#a99be0; --accent-soft:#2a2544; --warn:#e0b25b; --warn-soft:#3a2e17;
+    --ok:#6fc49a; --code-bg:#111420;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#141721; --paper:#1b1f2c; --ink:#e6e8f0; --ink-2:#b8bcca; --muted:#8a90a3;
+  --line:#2c3142; --accent:#a99be0; --accent-soft:#2a2544; --warn:#e0b25b; --warn-soft:#3a2e17;
+  --ok:#6fc49a; --code-bg:#111420;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.75}
+.wrap{max-width:820px;margin:0 auto;padding:40px 24px 80px}
+header{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:28px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 8px}
+h1{font-size:30px;line-height:1.25;margin:0 0 10px;font-weight:600;text-wrap:balance}
+.meta{color:var(--muted);font-size:13px;display:flex;gap:18px;flex-wrap:wrap}
+.meta span b{color:var(--ink-2);font-weight:500}
+nav.toc{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:0 0 32px;font-size:14px}
+nav.toc ol{margin:0;padding-left:20px;columns:2;column-gap:28px}
+nav.toc li{break-inside:avoid;margin:2px 0}
+nav.toc a{color:var(--ink-2);text-decoration:none}
+nav.toc a:hover,nav.toc a:focus{color:var(--accent);text-decoration:underline}
+h2{font-size:20px;margin:40px 0 12px;font-weight:600;text-wrap:balance;padding-top:8px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 8px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+ul,ol{margin:0 0 12px;padding-left:22px;max-width:68ch}
+li{margin:3px 0}
+code{font-family:var(--mono);font-size:.9em;background:var(--code-bg);padding:1px 5px;border-radius:3px}
+pre{font-family:var(--mono);font-size:12.5px;line-height:1.55;background:var(--code-bg);border:1px solid var(--line);border-radius:6px;padding:14px 16px;overflow-x:auto;margin:0 0 16px}
+pre code{background:none;padding:0;font-size:inherit}
+.tbl{overflow-x:auto;margin:0 0 16px;border:1px solid var(--line);border-radius:6px;background:var(--paper)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--ink-2);font-size:12.5px;letter-spacing:.04em;background:var(--accent-soft)}
+tr:last-child td{border-bottom:none}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pick{color:var(--ok);font-weight:600}
+.no{color:var(--muted)}
+.callout{border-left:3px solid var(--accent);background:var(--accent-soft);padding:10px 14px;border-radius:0 6px 6px 0;margin:0 0 16px;max-width:68ch}
+.decide{border-left:3px solid var(--warn);background:var(--warn-soft);padding:12px 16px;border-radius:0 6px 6px 0;margin:0 0 16px}
+.decide h2{border:0;margin:0 0 8px;padding:0;font-size:18px}
+.decide ol{margin:0}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 7px;border:1px solid var(--line);border-radius:3px;color:var(--ink-2);margin-left:6px;vertical-align:middle}
+.diagram{font-family:var(--mono);font-size:12.5px;line-height:1.5;background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:16px 18px;overflow-x:auto;margin:0 0 16px;white-space:pre}
+.diagram b{color:var(--accent);font-weight:500}
+.diagram i{color:var(--muted);font-style:normal}
+footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (max-width:640px){nav.toc ol{columns:1}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <p class="eyebrow">Smart Cloud · 方案稿 · 待拍板</p>
+  <h1>第三方插件独立更新：WASM 插件方案</h1>
+  <div class="meta"><span>日期 <b>2026-09-09</b></span><span>姊妹方案 <b>进程外插件（docs/external-plugins-plan.html）</b></span><span>范围 <b>支付 / 通知 / 验证码 / 实名</b></span></div>
+</header>
+
+<nav class="toc" aria-label="目录"><ol>
+<li><a href="#s1">思路</a></li><li><a href="#s2">与进程外方案的取舍</a></li><li><a href="#s3">总体架构</a></li><li><a href="#s4">运行时选型</a></li><li><a href="#s5">插件接口</a></li><li><a href="#s6">宿主能力</a></li><li><a href="#s7">分发、签名与热更新</a></li><li><a href="#s8">沙箱与资源限制</a></li><li><a href="#s9">主程序与门户改动</a></li><li><a href="#s10">开发者流程</a></li><li><a href="#s11">分期与工作量</a></li><li><a href="#s12">待拍板</a></li>
+</ol></nav>
+
+<h2 id="s1">1. 思路</h2>
+<p>插件编译成一个 <code>.wasm</code> 文件，主程序内嵌 WebAssembly 运行时把它加载进来，在沙箱里跑。插件看不到文件系统和网络，只能通过主程序显式提供的几个宿主函数（发 HTTP、读配置、写日志）做事。</p>
+<p>和进程外方案相比，客户端<b>什么都不用部署</b>：插件文件由门户市场分发，主程序验签后下载、热加载，开发者发新版客户端自动更新。代价是开发者只能用能编译到 WebAssembly 的语言，主程序要自己搭一套宿主接口。</p>
+<div class="callout"><b>目标不变</b>：第三方插件独立开发、独立更新，主程序不重新打包。官方内置插件维持现状。WASM 方案额外做到：客户零部署、自动更新、插件代码受沙箱约束。</div>
+
+<h2 id="s2">2. 与进程外方案的取舍</h2>
+<div class="tbl"><table>
+<tr><th>维度</th><th>进程外插件（HTTP 服务）</th><th>WASM 插件</th></tr>
+<tr><td>客户部署</td><td>要自己跑一个服务（Docker 一条命令）</td><td class="pick">零部署，后台点安装</td></tr>
+<tr><td>更新方式</td><td>客户在插件服务侧 docker pull</td><td class="pick">门户发版，主程序自动下载验签热加载</td></tr>
+<tr><td>开发语言</td><td class="pick">任何语言，PHP 也行</td><td>Rust、Go（TinyGo）、C/C++、AssemblyScript、JS（经 QuickJS 打包）；<b>PHP 不行</b></td></tr>
+<tr><td>安全边界</td><td>网络隔离，靠签名与客户自己的网络</td><td class="pick">沙箱：无文件、无网络、内存与 CPU 可限，只能调宿主给的函数</td></tr>
+<tr><td>性能</td><td>多一跳网络，毫秒到十毫秒级</td><td class="pick">进程内调用，微秒级</td></tr>
+<tr><td>能做的事</td><td class="pick">插件自己什么都能做（存库、跑定时任务、有后台）</td><td>只能做宿主开放的事；需要长驻状态或定时任务的插件不合适</td></tr>
+<tr><td>主程序工作量</td><td>通用 HTTP 适配器，较小</td><td>运行时集成 + 宿主函数 + 打包签名分发，较大</td></tr>
+<tr><td>调试体验</td><td class="pick">本地起服务，curl 就能测</td><td>要有本地 runner 工具，栈信息不如原生友好</td></tr>
+</table></div>
+<p>两者不是二选一。合理的终态是<b>并存</b>：市场分发的轻量插件（支付网关、短信、验证码、实名）走 WASM，客户免部署；重型或需要自有后台的集成（对接某个云平台、要存大量状态）走进程外。两套共用同一个 Manifest 和同一套动词定义，市场条目用 <code>delivery</code> 字段区分。</p>
+
+<h2 id="s3">3. 总体架构</h2>
+<div class="diagram">┌──────────────────────────── <b>主程序 smart</b> ────────────────────────────┐
+│ 门户市场 ──▶ 下载 .wasm + 清单 ──▶ <b>Ed25519 验签</b> ──▶ data/plugins/&lt;slug&gt;/&lt;ver&gt;.wasm │
+│                                                    ↓ 热加载 / 替换          │
+│ pkg/plugin 注册表 ◀── <b>WasmPlugin 适配器</b> ◀── 运行时 <b>wazero</b>（纯 Go，不需 cgo） │
+│    <i>实现 Payment / Notification / Captcha / RealName 接口</i>                     │
+│                                                    │ 宿主函数（host functions）│
+│                        ┌───────────────────────────┴───────────────────┐   │
+│                        │ http_request   config_get   log   kv_get/set  │   │
+│                        │ <i>白名单域名 · 超时 · 大小上限 · 密钥不出宿主</i>      │   │
+│                        └───────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────────────┘
+        ▲ 导出函数：manifest() · payment_create(json) · payment_verify_callback(json) …
+┌──── <b>插件 .wasm</b>（Rust / TinyGo / JS 打包）────┐
+│ 只有纯计算 + 调宿主函数；无文件、无 socket        │
+└─────────────────────────────────────────────┘</div>
+<ol>
+<li><b>运行时内嵌</b>：主程序仍是一个二进制，不引入 cgo，不改打包方式。</li>
+<li><b>适配器与进程外方案同形</b>：主程序侧同样是"每种插件类型一个适配器"，只是调用从 HTTP 换成 WASM 导出函数；动词、入参、出参的 JSON 完全一致，插件作者两套之间可平移。</li>
+<li><b>插件文件是数据不是代码路径</b>：放在数据目录，随备份走；升级主程序不影响已装插件。</li>
+</ol>
+
+<h2 id="s4">4. 运行时选型</h2>
+<div class="tbl"><table>
+<tr><th>运行时</th><th>特点</th><th>结论</th></tr>
+<tr><td><b>wazero</b></td><td>纯 Go 实现，零依赖，不需 cgo，支持编译执行与解释执行，可设内存上限和执行超时（context）</td><td class="pick">采用。与现在 <code>CGO_ENABLED=0</code> 的打包方式兼容，宝塔单文件包不受影响</td></tr>
+<tr><td>Extism（基于 wazero）</td><td>在 wazero 之上封装了插件框架：统一的输入输出内存约定、内置 HTTP 宿主函数、多语言 PDK（Rust / Go / JS / C / Zig / .NET）</td><td>作为<b>第二候选</b>。省掉自己定义内存约定和写 PDK，代价是多一层依赖、宿主函数扩展要按它的方式来。P0 先用裸 wazero 做验证，若 PDK 维护成本高再切</td></tr>
+<tr><td>wasmtime-go / wasmer-go</td><td>性能好，但要 cgo 和平台原生库</td><td class="no">否决。会破坏现有零 cgo 的构建与在线更新链路</td></tr>
+</table></div>
+
+<h2 id="s5">5. 插件接口</h2>
+<h3>5.1 导出函数</h3>
+<p>插件导出一组函数，每个函数收一段 JSON、回一段 JSON（通过线性内存传递，约定 <code>alloc</code> / <code>free</code> 两个辅助导出）。动词名与进程外方案一一对应：</p>
+<div class="tbl"><table>
+<tr><th>类型</th><th>导出函数</th><th>说明</th></tr>
+<tr><td>通用</td><td><code>manifest()</code></td><td>返回清单 JSON：name、type、title、version、config_schema、capabilities、<code>host_allow</code>（允许访问的域名）</td></tr>
+<tr><td rowspan="4">支付 <span class="tag">payment</span></td><td><code>payment_create</code></td><td>入参 PaymentRequest，出参 PaymentResult</td></tr>
+<tr><td><code>payment_verify_callback</code></td><td>入参网关回调原始 headers / query / body，出参 PaymentNotify；验签所需的 RSA / HMAC 由插件自己实现（Rust、TinyGo 的密码库都能编译到 wasm）</td></tr>
+<tr><td><code>payment_refund</code></td><td>出参 gateway_refund_no</td></tr>
+<tr><td><code>payment_query</code>、<code>payment_verify_amount</code></td><td>后者可选</td></tr>
+<tr><td>通知 <span class="tag">notification</span></td><td><code>notify_send</code></td><td>入参 NotifyMessage</td></tr>
+<tr><td>验证码 <span class="tag">captcha</span></td><td><code>captcha_client_config</code>、<code>captcha_challenge</code>、<code>captcha_verify</code></td><td>一次性核验的状态用宿主 <code>kv</code> 存</td></tr>
+<tr><td>实名 <span class="tag">realname</span></td><td><code>realname_init</code>、<code>realname_certify_url</code>、<code>realname_query</code></td><td>与现有接口一一对应</td></tr>
+</table></div>
+<p>开通类（provisioner）本期不做 WASM 版：开通往往要长时间轮询、批量并发、偶尔要 SSH 或 WebSocket 控制台，超出沙箱能力，继续走进程外。</p>
+
+<h3>5.2 调用约定</h3>
+<pre><code>// 宿主 → 插件：每次调用一个新的实例（或从池里取），传入 JSON，取回 JSON
+in  := {"config": {...后台填的配置...}, "args": {...PaymentRequest...}, "ctx": {"tenant_id": 12, "trace_id": "…"}}
+out := {"ok": true, "data": {...PaymentResult...}}  // 或 {"ok": false, "message": "网关原话"}</code></pre>
+<ul>
+<li>配置随每次调用传入，插件不持久化任何东西；密钥仍不离开主程序进程。</li>
+<li>每次调用带执行超时（默认 30 秒）和内存上限（默认 64MB），超限直接终止并记错误。</li>
+<li>实例不跨请求复用可变状态，避免一个租户的数据留在内存里被下一个租户看到。</li>
+</ul>
+
+<h2 id="s6">6. 宿主能力</h2>
+<p>插件没有系统调用，一切外部交互都走宿主函数。开放范围要小而够用：</p>
+<div class="tbl"><table>
+<tr><th>宿主函数</th><th>作用</th><th>约束</th></tr>
+<tr><td><code>http_request(json)</code></td><td>发 HTTP 请求（支付网关、短信平台都靠它）</td><td>目标域名必须在清单 <code>host_allow</code> 里且经市场审核；超时 ≤ 20 秒；响应体 ≤ 4MB；不跟随重定向；不允许访问内网地址</td></tr>
+<tr><td><code>config_get(key)</code></td><td>读后台配置（与传入的 config 等价，给不方便解析整段 JSON 的语言用）</td><td>只读</td></tr>
+<tr><td><code>log(level, msg)</code></td><td>写主程序日志，带插件名前缀</td><td>限速；不记录含密钥的字段</td></tr>
+<tr><td><code>kv_get / kv_set(key, value, ttl)</code></td><td>小型持久化：验证码一次性 token、支付汇率快照、幂等记录</td><td>按插件隔离；单键 ≤ 64KB，总量 ≤ 10MB；落在主程序缓存或一张 <code>plugin_kv</code> 表</td></tr>
+<tr><td><code>now()</code> / <code>random(n)</code></td><td>时间与随机数（wasm 里没有可靠来源）</td><td>—</td></tr>
+</table></div>
+<p>不开放的：文件系统、原始 socket、环境变量、数据库直连、调用其它插件。需要这些的插件说明它不该是 WASM 插件。</p>
+
+<h2 id="s7">7. 分发、签名与热更新</h2>
+<ol>
+<li><b>打包</b>：开发者产出 <code>plugin.wasm</code>，门户「提交版本」上传（现有插件包上传已支持 zip / tar.gz / so，加上 <code>.wasm</code>）。</li>
+<li><b>审核</b>：审核员用 <code>smart plugin-check plugin.wasm</code> 跑一遍——校验导出函数齐全、清单合法、<code>host_allow</code> 合理、在沙箱里跑通模拟用例。</li>
+<li><b>签名</b>：审核通过后由运营用发布私钥签名（与主程序在线更新同一把 Ed25519 密钥、同一个签名域格式），登记为 <code>kind=plugin</code> 的发布记录（releases 表已支持，只是一直没用上）。客户端只认这把公钥，市场被入侵也塞不进未签名的包。</li>
+<li><b>安装</b>：客户后台「插件市场」点安装 → 主程序按 <code>/v1/update/check?kind=plugin&amp;slug=…</code> 拿到地址与签名 → 下载到 <code>data/plugins/&lt;slug&gt;/&lt;version&gt;.wasm</code> → 验签 → 加载 → 注册到插件表。整个过程不重启。</li>
+<li><b>更新</b>：现有的更新检查任务顺带查已装插件的新版本；后台显示"有新版本"，一键更新或按开关自动更新。旧文件保留一版用于回滚。</li>
+<li><b>授权</b>：付费插件照旧看授权证书里的权益，与内置插件同一闸门；未授权的插件下载了也不允许启用。</li>
+</ol>
+
+<h2 id="s8">8. 沙箱与资源限制</h2>
+<ul>
+<li><b>内存</b>：每个实例线性内存上限 64MB，可在清单里申请更高，审核时把关。</li>
+<li><b>时间</b>：每次调用 context 超时，wazero 支持中断执行中的模块；超时按插件计数，连续超时自动停用并告警。</li>
+<li><b>并发</b>：按插件一个实例池，池大小可配，防止一个慢网关把所有 worker 占满。</li>
+<li><b>网络</b>：宿主 <code>http_request</code> 强制域名白名单 + 私网地址拦截 + 大小限制，插件无法自己建连接。</li>
+<li><b>数据</b>：插件只拿到当次调用的入参与自己的 kv；拿不到其它租户、订单、账户数据。</li>
+<li><b>崩溃隔离</b>：模块 trap 只影响本次调用，主程序 recover 后记错误，不会像原生插件 panic 那样打崩进程。</li>
+</ul>
+
+<h2 id="s9">9. 主程序与门户改动</h2>
+<div class="tbl"><table>
+<tr><th>位置</th><th>改动</th></tr>
+<tr><td><code>pkg/wasmhost</code>（新）</td><td>封装 wazero：编译缓存、实例池、内存与超时限制、宿主函数注册、JSON 进出内存的约定</td></tr>
+<tr><td><code>pkg/plugin</code></td><td>新增 WasmPlugin 适配器（按类型一个文件），注册表支持运行时注册 / 注销 / 替换（与进程外方案共用这一改动）</td></tr>
+<tr><td>新表 <code>installed_plugins</code>、<code>plugin_kv</code></td><td>已装插件：slug、version、文件路径、sha256、signature、enabled、来源；插件 kv 存储。演示站清理清单归类</td></tr>
+<tr><td>下载与验签</td><td>复用 <code>pkg/selfupdate</code> 的下载、sha256 校验、Ed25519 验签；只是落地目录与"替换后做什么"不同</td></tr>
+<tr><td>后台「插件管理」</td><td>列表多一列来源（内置 / WASM / 外部服务）、已装版本、可更新标记；「安装」「更新」「回滚」「卸载」四个动作；配置页照旧按清单渲染</td></tr>
+<tr><td>命令行</td><td><code>smart plugin-check &lt;file.wasm&gt;</code>：开发者与审核员共用的本地验证工具，附带模拟用例（假网关、假回调）</td></tr>
+<tr><td>门户 auth</td><td>插件包格式加 <code>.wasm</code>；审核通过后生成 <code>kind=plugin</code> 发布记录的登记表单（url / sha256 / signature）；插件条目 <code>delivery=wasm</code>；市场接口出 <code>latest_version</code></td></tr>
+<tr><td>开发者工具</td><td>PDK：Rust 与 TinyGo 两个模板仓库（清单、内存约定、宿主函数绑定、各动词空实现、本地测试）；文档进开发者文档包</td></tr>
+</table></div>
+
+<h2 id="s10">10. 开发者流程</h2>
+<ol>
+<li>门户注册开发者，新建插件条目，选类型与交付方式 WASM。</li>
+<li>用 Rust 或 TinyGo 模板起步，实现动词，声明需要访问的域名。</li>
+<li>本地 <code>smart plugin-check plugin.wasm</code> 全绿，可选用模板自带的假网关联调。</li>
+<li>门户提交版本：上传 <code>.wasm</code>、版本号、更新日志。</li>
+<li>审核通过、签名、登记。客户在后台一键安装；以后每次发版客户端自动提示或自动更新。</li>
+</ol>
+
+<h2 id="s11">11. 分期与工作量</h2>
+<div class="tbl"><table>
+<tr><th>阶段</th><th>内容</th><th>估时</th></tr>
+<tr><td>P0</td><td>wazero 集成与 <code>pkg/wasmhost</code>（内存约定、实例池、超时与内存限制）；宿主函数 http / config / log / kv；支付与通知两类适配器；<code>installed_plugins</code> 表与后台安装 / 启用；<code>plugin-check</code>；Rust 模板 + 一个假支付渠道端到端跑通</td><td class="num">12–15 个工作日</td></tr>
+<tr><td>P1</td><td>验证码与实名类型；门户 <code>.wasm</code> 提交审核、签名登记、<code>kind=plugin</code> 发布链路；客户端自动更新与回滚；TinyGo 模板；开发者文档</td><td class="num">6–8 个工作日</td></tr>
+<tr><td>P2</td><td>评估切换到 Extism 以获得多语言 PDK；JS 插件支持</td><td class="num">另议</td></tr>
+</table></div>
+<p>比进程外方案多出约一倍的工作量，多出来的部分主要在运行时封装、宿主函数和分发签名链路。若两套并存，注册表改造、动词定义、门户市场字段是共用的，第二套的边际成本会小很多。</p>
+
+<div class="decide" id="s12">
+<h2>12. 待拍板</h2>
+<ol>
+<li><b>做不做 WASM，还是只做进程外</b>：如果目标开发者群体以 PHP 为主，WASM 覆盖不到他们；如果看重"客户零部署、自动更新、沙箱"，WASM 是唯一能做到的路线。建议先做进程外拿到生态，再做 WASM 承接市场分发的轻量插件。</li>
+<li><b>运行时</b>：裸 wazero 自己定约定，还是直接用 Extism 拿现成 PDK。建议 P0 用裸 wazero 验证，P2 再评估。</li>
+<li><b>首批语言</b>：Rust 必有；第二个是 TinyGo（与主程序同语言，官方插件可复用代码）还是 JS（门槛最低但包体大、性能差）。</li>
+<li><b>自动更新默认开还是关</b>：支付类插件自动换版本有风险，建议默认"提示不自动"，由客户后台开关。</li>
+<li><b>签名主体</b>：只允许运营用发布私钥签，还是允许开发者用自己的密钥签、门户登记公钥。前者简单可控，后者才是真正的第三方生态，建议 P1 先前者。</li>
+</ol>
+</div>
+
+<footer>对内工程文档，不进客户文档包。与进程外方案共用 Manifest 与动词定义，两套可并存。</footer>
+</div>
+</body>
+</html>

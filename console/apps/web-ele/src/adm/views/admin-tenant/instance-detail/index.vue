@@ -1,0 +1,1928 @@
+<!--
+  服务实例详情页（管理端实例控制台）
+  区块：头部 → 产品/主机 → 接口命令 → 财务 → 产品配置 → 页签（日志/快照/备份/防火墙/监控/系统/网络/SSL/用量/订单）
+  命令栏与页签按 GET /capabilities 与插件自定义动作声明渲染：新渠道多实现一个接口按钮自动出现。
+  运维动词复用 components/smart/instance/* 与 adminVmOps（同一组路径只换 /admin 前缀）。
+-->
+<template>
+  <kit-page bare>
+    <nav class="kit-crumb">
+      <RouterLink to="/res/instances">{{ $t('服务实例') }}</RouterLink>
+      <span>/</span>
+      <b>{{ inst?.name || $t('实例详情') }}</b>
+    </nav>
+
+    <div v-loading="loading">
+      <template v-if="inst">
+        <!-- ===== 头图：名称、状态、归属，右边是对实例本身的操作 ===== -->
+        <section class="kit-hero">
+          <img :src="art('icons-product-1')" alt="" />
+          <div class="kit-hero__main">
+            <h1>
+              {{ inst.name }}
+              <el-tag
+                size="small"
+                :type="(SI_STATUS[inst.status]?.type as any) || 'info'"
+              >
+                {{ SI_STATUS[inst.status]?.text || inst.status }}
+              </el-tag>
+              <el-tag
+                v-if="host && host.provision_status !== 'none'"
+                size="small"
+                effect="plain"
+                :type="PROVISION_STATUS[host.provision_status]?.type || 'info'"
+              >
+                {{
+                  PROVISION_STATUS[host.provision_status]?.text ||
+                  host.provision_status
+                }}
+              </el-tag>
+              <el-tag
+                v-if="remote"
+                size="small"
+                effect="plain"
+                :type="remote.status === 'running' ? 'success' : 'info'"
+              >
+                {{ $t('远端') }}:
+                {{
+                  remote.status === 'running'
+                    ? $t('运行中')
+                    : remote.status === 'stopped'
+                      ? $t('已关机')
+                      : remote.status
+                }}
+              </el-tag>
+            </h1>
+            <div class="kit-hero__meta">
+              <span class="sc-mono">{{
+                inst.instance_no || `#${inst.id}`
+              }}</span>
+              <el-link
+                type="primary"
+                :underline="false"
+                @click="router.push(`/customer/tenants/${inst.tenant_id}`)"
+              >
+                {{ inst.tenant_name || t('租户#{v1}', { v1: inst.tenant_id }) }}
+              </el-link>
+              <span>{{ inst.product_name || '-' }}</span>
+              <span v-if="host?.provisioner_title">
+                {{ host.provisioner_title
+                }}<template v-if="host.endpoint_title">
+                  / {{ host.endpoint_title }}</template
+                >
+              </span>
+            </div>
+          </div>
+          <div class="kit-hero__ops">
+            <el-button :disabled="inst.status === 4" @click="openEdit">{{
+              $t('备注 / 自动续费')
+            }}</el-button>
+            <el-button :disabled="inst.status === 4" @click="openTransfer">{{
+              $t('转移租户')
+            }}</el-button>
+            <el-button @click="reloadAll">{{ $t('刷新') }}</el-button>
+          </div>
+        </section>
+
+        <!-- ===== 要点：到期、计费、地址、系统 ===== -->
+        <div class="kit-facts">
+          <div class="kit-fact">
+            <div class="kit-fact__k">{{ $t('到期时间') }}</div>
+            <div class="kit-fact__v">
+              {{ inst.expire_at ? fmtTime(inst.expire_at).slice(0, 10) : '-' }}
+              <el-tag
+                v-if="expireHint(inst)"
+                size="small"
+                effect="plain"
+                :type="expireHint(inst)!.type as any"
+                >{{ expireHint(inst)!.text }}</el-tag
+              >
+            </div>
+            <div class="kit-fact__s">
+              {{ inst.auto_renew ? $t('已开自动续费') : $t('未开自动续费') }}
+            </div>
+          </div>
+          <div class="kit-fact">
+            <div class="kit-fact__k">{{ $t('计费方式') }}</div>
+            <div class="kit-fact__v">{{
+              BILLING_TYPE[inst.billing_type] || '-'
+            }}</div>
+            <div class="kit-fact__s">
+              {{ $t('订购时间') }} {{ fmtTime(inst.start_at) }}
+            </div>
+          </div>
+          <div class="kit-fact">
+            <div class="kit-fact__k">{{ $t('IP 地址') }}</div>
+            <div class="kit-fact__v sc-mono">{{ host?.main_ip || '-' }}</div>
+            <div class="kit-fact__s">{{
+              host?.hostname || $t('主机名') + ' -'
+            }}</div>
+          </div>
+          <div class="kit-fact">
+            <div class="kit-fact__k">{{ $t('操作系统') }}</div>
+            <div class="kit-fact__v">{{ host?.os_name || '-' }}</div>
+            <div class="kit-fact__s">
+              <template v-if="host?.last_synced_at"
+                >{{ $t('同步于') }} {{ host.last_synced_at }}</template
+              >
+              <template v-else>{{ $t('还没有同步过') }}</template>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== 产品 / 主机 ===== -->
+        <kit-card :header="$t('产品 / 主机')" class="block-card">
+          <template #extra>
+            <el-space>
+              <el-button
+                v-if="host && host.provisioner && host.provisioner !== 'manual'"
+                size="small"
+                :loading="syncing"
+                @click="doSync"
+                >{{ $t('拉取信息') }}</el-button
+              >
+              <el-button
+                size="small"
+                type="primary"
+                :loading="savingHost"
+                @click="saveHost"
+                >{{ $t('保存更改') }}</el-button
+              >
+            </el-space>
+          </template>
+          <el-form label-position="top" size="default" class="host-form">
+            <el-row :gutter="16">
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('订单#')">
+                  <el-input :model-value="purchase?.order_no || '-'" readonly>
+                    <template #append>
+                      <el-button
+                        :disabled="!purchase"
+                        @click="tab = 'orders'"
+                        >{{ $t('查看') }}</el-button
+                      >
+                    </template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('商品')">
+                  <el-input :model-value="inst.product_name || '-'" readonly />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('接口（渠道 / 接入点）')">
+                  <el-input
+                    :model-value="
+                      host
+                        ? (host.provisioner_title || host.provisioner || '-') +
+                          (host.endpoint_title
+                            ? ' / ' + host.endpoint_title
+                            : '')
+                        : '-'
+                    "
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('云主机 ID')">
+                  <el-input
+                    v-model="hostForm.external_id"
+                    :placeholder="$t('渠道侧资源 ID')"
+                  >
+                    <template #append>
+                      <el-button :loading="panelLoading" @click="openPanel">{{
+                        $t('管理')
+                      }}</el-button>
+                    </template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('IP 地址')">
+                  <el-input v-model="hostForm.main_ip" placeholder="0.0.0.0">
+                    <template #prefix>
+                      <span
+                        v-if="host?.os_icon"
+                        class="os-dot"
+                        :title="host.os_name"
+                        >{{ osGlyph(host.os_icon) }}</span
+                      >
+                    </template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="3">
+                <el-form-item :label="$t('端口')">
+                  <el-input-number
+                    v-model="hostForm.port"
+                    :min="0"
+                    :max="65535"
+                    :controls="false"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :sm="8" :md="9">
+                <el-form-item :label="$t('其他 IP')">
+                  <el-input
+                    v-model="hostForm.extra_ips_text"
+                    :placeholder="$t('多个用英文逗号分隔')"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('主机名')">
+                  <el-input v-model="hostForm.hostname" />
+                </el-form-item>
+              </el-col>
+
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('用户名')">
+                  <el-input v-model="hostForm.username" placeholder="root" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('密码')">
+                  <el-input
+                    v-model="hostForm.password"
+                    :type="pwdVisible ? 'text' : 'password'"
+                    :placeholder="
+                      host?.has_password ? '••••••••（已保存）' : $t('未保存')
+                    "
+                    autocomplete="new-password"
+                  >
+                    <template #append>
+                      <el-button :loading="pwdLoading" @click="togglePwd">{{
+                        pwdVisible ? $t('隐藏') : $t('查看')
+                      }}</el-button>
+                      <el-button
+                        :disabled="!hostForm.password"
+                        @click="copyText(hostForm.password)"
+                        >{{ $t('复制') }}</el-button
+                      >
+                    </template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('操作系统')">
+                  <el-input
+                    v-model="hostForm.os_name"
+                    :placeholder="$t('如 Debian 12')"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="6">
+                <el-form-item :label="$t('开通状态')">
+                  <div class="prov-status">
+                    <el-tag
+                      size="small"
+                      :type="
+                        PROVISION_STATUS[host?.provision_status || 'none']
+                          ?.type || 'info'
+                      "
+                    >
+                      {{
+                        PROVISION_STATUS[host?.provision_status || 'none']
+                          ?.text || '-'
+                      }}
+                    </el-tag>
+                    <el-tag
+                      v-if="
+                        host?.power_status && host.power_status !== 'unknown'
+                      "
+                      size="small"
+                      effect="plain"
+                      :type="POWER_STATUS[host.power_status]?.type || 'info'"
+                    >
+                      {{ POWER_STATUS[host.power_status]?.text }}
+                    </el-tag>
+                    <kit-text
+                      v-if="host?.last_synced_at"
+                      type="placeholder"
+                      size="sm"
+                    >
+                      {{ $t('同步于') }} {{ host.last_synced_at }}
+                    </kit-text>
+                  </div>
+                </el-form-item>
+              </el-col>
+
+              <el-col :xs="24">
+                <el-form-item :label="$t('管理员备注')">
+                  <el-input
+                    v-model="hostForm.remark"
+                    type="textarea"
+                    :rows="1"
+                    maxlength="200"
+                    :placeholder="$t('仅管理员可见')"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24">
+                <el-form-item :label="$t('渠道专属信息')">
+                  <!-- 上游返回的原始对象翻译成中文字段表；密码类字段打码，原始 JSON 折叠在最后 -->
+                  <ChannelInfo
+                    :raw="host?.raw"
+                    :provisioner="host?.provisioner"
+                  />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+          <el-alert
+            v-if="host?.provision_error"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="$t('最近一次失败：') + host.provision_error"
+            style="margin-top: 4px"
+          />
+        </kit-card>
+
+        <!-- ===== 接口命令 ===== -->
+        <kit-card :header="$t('接口命令')" class="block-card">
+          <template #extra>
+            <kit-text type="placeholder" size="sm">{{
+              $t('按渠道能力显示；已暂停/已过期的实例管理员仍可操作')
+            }}</kit-text>
+          </template>
+          <div class="cmd-bar">
+            <el-button-group>
+              <el-popconfirm
+                v-if="inst.status === 1"
+                :title="$t('确认暂停该实例？会同步通知渠道停机')"
+                @confirm="doSuspend"
+              >
+                <template #reference>
+                  <el-button type="warning" plain>{{ $t('暂停') }}</el-button>
+                </template>
+              </el-popconfirm>
+              <el-button
+                v-if="inst.status === 2"
+                type="success"
+                plain
+                @click="doUnsuspend"
+                >{{ $t('解除暂停') }}</el-button
+              >
+              <el-popconfirm
+                :title="$t('确认终止该实例？将释放远端资源，不可恢复')"
+                @confirm="doTerminate"
+              >
+                <template #reference>
+                  <el-button
+                    type="danger"
+                    plain
+                    :disabled="inst.status === 4"
+                    >{{ $t('终止') }}</el-button
+                  >
+                </template>
+              </el-popconfirm>
+            </el-button-group>
+
+            <el-button-group v-if="caps.power">
+              <el-button
+                :loading="powering === 'start'"
+                :disabled="remote?.status === 'running'"
+                @click="doPower('start')"
+                >{{ $t('开机') }}</el-button
+              >
+              <el-button
+                :loading="powering === 'stop'"
+                :disabled="remote?.status === 'stopped'"
+                @click="doPower('stop')"
+                >{{ $t('关机') }}</el-button
+              >
+              <el-button
+                :loading="powering === 'reboot'"
+                @click="doPower('reboot')"
+                >{{ $t('重启') }}</el-button
+              >
+              <el-button
+                v-if="caps.power_hard"
+                :loading="powering === 'hard_stop'"
+                @click="onMoreOps('hard_stop')"
+                >{{ $t('硬关机') }}</el-button
+              >
+              <el-button
+                v-if="caps.power_hard"
+                :loading="powering === 'hard_reboot'"
+                @click="onMoreOps('hard_reboot')"
+                >{{ $t('硬重启') }}</el-button
+              >
+            </el-button-group>
+
+            <el-button-group>
+              <el-button v-if="caps.reinstall" @click="tab = 'system'">{{
+                $t('重装系统')
+              }}</el-button>
+              <el-button
+                v-if="caps.reset_password"
+                @click="onMoreOps('reset_password')"
+                >{{ $t('重置密码') }}</el-button
+              >
+              <el-button
+                v-if="caps.rescue && host?.power_status !== 'rescue'"
+                @click="onMoreOps('rescue_enter')"
+                >{{ $t('救援系统') }}</el-button
+              >
+              <el-button
+                v-if="caps.rescue && host?.power_status === 'rescue'"
+                @click="onMoreOps('rescue_exit')"
+                >{{ $t('退出救援系统') }}</el-button
+              >
+              <el-button
+                v-if="caps.console"
+                :loading="consoleLoading"
+                @click="openConsole"
+              >
+                VNC
+              </el-button>
+            </el-button-group>
+
+            <el-button-group>
+              <el-button
+                v-if="inst.status === 0 || host?.provision_status === 'failed'"
+                type="primary"
+                plain
+                :loading="provisioning"
+                @click="doProvision"
+                >{{
+                  host?.provision_status === 'failed'
+                    ? $t('重试开通')
+                    : $t('开始开通')
+                }}</el-button
+              >
+              <el-button
+                v-if="inst.status === 0"
+                type="success"
+                plain
+                @click="openActivate"
+                >{{ $t('手工激活') }}</el-button
+              >
+            </el-button-group>
+
+            <PluginActionsBar
+              :instance-id="instanceId"
+              :api="adminVmOps"
+              scope="admin"
+              @changed="onOpsChanged"
+            />
+          </div>
+        </kit-card>
+
+        <!-- ===== 财务 ===== -->
+        <kit-card :header="$t('财务')" class="block-card">
+          <template #extra>
+            <el-space>
+              <el-button size="small" @click="tab = 'orders'">{{
+                $t('关联订单')
+              }}</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :disabled="inst.status === 4"
+                @click="openRenew"
+                >{{ $t('续费') }}</el-button
+              >
+              <el-button
+                size="small"
+                type="primary"
+                :loading="savingBilling"
+                @click="saveBilling"
+                >{{ $t('保存更改') }}</el-button
+              >
+            </el-space>
+          </template>
+          <el-form label-position="top" class="host-form">
+            <el-row :gutter="16">
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('订购时间')">
+                  <el-input
+                    :model-value="fmtTime(inst.start_at) || '-'"
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="4">
+                <el-form-item :label="$t('首付金额')">
+                  <el-input
+                    :model-value="
+                      purchase ? fmtMoney(purchase.paid_amount) : '-'
+                    "
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('付款方式')">
+                  <el-input
+                    :model-value="purchase?.payment_method || '-'"
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('到期时间')">
+                  <el-date-picker
+                    v-model="billingForm.expire_at"
+                    type="datetime"
+                    value-format="YYYY-MM-DD HH:mm:ss"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('续费金额')">
+                  <el-input v-model="billingForm.current_price">
+                    <template #prefix>{{ curSymbol }}</template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('余额自动续费')">
+                  <el-switch v-model="billingForm.auto_renew" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="4">
+                <el-form-item :label="$t('付款周期')">
+                  <el-select
+                    v-model="billingForm.billing_cycle"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="(txt, code) in CYCLE_OPTIONS"
+                      :key="code"
+                      :value="code"
+                      :label="txt"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('状态')">
+                  <el-input
+                    :model-value="SI_STATUS[inst.status]?.text || inst.status"
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('优惠码')">
+                  <el-input
+                    :model-value="purchase?.coupon_code || '-'"
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="12" :sm="8" :md="5">
+                <el-form-item :label="$t('计费方式')">
+                  <el-input
+                    :model-value="BILLING_TYPE[inst.billing_type] || '-'"
+                    readonly
+                  />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-form>
+        </kit-card>
+
+        <!-- ===== 产品配置 ===== -->
+        <kit-card :header="$t('产品配置')" class="block-card">
+          <template #extra>
+            <el-space>
+              <el-button
+                size="small"
+                :loading="savingSpecs"
+                @click="saveSpecs(false)"
+                >{{ $t('仅保存') }}</el-button
+              >
+              <el-button
+                size="small"
+                type="primary"
+                :loading="savingSpecs"
+                :disabled="
+                  !host || !host.provisioner || host.provisioner === 'manual'
+                "
+                @click="saveSpecs(true)"
+                >{{ $t('保存并同步远端') }}</el-button
+              >
+            </el-space>
+          </template>
+          <el-form
+            label-position="top"
+            class="host-form"
+            v-loading="specsLoading"
+          >
+            <el-row :gutter="16">
+              <el-col
+                v-for="tpl in specTemplates"
+                :key="tpl.code"
+                :xs="12"
+                :sm="8"
+                :md="4"
+              >
+                <el-form-item :label="tpl.name || specName(tpl.code)">
+                  <el-select
+                    v-if="tpl.options && tpl.options.length"
+                    v-model="specForm[tpl.code]"
+                    allow-create
+                    filterable
+                    default-first-option
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="opt in tpl.options"
+                      :key="opt.value"
+                      :value="opt.value"
+                      :label="opt.label || opt.value"
+                    />
+                  </el-select>
+                  <el-input v-else v-model="specForm[tpl.code]">
+                    <template v-if="tpl.unit || specUnit(tpl.code)" #append>{{
+                      tpl.unit || specUnit(tpl.code)
+                    }}</template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col
+                v-for="e in extraSpecEntries"
+                :key="e.key"
+                :xs="12"
+                :sm="8"
+                :md="4"
+              >
+                <el-form-item :label="e.label">
+                  <el-input v-model="specForm[e.key]">
+                    <template v-if="specUnit(e.key)" #append>{{
+                      specUnit(e.key)
+                    }}</template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col
+                v-if="!specTemplates.length && !extraSpecEntries.length"
+                :span="24"
+              >
+                <kit-text type="placeholder">{{
+                  $t('该实例没有规格配置')
+                }}</kit-text>
+              </el-col>
+            </el-row>
+          </el-form>
+          <kit-text type="placeholder" size="sm">
+            {{
+              $t(
+                '管理端改配不产生订单、不扣费；「保存并同步远端」会落一条变配任务推给渠道。'
+              )
+            }}
+          </kit-text>
+        </kit-card>
+
+        <!-- ===== 页签 ===== -->
+        <kit-card class="is-tabs">
+          <el-tabs v-model="tab">
+            <el-tab-pane :label="$t('日志')" name="logs">
+              <div class="sub-title">{{ $t('开通 / 生命周期任务') }}</div>
+              <el-table
+                :data="tasks"
+                size="small"
+                v-loading="tasksLoading"
+                style="margin-bottom: 14px"
+              >
+                <el-table-column prop="id" label="ID" width="70" />
+                <el-table-column :label="$t('动作')" width="110">
+                  <template #default="{ row }">{{
+                    TASK_VERB_TEXT[row.verb] || row.verb
+                  }}</template>
+                </el-table-column>
+                <el-table-column :label="$t('状态')" width="130">
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      :type="TASK_STATUS[row.status]?.type || 'info'"
+                      >{{ TASK_STATUS[row.status]?.text || row.status }}</el-tag
+                    >
+                  </template>
+                </el-table-column>
+                <el-table-column :label="$t('尝试')" width="80">
+                  <template #default="{ row }"
+                    >{{ row.attempts }}/{{ row.max_attempts }}</template
+                  >
+                </el-table-column>
+                <el-table-column
+                  prop="next_run_at"
+                  :label="$t('下次运行')"
+                  width="170"
+                >
+                  <template #default="{ row }">{{
+                    fmtTime(row.next_run_at) || '-'
+                  }}</template>
+                </el-table-column>
+                <el-table-column
+                  prop="last_error"
+                  :label="$t('最近错误')"
+                  min-width="220"
+                  show-overflow-tooltip
+                />
+                <el-table-column :label="$t('操作人')" width="110">
+                  <template #default="{ row }"
+                    >{{ row.actor_type
+                    }}<span v-if="row.actor_id"
+                      >#{{ row.actor_id }}</span
+                    ></template
+                  >
+                </el-table-column>
+                <el-table-column
+                  prop="created_at"
+                  :label="$t('创建时间')"
+                  width="170"
+                >
+                  <template #default="{ row }">{{
+                    fmtTime(row.created_at)
+                  }}</template>
+                </el-table-column>
+              </el-table>
+              <div class="sub-title">{{ $t('操作日志') }}</div>
+              <ActionLogTab
+                :instance-id="instanceId"
+                :api="adminVmOps"
+                :active="tab === 'logs'"
+              />
+            </el-tab-pane>
+            <el-tab-pane
+              v-if="caps.snapshot"
+              :label="$t('快照')"
+              name="snapshots"
+            >
+              <SnapshotsTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'snapshots'"
+                @changed="onOpsChanged"
+              />
+            </el-tab-pane>
+            <el-tab-pane v-if="caps.backup" :label="$t('备份')" name="backups">
+              <BackupsTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'backups'"
+                @changed="onOpsChanged"
+              />
+            </el-tab-pane>
+            <el-tab-pane
+              v-if="caps.firewall"
+              :label="$t('防火墙')"
+              name="firewall"
+            >
+              <FirewallTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'firewall'"
+                @changed="onOpsChanged"
+              />
+            </el-tab-pane>
+            <el-tab-pane
+              v-if="caps.metrics_history"
+              :label="$t('监控')"
+              name="metrics"
+            >
+              <MetricsTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'metrics'"
+              />
+            </el-tab-pane>
+            <el-tab-pane
+              v-if="caps.reinstall || caps.iso"
+              :label="$t('系统')"
+              name="system"
+            >
+              <SystemTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'system'"
+                @changed="onOpsChanged"
+              />
+            </el-tab-pane>
+            <el-tab-pane
+              v-if="caps.ip || caps.rdns"
+              :label="$t('网络')"
+              name="network"
+            >
+              <NetworkTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'network'"
+                @changed="onOpsChanged"
+              />
+            </el-tab-pane>
+            <el-tab-pane v-if="caps.ssl" :label="$t('SSL 证书')" name="ssl">
+              <SslTab
+                :instance-id="instanceId"
+                :instance-name="inst.name"
+                :caps="caps"
+                :api="adminVmOps"
+                :active="tab === 'ssl'"
+              />
+            </el-tab-pane>
+            <el-tab-pane :label="$t('用量')" name="usage">
+              <el-table :data="usageRows" size="small" v-loading="usageLoading">
+                <el-table-column :label="$t('计量项')" min-width="140">
+                  <template #default="{ row }">{{
+                    row.metric_name || row.metric_code
+                  }}</template>
+                </el-table-column>
+                <el-table-column
+                  prop="usage_value"
+                  :label="$t('用量')"
+                  width="120"
+                />
+                <el-table-column prop="unit" :label="$t('单位')" width="90" />
+                <el-table-column :label="$t('计量周期')" min-width="260">
+                  <template #default="{ row }"
+                    >{{ fmtTime(row.usage_start) }} ~
+                    {{ fmtTime(row.usage_end) }}</template
+                  >
+                </el-table-column>
+                <el-table-column :label="$t('计费状态')" width="100">
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      :type="row.billing_status === 2 ? 'success' : 'info'"
+                      >{{
+                        row.billing_status === 2 ? $t('已计费') : $t('待计费')
+                      }}</el-tag
+                    >
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+            <el-tab-pane :label="$t('订单')" name="orders">
+              <el-table :data="relatedOrders" size="small">
+                <el-table-column
+                  prop="order_no"
+                  :label="$t('订单号')"
+                  min-width="200"
+                />
+                <el-table-column :label="$t('类型')" width="100">
+                  <template #default="{ row }">{{
+                    ITEM_TYPE_TEXT[row.item_type] || row.item_type || row.type
+                  }}</template>
+                </el-table-column>
+                <el-table-column :label="$t('状态')" width="100">
+                  <template #default="{ row }">
+                    <el-tag
+                      size="small"
+                      :type="(ORDER_STATUS[row.status]?.type as any) || 'info'"
+                      >{{
+                        ORDER_STATUS[row.status]?.text || row.status
+                      }}</el-tag
+                    >
+                  </template>
+                </el-table-column>
+                <el-table-column :label="$t('应付 / 实付')" width="160">
+                  <template #default="{ row }"
+                    >{{ fmtMoney(row.payable_amount) }} /
+                    {{ fmtMoney(row.paid_amount) }}</template
+                  >
+                </el-table-column>
+                <el-table-column
+                  prop="payment_method"
+                  :label="$t('付款方式')"
+                  width="120"
+                />
+                <el-table-column
+                  prop="coupon_code"
+                  :label="$t('优惠码')"
+                  width="120"
+                />
+                <el-table-column
+                  prop="paid_at"
+                  :label="$t('支付时间')"
+                  width="170"
+                />
+                <el-table-column
+                  prop="created_at"
+                  :label="$t('创建时间')"
+                  width="170"
+                />
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
+        </kit-card>
+
+        <!-- 管理端续费（直接延长周期） -->
+        <kit-modal
+          v-model="renewVisible"
+          :title="'续费 ' + (inst?.name || '')"
+          width="420px"
+        >
+          <el-form label-width="90px">
+            <el-form-item :label="$t('续费周期')">
+              <el-select v-model="renewForm.billing_cycle" style="width: 140px">
+                <el-option :value="1" :label="$t('按月')" />
+                <el-option :value="2" :label="$t('按季')" />
+                <el-option :value="3" :label="$t('按半年')" />
+                <el-option :value="4" :label="$t('按年')" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="$t('期数')">
+              <el-input-number v-model="renewForm.periods" :min="1" :max="36" />
+            </el-form-item>
+            <el-form-item :label="$t('原因')">
+              <el-input
+                v-model="renewForm.reason"
+                :placeholder="$t('如 线下收款补偿')"
+              />
+            </el-form-item>
+          </el-form>
+          <el-alert
+            type="warning"
+            :closable="false"
+            :title="$t('管理端续费直接延长到期时间，不产生订单与扣费')"
+          />
+          <template #footer>
+            <el-button @click="renewVisible = false">{{
+              $t('取消')
+            }}</el-button>
+            <el-button type="primary" :loading="acting" @click="submitRenew">{{
+              $t('确认续费')
+            }}</el-button>
+          </template>
+        </kit-modal>
+
+        <!-- 备注 / 自动续费 -->
+        <kit-modal
+          v-model="editVisible"
+          :title="'编辑实例 ' + (inst?.name || '')"
+          width="440px"
+        >
+          <el-form label-width="90px">
+            <el-form-item :label="$t('自动续费')">
+              <el-switch
+                v-model="editForm.auto_renew"
+                :active-value="1"
+                :inactive-value="0"
+              />
+            </el-form-item>
+            <el-form-item :label="$t('备注')">
+              <el-input
+                v-model="editForm.remark"
+                type="textarea"
+                :rows="2"
+                maxlength="200"
+              />
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="editVisible = false">{{ $t('取消') }}</el-button>
+            <el-button type="primary" :loading="acting" @click="submitEdit">{{
+              $t('保存')
+            }}</el-button>
+          </template>
+        </kit-modal>
+
+        <!-- 转移租户 -->
+        <kit-modal
+          v-model="transferVisible"
+          :title="$t('转移租户')"
+          width="420px"
+        >
+          <el-form label-width="90px">
+            <el-form-item :label="$t('目标租户 ID')">
+              <el-input-number
+                v-model="transferForm.tenant_id"
+                :min="1"
+                :controls="false"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-form>
+          <el-alert
+            type="warning"
+            :closable="false"
+            :title="$t('只转移实例归属，历史订单与账单仍留在原租户名下')"
+          />
+          <template #footer>
+            <el-button @click="transferVisible = false">{{
+              $t('取消')
+            }}</el-button>
+            <el-button
+              type="primary"
+              :loading="acting"
+              @click="submitTransfer"
+              >{{ $t('确认转移') }}</el-button
+            >
+          </template>
+        </kit-modal>
+
+        <!-- 手工激活 -->
+        <kit-modal
+          v-model="activateVisible"
+          :title="$t('手工激活')"
+          width="560px"
+        >
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            :title="
+              $t(
+                '填写主机信息后实例立即变为运行中并通知客户；未完成的开通任务会被取消。'
+              )
+            "
+            style="margin-bottom: 12px"
+          />
+          <el-form label-width="90px">
+            <el-row :gutter="12">
+              <el-col :span="12"
+                ><el-form-item :label="$t('IP 地址')"
+                  ><el-input v-model="activateForm.main_ip" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('端口')"
+                  ><el-input-number
+                    v-model="activateForm.port"
+                    :min="0"
+                    :max="65535"
+                    :controls="false"
+                    style="width: 100%" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('用户名')"
+                  ><el-input
+                    v-model="activateForm.username"
+                    placeholder="root" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('密码')"
+                  ><el-input
+                    v-model="activateForm.password"
+                    type="password"
+                    show-password /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('主机名')"
+                  ><el-input v-model="activateForm.hostname" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('操作系统')"
+                  ><el-input v-model="activateForm.os_name" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('渠道')"
+                  ><el-input
+                    v-model="activateForm.provisioner"
+                    :placeholder="$t('留空 = manual 手工')" /></el-form-item
+              ></el-col>
+              <el-col :span="12"
+                ><el-form-item :label="$t('云主机 ID')"
+                  ><el-input v-model="activateForm.external_id" /></el-form-item
+              ></el-col>
+            </el-row>
+          </el-form>
+          <template #footer>
+            <el-button @click="activateVisible = false">{{
+              $t('取消')
+            }}</el-button>
+            <el-button
+              type="primary"
+              :loading="acting"
+              @click="submitActivate"
+              >{{ $t('激活') }}</el-button
+            >
+          </template>
+        </kit-modal>
+      </template>
+
+      <el-result v-else-if="!loading" icon="error" :title="$t('实例不存在')">
+        <template #extra>
+          <el-button type="primary" @click="router.push('/res/instances')">{{
+            $t('返回列表')
+          }}</el-button>
+        </template>
+      </el-result>
+    </div>
+  </kit-page>
+</template>
+
+<script setup lang="ts">
+  import { curSymbol, loadCurrencies } from '@/utils/currency';
+  loadCurrencies();
+  import { ref, reactive, computed, onMounted, watch } from 'vue';
+  import { useLive } from '@/utils/live';
+  import { art, useI18n } from '#/admin/kit';
+  import { useRoute, useRouter } from 'vue-router';
+  import { ElMessageBox } from 'element-plus';
+  import { KitMessage } from '#/admin/kit';
+  import {
+    specEntries as toSpecEntries,
+    specName,
+    specUnit
+  } from '@/utils/spec-label';
+  import {
+    adminGetInstance,
+    adminRenewInstance,
+    adminSuspendInstance,
+    adminUnsuspendInstance,
+    adminTerminateInstance,
+    adminUpdateInstance,
+    adminListUsageRecords,
+    fmtTime,
+    fmtMoney,
+    expireHint,
+    SI_STATUS,
+    BILLING_TYPE,
+    ORDER_STATUS
+  } from '@/api/smart/finance';
+  import {
+    adminGetInstanceHost,
+    adminUpdateInstanceHost,
+    adminGetInstanceCredentials,
+    adminProvisionInstance,
+    adminActivateInstance,
+    adminSyncInstance,
+    adminListInstanceTasks,
+    adminInstancePanelUrl,
+    adminUpdateInstanceBilling,
+    adminChangeInstanceSpecs,
+    adminTransferInstance,
+    adminInstanceRelated,
+    PROVISION_STATUS,
+    POWER_STATUS,
+    TASK_STATUS,
+    TASK_VERB_TEXT,
+    type HostView,
+    type ProvisionTask,
+    type RelatedOrderRow
+  } from '@/api/smart/admin-instance';
+  import {
+    adminListSpecTemplates,
+    adminListSpecOptions
+  } from '@/api/smart/admin-catalog';
+  import {
+    adminVmOps,
+    type PowerAction,
+    type VMCapabilities
+  } from '@/api/smart/vm-ops';
+  import SnapshotsTab from '@/components/smart/instance/SnapshotsTab.vue';
+  import ChannelInfo from '@/components/smart/instance/ChannelInfo.vue';
+  import BackupsTab from '@/components/smart/instance/BackupsTab.vue';
+  import FirewallTab from '@/components/smart/instance/FirewallTab.vue';
+  import MetricsTab from '@/components/smart/instance/MetricsTab.vue';
+  import SystemTab from '@/components/smart/instance/SystemTab.vue';
+  import NetworkTab from '@/components/smart/instance/NetworkTab.vue';
+  import SslTab from '@/components/smart/instance/SslTab.vue';
+  import ActionLogTab from '@/components/smart/instance/ActionLogTab.vue';
+  import PluginActionsBar from '@/components/smart/instance/PluginActionsBar.vue';
+
+  defineOptions({ name: 'AdminInstanceDetail' });
+
+  const { t } = useI18n();
+  const route = useRoute();
+  const router = useRouter();
+  const instanceId = Number(route.params.id || 0);
+
+  const loading = ref(false);
+  const inst = ref<any>(null);
+  const tab = ref('logs');
+  const acting = ref(false);
+
+  const CYCLE_OPTIONS: Record<string, string> = {
+    hourly: '小时',
+    monthly: '月付',
+    quarterly: '季付',
+    semi_annually: '半年付',
+    annually: '年付',
+    biennially: '两年付',
+    triennially: '三年付'
+  };
+  // 后端 billing_cycle 数值码 → 库字符串码（finance.CYCLE_TEXT 是数值码的中文名）
+  const CYCLE_CODE_BY_INT: Record<number, string> = {
+    1: 'monthly',
+    2: 'quarterly',
+    3: 'semi_annually',
+    4: 'annually',
+    5: 'hourly'
+  };
+  const ITEM_TYPE_TEXT: Record<string, string> = {
+    new: '新购',
+    renew: '续费',
+    upgrade: '升配',
+    downgrade: '降配'
+  };
+
+  // ==================== 加载 ====================
+  const load = async () => {
+    loading.value = true;
+    try {
+      inst.value = await adminGetInstance(instanceId);
+      fillBillingForm();
+    } catch {
+      inst.value = null;
+    } finally {
+      loading.value = false;
+    }
+  };
+
+  const host = ref<HostView | null>(null);
+  const hostForm = reactive({
+    external_id: '',
+    main_ip: '',
+    port: 0 as number | undefined,
+    extra_ips_text: '',
+    hostname: '',
+    username: '',
+    password: '',
+    os_name: '',
+    remark: ''
+  });
+  const fillHostForm = () => {
+    const h = host.value;
+    hostForm.external_id = h?.external_id || '';
+    hostForm.main_ip = h?.main_ip || '';
+    hostForm.port = h?.port || 0;
+    hostForm.extra_ips_text = (h?.extra_ips || []).join(', ');
+    hostForm.hostname = h?.hostname || '';
+    hostForm.username = h?.username || '';
+    hostForm.password = '';
+    hostForm.os_name = h?.os_name || '';
+    hostForm.remark = inst.value?.remark || '';
+    pwdVisible.value = false;
+  };
+  const loadHost = async () => {
+    try {
+      host.value = await adminGetInstanceHost(instanceId);
+    } catch {
+      host.value = null;
+    }
+    fillHostForm();
+  };
+
+  const savingHost = ref(false);
+  const saveHost = async () => {
+    savingHost.value = true;
+    try {
+      const body: Record<string, any> = {
+        external_id: hostForm.external_id,
+        main_ip: hostForm.main_ip,
+        port: hostForm.port || 0,
+        extra_ips: hostForm.extra_ips_text
+          .split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        hostname: hostForm.hostname,
+        username: hostForm.username,
+        os_name: hostForm.os_name
+      };
+      if (hostForm.password) body.password = hostForm.password;
+      host.value = await adminUpdateInstanceHost(instanceId, body);
+      if ((inst.value?.remark || '') !== hostForm.remark) {
+        await adminUpdateInstance(instanceId, {
+          remark: hostForm.remark || ' '
+        });
+        inst.value = await adminGetInstance(instanceId);
+      }
+      KitMessage.success(t('已保存'));
+      fillHostForm();
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('保存失败'));
+    } finally {
+      savingHost.value = false;
+    }
+  };
+
+  const pwdVisible = ref(false);
+  const pwdLoading = ref(false);
+  const togglePwd = async () => {
+    if (pwdVisible.value) {
+      pwdVisible.value = false;
+      if (!pwdDirty.value) hostForm.password = '';
+      return;
+    }
+    if (hostForm.password) {
+      pwdVisible.value = true;
+      return;
+    }
+    pwdLoading.value = true;
+    try {
+      const c = await adminGetInstanceCredentials(instanceId);
+      hostForm.password = c.password || '';
+      pwdDirty.value = false;
+      pwdVisible.value = true;
+      if (!c.password) KitMessage.info(t('该实例没有保存密码'));
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('无权查看密码'));
+    } finally {
+      pwdLoading.value = false;
+    }
+  };
+  const pwdDirty = ref(false);
+  watch(
+    () => hostForm.password,
+    () => {
+      pwdDirty.value = true;
+    }
+  );
+
+  const copyText = async (s: string) => {
+    try {
+      await navigator.clipboard.writeText(s);
+      KitMessage.success(t('已复制'));
+    } catch {
+      window.prompt(t('复制'), s);
+    }
+  };
+
+  const osGlyph = (icon: string) => {
+    const map: Record<string, string> = {
+      debian: '🌀',
+      ubuntu: '🟠',
+      centos: '🟣',
+      rocky: '🟢',
+      alma: '🔵',
+      fedora: '🔷',
+      arch: '🔹',
+      alpine: '⛰',
+      windows: '🪟',
+      linux: '🐧'
+    };
+    return map[icon] || '💻';
+  };
+
+  const panelLoading = ref(false);
+  const openPanel = async () => {
+    panelLoading.value = true;
+    try {
+      const r = await adminInstancePanelUrl(instanceId);
+      if (r?.url) window.open(r.url, '_blank');
+    } catch (e: any) {
+      KitMessage.warning(e?.message || t('该渠道没有可直达的面板'));
+    } finally {
+      panelLoading.value = false;
+    }
+  };
+
+  const syncing = ref(false);
+  const doSync = async () => {
+    syncing.value = true;
+    try {
+      host.value = await adminSyncInstance(instanceId);
+      fillHostForm();
+      KitMessage.success(t('已拉取远端信息'));
+      loadRemote();
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('拉取失败'));
+    } finally {
+      syncing.value = false;
+    }
+  };
+
+  const provisioning = ref(false);
+  const doProvision = async () => {
+    provisioning.value = true;
+    try {
+      await adminProvisionInstance(instanceId);
+      KitMessage.success(t('开通任务已排队'));
+      setTimeout(reloadAll, 2500);
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('操作失败'));
+    } finally {
+      provisioning.value = false;
+    }
+  };
+
+  // ==================== 任务 / 订单 ====================
+  const tasks = ref<ProvisionTask[]>([]);
+  const tasksLoading = ref(false);
+  const loadTasks = async () => {
+    tasksLoading.value = true;
+    try {
+      tasks.value = (
+        await adminListInstanceTasks(instanceId, { page: 1, limit: 20 })
+      ).list;
+    } catch {
+      tasks.value = [];
+    } finally {
+      tasksLoading.value = false;
+    }
+  };
+
+  const relatedOrders = ref<RelatedOrderRow[]>([]);
+  const purchase = ref<RelatedOrderRow | null>(null);
+  const loadRelated = async () => {
+    try {
+      const r = await adminInstanceRelated(instanceId);
+      relatedOrders.value = r.orders || [];
+      purchase.value = r.purchase || null;
+    } catch {
+      relatedOrders.value = [];
+      purchase.value = null;
+    }
+  };
+
+  // ==================== 财务 ====================
+  const billingForm = reactive({
+    expire_at: '',
+    current_price: '',
+    billing_cycle: 'monthly',
+    auto_renew: false
+  });
+  const fillBillingForm = () => {
+    const i = inst.value;
+    if (!i) return;
+    billingForm.expire_at = i.expire_at || '';
+    billingForm.current_price = i.current_price ?? i.price ?? '';
+    billingForm.billing_cycle =
+      typeof i.billing_cycle === 'number'
+        ? CYCLE_CODE_BY_INT[i.billing_cycle] || 'monthly'
+        : i.billing_cycle || 'monthly';
+    billingForm.auto_renew = !!i.auto_renew;
+  };
+  const savingBilling = ref(false);
+  const saveBilling = async () => {
+    savingBilling.value = true;
+    try {
+      const body: Record<string, any> = {
+        expire_at: billingForm.expire_at || undefined,
+        billing_cycle: billingForm.billing_cycle,
+        auto_renew: billingForm.auto_renew
+      };
+      if (billingForm.current_price !== '')
+        body.current_price = String(billingForm.current_price);
+      await adminUpdateInstanceBilling(instanceId, body);
+      KitMessage.success(t('已保存'));
+      load();
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('保存失败'));
+    } finally {
+      savingBilling.value = false;
+    }
+  };
+
+  // ==================== 产品配置 ====================
+  const specTemplates = ref<any[]>([]);
+  const specsLoading = ref(false);
+  const specForm = reactive<Record<string, any>>({});
+  const extraSpecEntries = computed(() => {
+    const known = new Set(specTemplates.value.map((x) => x.code));
+    return toSpecEntries(inst.value?.specs).filter(
+      (e) => !known.has(e.key) && !String(e.key).startsWith('_')
+    );
+  });
+  const loadSpecs = async () => {
+    if (!inst.value?.product_id) return;
+    specsLoading.value = true;
+    try {
+      const tpls =
+        (await adminListSpecTemplates(inst.value.product_id)).list || [];
+      const withOpts = await Promise.all(
+        tpls
+          .filter((x: any) => x.status !== 0)
+          .map(async (x: any) => {
+            let options: any[] = [];
+            if (x.input_type === 'select' || x.input_type === 'radio') {
+              try {
+                options = (await adminListSpecOptions(x.id)).list || [];
+              } catch {
+                options = [];
+              }
+            }
+            return { ...x, options };
+          })
+      );
+      specTemplates.value = withOpts;
+    } catch {
+      specTemplates.value = [];
+    } finally {
+      specsLoading.value = false;
+    }
+    const specs = inst.value?.specs || {};
+    Object.keys(specForm).forEach((k) => delete specForm[k]);
+    for (const tpl of specTemplates.value) {
+      specForm[tpl.code] =
+        specs[tpl.code] != null ? String(specs[tpl.code]) : '';
+    }
+    for (const e of extraSpecEntries.value) {
+      specForm[e.key] = specs[e.key] != null ? String(specs[e.key]) : '';
+    }
+  };
+  const savingSpecs = ref(false);
+  const saveSpecs = async (syncRemote: boolean) => {
+    if (syncRemote) {
+      try {
+        await ElMessageBox.confirm(
+          t('将把新规格推送到渠道执行变配（可能重启实例）。确认继续？'),
+          t('保存并同步远端'),
+          { type: 'warning' }
+        );
+      } catch {
+        return;
+      }
+    }
+    savingSpecs.value = true;
+    try {
+      const specs: Record<string, any> = {};
+      const before = inst.value?.specs || {};
+      for (const [k, v] of Object.entries(specForm)) {
+        if (v === '' || v == null) continue;
+        const num = Number(v);
+        const val =
+          v !== '' && !Number.isNaN(num) && typeof before[k] !== 'string'
+            ? num
+            : v;
+        if (String(before[k] ?? '') !== String(val)) specs[k] = val;
+      }
+      if (!Object.keys(specs).length) {
+        KitMessage.info(t('规格没有变化'));
+        return;
+      }
+      const res = await adminChangeInstanceSpecs(instanceId, {
+        specs,
+        sync_remote: syncRemote
+      });
+      KitMessage.success(
+        syncRemote ? t('已保存，变配任务已排队') : t('已保存')
+      );
+      // 改后的配置违反了商品的组合规则：照改（这是改正数据的工具），只提醒一句
+      if (res?.warnings?.length) {
+        KitMessage.warning({
+          message: t('改后的配置不满足组合规则：{list}', {
+            list: res.warnings.join('；')
+          }),
+          plain: true,
+          duration: 8000
+        });
+      }
+      await load();
+      loadSpecs();
+      if (syncRemote) setTimeout(loadTasks, 1500);
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('保存失败'));
+    } finally {
+      savingSpecs.value = false;
+    }
+  };
+
+  // ==================== 用量 ====================
+  const usageLoading = ref(false);
+  const usageRows = ref<any[]>([]);
+  const loadUsage = async () => {
+    usageLoading.value = true;
+    try {
+      const d = await adminListUsageRecords({
+        page: 1,
+        limit: 100,
+        service_instance_id: instanceId
+      });
+      usageRows.value = d.list;
+    } catch {
+      usageRows.value = [];
+    } finally {
+      usageLoading.value = false;
+    }
+  };
+
+  // ==================== 能力 / 远端 / 电源 ====================
+  const caps = ref<
+    Partial<VMCapabilities> & Record<string, boolean | undefined>
+  >({});
+  const loadCaps = () =>
+    adminVmOps
+      .getVMCapabilities(instanceId)
+      .then((c) => {
+        caps.value = (c || {}) as any;
+      })
+      .catch(() => {});
+
+  const remote = ref<{ status: string; metrics: Record<string, any> } | null>(
+    null
+  );
+  const loadRemote = () =>
+    adminVmOps
+      .getRemoteStatus(instanceId)
+      .then((d) => (remote.value = d))
+      .catch(() => (remote.value = null));
+
+  const powering = ref('');
+  const doPower = (action: PowerAction) => {
+    powering.value = action;
+    adminVmOps
+      .powerInstance(instanceId, action)
+      .then(() => {
+        KitMessage.success(
+          {
+            start: '开机指令已下发',
+            stop: '关机指令已下发',
+            reboot: '重启指令已下发',
+            hard_stop: '硬关机指令已下发',
+            hard_reboot: '硬重启指令已下发'
+          }[action]
+        );
+        setTimeout(() => {
+          loadRemote();
+          loadHost();
+        }, 3000);
+      })
+      .catch((e: Error) => KitMessage.error(e.message || t('操作失败')))
+      .finally(() => (powering.value = ''));
+  };
+
+  const onMoreOps = async (cmd: string) => {
+    try {
+      if (cmd === 'hard_stop' || cmd === 'hard_reboot') {
+        await ElMessageBox.confirm(
+          t('相当于直接断电，未保存的数据会丢失。仅在系统无响应时使用。'),
+          cmd === 'hard_stop' ? t('硬关机') : t('硬重启'),
+          { type: 'warning' }
+        );
+        doPower(cmd as PowerAction);
+        return;
+      }
+      if (cmd === 'reset_password') {
+        await ElMessageBox.confirm(
+          t('将为该实例生成一个新的操作系统密码，旧密码立即失效。'),
+          t('重置密码'),
+          { type: 'warning' }
+        );
+        const pwd = await adminVmOps.resetInstancePassword(instanceId);
+        await ElMessageBox.alert(pwd, t('新密码（只显示这一次）'), {
+          confirmButtonText: t('已保存')
+        });
+        loadHost();
+        return;
+      }
+      if (cmd === 'rescue_enter') {
+        await ElMessageBox.confirm(
+          t(
+            '实例将重启进入救援系统（原系统盘以数据盘形式挂载），修复完成后请退出救援。'
+          ),
+          t('进入救援系统'),
+          { type: 'warning' }
+        );
+        const pwd = await adminVmOps.rescueInstance(instanceId, 'enter');
+        await ElMessageBox.alert(
+          pwd || '-',
+          t('救援环境临时密码（只显示这一次）')
+        );
+        setTimeout(() => {
+          loadRemote();
+          loadHost();
+        }, 3000);
+        return;
+      }
+      if (cmd === 'rescue_exit') {
+        await adminVmOps.rescueInstance(instanceId, 'exit');
+        KitMessage.success(t('已下发退出救援系统'));
+        setTimeout(() => {
+          loadRemote();
+          loadHost();
+        }, 3000);
+      }
+    } catch (e: any) {
+      if (e === 'cancel' || e === 'close') return;
+      KitMessage.error(e?.message || t('操作失败'));
+    }
+  };
+
+  const consoleLoading = ref(false);
+  const openConsole = () => {
+    consoleLoading.value = true;
+    adminVmOps
+      .getConsoleURL(instanceId)
+      .then((u) => window.open(u, '_blank'))
+      .catch((e: Error) =>
+        KitMessage.error(e.message || t('该渠道暂不支持控制台'))
+      )
+      .finally(() => (consoleLoading.value = false));
+  };
+
+  const onOpsChanged = () => {
+    load();
+    loadHost();
+    setTimeout(loadRemote, 3000);
+  };
+
+  // ==================== 商务操作 ====================
+  const renewVisible = ref(false);
+  const renewForm = reactive({ billing_cycle: 1, periods: 1, reason: '' });
+  const openRenew = () => {
+    renewForm.billing_cycle =
+      typeof inst.value?.billing_cycle === 'number'
+        ? inst.value.billing_cycle
+        : 1;
+    renewForm.periods = 1;
+    renewForm.reason = '';
+    renewVisible.value = true;
+  };
+  const submitRenew = () => {
+    acting.value = true;
+    adminRenewInstance(instanceId, {
+      billing_cycle: renewForm.billing_cycle,
+      periods: renewForm.periods,
+      reason: renewForm.reason || undefined
+    })
+      .then(() => {
+        renewVisible.value = false;
+        KitMessage.success(t('已续费'));
+        load();
+        loadRelated();
+      })
+      .catch((e: Error) => KitMessage.error(e.message || t('续费失败')))
+      .finally(() => (acting.value = false));
+  };
+
+  const editVisible = ref(false);
+  const editForm = reactive({ auto_renew: 0, remark: '' });
+  const openEdit = () => {
+    editForm.auto_renew = inst.value?.auto_renew || 0;
+    editForm.remark = inst.value?.remark || '';
+    editVisible.value = true;
+  };
+  const submitEdit = () => {
+    acting.value = true;
+    adminUpdateInstance(instanceId, {
+      auto_renew: editForm.auto_renew,
+      remark: editForm.remark || undefined
+    })
+      .then(() => {
+        editVisible.value = false;
+        KitMessage.success(t('已保存'));
+        load().then(fillHostForm);
+      })
+      .catch((e: Error) => KitMessage.error(e.message || t('保存失败')))
+      .finally(() => (acting.value = false));
+  };
+
+  const transferVisible = ref(false);
+  const transferForm = reactive({ tenant_id: undefined as number | undefined });
+  const openTransfer = () => {
+    transferForm.tenant_id = undefined;
+    transferVisible.value = true;
+  };
+  const submitTransfer = async () => {
+    if (!transferForm.tenant_id) return;
+    acting.value = true;
+    try {
+      await adminTransferInstance(instanceId, transferForm.tenant_id);
+      transferVisible.value = false;
+      KitMessage.success(t('已转移'));
+      load();
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('转移失败'));
+    } finally {
+      acting.value = false;
+    }
+  };
+
+  const activateVisible = ref(false);
+  const activateForm = reactive({
+    main_ip: '',
+    port: 22,
+    username: 'root',
+    password: '',
+    hostname: '',
+    os_name: '',
+    provisioner: '',
+    external_id: ''
+  });
+  const openActivate = () => {
+    const h = host.value;
+    activateForm.main_ip = h?.main_ip || '';
+    activateForm.port = h?.port || 22;
+    activateForm.username = h?.username || 'root';
+    activateForm.password = '';
+    activateForm.hostname = h?.hostname || '';
+    activateForm.os_name = h?.os_name || '';
+    activateForm.provisioner =
+      h?.provisioner && h.provisioner !== 'manual' ? h.provisioner : '';
+    activateForm.external_id = h?.external_id || '';
+    activateVisible.value = true;
+  };
+  const submitActivate = async () => {
+    acting.value = true;
+    try {
+      const body: Record<string, any> = { ...activateForm };
+      if (!body.password) delete body.password;
+      if (!body.provisioner) body.provisioner = 'manual';
+      host.value = await adminActivateInstance(instanceId, body);
+      activateVisible.value = false;
+      KitMessage.success(t('已激活'));
+      reloadAll();
+    } catch (e: any) {
+      KitMessage.error(e?.message || t('激活失败'));
+    } finally {
+      acting.value = false;
+    }
+  };
+
+  const doSuspend = () =>
+    adminSuspendInstance(instanceId)
+      .then(() => {
+        KitMessage.success(t('已暂停'));
+        reloadAll();
+      })
+      .catch((e: Error) => KitMessage.error(e.message));
+  const doUnsuspend = () =>
+    adminUnsuspendInstance(instanceId)
+      .then(() => {
+        KitMessage.success(t('已恢复'));
+        reloadAll();
+      })
+      .catch((e: Error) => KitMessage.error(e.message));
+  const doTerminate = () =>
+    adminTerminateInstance(instanceId)
+      .then(() => {
+        KitMessage.success(t('已终止'));
+        reloadAll();
+      })
+      .catch((e: Error) => KitMessage.error(e.message));
+
+  const reloadAll = async () => {
+    await load();
+    await Promise.all([
+      loadHost(),
+      loadCaps(),
+      loadRemote(),
+      loadTasks(),
+      loadRelated()
+    ]);
+    loadSpecs();
+  };
+
+  watch(tab, (v) => {
+    if (v === 'usage' && !usageRows.value.length) loadUsage();
+    if (v === 'logs') loadTasks();
+  });
+  useLive(['instances'], () => {
+    load();
+    loadTasks();
+  });
+
+  onMounted(() => {
+    if (!instanceId) return;
+    reloadAll();
+  });
+</script>
+
+<style lang="scss" scoped>
+  .block-card {
+    margin-bottom: 12px;
+  }
+  .kit-facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  @media (width <= 1100px) {
+    .kit-facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .host-form :deep(.el-form-item) {
+    margin-bottom: 12px;
+  }
+  .host-form :deep(.el-form-item__label) {
+    margin-bottom: 4px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #6a7181;
+  }
+  .prov-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-height: 32px;
+  }
+  .os-dot {
+    font-size: 14px;
+  }
+  .cmd-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .sub-title {
+    margin: 6px 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+</style>

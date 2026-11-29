@@ -1,0 +1,250 @@
+# 生产部署编排：postgres + redis + nats + 后端（含内嵌前端）+ nginx
+# 用法（在服务器 /opt/smart 下）：
+#   docker compose -f backend/deploy/docker/docker-compose.prod.yml --env-file /opt/smart/.env up -d --build
+#
+# 安装目录默认 /opt/smart，可用 .env 的 SMART_ROOT 改（install.sh 会写）。
+#
+# 固定项目名。不写的话 compose 用 compose 文件所在目录名（这里是 "docker"）
+# 当项目名，网络就叫 docker_default —— 授权服务器等旁挂服务要 join 这个
+# 网络才能被 web 的 nginx 反代到，名字必须稳定可预期。
+name: smart
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smart-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: backend_template
+      POSTGRES_USER: backend
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - ${SMART_ROOT:-/opt/smart}/data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U backend -d backend_template"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: smart-redis
+    restart: unless-stopped
+    # Redis 默认无密码。它和后端同在一个 compose 网络里，任何一个被打穿的容器
+    # （或误配成对宿主暴露的端口）都能直接读写缓存 —— 而缓存里存着会话、
+    # 令牌吊销黑名单、开放 API 的 nonce：能写就能把已登出的令牌"复活"、重放下单请求。
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - ${SMART_ROOT:-/opt/smart}/data/redis:/data
+    healthcheck:
+      # 带密码的 redis，PING 必须先 AUTH，否则健康检查永远是 NOAUTH 失败。
+      # --no-auth-warning 避免把口令警告刷进健康检查输出。
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  nats:
+    image: nats:2.10-alpine
+    container_name: smart-nats
+    restart: unless-stopped
+    # -sd 指定 JetStream 存储目录，配合下面的卷持久化。
+    #
+    # 只写 -js 的话 JetStream 落在容器内的临时目录里，容器一重建（每次 --build 部署）
+    # 消息与消费者位点全部丢失：正在途中的开通、退款、通知事件直接蒸发，
+    # 而且不会有任何报错——业务表里留下一堆永远停在"处理中"的单子。
+    # -m 8222 开监控端口，仅供下面的健康检查用（不对宿主暴露）。
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - ${SMART_ROOT:-/opt/smart}/data/nats:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      # 两种构建方式共用这份 compose，由 .env 里的两个变量切换：
+      #   源码部署（deploy/remote-deploy.sh，默认）：上下文是 backend 与 web 的父目录，
+      #     控制台 SPA 与官网在镜像里一起编进后端二进制（internal/webassets）。
+      #     /opt/smart/.dockerignore 由部署脚本写，排除 data/、node_modules、.env。
+      #   客户离线包（make dist 产出的 install.sh）：上下文是解开的包目录，
+      #     Dockerfile.runtime 只把预编译好的二进制放进 alpine，客户机器不需要 Go/Node。
+      context: ${BACKEND_BUILD_CONTEXT:-${SMART_ROOT:-/opt/smart}}
+      dockerfile: ${BACKEND_DOCKERFILE:-backend/deploy/docker/Dockerfile.backend}
+      args:
+        # 版本号不注入的话二进制自报 dev，在线更新会静默失效。
+        # 由 .env 提供，发版时改这一处。
+        APP_VERSION: ${APP_VERSION:-0.0.0}
+        GIT_COMMIT: ${GIT_COMMIT:-}
+        # 商业版把签发方公钥编进二进制；自建/开源部署留空即可
+        LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-}
+        # 升级包发布签名公钥（与授权公钥是两把不同的钥匙）。
+        # 留空 = 在线更新在本构建上被禁用（拒绝升级），其余功能不受影响。
+        # 生成方式见 tools/signrelease（go run ./tools/signrelease -genkey release-key.pem）。
+        RELEASE_PUBLIC_KEY: ${RELEASE_PUBLIC_KEY:-}
+        # alpine 的 apk 镜像源（国内机器直连官方源会超时）。留空 = 官方源。
+        APK_MIRROR: ${APK_MIRROR:-}
+        # 前端是**构建期**注入环境变量的（vite 把 import.meta.env.* 直接编译进产物），
+        # 运行时再改 environment 没有任何效果。而且前端仓的 .dockerignore 排掉了
+        # .env*，镜像里读不到默认值 —— 这几个 args 是产物里 VITE_* 的唯一来源。
+        # 值来自 /opt/smart/.env（compose 的 --env-file），由 deploy/remote-deploy.sh 生成占位。
+        # VITE_API_URL 必须与 nginx 里 /api/ 的反代前缀一致。
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_APP_NAME: ${VITE_APP_NAME:-Smart Cloud}
+        # EleAdminPlus 构建期授权码。留空 → 控制台出试用水印。
+        VITE_LICENSE: ${VITE_LICENSE:-}
+        VITE_MAP_KEY: ${VITE_MAP_KEY:-}
+        VITE_MAP_SECRET: ${VITE_MAP_SECRET:-}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+    # 固定容器名：排障脚本要能精确定位这一个容器
+    # （`docker ps -qf name=backend` 是子串匹配，会同时匹到别的容器）。
+    container_name: smart-backend
+    restart: unless-stopped
+    env_file: ${SMART_ROOT:-/opt/smart}/backend.env
+    environment:
+      APP_SERVER_PORT: "8848"
+      APP_DATABASE_URL: postgres://backend:${DB_PASSWORD}@postgres:5432/backend_template?timezone=Asia/Shanghai
+      APP_CACHE_DRIVER: redis
+      APP_CACHE_REDIS_ADDR: redis:6379
+      # 必须与上面 redis 的 --requirepass 同源，否则后端连不上缓存，
+      # 而缓存不可用时限流/吊销/nonce 全部 fail-open（只打日志不报错）。
+      APP_CACHE_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # 变量名必须是 APP_MQ_URL（internal/config 的 MQConfig.URL，envPrefix MQ_）。
+      # 原先写的 APP_MQ_NATS_URL 根本不存在于配置结构体里，会被静默忽略，
+      # 于是后端拿默认值 nats://localhost:4222 去连——容器内的 localhost 没有 NATS，
+      # 连接失败。而 APP_MQ_ENABLED 默认 false，整个消息队列压根没启用：
+      # 异步开通、通知、事件全部走不通，且启动日志里看不出异常。
+      APP_MQ_ENABLED: "true"
+      APP_MQ_DRIVER: nats
+      APP_MQ_URL: nats://nats:4222
+      # 授权状态文件放在卷里（下面 data/license），否则容器一重建授权就要重新激活。
+      APP_LICENSE_STATE_PATH: storage/license/license.json
+      # 在线更新换完二进制后进程自行退出，restart: unless-stopped 把新版本拉起来。
+      APP_UPDATE_AUTO_RESTART: "true"
+      APP_UPDATE_WORK_DIR: storage/bin/update
+    volumes:
+      - ${SMART_ROOT:-/opt/smart}/data/uploads:/app/storage/uploads
+      - ${SMART_ROOT:-/opt/smart}/data/logs:/app/storage/logs
+      # 实际运行的二进制与在线更新的下载/备份都在这里（docker-entrypoint.sh）。
+      # 不挂卷的话在线更新换的是容器可写层，下次重建就没了。
+      - ${SMART_ROOT:-/opt/smart}/data/bin:/app/storage/bin
+      # 授权状态（激活后的证书缓存 + 上次回连时间）。
+      - ${SMART_ROOT:-/opt/smart}/data/license:/app/storage/license
+      # 数据库备份（后台「备份」与升级前自动备份写这里，pg_dump 产物）。
+      - ${SMART_ROOT:-/opt/smart}/data/backups:/app/storage/backups
+      # 机器码因子之一。容器自己没有 /etc/machine-id，而容器的 MAC 每次重建都变，
+      # 不挂的话机器码不稳定 → 授权绑定的机器"换了"→ 每次部署都要重新激活。
+      - /etc/machine-id:/etc/machine-id:ro
+      # 站点模板包解压后的静态资源（/templates/* 由后端只读提供）。
+      # 不挂的话模板装在容器可写层里，每次 --build 重建全部丢失，
+      # 数据库里的模板记录还在，页面 404。
+      - ${SMART_ROOT:-/opt/smart}/data/templates:/app/storage/templates
+    healthcheck:
+      # /health 是无鉴权的存活探针（internal/server/hertz/server.go）。
+      # 有了它，web 才能 depends_on: service_healthy——否则 nginx 先起来，
+      # 前几十秒的请求全是 502，而首次部署恰恰都在这几十秒里。
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8848/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      # 首次启动要建全部表并迁移，比日常重启慢得多；这段时间内的失败不计入 retries。
+      start_period: 120s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+
+  web:
+    # 只有 nginx。前端产物在后端镜像里（见 backend.build 的注释）。
+    build:
+      context: ${WEB_BUILD_CONTEXT:-${SMART_ROOT:-/opt/smart}/backend/deploy/docker}
+      dockerfile: Dockerfile.web
+    container_name: smart-web
+    restart: unless-stopped
+    ports:
+      # 容器内 nginx 以非 root 运行，监听 8080/8443（非 root 绑不了 80/443）。
+      # 宿主端口可用 .env 的 HTTP_PORT/HTTPS_PORT 改（80/443 被别的服务占着的机器）。
+      - "${HTTP_PORT:-80}:8080"
+      - "${HTTPS_PORT:-443}:8443"
+    environment:
+      # 域名决定证书路径 /etc/letsencrypt/live/${DOMAIN}/。留空 = 不启用 TLS，
+      # 站点仍以 http/80 正常提供（见 nginx-entrypoint.sh）。
+      DOMAIN: ${DOMAIN:-}
+      # 可选的第二个站点：把 AUTH_DOMAIN 反代到 AUTH_UPSTREAM（默认 auth:8080，
+      # 即 join 了 smart_default 网络的授权服务器容器）。留空 = 不渲染该站点。
+      # 证书路径 /etc/letsencrypt/live/${AUTH_DOMAIN}/，由部署脚本单独签发。
+      AUTH_DOMAIN: ${AUTH_DOMAIN:-}
+      AUTH_UPSTREAM: ${AUTH_UPSTREAM:-auth:8080}
+      # 授权服务器的附属域名（空格分隔，见 nginx-entrypoint.sh 的 render_auth_extra）：
+      # AUTH_REDIRECT_DOMAINS 整站 301 到 AUTH_DOMAIN（裸域 → www）；
+      # AUTH_LEGACY_DOMAINS 换域名前的旧地址，/v1/ 与 /dl/ 照常反代给已装机的客户端，其余 301。
+      AUTH_REDIRECT_DOMAINS: ${AUTH_REDIRECT_DOMAINS:-}
+      AUTH_LEGACY_DOMAINS: ${AUTH_LEGACY_DOMAINS:-}
+      # 可选的第三个站点：PVE 云平台（宿主机 systemd 跑的 pve-cloud master）。
+      # 留空 = 不渲染。证书路径 /etc/letsencrypt/live/${PVE_DOMAIN}/。
+      PVE_DOMAIN: ${PVE_DOMAIN:-}
+      PVE_UPSTREAM: ${PVE_UPSTREAM:-}
+      # 可选的第四个站点：紫薇反作弊（ace 项目的 ace-web 容器，join 了 smart_default
+      # 网络）。留空 = 不渲染。证书路径 /etc/letsencrypt/live/${ACE_DOMAIN}/。
+      ACE_DOMAIN: ${ACE_DOMAIN:-}
+      ACE_UPSTREAM: ${ACE_UPSTREAM:-ace-web:80}
+      # 第五站点（紫薇电竞陪练平台系统演示环境）：整站反代到宿主机上演示环境自己的 nginx（如 192.0.2.10:2080）。
+      # 留空 = 不渲染。证书路径 /etc/letsencrypt/live/${COMPANION_DOMAIN}/。
+      COMPANION_DOMAIN: ${COMPANION_DOMAIN:-}
+      COMPANION_UPSTREAM: ${COMPANION_UPSTREAM:-}
+      # 前置 CDN 时填 CDN 回源节点网段（空格分隔），nginx 才会用它带来的
+      # X-Forwarded-For 当客户端 IP。留空 = 直连对端就是客户端。
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+    volumes:
+      # 证书只读挂载：web 只负责读，签发与续期是 certbot 容器的事。
+      - ${SMART_ROOT:-/opt/smart}/data/letsencrypt:/etc/letsencrypt:ro
+      # ACME HTTP-01 校验文件：certbot 写、nginx 读。
+      - ${SMART_ROOT:-/opt/smart}/data/certbot-www:/var/www/certbot:ro
+    healthcheck:
+      # 探 80。开了 TLS 之后 80 上除了 /healthz 与 ACME 校验都会 301，
+      # 而 /healthz 恰恰被排除在跳转之外（wget 不跟跳转，跟了就判不健康）。
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Let's Encrypt 证书续期。
+  #
+  # **首次签发不在这里**，在 deploy/remote-deploy.sh 里用一次性的
+  # `certbot certonly --webroot` 完成 —— 首签需要 nginx 已经在 80 上跑起来
+  # （HTTP-01 校验要从公网访问 /.well-known/acme-challenge/），是个有先后
+  # 顺序的一次性动作，塞进常驻容器只会让"第一次到底成没成"变得难以判断。
+  #
+  # 这个容器只做续期：certbot renew 只在剩余有效期不足 30 天时才真正动作，
+  # 每 12 小时跑一次是官方推荐的节奏（证书 90 天有效，留足重试窗口）。
+  # 没有证书时 renew 是空操作，所以未启用 TLS 的部署留着它也无害。
+  certbot:
+    image: certbot/certbot:latest
+    container_name: smart-certbot
+    restart: unless-stopped
+    volumes:
+      - ${SMART_ROOT:-/opt/smart}/data/letsencrypt:/etc/letsencrypt
+      - ${SMART_ROOT:-/opt/smart}/data/certbot-www:/var/www/certbot
+    entrypoint: /bin/sh
+    # --deploy-hook 只在**真的续期成功**后执行：把证书属主改成 nginx 容器里的
+    # uid 101（nginx:1.27-alpine 的 nginx 用户）。不改的话续期出来的 privkey.pem
+    # 是 root:root 0600，而 web 容器里的 nginx 以非 root 运行，读不到 —— 表现为
+    # 续期当天服务突然起不来/reload 失败，最难排查的那类故障。
+    # 权限收成 u=rwX,g=,o=：只有 uid 101 能读，别的容器/用户不行。
+    command:
+      - -c
+      - |
+        trap exit TERM
+        while :; do
+          certbot renew --webroot -w /var/www/certbot --quiet             --deploy-hook 'chown -R 101:101 /etc/letsencrypt/live /etc/letsencrypt/archive && chmod -R u=rwX,g=,o= /etc/letsencrypt/live /etc/letsencrypt/archive'
+          sleep 12h & wait $${!}
+        done

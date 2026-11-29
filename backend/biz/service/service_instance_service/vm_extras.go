@@ -1,0 +1,339 @@
+// 实例进阶自助运维（快照/备份/防火墙/控制台）：薄封装——解析接入点绑定的
+// provisioner、能力探测、限额校验，具体动作全部由插件执行。
+//
+// 限额来自实例 specs（下单规格带入，运营可改）：
+//
+//	snapshot_limit 快照上限（默认 3，0=禁用快照）
+//	backup_limit   备份上限（默认 3，0=禁用备份）
+package service_instance_service
+
+import (
+	"context"
+
+	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/plugin"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+)
+
+// boundPlugin 解析实例的接入点绑定插件（active 状态才允许操作）。
+func boundPlugin(ctx context.Context, si *entity.ServiceInstance) (plugin.ProvisionerPlugin, plugin.ResourceRef, int) {
+	if !operable(ctx, si) {
+		return nil, plugin.ResourceRef{}, code.VMNotRunnable
+	}
+	name, externalID, endpointID, ok := resolveProvisioner(ctx, si)
+	if !ok {
+		return nil, plugin.ResourceRef{}, code.VMNotProvisioned
+	}
+	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, name, endpointID)
+	if !enabled {
+		return nil, plugin.ResourceRef{}, code.VMNotProvisioned
+	}
+	return pp, plugin.ResourceRef{InstanceID: si.Id, InstanceNo: InstanceNoOf(si), ExternalID: externalID}, code.Success
+}
+
+// specLimit 从实例 specs 取限额（缺省 def；显式 0 = 禁用）。
+func specLimit(si *entity.ServiceInstance, key string, def int) int {
+	if m, ok := any(si.Specs).(map[string]any); ok {
+		if v, has := m[key]; has {
+			return int(anyToInt64(v))
+		}
+	}
+	return def
+}
+
+// ---- 快照 ----
+
+func ListVMSnapshots(ctx context.Context, si *entity.ServiceInstance) ([]plugin.Snapshot, int) {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return nil, ret
+	}
+	op, ok := pp.(plugin.SnapshotOperator)
+	if !ok {
+		return nil, code.VMFeatureUnsupported
+	}
+	list, err := op.ListSnapshots(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list snapshots si=%d: %v", si.Id, err)
+		return nil, code.VMPowerFailed
+	}
+	return list, code.Success
+}
+
+func CreateVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name, description string) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.SnapshotOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	limit := specLimit(si, "snapshot_limit", 3)
+	if limit <= 0 {
+		return code.VMFeatureUnsupported
+	}
+	// 限额校验必须 fail-closed：列举失败时不能"当作没有快照"继续建，
+	// 否则渠道抖一下用户就能无限建。
+	existing, err := op.ListSnapshots(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list snapshots for quota si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	if len(existing) >= limit {
+		return code.VMSnapshotLimit
+	}
+	if err := op.CreateSnapshot(ctx, ref, name, description); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: create snapshot si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+func DeleteVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name string) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.SnapshotOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	if err := op.DeleteSnapshot(ctx, ref, name); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: delete snapshot si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+func RollbackVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name string) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.SnapshotOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	if err := op.RollbackSnapshot(ctx, ref, name); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: rollback snapshot si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	hlog.CtxWarnf(ctx, "vmextras: si=%d rolled back to snapshot %q", si.Id, name)
+	return code.Success
+}
+
+// ---- 备份 ----
+
+func ListVMBackups(ctx context.Context, si *entity.ServiceInstance) ([]plugin.Backup, int) {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return nil, ret
+	}
+	op, ok := pp.(plugin.BackupOperator)
+	if !ok {
+		return nil, code.VMFeatureUnsupported
+	}
+	list, err := op.ListBackups(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list backups si=%d: %v", si.Id, err)
+		return nil, code.VMPowerFailed
+	}
+	return list, code.Success
+}
+
+func CreateVMBackup(ctx context.Context, si *entity.ServiceInstance) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.BackupOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	limit := specLimit(si, "backup_limit", 3)
+	if limit <= 0 {
+		return code.VMFeatureUnsupported
+	}
+	// 同快照：列举失败一律拒绝，不再 fail-open
+	existing, err := op.ListBackups(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list backups for quota si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	if len(existing) >= limit {
+		return code.VMBackupLimit
+	}
+	if err := op.CreateBackup(ctx, ref); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: create backup si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+// assertBackupOwned 校验 backupID 属于本实例：拉一次本实例备份列表做精确匹配。
+// 列举失败一律拒绝（fail-closed）——宁可让用户重试，也不能凭用户给的 ID 直接动手。
+func assertBackupOwned(ctx context.Context, op plugin.BackupOperator, ref plugin.ResourceRef, si *entity.ServiceInstance, backupID string) int {
+	if backupID == "" {
+		return code.InvalidRequest
+	}
+	list, err := op.ListBackups(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list backups for ownership check si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	for _, b := range list {
+		if b.ID == backupID {
+			return code.Success
+		}
+	}
+	hlog.CtxWarnf(ctx, "vmextras: backup %q not owned by si=%d", backupID, si.Id)
+	return code.VMBackupNotFound
+}
+
+func RestoreVMBackup(ctx context.Context, si *entity.ServiceInstance, backupID string) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.BackupOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	// 归属校验：backupID 由前端传入，必须命中本实例的备份列表，
+	// 否则可以拿别人实例的 volid 来恢复/删除。
+	if ret := assertBackupOwned(ctx, op, ref, si, backupID); ret != code.Success {
+		return ret
+	}
+	if err := op.RestoreBackup(ctx, ref, backupID); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: restore backup si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	hlog.CtxWarnf(ctx, "vmextras: si=%d restored from backup %q", si.Id, backupID)
+	return code.Success
+}
+
+func DeleteVMBackup(ctx context.Context, si *entity.ServiceInstance, backupID string) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.BackupOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	if ret := assertBackupOwned(ctx, op, ref, si, backupID); ret != code.Success {
+		return ret
+	}
+	if err := op.DeleteBackup(ctx, ref, backupID); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: delete backup si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+// ---- 防火墙 ----
+
+func ListVMFirewallRules(ctx context.Context, si *entity.ServiceInstance) ([]plugin.FirewallRule, int) {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return nil, ret
+	}
+	op, ok := pp.(plugin.FirewallOperator)
+	if !ok {
+		return nil, code.VMFeatureUnsupported
+	}
+	list, err := op.ListFirewallRules(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list firewall si=%d: %v", si.Id, err)
+		return nil, code.VMPowerFailed
+	}
+	return list, code.Success
+}
+
+func AddVMFirewallRule(ctx context.Context, si *entity.ServiceInstance, rule plugin.FirewallRule) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.FirewallOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	if err := op.AddFirewallRule(ctx, ref, rule); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: add firewall rule si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+func DeleteVMFirewallRule(ctx context.Context, si *entity.ServiceInstance, pos int) int {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return ret
+	}
+	op, ok := pp.(plugin.FirewallOperator)
+	if !ok {
+		return code.VMFeatureUnsupported
+	}
+	if err := op.DeleteFirewallRule(ctx, ref, pos); err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxErrorf(ctx, "vmextras: delete firewall rule si=%d: %v", si.Id, err)
+		return code.VMPowerFailed
+	}
+	return code.Success
+}
+
+// ---- 控制台 ----
+
+func VMConsoleURL(ctx context.Context, si *entity.ServiceInstance) (string, int) {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return "", ret
+	}
+	// 平台代理的 WebSocket 控制台优先（PVE 这类需要带认证头/在内网的渠道）
+	if target, has, err := consoleTargetOf(ctx, pp, ref); has {
+		if err != nil {
+			noteChannelErr(ctx, err)
+			hlog.CtxWarnf(ctx, "vmextras: console target si=%d: %v", si.Id, err)
+			return "", code.VMPowerFailed
+		}
+		if target.Title == "" {
+			target.Title = consoleURLFallbackTitle(si)
+		}
+		u, err := issueConsoleTicket(ctx, si, target)
+		if err != nil {
+			noteChannelErr(ctx, err)
+			hlog.CtxWarnf(ctx, "vmextras: issue console ticket si=%d: %v", si.Id, err)
+			return "", code.VMPowerFailed
+		}
+		return u, code.Success
+	}
+	cp, ok := pp.(plugin.ConsoleProvider)
+	if !ok {
+		return "", code.VMFeatureUnsupported
+	}
+	u, err := cp.ConsoleURL(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: console url si=%d: %v", si.Id, err)
+		return "", code.VMPowerFailed
+	}
+	return u, code.Success
+}

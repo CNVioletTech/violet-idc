@@ -1,0 +1,12 @@
+dist
+public
+__tests__
+coverage
+.codex
+.claude
+.agent
+.agents
+# 从旧控制台搬来的管理后台页面，保持原来的写法
+apps/web-ele/src/adm
+apps/web-ele/public
+scripts-local

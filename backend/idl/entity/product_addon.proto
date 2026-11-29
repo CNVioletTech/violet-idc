@@ -1,0 +1,101 @@
+// idl/entity/product_addon.proto; 商品增值服务实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// ProductAddon 商品可选增值服务（如数据盘扩容、快照服务、带宽包）。
+// 下单时按选中项把价格并入该商品条目金额。
+message ProductAddon {
+  option (orm.table) = "product_addons";
+  option (orm.table_comment) = "商品增值服务表";
+  option (orm.indexes) = { name: "idx_product_addons_product" columns: "product_id" };
+
+  // 增值服务ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "增值服务ID"
+  ];
+
+  // 所属商品
+  int64 product_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "商品ID"
+  ];
+
+  // 名称
+  string name = 3 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "名称"
+  ];
+
+  // 价格（单个周期/单次）
+  string price = 4 [
+    (orm.type) = "numeric(18,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "价格"
+  ];
+
+  // 计费类型: 1随主商品周期 3一次性
+  int32 billing_type = 5 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "计费类型: 1随周期 3一次性"
+  ];
+
+  // 说明
+  string description = 6 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "说明"
+  ];
+
+  // 是否必选（必选项自动计入价格）
+  bool required = 7 [
+    (orm.type) = "boolean",
+    (orm.not_null) = true,
+    (orm.default) = "false",
+    (orm.comment) = "是否必选"
+  ];
+
+  // 排序
+  int32 sort_order = 8 [
+    (orm.type) = "integer",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "排序"
+  ];
+
+  // 状态: 1启用 2停用
+  int32 status = 9 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用"
+  ];
+
+  // 创建时间
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

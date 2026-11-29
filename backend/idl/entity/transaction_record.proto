@@ -1,0 +1,101 @@
+// idl/entity/transaction_record.proto; 交易流水实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// TransactionRecord 交易流水表 - 统一交易日志
+message TransactionRecord {
+  option (orm.table) = "transaction_records";
+  option (orm.table_comment) = "交易流水表";
+  option (orm.indexes) = { name: "idx_tr_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_tr_type" columns: "type" };
+  option (orm.indexes) = { name: "idx_tr_related" columns: "related_type,related_id" };
+  option (orm.indexes) = { name: "idx_tr_created_at" columns: "created_at" };
+  option (orm.foreign_keys) = { column: "tenant_id" foreign_table: "tenants" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 租户ID
+  int64 tenant_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 交易类型
+  string type = 3 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "交易类型: payment/refund/recharge/withdrawal/commission/transfer/exchange"
+  ];
+
+  // 金额
+  string amount = 4 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.comment) = "金额（正数收入，负数支出）"
+  ];
+
+  // ==================== 关联信息 ====================
+
+  // 支付单ID
+  optional int64 payment_id = 5 [
+    (orm.type) = "bigint",
+    (orm.comment) = "支付单ID"
+  ];
+
+  // 资产账户ID
+  optional int64 asset_account_id = 6 [
+    (orm.type) = "bigint",
+    (orm.comment) = "资产账户ID"
+  ];
+
+  // 关联类型
+  optional string related_type = 7 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "关联类型: order/invoice/refund/service_instance"
+  ];
+
+  // 关联ID
+  optional int64 related_id = 8 [
+    (orm.type) = "bigint",
+    (orm.comment) = "关联ID"
+  ];
+
+  // ==================== 操作信息 ====================
+
+  // 描述
+  optional string description = 9 [
+    (orm.type) = "text",
+    (orm.comment) = "描述"
+  ];
+
+  // 操作人ID
+  optional int64 operator_id = 10 [
+    (orm.type) = "bigint",
+    (orm.comment) = "操作人ID"
+  ];
+
+  // IP地址
+  optional string ip_address = 11 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "IP地址"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.default) = "now()",
+    (orm.comment) = "创建时间"
+  ];
+}

@@ -1,0 +1,37 @@
+// ==================== Cloud Platform Design Tokens ====================
+// Shared across all cloud platform pages (dashboard, resource, alert, etc.)
+// Usage: @use '@/styles/cloud-tokens' as t; then t.$color-primary
+
+// Brand
+$color-primary: #4080FF;
+$color-primary-hover: #306FE6;
+$color-primary-light: rgba(64, 128, 255, 0.08);
+
+// Semantic
+$color-orange: #FF7D00;
+$color-purple: #722ED1;
+$color-cyan: #0FC6C2;
+
+// Status
+$color-success: #00B42A;
+$color-warning: #FF7D00;
+$color-danger: #F53F3F;
+$color-info: #86909C;
+
+// Text
+$text-primary: #1D2129;
+$text-regular: #4E5969;
+$text-secondary: #86909C;
+$text-disabled: #C9CDD4;
+
+// Background & Border
+$bg-page: #F7F8FA;
+$bg-card: #FFFFFF;
+$bg-header: #FAFBFC;
+$border-color: #E5E6EB;
+$border-light: #F2F3F5;
+
+// Spacing & Radius
+$radius: 8px;
+$card-padding: 20px;
+$gutter: 16px;

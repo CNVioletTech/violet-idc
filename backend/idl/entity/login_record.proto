@@ -1,0 +1,44 @@
+// idl/entity/login_record.proto; 登录日志实体定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+message LoginRecord {
+  option (orm.table) = "login_records";
+  option (orm.table_comment) = "登录日志表";
+  option (orm.indexes) = { name: "idx_login_records_admin_id" columns: "admin_id" };
+  option (orm.indexes) = { name: "idx_login_records_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_login_records_created_at" columns: "created_at" };
+  // 个人中心「最近登录记录」按用户名查本人记录（客户行没有 admin_id 可用）
+  option (orm.indexes) = { name: "idx_login_records_username" columns: "username" };
+  option (orm.foreign_keys) = {
+    column: "admin_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: CASCADE
+  };
+
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+  // 可空：撞库扫号时用户名根本不存在，客户侧登录的主体也不在 admins 表里；外键允许 NULL
+  optional int64 admin_id = 2 [(orm.json_name) = "userId", (orm.type) = "bigint", (orm.comment) = "管理员ID(客户登录/账号不存在时为空)"];
+  string username = 3 [(orm.type) = "varchar(64)", (orm.not_null) = true, (orm.comment) = "用户名"];
+  optional string os = 4 [(orm.type) = "varchar(64)", (orm.comment) = "操作系统"];
+  optional string device = 5 [(orm.type) = "varchar(128)", (orm.comment) = "设备信息"];
+  optional string browser = 6 [(orm.type) = "varchar(64)", (orm.comment) = "浏览器"];
+  string ip = 7 [(orm.type) = "inet", (orm.not_null) = true, (orm.comment) = "IP地址"];
+  int32 login_type = 8 [(orm.json_name) = "loginType", (orm.type) = "smallint", (orm.default) = "0", (orm.not_null) = true, (orm.comment) = "登录类型: 0账号密码"];
+  optional string comments = 9 [(orm.type) = "text", (orm.comment) = "备注"];
+  int64 tenant_id = 10 [(orm.json_name) = "tenantId", (orm.type) = "bigint", (orm.default) = "0", (orm.not_null) = true, (orm.comment) = "租户ID"];
+  int64 created_at = 11 [(orm.json_name) = "createTime", (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "创建时间"];
+  int64 updated_at = 12 [(orm.json_name) = "updateTime", (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "更新时间"];
+  // 默认 1 让历史行（本表原先只记成功）自动落到"成功"，无需数据订正
+  int32 result = 13 [(orm.type) = "smallint", (orm.default) = "1", (orm.not_null) = true, (orm.comment) = "结果: 1成功 2失败"];
+  // 只写枚举化原因，严禁写入密码/动态码等任何凭据
+  optional string fail_reason = 14 [(orm.json_name) = "failReason", (orm.type) = "varchar(64)", (orm.comment) = "失败原因: account_not_found account_disabled account_locked account_status_locked password_incorrect totp_invalid"];
+  // 默认 admin：历史行全部来自管理端登录
+  string subject_type = 15 [(orm.json_name) = "subjectType", (orm.type) = "varchar(16)", (orm.default) = "'admin'", (orm.not_null) = true, (orm.comment) = "登录主体: admin管理员 user客户"];
+}

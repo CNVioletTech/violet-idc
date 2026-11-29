@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Cloud 开发者文档</title>
+<meta name="description" content="Smart Cloud 社区版开发者文档：主题与官网可用的公开接口、HTTP 开通驱动、进程外插件与 WASM 插件开发契约、错误码与枚举参考。">
+<style>
+@font-face{font-family:"Inter";font-style:normal;font-weight:400 800;font-display:swap;src:url("/site/inter-latin.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{
+  --ground:#f5f7fb;--surface:#ffffff;--surface-2:#eef2f9;--ink:#101828;--ink-2:#344054;--muted:#5f6b7c;
+  --line:#e6e8ef;--line-2:#cbd0dc;--accent:#0161ef;--accent-ink:#0154cf;--accent-soft:#e8f0ff;--ziwei:#6d28d9;
+  --code-bg:#14202b;--code-ink:#dfe7ef;--code-muted:#7f92a5;--code-key:#9fd3ff;--code-str:#c3e88d;--code-num:#f7b26b;--code-cmt:#6f8399;
+  --get:#1a7f4b;--get-soft:#e2f4ea;--post:#1d5fd1;--post-soft:#e4ecfb;--put:#a8681a;--put-soft:#fbefdc;--del:#c2382e;--del-soft:#fbe5e3;
+  --warn-bg:#fff6e0;--warn-line:#e7c56a;--warn-ink:#6a4a00;--danger-bg:#fdecea;--danger-line:#e79a93;--danger-ink:#7a1f17;--ok-bg:#e5f5ec;--ok-line:#8fcfa8;--ok-ink:#155c33;
+  --sans:"Inter","PingFang SC","HarmonyOS Sans SC","Noto Sans SC","Source Han Sans SC","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sidebar:272px;--radius:10px;--topbar:56px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --ground:#060a1c;--surface:#0d1430;--surface-2:#0a1028;--ink:#e2e9f9;--ink-2:#c3ccd7;--muted:#93a3c6;
+    --line:#1d2750;--line-2:#2c3a6e;--accent:#5aa0ff;--accent-ink:#8cc0ff;--accent-soft:#15274a;--ziwei:#9880ff;
+    --code-bg:#0a1119;--code-ink:#dfe7ef;
+    --get:#4cc383;--get-soft:#123222;--post:#6ea2ff;--post-soft:#15274a;--put:#e2a44a;--put-soft:#3a2a12;--del:#f07a70;--del-soft:#3f1815;
+    --warn-bg:#2f2610;--warn-line:#7a5f1a;--warn-ink:#f1d48a;--danger-bg:#3a1512;--danger-line:#7d302a;--danger-ink:#f4a8a1;--ok-bg:#10281a;--ok-line:#2a6b44;--ok-ink:#9fdcb5;
+  }
+}
+:root[data-theme="dark"]{
+  --ground:#060a1c;--surface:#0d1430;--surface-2:#0a1028;--ink:#e2e9f9;--ink-2:#c3ccd7;--muted:#93a3c6;
+  --line:#1d2750;--line-2:#2c3a6e;--accent:#5aa0ff;--accent-ink:#8cc0ff;--accent-soft:#15274a;--ziwei:#9880ff;
+  --code-bg:#0a1119;--code-ink:#dfe7ef;
+  --get:#4cc383;--get-soft:#123222;--post:#6ea2ff;--post-soft:#15274a;--put:#e2a44a;--put-soft:#3a2a12;--del:#f07a70;--del-soft:#3f1815;
+  --warn-bg:#2f2610;--warn-line:#7a5f1a;--warn-ink:#f1d48a;--danger-bg:#3a1512;--danger-line:#7d302a;--danger-ink:#f4a8a1;--ok-bg:#10281a;--ok-line:#2a6b44;--ok-ink:#9fdcb5;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--ground);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+a{color:var(--accent-ink);text-decoration:none}
+a:hover{text-decoration:underline}
+code,pre,kbd{font-family:var(--mono)}
+:not(pre)>code{font-size:.88em;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:.05em .4em;color:var(--ink);white-space:nowrap}
+h1,h2,h3,h4{font-family:var(--sans);line-height:1.3;text-wrap:balance;margin:0}
+h1{font-size:30px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:22px;font-weight:700;margin-top:64px;padding-top:24px;border-top:1px solid var(--line)}
+h2:first-of-type{border-top:0;margin-top:0;padding-top:0}
+h3{font-size:17px;font-weight:600;margin-top:36px}
+h4{font-size:14px;font-weight:600;margin-top:22px;color:var(--ink-2);text-transform:uppercase;letter-spacing:.06em}
+p{margin:12px 0}
+ul,ol{padding-left:22px;margin:10px 0}
+li{margin:4px 0}
+.layout{display:grid;grid-template-columns:var(--sidebar) minmax(0,1fr);min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;background:var(--surface);border-right:1px solid var(--line);padding:22px 18px 40px;display:flex;flex-direction:column;gap:14px}
+.brand{display:flex;align-items:center;gap:10px;padding:0 6px}
+.brand-mark{width:30px;height:30px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:600;font-size:13px}
+.brand-name{font-weight:700;font-size:15px;line-height:1.2}
+.brand-sub{font-size:11.5px;color:var(--muted);letter-spacing:.04em}
+.nav-search{width:100%;font:inherit;font-size:13.5px;padding:8px 10px;border:1px solid var(--line-2);border-radius:var(--radius);background:var(--ground);color:var(--ink)}
+.nav-search:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.nav{display:flex;flex-direction:column;gap:18px;font-size:13.5px}
+.nav-group-title{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.09em;padding:0 8px 6px}
+.nav a{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:5px;color:var(--ink-2);line-height:1.35}
+.nav a:hover{background:var(--surface-2);text-decoration:none;color:var(--ink)}
+.nav a.active{background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
+.nav a .m{flex:0 0 44px;font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.02em;text-align:center;padding:1px 0;border-radius:3px}
+.nav a.hidden,.nav-group.hidden{display:none}
+.main{padding:40px 56px 120px;max-width:980px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-ink);margin-bottom:10px}
+.lede{font-size:17px;color:var(--ink-2);max-width:66ch}
+.meta-row{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--muted);margin-top:14px}
+.meta-row b{color:var(--ink-2);font-weight:500}
+.m{display:inline-block;font-family:var(--mono);font-weight:600;font-size:11.5px;letter-spacing:.03em;padding:2px 8px;border-radius:4px;line-height:1.5}
+.m-get{background:var(--get-soft);color:var(--get)}
+.m-post{background:var(--post-soft);color:var(--post)}
+.m-put{background:var(--put-soft);color:var(--put)}
+.m-del{background:var(--del-soft);color:var(--del)}
+.endpoint{margin-top:56px;padding-top:28px;border-top:1px dashed var(--line-2)}
+.endpoint-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 12px}
+.endpoint-head .path{font-family:var(--mono);font-size:16px;font-weight:600;color:var(--ink);word-break:break-all}
+.endpoint-head .path i{font-style:normal;color:var(--accent-ink)}
+.endpoint-head h3{margin:0;font-size:17px;flex-basis:100%}
+.endpoint-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line-2);color:var(--ink-2);background:var(--surface)}
+.chip.k{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft)}
+.chip.w{border-color:var(--warn-line);color:var(--warn-ink);background:var(--warn-bg)}
+.chip.d{border-color:var(--danger-line);color:var(--danger-ink);background:var(--danger-bg)}
+.tbl{overflow-x:auto;margin:12px 0 4px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px;line-height:1.55}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.04em;background:var(--surface-2);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+td.f{font-family:var(--mono);font-size:12.5px;font-weight:500;white-space:nowrap}
+td.t{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.req{color:var(--del);font-weight:600;font-size:12px}
+.opt{color:var(--muted);font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+pre{margin:0;padding:16px 18px;background:var(--code-bg);color:var(--code-ink);font-size:12.8px;line-height:1.6;overflow-x:auto;border-radius:var(--radius);tab-size:2}
+.code{position:relative;margin:12px 0}
+.code .lang{position:absolute;top:8px;left:14px;font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--code-muted)}
+.code pre{padding-top:30px}
+.copy{position:absolute;top:6px;right:8px;font:inherit;font-size:11.5px;padding:3px 9px;border-radius:4px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--code-ink);cursor:pointer}
+.copy:hover{background:rgba(255,255,255,.14)}
+.copy:focus-visible{outline:2px solid var(--accent)}
+.k{color:var(--code-key)}.s{color:var(--code-str)}.n{color:var(--code-num)}.c{color:var(--code-cmt);font-style:italic}
+.tabs{margin:14px 0}
+.tab-bar{display:flex;gap:2px;border-bottom:1px solid var(--line)}
+.tab-bar button{font:inherit;font-size:13px;padding:7px 14px;border:0;background:none;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab-bar button[aria-selected="true"]{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:500}
+.tab-bar button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tab-panel[hidden]{display:none}
+.callout{border:1px solid var(--line);border-left-width:4px;border-radius:var(--radius);padding:12px 16px;margin:16px 0;background:var(--surface)}
+.callout p{margin:6px 0}
+.callout.warn{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
+.callout.danger{background:var(--danger-bg);border-color:var(--danger-line);color:var(--danger-ink)}
+.callout.ok{background:var(--ok-bg);border-color:var(--ok-line);color:var(--ok-ink)}
+.callout.warn code,.callout.danger code,.callout.ok code{background:rgba(0,0,0,.06);border-color:transparent;color:inherit}
+.callout .t{font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase;margin-bottom:2px;display:block}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:16px 0}
+.tier{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:14px 16px}
+.tier h4{margin-top:0;text-transform:none;letter-spacing:0;font-size:15px;color:var(--ink)}
+.tier .who{font-size:12.5px;color:var(--muted);margin-top:2px}
+.tier ul{padding-left:18px;font-size:13.5px;margin-top:8px}
+.flow{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:16px 0;font-size:14px}
+.flow .n{font-family:var(--mono);font-weight:600;color:var(--accent-ink);font-variant-numeric:tabular-nums}
+.badge-ok{color:var(--ok-ink);font-weight:600}
+.badge-no{color:var(--danger-ink);font-weight:600}
+.toc-inline{columns:2;column-gap:32px;font-size:13.5px}
+.toc-inline li{break-inside:avoid}
+.sec-idx{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin:18px 0}
+.sec-idx a{display:block;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--ink)}
+.sec-idx a:hover{border-color:var(--accent);text-decoration:none}
+.sec-idx small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+footer{margin-top:80px;padding-top:20px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.menu-btn{display:none}
+@media (max-width: 900px){
+  .layout{grid-template-columns:1fr}
+  .sidebar{position:fixed;left:0;top:0;width:min(84vw,320px);transform:translateX(-100%);transition:transform .2s;z-index:20;box-shadow:0 0 0 100vw rgba(0,0,0,0)}
+  .sidebar.open{transform:none;box-shadow:0 0 0 100vw rgba(0,0,0,.35)}
+  .main{padding:20px 18px 80px}
+  .menu-btn{display:inline-flex;align-items:center;gap:8px;font:inherit;font-size:13px;padding:6px 12px;border:1px solid var(--line-2);border-radius:var(--radius);background:var(--surface);color:var(--ink);margin-bottom:18px;cursor:pointer}
+  .toc-inline{columns:1}
+}
+
+/* ---- 与官网（auth 门户）统一的外观：顶部紫薇顶栏 + 蓝紫主色 ---- */
+.topbar{position:sticky;top:0;z-index:30;height:var(--topbar);display:flex;align-items:center;gap:18px;padding:0 22px;
+  background:color-mix(in srgb,var(--surface) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);font-size:14px}
+.topbar a{color:var(--ink-2)}
+.topbar a:hover{color:var(--accent);text-decoration:none}
+.topbar .tb-brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;color:var(--ink);letter-spacing:-.01em}
+.topbar .tb-brand small{font-family:var(--mono);font-size:9px;letter-spacing:.2em;color:var(--muted);font-weight:400;padding-top:3px}
+.topbar .tb-sep{color:var(--line-2)}
+.topbar .tb-doc{color:var(--muted)}
+.topbar .tb-right{margin-left:auto;display:flex;gap:16px}
+.topbar .tb-btn{padding:6px 14px;border-radius:8px;background:var(--accent);color:#fff;font-weight:600;font-size:13px}
+.topbar .tb-btn:hover{background:var(--accent-ink);color:#fff}
+.sidebar{top:var(--topbar);height:calc(100vh - var(--topbar))}
+html{scroll-padding-top:calc(var(--topbar) + 20px)}
+.brand-mark{background:linear-gradient(135deg,var(--accent),var(--ziwei));border-radius:9px}
+.nav a{border-radius:7px}
+.nav a.active{font-weight:600}
+h1{font-size:32px;font-weight:800;letter-spacing:-.03em}
+h2{letter-spacing:-.02em}
+.eyebrow{text-transform:none;letter-spacing:0;font-size:13.5px;font-weight:700;color:var(--accent-ink)}
+.eyebrow::before{content:"";display:inline-block;width:14px;height:2px;border-radius:2px;background:currentColor;margin:0 8px 4px 0;opacity:.8}
+.callout,.tier,.card,.sec-idx a,.tbl{border-radius:12px}
+pre{border-radius:10px;background:#060a1c}
+.copy:focus-visible,.nav-search:focus,.tab-bar button:focus-visible{outline-color:var(--accent)}
+@media (max-width: 900px){
+  .topbar{padding:0 14px;gap:12px}
+  .topbar .tb-doc,.topbar .tb-sep{display:none}
+  .sidebar{top:var(--topbar);height:calc(100vh - var(--topbar))}
+}
+</style>
+<style>[hidden]{display:none!important}</style>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><div class="brand-mark">SC</div><div><div class="brand-name">Smart Cloud</div><div class="brand-sub">开发者文档 · 社区版</div></div></div>
+  <input class="nav-search" id="nav-search" type="search" placeholder="搜索接口或路径…" aria-label="搜索接口">
+  <nav class="nav" id="nav">
+    <div class="nav-group"><div class="nav-group-title">开始</div>
+      <a href="#overview">概述与约定</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">集成</div>
+      <a href="#public">公开接口（主题可用）</a>
+      <a href="#plugins">插件开发接口面</a>
+      <a href="#ext-plugins" style="padding-left:1.6em">进程外插件（任意语言）</a>
+      <a href="#wasm-plugins" style="padding-left:1.6em">WASM 插件（客户零部署）</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">参考</div>
+      <a href="#codes">错误码</a>
+      <a href="#enums">枚举速查</a>
+    </div>
+  </nav>
+</aside>
+<main class="main">
+<button class="menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">☰ 目录</button>
+<section id="overview">
+<div class="eyebrow">Smart Cloud · 开发者文档</div>
+<h1>开发者文档</h1>
+<p class="lede">面向在 Smart Cloud 社区版之上做二次开发的开发者：制作官网/商城主题、接入自有资源池（HTTP 开通驱动），以及编写支付、通知、验证码等进程外或 WASM 插件。本文档只收录<b>允许对外暴露</b>的接口面与插件契约；管理后台接口与内部接口不在其中，也不应被第三方代码调用。</p>
+<div class="meta-row"><span>适用版本 <b>社区版</b></span><span>公开接口前缀 <b><code>/api/v1</code></b></span><span>响应格式 <b>JSON</b></span><span>字符编码 <b>UTF-8</b></span></div>
+
+<h2>两类扩展面</h2>
+<p>社区版面向开发者的扩展面分为两类：面向浏览器的匿名公开接口，以及面向服务端的插件开发接口面。先认清自己属于哪一类，再看对应章节。</p>
+<div class="grid2">
+  <div class="tier"><h4>① 匿名公开接口</h4><div class="who">主题 / 官网前端 · 无需任何凭据</div><ul><li>商品目录、分类、促销、站点内容、服务状态页</li><li>只读，可以直接在浏览器里调用（匿名报价除外）</li><li>不返回任何价格以外的商业数据，也不返回租户数据</li></ul><p><a href="#public">→ 公开接口</a></p></div>
+  <div class="tier"><h4>② 插件开发接口面</h4><div class="who">资源池 / 支付 / 通知 / 验证码扩展</div><ul><li>支持进程内 Go 插件、HTTP 开通驱动、进程外 HTTP 插件（任意语言）与 WASM 插件（客户零部署）</li><li>HTTP 开通驱动与进程外插件由平台带 HMAC-SHA256 签名出站调用</li><li>支持本地 <code>smart plugin-check</code> 一键自检</li></ul><p><a href="#plugins">→ 插件开发</a> · <a href="#ext-plugins">→ 进程外插件</a> · <a href="#wasm-plugins">→ WASM 插件</a></p></div>
+</div>
+<div class="callout danger"><span class="t">不对外的接口面</span><p>以下前缀属于平台内部或管理后台，<b>不在本文档范围内，也不应出现在任何第三方代码里</b>：<code>/api/v1/admin/*</code>（管理端）、<code>/api/internal/*</code>（服务间用量上报）、<code>/api/v1/setup</code> / <code>updater</code> / <code>data-transfer</code>（安装、升级、数据导入导出）、<code>/api/v1/admin/ws</code>（管理端 WebSocket）。它们受管理员 JWT 保护，普通用户令牌无法调用。</p></div>
+
+<h2>基本约定</h2>
+<h3>基础地址</h3>
+<p>以下文档中的路径都相对于你的部署域名，例如 <code>https://cloud.example.com</code>。生产环境必须使用 HTTPS，避免请求内容被明文窃听；HTTP 开通驱动与进程外插件的服务地址同样要求使用 <code>https://</code>（与主程序同机的 127.0.0.1 / localhost 除外）。</p>
+
+<h3>响应包装</h3>
+<p>除鉴权失败外，所有接口都返回 HTTP 200，业务成败看响应体：</p>
+<div class="code"><span class="lang">json</span><pre data-lang="json">{
+  "code": 60700,
+  "success": true,
+  "message": "操作成功",
+  "data": { }
+}</pre></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">code</td><td class="t">int</td><td>业务码。<b>成功时是各模块自己的成功码</b>（商品 60100、计价 60300、实例 60500、订单 60700…），不是 0。</td></tr>
+<tr><td class="f">success</td><td class="t">bool</td><td><b>判断成败请只看这个字段。</b> 为 true 即业务成功。</td></tr>
+<tr><td class="f">message</td><td class="t">string</td><td>人类可读的文案，随 <code>?lang=en</code> 或 <code>Accept-Language</code> 切换中英文。为空时省略。</td></tr>
+<tr><td class="f">data</td><td class="t">any</td><td>业务数据。为空时省略。列表接口固定为 <code>{"list": [...], "count": n}</code>。</td></tr>
+</tbody></table></div>
+<p>只有两种情况 HTTP 状态码不是 200：登录态或令牌校验失败返回 <b>401</b>，触发频率限制返回 <b>429</b>。这两种响应体同样是 <code>{code, success:false, message}</code>。</p>
+
+<h3>分页</h3>
+<p>列表接口通过查询参数 <code>page</code>（从 1 起）与 <code>limit</code> 分页；省略时服务端按 <code>page=1&amp;limit=20</code> 处理，<code>limit</code> 上限 500。响应中 <code>count</code> 是过滤后的总条数。</p>
+
+<h3>金额与时间</h3>
+<ul>
+<li>金额一律是<b>两位小数的字符串</b>，如 <code>"199.00"</code>，请用 decimal 类型处理，不要用浮点数。</li>
+<li>时间字段一律是 <code>YYYY-MM-DD HH:MM:SS</code>（服务器时区）。</li>
+<li>ID 一律是 64 位整数。JavaScript 侧请注意 <code>Number.MAX_SAFE_INTEGER</code>，必要时按字符串处理。</li>
+</ul>
+
+</section>
+<section id="public">
+<h2>公开接口（主题 / 官网可用）</h2>
+<p>以下接口<b>无需任何凭据</b>，可以直接在浏览器里调用，是官网主题、商城主题、状态页小组件的数据来源。它们只返回已上架 / 已发布的内容，不返回租户数据。全部为 <code>GET</code>，响应包装同上。</p>
+
+<h3>主题是怎么工作的</h3>
+<p>主题是一个<b>纯静态包</b>（HTML / CSS / JS 的 zip，根目录含 <code>template.json</code>），由平台管理员在后台上传并激活后，从 <code>/templates/&lt;scope&gt;/&lt;key&gt;/</code> 路径原样提供。没有服务端模板渲染：主题在浏览器里通过下面这些 JSON 接口取数据；运营在后台为主题填写的配置项通过 <code>GET /api/v1/site/template?scope=</code> 下发。作用域有五个：<code>home</code>（官网）、<code>shop</code>（商城）、<code>cart</code>、<code>user</code>、<code>admin</code>，每个作用域同一时刻只有一个激活主题。</p>
+<div class="code"><span class="lang">template.json</span><pre data-lang="json">{
+  "key": "aurora", "scope": "home", "name": "Aurora 官网", "version": "1.2.0",
+  "author": "Your Studio", "description": "深色科技风官网",
+  "entry": "index.html", "preview": "preview.png",
+  "config": [
+    { "key": "hero_title", "label": "首屏标题", "type": "text", "default": "让上云更简单" },
+    { "key": "show_status", "label": "显示状态页入口", "type": "switch", "default": "1" }
+  ]
+}</pre></div>
+<p>包内路径不允许 <code>..</code>、绝对路径与符号链接；扩展名限于 html / css / js / mjs / json / map / txt / md / png / jpg / gif / svg 等静态资源，并有总大小与文件数上限。主题脚本运行在站点同源下，等同于站内 JS——<b>不要在主题里放任何服务端密钥或敏感凭据</b>。</p>
+
+<h3>站点内容</h3>
+<div class="tbl"><table><thead><tr><th>接口</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">GET /api/v1/site/bootstrap</td><td>官网首屏一次性数据：<code>{site, banners, solutions, articles, blocks, template, products}</code>。服务端缓存 60 秒，带 <code>Cache-Control</code>。</td></tr>
+<tr><td class="f">GET /api/v1/site/template?scope=home</td><td>当前激活主题：<code>{key, scope, name, version, asset_path, entry_file, config}</code>；无激活主题为 null。<code>config</code> 即运营填写的主题配置值。</td></tr>
+<tr><td class="f">GET /api/v1/site/articles?category=&amp;page=&amp;limit=</td><td>已发布的新闻 / 文章列表。</td></tr>
+<tr><td class="f">GET /api/v1/site/articles/:id</td><td>文章正文（阅读数 +1）。</td></tr>
+<tr><td class="f">GET /api/v1/site/products?ids=1,2,3</td><td>按 ID 顺序返回官网商品卡片投影（起价 / 周期 / 简介），最多 24 个。只对后台官网配置里出现的商品生效。</td></tr>
+<tr><td class="f">GET /api/v1/site/products/:id</td><td>官网商品详情（规格模板 + 计价方案），仅限后台官网配置里出现的商品，其余 404。</td></tr>
+<tr><td class="f">POST /api/v1/site/products/:id/quote</td><td>匿名报价（数量 1–99），同样受白名单限制。是公开接口里唯一的 POST。</td></tr>
+<tr><td class="f">GET /api/v1/announcements · /announcements/:id</td><td>已发布公告，支持 <code>?lang=</code>。分类为 <code>agreement</code> 的公告即用户协议。</td></tr>
+<tr><td class="f">GET /api/v1/status</td><td>服务状态页：组件、90 天历史、事件。</td></tr>
+<tr><td class="f">GET /api/v1/promotions/active</td><td>生效中的促销活动：<code>id, name, type, discount, product_ids, start/end, banner</code>。</td></tr>
+</tbody></table></div>
+
+<h3>商品目录</h3>
+<div class="tbl"><table><thead><tr><th>接口</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">GET /api/v1/products</td><td>全部上架商品列表，支持查询参数 <code>page</code>、<code>limit</code>、<code>name</code>、<code>category_id</code>、<code>resource_type_id</code>，按 <code>sort_order DESC, id DESC</code> 排序，只返回上架商品的公开基础字段（不含开通参数）。匿名可用。</td></tr>
+<tr><td class="f">GET /api/v1/resource-domains</td><td>启用中的资源域（地域 / 可用区）树。</td></tr>
+<tr><td class="f">GET /api/v1/currencies</td><td>启用的币种与汇率。</td></tr>
+<tr><td class="f">GET /api/v1/payment-methods</td><td>启用的支付方式 <code>{name, title, manual}</code>，不含任何配置。</td></tr>
+<tr><td class="f">GET /api/v1/kb/articles · /kb/articles/:id</td><td>知识库文章列表 / 详情。</td></tr>
+<tr><td class="f">GET /api/v1/ticket-categories</td><td>工单分类。</td></tr>
+<tr><td class="f">GET /api/v1/dict/:type</td><td>字典项（如状态文案）。</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="t">需要登录态的商城功能</span><p>商品详情 <code>GET /api/v1/products/:id</code>、镜像、试算 <code>POST /api/v1/pricing/calculate</code>、购物车、下单、支付都要求用户 JWT（<code>Authorization: Bearer</code>），主题应引导用户先登录。登录、注册、验证码、发送验证码接口都在 <code>/api/v1/auth/*</code>，均有 IP 限流。未登录调用这些接口得到的是业务码（购物车 <code>66790</code>、订单 <code>60750</code>），不是 HTTP 401。</p></div>
+</section>
+<section id="plugins">
+<h2>插件开发接口面</h2>
+<p>平台的支付、开通渠道、验证码、通知、AI（收费插件）等能力都是插件。下面介绍四种接入方式，安全边界各不相同。</p>
+
+<h3>方式一：编译进二进制的 Go 插件</h3>
+<p>Go 插件是随平台一起编译的包，在 <code>init()</code> 中注册，<b>不支持运行时加载</b>。它运行在平台进程内，拥有进程的全部权限（数据库、配置、密钥），因此只能由平台方或经平台方审核的开发者提供；插件市场只做展示与授权状态，不做分发。插件类型与需实现的接口：</p>
+<div class="tbl"><table><thead><tr><th>类型</th><th>接口</th><th>方法</th></tr></thead><tbody>
+<tr><td class="f">provisioner</td><td>ProvisionerPlugin</td><td><code>Provision</code> <code>Suspend</code> <code>Unsuspend</code> <code>Terminate</code> <code>ChangePlan</code> <code>QueryStatus</code>，全部必须幂等；可选实现电源、控制台、快照、备份、防火墙、监控、镜像列表等扩展接口，实现即自动出现在控制台。</td></tr>
+<tr><td class="f">payment</td><td>PaymentPlugin</td><td><code>CreatePayment</code> <code>VerifyCallback</code> <code>Refund</code> <code>Query</code>；非人民币渠道另实现 <code>VerifyAmount</code>。</td></tr>
+<tr><td class="f">captcha</td><td>CaptchaPlugin</td><td><code>ClientConfig</code> <code>NewChallenge</code> <code>Verify</code>（必须单次有效）。</td></tr>
+<tr><td class="f">notification</td><td>NotificationPlugin</td><td><code>Send</code>。</td></tr>
+</tbody></table></div>
+<p>插件通过清单声明三套配置表单：渠道级配置、商品级参数、客户下单时填写的参数；标记为 <code>Secret</code> 的字段在后台永不回显，保存时以占位符表示「不变」，外链地址保存时做 SSRF 校验。开通返回的接入信息统一用规范键（<code>main_ip</code>、<code>ips</code>、<code>username</code>、<code>password</code>、<code>port</code>、<code>panel_url</code>…），密码由平台加密存储，插件<b>不要</b>自行加密或写日志。</p>
+
+<h3>方式二：任意语言的 HTTP 开通驱动（推荐第三方使用）</h3>
+<p>平台内置了一个「HTTP 驱动」开通插件：把每个开通动作转发到你提供的 HTTP 服务。这是第三方用任意语言接入自有资源池的<b>受支持方式</b>——你的服务运行在自己的进程和网络里，平台只知道一个 <code>base_url</code> 和一把共享 <code>secret</code>。</p>
+<h4>平台 → 你的服务</h4>
+<ul>
+<li>始终 <code>POST {base_url}{path}</code>，<code>Content-Type: application/json</code>；不跟随重定向；响应体最大 4 MB。</li>
+<li>请求头：<code>X-Smart-Timestamp</code>（Unix 秒）、<code>X-Smart-Nonce</code>（32 位十六进制）、<code>X-Smart-Signature</code>。</li>
+<li>签名：<code>hex( HMAC-SHA256( secret, ts + "." + METHOD + "." + urlPath + "." + nonce + "." + rawBody ) )</code>，<code>urlPath</code> 是含 base_url 路径前缀的完整路径。</li>
+<li>你必须：常量时间比较签名；拒绝 ±300 秒外的时间戳；<b>对 nonce 去重</b>（否则一条 <code>/status</code> 抓包可以被重放成 <code>/terminate</code>）。</li>
+<li>响应固定 HTTP 200 + <code>{"code":0,"message":"","data":{…}}</code>，<code>code != 0</code> 视为失败，<code>message</code> 进平台错误日志。</li>
+</ul>
+<h4>必须实现的动作</h4>
+<div class="tbl"><table><thead><tr><th>路径</th><th>请求 body</th><th>响应 data</th></tr></thead><tbody>
+<tr><td class="f">/provision</td><td><code>order_id, tenant_id, product_id, instance_no, specs, region, billing_cycle, params</code></td><td><b>必须</b>含 <code>external_id</code>；可选 <code>status</code>、<code>access_info</code>（规范键同上）。按 <code>instance_no</code> 去重。</td></tr>
+<tr><td class="f">/suspend · /terminate</td><td><code>instance_no, external_id, reason</code></td><td>对已是终态的资源也要返回成功。</td></tr>
+<tr><td class="f">/unsuspend</td><td><code>instance_no, external_id</code></td><td>—</td></tr>
+<tr><td class="f">/change-plan</td><td>同上 + <code>specs</code></td><td>—</td></tr>
+<tr><td class="f">/status</td><td><code>instance_no, external_id</code></td><td><code>status, metrics</code></td></tr>
+</tbody></table></div>
+<p>可选动作（未实现返回非零 code 即可）：<code>/snapshot-*</code>、<code>/backup-*</code>、<code>/firewall-*</code>、<code>/power</code>、<code>/console</code>（只接受 http/https）、<code>/metrics-history</code>、<code>/os-images</code>、<code>/reinstall</code>、<code>/iso-*</code>、<code>/ip-*</code>、<code>/rdns-set</code>。远端失败只记错误日志，<b>不会回滚平台侧的计费状态</b>，所以幂等是硬要求。完整字段与一致性测试见仓库 <code>docs/provisioner-http-driver.md</code> 与 <code>plugins/provisioner/conformance/</code>。</p>
+
+<h3 id="ext-plugins">方式三：进程外插件（支付 / 通知 / 验证码 / 开通驱动，推荐第三方使用）</h3>
+<p>进程外插件是<b>你自己部署的一个 HTTP 服务</b>：平台按契约签名调用它，你的代码不进平台二进制。发新版只需改清单里的 <code>version</code>，客户在后台点「刷新清单」，平台不用重新打包。签名、信封、幂等要求与上面的 HTTP 开通驱动<b>完全一致</b>；这里覆盖 <code>payment</code> / <code>notification</code> / <code>captcha</code> / <code>provisioner</code> 四类。</p>
+<h4>接入步骤</h4>
+<ol>
+<li>实现 <code>GET /manifest</code>、<code>GET /health</code> 和你这一类的动词（下表）。参考实现：支付类 Go <code>docs/examples/external-plugin-go</code> / PHP <code>external-plugin-php</code> / Node.js <code>external-plugin-node</code>；通知、验证码、开通参考合集 <code>external-plugin-go-kit</code>（<code>PLUGIN_TYPE</code> 选类型）。每个都能被 <code>plugin-check --smoke</code> 全项通过。</li>
+<li>本地自检：<code>smart plugin-check http://127.0.0.1:9000 &lt;密钥&gt; --smoke --config k=v</code>，检查清单、健康、签名、重放拒绝，<code>--smoke</code> 会真的调一遍动词。</li>
+<li>客户在后台 <span class="ui">平台运维 › 插件管理 › 添加外部插件</span> 填地址与密钥，登记后在插件列表里启用并填参数。生产环境地址必须是 <code>https://</code>（与主程序同机的 127.0.0.1 / localhost 例外）。平台每 5 分钟探一次 <code>/health</code>，离线的支付插件会自动从客户结账页隐藏。</li>
+</ol>
+<h4>请求与响应</h4>
+<ul>
+<li>动词一律 <code>POST {base_url}{path}</code>；清单与健康是 <code>GET</code>。请求头比开通驱动多一个 <code>X-Smart-Contract: 1</code>，签名域相同：<code>hex(HMAC-SHA256(secret, ts + "." + METHOD + "." + urlPath + "." + nonce + "." + rawBody))</code>，GET 的 body 为空。你必须常量时间比较签名、拒绝 ±300 秒外的时间戳、对 nonce 去重。</li>
+<li>动词请求体：<code>{"config": {…后台为本插件填的配置…}, "args": {…入参…}, "ctx": {"contract": 1}}</code>。插件应无状态：不要存 <code>config</code>，不要打进日志。</li>
+<li>响应固定 HTTP 200 + <code>{"code":0,"message":"","data":{…}}</code>；<code>code != 0</code> 视为失败，<code>message</code> 会原话显示给运营和客户。不跟随重定向；响应体最大 4 MB；超时默认 30 秒，可在清单 <code>timeouts</code> 按动词声明（≤ 180）。</li>
+</ul>
+<h4>清单 <code>GET /manifest</code></h4>
+<pre><code>{
+  "contract": 1,
+  "name": "stripe",              // 全局唯一：小写字母开头，只含小写字母/数字/下划线，与市场 slug 一致
+  "type": "payment",             // payment | notification | captcha | provisioner
+  "title": "Stripe", "version": "1.2.0",
+  "description": "…", "author": "…", "homepage": "…",
+  "config_schema": [{"key":"secret_key","label":"Secret Key","type":"password","required":true,"secret":true}],
+  "capabilities": ["refund","query"],   // 可选动词，缺的平台不调
+  "timeouts": {"payment/create": 20},
+  "requires_license": false
+}</code></pre>
+<p><code>config_schema.type</code>：<code>text</code> / <code>password</code> / <code>textarea</code> / <code>select</code>（带 <code>options</code>）/ <code>switch</code>；<code>secret: true</code> 的字段后台不回显。<code>GET /health</code> 2xx 即在线，平台每 5 分钟探一次，离线的支付渠道会从结账页隐藏。</p>
+<h4>动词</h4>
+<div class="tbl"><table><thead><tr><th>类型</th><th>路径</th><th>args</th><th>data</th></tr></thead><tbody>
+<tr><td class="f" rowspan="5">payment</td><td>/payment/create</td><td><code>subject, out_trade_no, amount, currency, base_amount, notify_url, return_url</code></td><td><code>pay_url</code>（跳转链接或二维码内容）、<code>qr_content</code>、<code>charged_amount</code> / <code>charged_currency</code>（你实际向网关收的金额与币种，换过币才填）、<code>instructions</code>（线下付款指引）、<code>manual</code>（true = 无自动回调，需人工确认）。以 <code>out_trade_no</code> 判重。</td></tr>
+<tr><td>/payment/verify-callback</td><td><code>form</code>（表单参数）、<code>header</code>、<code>body_base64</code>（网关回调原始 body）</td><td><code>paid, out_trade_no, gateway_trade_no, total_amount, merchant_app_id, merchant_id</code>。回调链路：网关 → 平台 <code>/api/v1/payments/&lt;name&gt;/notify</code> → 原样转给你验签 → 平台核金额、入账、应答网关。你的服务不需要公网回调地址。</td></tr>
+<tr><td>/payment/refund（能力 refund）</td><td><code>out_trade_no, refund_no, amount, total_amount, reason</code></td><td><code>gateway_refund_no</code></td></tr>
+<tr><td>/payment/query（能力 query）</td><td><code>out_trade_no</code></td><td><code>paid, gateway_trade_no, total_amount</code></td></tr>
+<tr><td>/payment/verify-amount（能力 verify_amount）</td><td><code>out_trade_no, local_amount, notified_amount</code></td><td>空；不通过回非零 code</td></tr>
+<tr><td class="f">notification</td><td>/notify/send</td><td><code>to, subject, content, html, vars, extra</code></td><td>空</td></tr>
+<tr><td class="f" rowspan="3">captcha</td><td>/captcha/client-config</td><td>—</td><td><code>mode</code>（widget / challenge）、<code>params</code>；会原样给到访客，不要放密钥</td></tr>
+<tr><td>/captcha/challenge（能力 challenge）</td><td>—</td><td><code>id, kind, image, prompt, thumb, width, height, expires_in</code></td></tr>
+<tr><td>/captcha/verify</td><td><code>id, answer, token, client_ip</code></td><td>空；必须一次性，同一 id/token 第二次核验要失败</td></tr>
+<tr><td class="f">provisioner</td><td>/provision · /suspend · /unsuspend · /terminate · /change-plan · /status …</td><td colspan="2">动词与上面「方式二：HTTP 开通驱动」完全一致，只需再加 <code>/manifest</code>（<code>type: "provisioner"</code>）与 <code>/health</code>；登记后商品的资源类型直接选它的标识，不必再配 httpdriver 接入点</td></tr>
+</tbody></table></div>
+<p><code>amount</code> 是两位小数字符串；<code>currency</code> 是订单结算币种，网关只收某一币种时自己换算并回填 <code>charged_*</code>。契约版本 <code>contract</code> 目前为 1，平台不匹配时登记阶段直接拒绝。</p>
+
+<h3 id="wasm-plugins">方式四：WASM 插件（客户零部署）</h3>
+<p>同样的清单、动词、信封，但插件是一个 <code>.wasm</code> 文件：客户在后台上传或从门户插件市场一键安装，平台内嵌运行时在沙箱里跑它。插件没有网络与文件系统，只能调平台开放的几个宿主函数。适合支付网关、短信、验证码这类"对接一个外部 API"的插件；要自己存数据、有自己后台的插件请用方式三。</p>
+<h4>用 Go SDK 写</h4>
+<p>把仓库 <code>sdk/wasm/go/smartplugin</code> 复制进你的模块（Go 1.25+），声明清单、注册动词，编译：</p>
+<pre><code>smartplugin.SetManifest(map[string]any{
+  "contract": 1, "name": "stripe", "type": "payment", "title": "Stripe", "version": "1.0.0",
+  "config_schema": […], "capabilities": []string{"refund", "query"},
+  "host_allow": []string{"api.stripe.com"},   // 宿主 HTTP 只放行这些域名
+})
+smartplugin.Handle("payment/create", func(env smartplugin.Envelope) (any, error) {
+  var a struct{ OutTradeNo, Amount, Currency string }
+  _ = env.Bind(&amp;a)                       // 入参字段同方式三
+  resp, err := smartplugin.HTTP(smartplugin.HTTPRequest{Method: "POST", URL: "https://api.stripe.com/…", Body: body})
+  …
+  return map[string]any{"pay_url": url, "charged_amount": a.Amount, "charged_currency": a.Currency}, nil
+})
+
+// 编译与自检
+GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o stripe.wasm .
+smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></pre>
+<p>完整示例在仓库 <code>docs/examples/wasm-plugin-go</code>。<b>Rust</b> 同样有 SDK（<code>sdk/wasm/rust/smartplugin</code>，<code>smartplugin::init!</code> 里 <code>set_manifest</code> + <code>handle</code>，<code>cargo build --release --target wasm32-wasip1</code>，产物一两百 KB），示例 <code>docs/examples/wasm-plugin-rust</code>。</p>
+<h4>宿主能力</h4>
+<div class="tbl"><table><thead><tr><th>SDK 函数</th><th>作用</th><th>约束</th></tr></thead><tbody>
+<tr><td class="f">HTTP(req)</td><td>发 HTTP 请求</td><td>域名必须在清单 <code>host_allow</code>（精确，或 <code>.example.com</code> 匹配子域）；不跟随重定向；响应 ≤ 4 MB；超时 ≤ 60 秒；生产环境不能访问内网地址</td></tr>
+<tr><td class="f">Log(level, msg)</td><td>写平台日志</td><td>单条 ≤ 2000 字</td></tr>
+<tr><td class="f">KVGet / KVSet(key, value, ttl)</td><td>插件自己的小型持久化</td><td>按插件隔离；键 ≤ 256 字节，值 ≤ 64 KB</td></tr>
+<tr><td class="f">NowMillis() / Random(n)</td><td>时间、随机数</td><td>—</td></tr>
+</tbody></table></div>
+<p>每次调用一个新实例，内存不跨请求；默认内存上限 64 MB、超时 30 秒（清单 <code>timeouts</code> 可按动词调整）。不用 Go 时按底层 ABI 实现：导出 <code>smart_alloc(size)</code> 与 <code>smart_call(name_ptr, name_len, in_ptr, in_len) → ptr&lt;&lt;32|len</code>，导入模块 <code>smart</code> 的 <code>host_http / host_log / host_kv_get / host_kv_set / host_now / host_random</code>，模块须是 wasip1 reactor。</p>
+<h4>签名、发布与安装</h4>
+<ul>
+<li>客户端安装前校验 Ed25519 发布签名（与平台在线更新同一把公钥）。生产环境未签名或签名无效的包装不上；开发机（<code>APP_PROJECT_ENV=local</code>）例外。</li>
+<li>发布：门户「插件市场」提交版本并上传 <code>.wasm</code> → 审核通过后由运营签名并登记发布、把市场条目的交付方式设为 WASM → 客户在后台「插件市场」直接点「安装」（或「安装 WASM 插件 → 从市场安装」填插件标识），之后「检查更新 / 升级」。也可以把 <code>.wasm</code> 与签名直接交给客户上传。</li>
+<li>同一标识再次安装即升级，启用状态与后台配置保留。</li>
+</ul>
+</section>
+<section id="codes">
+<h2>错误码</h2>
+<p>业务码按模块分段。成功码不是 0，判断成败请看 <code>success</code>。<code>message</code> 为中文默认文案，带 <code>?lang=en</code> 返回英文。</p>
+
+<h3>HTTP 层与通用</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th><th>备注</th></tr></thead><tbody>
+<tr><td class="f">401</td><td>登录态 / 令牌校验失败</td><td>HTTP 401</td></tr>
+<tr><td class="f">429</td><td>触发频率限制</td><td>HTTP 429</td></tr>
+<tr><td class="f">400</td><td>请求体解析失败，message 附带首个出错字段</td><td>HTTP 200</td></tr>
+<tr><td class="f">403 / 404 / 500</td><td>无权限 / 资源不存在 / 服务器内部错误</td><td>HTTP 200</td></tr>
+<tr><td class="f">10000</td><td>操作成功</td><td></td></tr>
+<tr><td class="f">10003</td><td>请求参数错误</td><td>校验不通过</td></tr>
+<tr><td class="f">10004 / 10012</td><td>资源不存在 / 记录不存在</td><td></td></tr>
+<tr><td class="f">10008</td><td>请求过于频繁，请稍后再试</td><td>全局 IP 限流</td></tr>
+<tr><td class="f">10014 / 10016 / 10018</td><td>创建失败 / 更新失败 / 删除失败</td><td></td></tr>
+<tr><td class="f">10021</td><td>服务器内部错误</td><td></td></tr>
+<tr><td class="f">10022</td><td>无权限访问</td><td></td></tr>
+<tr><td class="f">50002</td><td>数据查询失败</td><td></td></tr>
+<tr><td class="f">30001</td><td>未授权，请先登录</td><td>HTTP 401，用户 JWT 接口</td></tr>
+<tr><td class="f">30002 / 30003</td><td>登录已过期 / 无效的访问令牌</td><td></td></tr>
+<tr><td class="f">30005</td><td>用户名或密码错误</td><td>含账号锁定，不区分</td></tr>
+<tr><td class="f">68101</td><td>子账号权限不足：当前角色不允许此操作</td><td>readonly / finance 子账号调写接口</td></tr>
+</tbody></table></div>
+
+<h3>商品 60100–60199</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">60100</td><td>操作成功</td></tr>
+<tr><td class="f">60104</td><td>商品不存在</td></tr>
+<tr><td class="f">60106</td><td>商品状态异常</td></tr>
+<tr><td class="f">60107</td><td>商品已下架</td></tr>
+<tr><td class="f">60123 / 60143</td><td>商品分类不存在 / 云资源类型不存在</td></tr>
+</tbody></table></div>
+
+<h3>计价 60300–60399</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">60300</td><td>计价操作成功</td></tr>
+<tr><td class="f">60301</td><td>计价方案不存在（该商品没有匹配 billing_type 的方案）</td></tr>
+<tr><td class="f">60305</td><td>计价方案未启用</td></tr>
+<tr><td class="f">60370</td><td>价格计算失败</td></tr>
+<tr><td class="f">60371</td><td>不支持的计价模型</td></tr>
+<tr><td class="f">60372</td><td>必填规格缺失</td></tr>
+<tr><td class="f">60373</td><td>该币种缺少可用汇率，请先在后台维护汇率</td></tr>
+</tbody></table></div>
+
+<h3>服务实例 60500–60599</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">60500</td><td>服务实例操作成功</td></tr>
+<tr><td class="f">60501</td><td>服务实例不存在（含不属于你的实例）</td></tr>
+<tr><td class="f">60504</td><td>服务实例删除失败</td></tr>
+<tr><td class="f">60506 / 60507 / 60508</td><td>已暂停 / 已终止 / 已过期</td></tr>
+<tr><td class="f">60509</td><td>服务实例状态非法</td></tr>
+<tr><td class="f">60510</td><td>无权操作此服务实例</td></tr>
+<tr><td class="f">60511</td><td>当前状态不允许升级</td></tr>
+<tr><td class="f">60513 / 60514</td><td>续费失败 / 当前状态不允许续费</td></tr>
+<tr><td class="f">60518</td><td>计费周期非法（商品没有该周期的方案）</td></tr>
+<tr><td class="f">60519</td><td>规格配置非法（未知规格键或配额键）</td></tr>
+<tr><td class="f">60520</td><td>升级规格不合法（新价低于现价）</td></tr>
+<tr><td class="f">60525</td><td>该商品未配置可变更的规格，暂不支持自助变配</td></tr>
+</tbody></table></div>
+
+<h3>资产 60600–60699</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">60604</td><td>资产账户不存在</td></tr>
+<tr><td class="f">60610</td><td><b>账户余额不足</b></td></tr>
+<tr><td class="f">60611 / 60612</td><td>无效的金额 / 金额必须为正数</td></tr>
+<tr><td class="f">60620 / 60621</td><td>账户已被冻结 / 账户已关闭</td></tr>
+<tr><td class="f">60636</td><td>扣款失败</td></tr>
+</tbody></table></div>
+
+<h3>订单 60700–60799 与支付</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">60700</td><td>操作成功</td></tr>
+<tr><td class="f">60701</td><td>创建订单失败</td></tr>
+<tr><td class="f">60706</td><td>订单状态不允许该操作</td></tr>
+<tr><td class="f">60708</td><td>订单已过期</td></tr>
+<tr><td class="f">60710</td><td>支付订单失败</td></tr>
+<tr><td class="f">60720 / 60721</td><td>无效的订单类型 / 订单明细为空</td></tr>
+<tr><td class="f">60722</td><td>无效的商品 ID</td></tr>
+<tr><td class="f">60723</td><td>商品不可购买</td></tr>
+<tr><td class="f">60724</td><td>无效的资源域 ID</td></tr>
+<tr><td class="f">60730</td><td>优惠券不可用于该订单</td></tr>
+<tr><td class="f">60750</td><td>用户身份缺失</td></tr>
+<tr><td class="f">110005</td><td>订单不存在（含不属于你的订单）</td></tr>
+<tr><td class="f">110007</td><td>订单已支付</td></tr>
+</tbody></table></div>
+
+<h3>优惠券 61000–61099</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">61004 / 61007</td><td>优惠券不存在 / 无效的优惠券</td></tr>
+<tr><td class="f">61010 / 61011 / 61012</td><td>已过期 / 已被使用 / 已作废</td></tr>
+<tr><td class="f">61013</td><td>优惠券暂不可用</td></tr>
+<tr><td class="f">61014</td><td>未达到最低订单金额</td></tr>
+<tr><td class="f">61016</td><td>优惠券不适用于当前用户/租户</td></tr>
+</tbody></table></div>
+
+
+<h2 id="enums">附录：枚举速查</h2>
+<div class="grid2">
+<div class="tier"><h4>billing_type</h4><ul><li>1 包周期预付</li><li>2 按量后付</li><li>3 一次性</li></ul></div>
+<div class="tier"><h4>billing_cycle（整数）</h4><ul><li>1 monthly 月付</li><li>2 quarterly 季付</li><li>3 semi_annually 半年付</li><li>4 annually 年付</li><li>5 hourly 小时</li></ul></div>
+<div class="tier"><h4>order.status</h4><ul><li>0 待支付</li><li>1 已支付</li><li>2 已取消</li><li>3 已退款</li><li>4 已关闭</li></ul></div>
+<div class="tier"><h4>order.order_type</h4><ul><li>1 新购</li><li>2 续费</li><li>3 升配</li><li>4 降配</li><li>5 附加项</li></ul></div>
+<div class="tier"><h4>instance.status</h4><ul><li>0 待开通</li><li>1 运行中</li><li>2 已暂停</li><li>3 已过期</li><li>4 已终止</li></ul></div>
+</div>
+</section>
+<footer>本文档由代码派生，接口行为以部署版本为准。发现与实际不符之处请反馈给平台。</footer>
+</main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

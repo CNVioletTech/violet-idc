@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// NotificationConfig 推送/通知渠道配置
+message NotificationConfig {
+  option (orm.table) = "notification_config";
+  option (orm.table_comment) = "通知/推送渠道配置";
+  option (orm.indexes) = { name: "uk_notification_config_configname" columns: "configname" unique: true };
+  option (orm.indexes) = { name: "idx_notification_config_enabled" columns: "enabled" };
+  option (orm.indexes) = { name: "idx_notification_config_deleted_at" columns: "deleted_at" };
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 渠道名称（如 sms/email/dingtalk/wecom）
+  string configname = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "渠道名称"
+  ];
+
+  // 是否启用
+  bool enabled = 3 [
+    (orm.type) = "boolean",
+    (orm.default) = "true",
+    (orm.not_null) = true,
+    (orm.comment) = "是否启用"
+  ];
+
+  // 具体数据（模板列表、秘钥、Webhook、SMTP等）
+  optional string metadata = 4 [
+    (orm.column) = "matedata",
+    (orm.type) = "jsonb",
+    (orm.comment) = "具体配置数据(JSON)"
+  ];
+
+  // 创建时间
+  int64 created_at = 5 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 修改时间
+  int64 updated_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间（软删除）
+  optional int64 deleted_at = 7 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间(软删除)"
+  ];
+}

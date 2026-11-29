@@ -1,0 +1,214 @@
+package billing_engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/renewal_policy"
+	"Printf/backend_template/biz/service/service_instance_service"
+	"Printf/backend_template/internal/config"
+	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/money"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
+)
+
+// runBillingCycleCheck 到期实例处理 (architecture §5.2 + 附录 B billing_cycle_check)：
+//
+//   - auto_renew=true 的预付费实例：按 current_price 自动余额扣费续费一个周期，
+//     写 asset_transactions(related_type=renewal)；余额不足 → 进入欠费流程
+//   - auto_renew=false：status 置为 3（已过期）
+//
+// 欠费中 (billing_status=overdue) 的实例也会重试自动续费，成功即恢复 normal。
+func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
+	now := time.Now()
+	rows, err := globals.DB.Pool.Query(ctx, `
+		SELECT id, tenant_id, product_id, name, auto_renew, COALESCE(billing_cycle, 'monthly'),
+		       current_price::numeric::text, COALESCE(expires_at, NOW()),
+		       status, COALESCE(billing_status, 'normal')
+		FROM service_instances
+		WHERE billing_type = 'prepaid' AND status IN (1, 2) AND deleted_at IS NULL
+		  AND expires_at IS NOT NULL AND expires_at <= $1
+		ORDER BY id ASC LIMIT 500`, now)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "billing_cycle_check: query expired instances failed: %v", err)
+		return
+	}
+	type expired struct {
+		id, tenantID int64
+		productID    int64
+		name         string
+		autoRenew    bool
+		cycle        string
+		price        string
+		expiresAt    time.Time
+		status       int16
+		billingSt    string
+	}
+	var list []expired
+	for rows.Next() {
+		var e expired
+		if err := rows.Scan(&e.id, &e.tenantID, &e.productID, &e.name, &e.autoRenew, &e.cycle, &e.price,
+			&e.expiresAt, &e.status, &e.billingSt); err == nil {
+			list = append(list, e)
+		}
+	}
+	rows.Close()
+
+	for _, e := range list {
+		if !e.autoRenew {
+			tag, err := globals.DB.Pool.Exec(ctx, `
+				UPDATE service_instances SET status = 3, updated_at = NOW()
+				WHERE id = $1 AND deleted_at IS NULL AND status <> 3`, e.id)
+			switch {
+			case err != nil:
+				hlog.CtxErrorf(ctx, "billing_cycle_check: expire si=%d failed: %v", e.id, err)
+			case tag.RowsAffected() > 0:
+				hlog.CtxInfof(ctx, "billing_cycle_check: si=%d (%s) expired (auto_renew=false)", e.id, e.name)
+				// 只改本地 status=3 而不停远端，机器就永久免费跑：全仓没有任何一处
+				// 查询读 status=3，过期实例既不出账也不停机。到期即停机，
+				// 用户续费后由 renewExtend 置回 1 并在下面的恢复支路解封。
+				service_instance_service.DispatchProvisionerByID(ctx, e.id,
+					service_instance_service.VerbSuspend, "expired")
+			}
+			continue
+		}
+
+		// 自动续费扣的钱必须与用户手工续费/试算看到的价一致：
+		// 有未生效的降配（pending_price）时新周期按降配价扣——这就是「降配下周期
+		// 生效」对账单的含义；否则方案配了 renewal_price 就按续费价扣，
+		// 再否则沿用现价（原行为）。
+		perCycle := ""
+		if pp := service_instance_service.PendingPrice(ctx, e.id); pp != "" {
+			perCycle = pp
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按降配后的下周期价 %s 扣费（现价 %s）",
+				e.id, perCycle, e.price)
+		} else {
+			rp := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+				ProductID:    e.productID,
+				BillingType:  "prepaid", // 本查询已限定 billing_type = 'prepaid'
+				BillingCycle: e.cycle,
+				CurrentPrice: e.price,
+			})
+			if rp.FromRenewalPrice {
+				hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按方案 %d 的续费价 %s 扣费（现价 %s）",
+					e.id, rp.PlanID, rp.PerCycle, e.price)
+			}
+			perCycle = rp.PerCycle
+		}
+		amount := money.Parse(perCycle)
+		// 续费锚点：正常按时续费从旧到期日接续（无缝、不漂移）；但若加一个周期后
+		// 仍在过去（长期欠费/暂停累计了多个周期），则从 now 起算一个周期——只收一次
+		// 复活费，不逐日逐周期追补停机期费用，避免静默耗尽余额、也不会次日再次触发。
+		base := e.expiresAt
+		newExpire := addBillingCycleTime(base, e.cycle)
+		if !newExpire.After(now) {
+			base = now
+			newExpire = addBillingCycleTime(base, e.cycle)
+		}
+		err := withTx(ctx, func(tx pgx.Tx) error {
+			if amount.IsPositive() {
+				desc := fmt.Sprintf("auto renew service_instance %d (%s)", e.id, e.cycle)
+				if err := deductFromAccounts(ctx, tx, e.tenantID, amount, repo.TxRelatedRenewal, e.id, desc); err != nil {
+					return err
+				}
+			}
+			// status 不能无条件置 1：管理员因违规/风控手动暂停(status=2 且
+			// billing_status 仍是 normal)的实例，会被下一次自动续费静默解封。
+			// 只解除"因欠费而停"和"因过期而停"这两种由计费自己造成的停机。
+			_, err := tx.Exec(ctx, `
+				UPDATE service_instances
+				SET expires_at = $2, next_billing_at = $2,
+				    current_cycle_start = $3, current_cycle_end = $2,
+				    status = CASE WHEN billing_status IN ('overdue', 'grace_period')
+				                    OR status = 3 THEN 1 ELSE status END,
+				    billing_status = 'normal',
+				    suspended_at = NULL,
+				    extra = COALESCE(extra, '{}'::jsonb) - 'overdue_since',
+				    updated_at = NOW()
+				WHERE id = $1 AND deleted_at IS NULL`, e.id, newExpire, base)
+			return err
+		})
+		switch {
+		case err == nil:
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d auto-renewed to %s charged=%s",
+				e.id, newExpire.Format("2006-01-02"), money.Format(amount))
+			// 上面的 CASE 把它从"计费原因停机"恢复成运行中时，远端也必须解封，
+			// 否则本地显示运行中、机器还停着（收了钱不给货）。
+			if resumedFromBillingSuspend(e.status, e.billingSt) {
+				service_instance_service.DispatchProvisionerByID(ctx, e.id,
+					service_instance_service.VerbUnsuspend, "renewed")
+			}
+			// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）
+			service_instance_service.ApplyPendingSpecs(ctx, e.id)
+		case err == errInsufficientBalance:
+			hlog.CtxWarnf(ctx, "billing_cycle_check: si=%d tenant=%d auto renew insufficient balance, enter overdue",
+				e.id, e.tenantID)
+			markInstanceOverdue(ctx, e.id)
+		default:
+			hlog.CtxErrorf(ctx, "billing_cycle_check: si=%d auto renew failed: %v", e.id, err)
+		}
+	}
+
+	reapExpiredInstances(ctx, cfg, now)
+}
+
+// resumedFromBillingSuspend 判断自动续费是否把实例从「计费原因停机」拉回了运行中。
+// 与上面 UPDATE 里 status 的 CASE 条件一一对应：只有 overdue/grace_period 欠费停机
+// 和 status=3 过期停机两种才是计费自己造成的；管理员手动暂停(status=2 且
+// billing_status='normal')不在其列，续费也不该解封。
+func resumedFromBillingSuspend(status int16, billingStatus string) bool {
+	if status != repo.ServiceInstanceStatusSuspended && status != repo.ServiceInstanceStatusExpired {
+		return false
+	}
+	return status == repo.ServiceInstanceStatusExpired ||
+		billingStatus == "overdue" || billingStatus == "grace_period"
+}
+
+// reapExpiredInstances 过期实例的保留期回收。
+//
+// 到期置 status=3 之后，全仓没有任何一条查询会再读这批实例：不出账、不催收、
+// 不进 overdue_check 的暂停/终止状态机（那条链路只认 status 1→2→4）。
+// 没有这一支，过期实例就永远停在 3，远端资源被无限期占用。
+//
+// 保留期复用欠费链路的 RetainDays（billing.retain_days / RETAIN_DAYS，默认 7 天）：
+// 两者是同一件事——「停机后留多久给用户挽回，之后释放资源」。
+func reapExpiredInstances(ctx context.Context, cfg *config.BillingConfig, now time.Time) {
+	ds := loadDunningSettings(ctx, cfg)
+	cutoff := now.Add(-time.Duration(ds.RetainDays) * 24 * time.Hour)
+
+	rows, err := globals.DB.Pool.Query(ctx, `
+		UPDATE service_instances
+		SET status = 4, terminated_at = NOW(),
+		    termination_reason = $2,
+		    billing_status = 'cancelled', updated_at = NOW()
+		WHERE deleted_at IS NULL AND status = 3
+		  AND expires_at IS NOT NULL AND expires_at < $1
+		RETURNING id`,
+		cutoff, fmt.Sprintf("过期终止 (到期超过 %d 天未续费)", ds.RetainDays))
+	if err != nil {
+		hlog.CtxErrorf(ctx, "billing_cycle_check: reap expired instances failed: %v", err)
+		return
+	}
+	terminated := make([]int64, 0, 8)
+	for rows.Next() {
+		var siID int64
+		if err := rows.Scan(&siID); err == nil {
+			terminated = append(terminated, siID)
+		}
+	}
+	rows.Close()
+	if len(terminated) == 0 {
+		return
+	}
+	hlog.CtxWarnf(ctx, "billing_cycle_check: terminated %d expired instances (retain %dd exceeded)",
+		len(terminated), ds.RetainDays)
+	// 远端释放资源（尽力而为）：不删远端 = 已终止实例永久占用宿主机
+	for _, siID := range terminated {
+		service_instance_service.DispatchProvisionerByID(ctx, siID,
+			service_instance_service.VerbTerminate, "expired")
+	}
+}

@@ -1,0 +1,193 @@
+package asset_service
+
+import (
+	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/hertz/asset"
+	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/utils"
+	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/currency"
+	"Printf/backend_template/pkg/live"
+	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/plugin"
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+)
+
+func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req *asset.RechargeReq) (*asset.RechargeResp, int) {
+	var resp asset.RechargeResp
+
+	// 1. 校验金额 > 0
+	amt, err := money.ParseStrict(req.Amount)
+	if err != nil || !amt.IsPositive() {
+		hlog.CtxWarnf(ctx, "Recharge: invalid amount %q", req.Amount)
+		return &resp, code.InvalidAmount
+	}
+	// 充值只能走外部收款渠道；"balance" 是订单支付才有的余额抵扣，拿余额充余额没有意义
+	if req.PayMethod == "" || req.PayMethod == "balance" {
+		return &resp, code.UnsupportedPayMethod
+	}
+	// 后台可配的最低充值金额（0 = 不限制）
+	if min := RechargeMinAmount(ctx); min.IsPositive() && amt.LessThan(min) {
+		hlog.CtxWarnf(ctx, "Recharge: amount %s below min %s", money.Format(amt), money.Format(min))
+		return &resp, code.RechargeBelowMin
+	}
+
+	// 2. 解析账户类型 (默认 1=cash)
+	accountType := int32(1)
+	if req.AccountType != nil {
+		accountType = *req.AccountType
+	}
+
+	// 3. 找到当前租户对应类型的账户
+	// 这里采用：从 ctx/上下文 获取 tenant_id, 然后筛选 type
+	var tenantID int64
+	defer func() { live.Notify(live.ModuleBalance, tenantID, 0) }()
+	if v, ok := c.Get("tenant_id"); ok {
+		if tid, ok := v.(int64); ok && tid > 0 {
+			tenantID = tid
+		}
+	}
+	if tenantID <= 0 {
+		hlog.CtxWarnf(ctx, "Recharge: tenant_id missing in context")
+		return &resp, code.AssetTenantMissing
+	}
+
+	listResp := s.assetRepo.ListAssetAccount(ctx, &repo.ListAssetAccountReq{
+		TenantId:    &tenantID,
+		AccountType: &accountType,
+		Page:        1,
+		Limit:       1,
+	})
+	if listResp == nil || len(listResp.List) == 0 {
+		// 现金账户按需创建。租户建好时并没有资产账户（只有退款入余额与返佣
+		// 两条路径会顺手建），于是新用户第一次充值必然撞"资产账户不存在"——
+		// 等于所有新客户都充不了值。信用/赠送账户由管理端开通，不在此自动建。
+		if accountType != 1 {
+			hlog.CtxWarnf(ctx, "Recharge: account not found tenant=%d type=%d", tenantID, accountType)
+			return &resp, code.AssetAccountNotFound
+		}
+		created := ensureCashAccount(ctx, s.assetRepo, tenantID)
+		if created == nil {
+			hlog.CtxErrorf(ctx, "Recharge: create cash account failed tenant=%d", tenantID)
+			return &resp, code.AssetAccountNotFound
+		}
+		listResp = &repo.ListAssetAccountResp{List: []entity.AssetAccount{*created}, Count: 1}
+	}
+	acc := listResp.List[0]
+	if acc.Status == repo.AssetAccountStatusFrozen {
+		return &resp, code.AccountFrozen
+	}
+	if acc.Status == repo.AssetAccountStatusClosed {
+		return &resp, code.AccountClosed
+	}
+
+	// 4. 两步式充值 (architecture §5.6)：先创建 pending payment，入账由网关回调驱动
+	paymentNo := fmt.Sprintf("RCG%d%d", time.Now().UnixNano(), acc.Id)
+	if _, err := globals.DB.Pool.Exec(ctx,
+		`INSERT INTO payments (payment_no, tenant_id, type, amount, payment_method, related_type, related_id, status, created_at, updated_at)
+		 VALUES ($1, $2, 'recharge', $3::numeric, $4, 'asset_account', $5, 0, NOW(), NOW())`,
+		paymentNo, tenantID, money.Format(amt), req.PayMethod, acc.Id); err != nil {
+		hlog.CtxErrorf(ctx, "Recharge: create payment failed account=%d: %v", acc.Id, err)
+		return &resp, code.RechargeFailed
+	}
+
+	// 5. 生成支付链接：走支付插件（registry 分发，见 pkg/plugin）
+	payURL := ""
+	instructions := ""
+	manual := false
+	if pp, ok := globals.PaymentPluginFor(req.PayMethod); ok {
+		res, err := pp.CreatePayment(ctx, plugin.PaymentRequest{
+			Subject:    "账户充值 " + paymentNo,
+			OutTradeNo: paymentNo,
+			Amount:     money.Format(amt),
+			Currency:   currency.Base(),
+			BaseAmount: money.Format(amt),
+			NotifyURL:  utils.PaymentNotifyURL(c, req.PayMethod),
+			ReturnURL:  req.GetReturnUrl(),
+		})
+		if err == nil {
+			err = recordRechargeCharged(ctx, paymentNo, money.Format(amt), res)
+		}
+		if err != nil {
+			hlog.CtxErrorf(ctx, "Recharge: create payment via plugin %s failed: %v", req.PayMethod, err)
+			// 原因要给人看到：只回一句「充值失败」，客户和运营都只能猜
+			// （最常见的是本位币换了以后网关币种没录汇率）
+			if c != nil {
+				utils.ErrorDetail(ctx, c, code.RechargeFailed, err.Error())
+				c.Abort() // handler 里的 utils.Ok 看到 aborted 不再写第二段响应体
+			}
+			return &resp, code.RechargeFailed
+		}
+		payURL = res.PayURL
+		// 对公转账/USDT 等线下渠道没有支付链接，只有付款指引；前端据此展示指引 + 上传凭证，
+		// 财务在管理端「收款确认」后走与网关回调相同的入账链路
+		instructions = res.Instructions
+		manual = res.Manual
+	} else {
+		// 未启用/未接入的支付方式：pending payment 已创建，返回占位链接
+		payURL = fmt.Sprintf("https://gateway.placeholder/%s/%s", req.PayMethod, paymentNo)
+	}
+
+	resp.OrderNo = paymentNo
+	resp.PaymentNo = paymentNo
+	resp.PayUrl = payURL
+	resp.Amount = money.Format(amt)
+	resp.Instructions = instructions
+	resp.Manual = manual
+
+	return &resp, code.RechargeSuccess
+}
+
+// recordRechargeCharged 网关换过币种时，把插件回报的实收金额/币种写回充值支付单，回调按它核。
+//
+// 与订单支付同一口径（order_service.recordCharged）：回报值必须与充值额按汇率折算的对得上，
+// 否则拒绝建单——回调核对比的正是这个值，不校验的话插件（或路上的中间人）报一个
+// "USD 0.01" 就能让整笔充值到账。写回失败也拒绝：支付单上没记网关币种，回调必然对不上账。
+func recordRechargeCharged(ctx context.Context, paymentNo, amount string, res *plugin.PaymentResult) error {
+	if res == nil || res.ChargedAmount == "" || res.ChargedCurrency == "" {
+		return nil
+	}
+	cur, charged, err := currency.VerifyCharged(ctx, globals.DB.Pool, res.ChargedAmount, res.ChargedCurrency, amount, amount, currency.Base())
+	if err != nil {
+		return err
+	}
+	if _, err := globals.DB.Pool.Exec(ctx, `UPDATE payments SET currency = $2, foreign_amount = $3::numeric, updated_at = NOW()
+		WHERE payment_no = $1 AND status = 0`, paymentNo, cur, charged); err != nil {
+		return fmt.Errorf("记录网关实收金额失败: %w", err)
+	}
+	return nil
+}
+
+// ensureCashAccount 为租户创建默认现金账户（CNY、余额 0、正常状态）。
+// 并发下可能两个请求同时建：这里创建后再按 tenant+type 回读一次，
+// 取 priority/id 最小的那个，与其余读路径的排序口径一致。
+func ensureCashAccount(ctx context.Context, r repo.AssetRepo, tenantID int64) *entity.AssetAccount {
+	acc := &entity.AssetAccount{
+		TenantId:       tenantID,
+		Type:           "cash",
+		Currency:       currency.Base(),
+		Name:           "现金账户",
+		Balance:        "0",
+		FrozenAmount:   "0",
+		TotalRecharged: "0",
+		TotalConsumed:  "0",
+		CreditLimit:    "0",
+		Priority:       0,
+		Status:         repo.AssetAccountStatusActive,
+	}
+	if !r.CreateAccount(ctx, acc) {
+		return nil
+	}
+	typ := int32(1)
+	got := r.ListAssetAccount(ctx, &repo.ListAssetAccountReq{TenantId: &tenantID, AccountType: &typ, Page: 1, Limit: 1})
+	if got == nil || len(got.List) == 0 {
+		return acc
+	}
+	return &got.List[0]
+}

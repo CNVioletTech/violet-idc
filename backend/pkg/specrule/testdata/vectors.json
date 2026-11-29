@@ -1,0 +1,2770 @@
+{
+ "_comment": "规格组合规则的共享用例：smart/pkg/specrule（Go）与 code_eleadmim/src/utils/spec-rules.ts（TS）跑同一份，改了两边都要同步（前端拷贝在 scripts/spec-rules-vectors.json）",
+ "cases": [
+  {
+   "name": "客户例子：4 核配 2G 内存违反规则，内存只能选 4G/8G",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "57",
+    "cpu": "4",
+    "memory": "2",
+    "system_disk_size": "40",
+    "bw": "1000",
+    "ip_num": "1"
+   },
+   "expect": {
+    "violations": [
+     {
+      "rule": 1,
+      "code": "memory",
+      "value": "2"
+     }
+    ],
+    "allowed": {
+     "memory": [
+      "4",
+      "8"
+     ],
+     "cpu": [
+      "2",
+      "4",
+      "8",
+      "16",
+      "32"
+     ],
+     "bw": [
+      "1000"
+     ]
+    },
+    "texts": [
+     "CPU 为 4核 时，内存 只能选 4GB、8GB（当前选的是 2GB）"
+    ]
+   }
+  },
+  {
+   "name": "合法组合没有违反",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "57",
+    "cpu": "8",
+    "memory": "16",
+    "system_disk_size": "40",
+    "bw": "1000",
+    "ip_num": "1"
+   },
+   "expect": {
+    "violations": [],
+    "allowed": {
+     "memory": [
+      "8",
+      "16"
+     ]
+    }
+   }
+  },
+  {
+   "name": "线路 58 只有 100M，8 核要求 200/1000M：带宽无可选值",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "58",
+    "cpu": "8",
+    "memory": "8",
+    "system_disk_size": "40",
+    "ip_num": "1",
+    "bw_l58": "100"
+   },
+   "expect": {
+    "visible": {
+     "bw": false,
+     "bw_l58": true
+    },
+    "violations": [
+     {
+      "rule": 2,
+      "code": "bw_l58",
+      "value": "100"
+     }
+    ],
+    "allowed": {
+     "bw_l58": []
+    },
+    "texts": [
+     "CPU 为 8核 时，带宽 只能选 200Mbps 或 1000Mbps（当前选的是 100Mbps）"
+    ]
+   }
+  },
+  {
+   "name": "被隐藏的规格不受限制、也不检查（线路 57 时 bw_l58 的残留值）",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "57",
+    "cpu": "8",
+    "memory": "8",
+    "system_disk_size": "40",
+    "bw": "1000",
+    "ip_num": "1",
+    "bw_l58": "100"
+   },
+   "expect": {
+    "violations": [],
+    "allowed": {
+     "bw_l58": [
+      "100"
+     ]
+    }
+   }
+  },
+  {
+   "name": "数字 4.0 与字符串 4 是同一个值",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "57",
+    "cpu": "4.0",
+    "memory": "8.0",
+    "system_disk_size": "40",
+    "bw": "1000",
+    "ip_num": "1"
+   },
+   "expect": {
+    "violations": []
+   }
+  },
+  {
+   "name": "死路检查：线路 58 + 8 核以上",
+   "specs": [
+    {
+     "code": "data_center_id",
+     "name": "区域",
+     "options": [
+      {
+       "label": "法兰克福 法兰克福",
+       "value": "40"
+      }
+     ],
+     "default": "40"
+    },
+    {
+     "code": "line_id",
+     "name": "线路",
+     "options": [
+      {
+       "label": "国际BGP",
+       "value": "57"
+      },
+      {
+       "label": "三网9929（优化）",
+       "value": "58"
+      }
+     ],
+     "default": "57"
+    },
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      },
+      {
+       "label": "8核",
+       "value": "8"
+      },
+      {
+       "label": "16核",
+       "value": "16"
+      },
+      {
+       "label": "32核",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "memory",
+     "name": "内存",
+     "unit": "GB",
+     "options": [
+      {
+       "label": "2GB",
+       "value": "2"
+      },
+      {
+       "label": "4GB",
+       "value": "4"
+      },
+      {
+       "label": "8GB",
+       "value": "8"
+      },
+      {
+       "label": "16GB",
+       "value": "16"
+      },
+      {
+       "label": "32GB",
+       "value": "32"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "system_disk_size",
+     "name": "系统盘",
+     "unit": "GB",
+     "min": 40,
+     "max": 300,
+     "step": 1,
+     "default": "40"
+    },
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "1000Mbps",
+       "value": "1000"
+      }
+     ],
+     "default": "1000",
+     "when": {
+      "line_id": "57"
+     }
+    },
+    {
+     "code": "bw_l58",
+     "name": "带宽",
+     "unit": "Mbps",
+     "options": [
+      {
+       "label": "100Mbps",
+       "value": "100"
+      }
+     ],
+     "default": "100",
+     "when": {
+      "line_id": "58"
+     }
+    },
+    {
+     "code": "ip_num",
+     "name": "附加IP",
+     "unit": "个",
+     "min": 1,
+     "max": 5,
+     "step": 1,
+     "default": "1"
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "2",
+        "4"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "4"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "4",
+        "8"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 100,
+       "max": 100
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "8"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "8",
+        "16"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "16"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "16",
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "memory",
+       "op": "in",
+       "values": [
+        "32"
+       ]
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 200,
+       "max": 200
+      },
+      {
+       "code": "bw_l58",
+       "op": "in",
+       "min": 1000,
+       "max": 1000
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "data_center_id": "40",
+    "line_id": "57",
+    "cpu": "2",
+    "memory": "2",
+    "system_disk_size": "40",
+    "bw": "1000",
+    "ip_num": "1"
+   },
+   "expect": {
+    "dead_ends": [
+     "当 线路 为 三网9929（优化） 且 CPU 为 8核 时，带宽 没有可选值",
+     "当 线路 为 三网9929（优化） 且 CPU 为 16核 时，带宽 没有可选值",
+     "当 线路 为 三网9929（优化） 且 CPU 为 32核 时，带宽 没有可选值"
+    ]
+   }
+  },
+  {
+   "name": "区间 + 不能选：2 核时数据盘不能选 30–50GB",
+   "specs": [
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "data_disk",
+     "name": "数据盘",
+     "unit": "GB",
+     "min": 0,
+     "max": 50,
+     "step": 10,
+     "default": "0"
+    },
+    {
+     "code": "os",
+     "name": "系统",
+     "options": [
+      {
+       "label": "Linux",
+       "value": "linux"
+      },
+      {
+       "label": "Windows",
+       "value": "win"
+      }
+     ],
+     "default": "linux",
+     "required": true
+    },
+    {
+     "code": "gpu",
+     "name": "显卡",
+     "options": [
+      {
+       "label": "无",
+       "value": "0"
+      },
+      {
+       "label": "1 张",
+       "value": "1"
+      }
+     ],
+     "default": "0",
+     "when": {
+      "cpu": "4"
+     }
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "cpu",
+       "op": "in",
+       "values": [
+        "2"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "data_disk",
+       "op": "not_in",
+       "min": 30,
+       "max": 50
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "cpu": "2",
+    "data_disk": "40",
+    "os": "linux"
+   },
+   "expect": {
+    "violations": [
+     {
+      "rule": 0,
+      "code": "data_disk",
+      "value": "40"
+     }
+    ],
+    "allowed": {
+     "data_disk": [
+      "0",
+      "10",
+      "20"
+     ]
+    },
+    "texts": [
+     "CPU 为 2核 时，数据盘 不能选 30–50GB（当前选的是 40GB）"
+    ],
+    "dead_ends": []
+   }
+  },
+  {
+   "name": "无条件规则 + 条件引用隐藏规格时规则不命中",
+   "specs": [
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "data_disk",
+     "name": "数据盘",
+     "unit": "GB",
+     "min": 0,
+     "max": 50,
+     "step": 10,
+     "default": "0"
+    },
+    {
+     "code": "os",
+     "name": "系统",
+     "options": [
+      {
+       "label": "Linux",
+       "value": "linux"
+      },
+      {
+       "label": "Windows",
+       "value": "win"
+      }
+     ],
+     "default": "linux",
+     "required": true
+    },
+    {
+     "code": "gpu",
+     "name": "显卡",
+     "options": [
+      {
+       "label": "无",
+       "value": "0"
+      },
+      {
+       "label": "1 张",
+       "value": "1"
+      }
+     ],
+     "default": "0",
+     "when": {
+      "cpu": "4"
+     }
+    }
+   ],
+   "rules": [
+    {
+     "when": [],
+     "then": [
+      {
+       "code": "os",
+       "op": "not_in",
+       "values": [
+        "win"
+       ]
+      }
+     ]
+    },
+    {
+     "when": [
+      {
+       "code": "gpu",
+       "op": "in",
+       "values": [
+        "1"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "data_disk",
+       "op": "in",
+       "min": 20
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "cpu": "2",
+    "data_disk": "0",
+    "os": "win",
+    "gpu": "1"
+   },
+   "expect": {
+    "visible": {
+     "gpu": false
+    },
+    "violations": [
+     {
+      "rule": 0,
+      "code": "os",
+      "value": "win"
+     }
+    ],
+    "allowed": {
+     "os": [
+      "linux"
+     ],
+     "data_disk": [
+      "0",
+      "10",
+      "20",
+      "30",
+      "40",
+      "50"
+     ]
+    },
+    "texts": [
+     "系统 不能选 Windows（当前选的是 Windows）"
+    ]
+   }
+  },
+  {
+   "name": "显示条件满足后条件生效",
+   "specs": [
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "data_disk",
+     "name": "数据盘",
+     "unit": "GB",
+     "min": 0,
+     "max": 50,
+     "step": 10,
+     "default": "0"
+    },
+    {
+     "code": "os",
+     "name": "系统",
+     "options": [
+      {
+       "label": "Linux",
+       "value": "linux"
+      },
+      {
+       "label": "Windows",
+       "value": "win"
+      }
+     ],
+     "default": "linux",
+     "required": true
+    },
+    {
+     "code": "gpu",
+     "name": "显卡",
+     "options": [
+      {
+       "label": "无",
+       "value": "0"
+      },
+      {
+       "label": "1 张",
+       "value": "1"
+      }
+     ],
+     "default": "0",
+     "when": {
+      "cpu": "4"
+     }
+    }
+   ],
+   "rules": [
+    {
+     "when": [
+      {
+       "code": "gpu",
+       "op": "in",
+       "values": [
+        "1"
+       ]
+      }
+     ],
+     "then": [
+      {
+       "code": "data_disk",
+       "op": "in",
+       "min": 20
+      }
+     ]
+    }
+   ],
+   "sel": {
+    "cpu": "4",
+    "data_disk": "0",
+    "os": "linux",
+    "gpu": "1"
+   },
+   "expect": {
+    "violations": [
+     {
+      "rule": 0,
+      "code": "data_disk",
+      "value": "0"
+     }
+    ],
+    "allowed": {
+     "data_disk": [
+      "20",
+      "30",
+      "40",
+      "50"
+     ]
+    },
+    "texts": [
+     "显卡 为 1 张 时，数据盘 只能选 ≥ 20GB（当前选的是 0GB）"
+    ]
+   }
+  },
+  {
+   "name": "取值校验：不是选项 / 超范围 / 步长 / 必填 / 隐藏的不查",
+   "specs": [
+    {
+     "code": "cpu",
+     "name": "CPU",
+     "unit": "核",
+     "options": [
+      {
+       "label": "2核",
+       "value": "2"
+      },
+      {
+       "label": "4核",
+       "value": "4"
+      }
+     ],
+     "default": "2"
+    },
+    {
+     "code": "data_disk",
+     "name": "数据盘",
+     "unit": "GB",
+     "min": 0,
+     "max": 50,
+     "step": 10,
+     "default": "0"
+    },
+    {
+     "code": "os",
+     "name": "系统",
+     "options": [
+      {
+       "label": "Linux",
+       "value": "linux"
+      },
+      {
+       "label": "Windows",
+       "value": "win"
+      }
+     ],
+     "default": "linux",
+     "required": true
+    },
+    {
+     "code": "gpu",
+     "name": "显卡",
+     "options": [
+      {
+       "label": "无",
+       "value": "0"
+      },
+      {
+       "label": "1 张",
+       "value": "1"
+      }
+     ],
+     "default": "0",
+     "when": {
+      "cpu": "4"
+     }
+    }
+   ],
+   "rules": [],
+   "sel": {
+    "cpu": "3",
+    "data_disk": "55",
+    "gpu": "7"
+   },
+   "expect": {
+    "values": [
+     {
+      "code": "cpu",
+      "reason": "not_option"
+     },
+     {
+      "code": "data_disk",
+      "reason": "above_max"
+     },
+     {
+      "code": "os",
+      "reason": "missing"
+     }
+    ]
+   }
+  },
+  {
+   "name": "取值校验：步长从 0 或下限起算都认",
+   "specs": [
+    {
+     "code": "bw",
+     "name": "带宽",
+     "unit": "M",
+     "min": 1,
+     "max": 100,
+     "step": 10
+    },
+    {
+     "code": "disk",
+     "name": "盘",
+     "unit": "G",
+     "min": 0,
+     "max": 100,
+     "step": 10
+    }
+   ],
+   "rules": [],
+   "sel": {
+    "bw": "20",
+    "disk": "15"
+   },
+   "expect": {
+    "values": [
+     {
+      "code": "disk",
+      "reason": "step"
+     }
+    ]
+   }
+  }
+ ]
+}

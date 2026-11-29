@@ -1,0 +1,196 @@
+// idl/hertz/spec/spec.proto - 规格管理HTTP API定义
+syntax = "proto3";
+
+package spec;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/spec";
+
+// ==================== 数据模型 ====================
+
+// SpecTemplateInfo 规格模板信息
+message SpecTemplateInfo {
+  int64 id = 1; // 模板ID
+  int64 product_id = 2; // 商品ID
+  string name = 3; // 规格名称（如CPU、内存、带宽）
+  string code = 4; // 规格编码
+  string description = 5; // 描述
+  string input_type = 6; // 输入类型: select/input/slider
+  string unit = 7; // 单位（如核、GB、Mbps）
+  int32 required = 8; // 是否必选: 1是 0否
+  string default_value = 9; // 默认值
+  int32 sort_order = 10; // 排序
+  int32 status = 11; // 状态: 1启用 2禁用
+  google.protobuf.Struct validation_rules = 12; // 验证规则（JSON）
+  google.protobuf.Struct extra = 13; // 扩展信息（JSON）
+  repeated SpecOptionInfo options = 14; // 规格选项列表
+  string created_at = 15; // 创建时间
+  string updated_at = 16; // 更新时间
+  string min_value = 17; // 最小值（input/slider 类型）
+  string max_value = 18; // 最大值（input/slider 类型）
+  string step = 19; // 步长（input/slider 类型）
+  map<string, string> when = 20; // 显示条件：其它规格取这些值时才显示/生效（spec_templates.depends_on）
+}
+
+// SpecOptionInfo 规格选项信息
+message SpecOptionInfo {
+  int64 id = 1; // 选项ID
+  int64 template_id = 2; // 所属模板ID
+  string label = 3; // 显示名称
+  string value = 4; // 选项值
+  string description = 5; // 描述
+  string price_factor = 6; // 价格因子（用于计价）
+  int32 sort_order = 7; // 排序
+  int32 status = 8; // 状态: 1启用 2禁用
+  google.protobuf.Struct extra = 9; // 扩展信息（JSON）
+  string created_at = 10; // 创建时间
+  string updated_at = 11; // 更新时间
+}
+
+// ==================== 规格模板请求 ====================
+
+// ListSpecTemplateReq 规格模板列表请求
+message ListSpecTemplateReq {
+  int64 product_id = 1 [(api.path) = "productId", (api.vd) = "$>0"]; // 商品ID（路径参数）
+  optional int32 status = 2 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// ListSpecTemplateResp 规格模板列表响应
+message ListSpecTemplateResp {
+  repeated SpecTemplateInfo list = 1; // 模板列表
+  int64 count = 2; // 总数
+}
+
+// CreateSpecTemplateReq 创建规格模板请求
+message CreateSpecTemplateReq {
+  int64 product_id = 1 [(api.path) = "productId", (api.vd) = "$>0"]; // 商品ID（路径参数）
+  string name = 2 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 规格名称（必填）
+  string code = 3 [(api.body) = "code", (api.vd) = "len($)>=2"]; // 规格编码（必填）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  string input_type = 5 [(api.body) = "input_type", (api.vd) = "len($)>0"]; // 输入类型（必填）
+  optional string unit = 6 [(api.body) = "unit"]; // 单位（可选）
+  optional int32 required = 7 [(api.body) = "required"]; // 是否必选（可选，默认1）
+  optional string default_value = 8 [(api.body) = "default_value"]; // 默认值（可选）
+  optional int32 sort_order = 9 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 10 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional google.protobuf.Struct validation_rules = 11 [(api.body) = "validation_rules"]; // 验证规则（可选）
+  optional google.protobuf.Struct extra = 12 [(api.body) = "extra"]; // 扩展信息（可选）
+  optional string min_value = 13 [(api.body) = "min_value"]; // 最小值（可选）
+  optional string max_value = 14 [(api.body) = "max_value"]; // 最大值（可选）
+  optional string step = 15 [(api.body) = "step"]; // 步长（可选）
+}
+
+// UpdateSpecTemplateReq 更新规格模板请求
+message UpdateSpecTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 规格名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 规格编码（可选）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  optional string input_type = 5 [(api.body) = "input_type"]; // 输入类型（可选）
+  optional string unit = 6 [(api.body) = "unit"]; // 单位（可选）
+  optional int32 required = 7 [(api.body) = "required"]; // 是否必选（可选）
+  optional string default_value = 8 [(api.body) = "default_value"]; // 默认值（可选）
+  optional int32 sort_order = 9 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 10 [(api.body) = "status"]; // 状态（可选）
+  optional google.protobuf.Struct validation_rules = 11 [(api.body) = "validation_rules"]; // 验证规则（可选）
+  optional google.protobuf.Struct extra = 12 [(api.body) = "extra"]; // 扩展信息（可选）
+  optional string min_value = 13 [(api.body) = "min_value"]; // 最小值（可选）
+  optional string max_value = 14 [(api.body) = "max_value"]; // 最大值（可选）
+  optional string step = 15 [(api.body) = "step"]; // 步长（可选）
+}
+
+// DeleteSpecTemplateReq 删除规格模板请求
+message DeleteSpecTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+}
+
+// ==================== 规格选项请求 ====================
+
+// ListSpecOptionReq 规格选项列表请求
+message ListSpecOptionReq {
+  int64 template_id = 1 [(api.path) = "templateId", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  optional int32 status = 2 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// ListSpecOptionResp 规格选项列表响应
+message ListSpecOptionResp {
+  repeated SpecOptionInfo list = 1; // 选项列表
+  int64 count = 2; // 总数
+}
+
+// BatchSaveSpecOptionReq 批量设置规格选项请求
+message BatchSaveSpecOptionReq {
+  int64 template_id = 1 [(api.path) = "templateId", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  repeated SpecOptionInput options = 2 [(api.body) = "options"]; // 选项列表
+}
+
+// SpecOptionInput 规格选项输入
+message SpecOptionInput {
+  optional int64 id = 1 [(api.body) = "id"]; // 选项ID（可选，有则更新无则创建）
+  string label = 2 [(api.body) = "label", (api.vd) = "len($)>0"]; // 显示名称（必填）
+  string value = 3 [(api.body) = "value", (api.vd) = "len($)>0"]; // 选项值（必填）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  optional string price_factor = 5 [(api.body) = "price_factor"]; // 价格因子（可选）
+  optional int32 sort_order = 6 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional google.protobuf.Struct extra = 8 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// DeleteSpecOptionReq 删除规格选项请求
+message DeleteSpecOptionReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 选项ID（路径参数）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// SpecService 规格管理服务
+service SpecService {
+  // ---- 规格模板管理（管理端） ----
+
+  // ListSpecTemplate 规格模板列表
+  rpc ListSpecTemplate(ListSpecTemplateReq) returns (ListSpecTemplateResp) {
+    option (api.get) = "/api/v1/admin/products/:productId/spec-templates";
+  }
+
+  // CreateSpecTemplate 创建规格模板
+  rpc CreateSpecTemplate(CreateSpecTemplateReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/products/:productId/spec-templates";
+  }
+
+  // UpdateSpecTemplate 更新规格模板
+  rpc UpdateSpecTemplate(UpdateSpecTemplateReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/spec-templates/:id";
+  }
+
+  // DeleteSpecTemplate 删除规格模板
+  rpc DeleteSpecTemplate(DeleteSpecTemplateReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/spec-templates/:id";
+  }
+
+  // ---- 规格选项管理（管理端） ----
+
+  // ListSpecOption 规格选项列表
+  rpc ListSpecOption(ListSpecOptionReq) returns (ListSpecOptionResp) {
+    option (api.get) = "/api/v1/admin/spec-templates/:templateId/options";
+  }
+
+  // BatchSaveSpecOption 批量设置规格选项
+  rpc BatchSaveSpecOption(BatchSaveSpecOptionReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/spec-templates/:templateId/options";
+  }
+
+  // DeleteSpecOption 删除规格选项
+  rpc DeleteSpecOption(DeleteSpecOptionReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/spec-options/:id";
+  }
+}

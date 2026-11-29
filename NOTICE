@@ -1,0 +1,197 @@
+紫薇 IDC 业务管理系统（Violet IDC）社区版
+Copyright (c) 2025–2026 临沂市紫薇网络科技有限公司. All rights reserved.
+
+================================================================================
+重要声明
+================================================================================
+
+1. 名称与标识不随代码授权
+   「紫薇」「紫薇科技」「VioletTech」「紫薇 IDC 业务管理系统」「Violet IDC」等
+   名称及相关官方 logo、图标与品牌标识归临沂市紫薇网络科技有限公司所有（目前未注
+   册商标，项目方保留其作为商号与品牌名称的权利），不在本仓库 GNU AGPL-3.0 源代
+   码许可协议的授权范围内。未经项目方书面许可，任何基于本仓库代码二次开发、修改或
+   分发的版本均不得使用上述名称或官方 logo 冒充官方版本。具体规则请参阅仓库根目录
+   的 TRADEMARK.md。
+
+2. 官方收费插件及闭源内容不在开源范围内
+   官方收费插件、闭源功能模块及官方商业主题采用独立的商业授权与签名解锁机制，
+   不包含在本仓库的 AGPL-3.0 开源授权范围内。
+
+================================================================================
+一、重点致谢与非宽松许可第三方组件
+================================================================================
+
+本软件包含或基于以下重要第三方开源软件构建。各组件的权利归其各自版权持有人所有，
+并分别适用其原始开源许可协议：
+
+1. Vue Vben Admin (5.7.0)
+   - 用途：紫薇 IDC 业务管理系统新控制台前端框架基础
+   - 协议：MIT License
+   - 版权：Copyright (c) 2024-present, Vben
+   - 地址：https://github.com/vbenjs/vue-vben-admin
+   - 致谢：紫薇 IDC 业务管理系统社区版新控制台基于 Vue Vben Admin 5 构建，
+     特此向 Vben 团队及开源社区致谢，并依法保留上述版权声明与 MIT 许可条款。
+
+2. noVNC
+   - 用途：浏览器端 HTML5 VNC 远程控制台客户端
+   - 协议：Mozilla Public License 2.0 (MPL-2.0)
+   - 版权：Copyright (C) 2020 The noVNC Authors
+   - 地址：https://github.com/novnc/noVNC
+   - 说明：MPL-2.0 为文件级著佐权协议；noVNC 文件的修改须遵循 MPL-2.0 公开对应源码。
+   - 内置子依赖：pako（MIT License，Copyright (C) 2014-2016 by Vitaly Puzrin）。
+
+3. TinyMCE (tinymce, 5.10.9)
+   - 用途：管理端富文本编辑器及其内置皮肤与语言包
+   - 协议：GNU Lesser General Public License v2.1 (LGPL-2.1)
+   - 版权：Copyright (c) Tiny Technologies, Inc.
+   - 地址：https://www.tiny.cloud/
+
+4. DOMPurify (dompurify, 3.5.0)
+   - 用途：前端 HTML 安全净化
+   - 协议：MPL-2.0 OR Apache-2.0（本项目依据 Apache-2.0 选用）
+   - 地址：https://github.com/cure53/DOMPurify
+
+================================================================================
+二、前端主要第三方开源依赖（核对自控制台 package.json 及工作区配置）
+================================================================================
+
+以下列出控制台前端运行期实际使用的主要第三方开源组件：
+
+- Vue (vue, @vue/shared)                                 | MIT          | https://vuejs.org/
+- Vue Router (vue-router)                                | MIT          | https://router.vuejs.org/
+- Pinia (pinia, pinia-plugin-persistedstate)             | MIT          | https://pinia.vuejs.org/
+- Element Plus (element-plus, @element-plus/icons-vue)   | MIT          | https://element-plus.org/
+- Vue I18n (vue-i18n, @intlify/core-base)                | MIT          | https://github.com/intlify/vue-i18n
+- VueUse (@vueuse/core, @vueuse/integrations, motion)    | MIT          | https://github.com/vueuse/vueuse
+- Axios (axios)                                          | MIT          | https://axios-http.com/
+- Apache ECharts (echarts)                               | Apache-2.0   | https://echarts.apache.org/
+- Vue-ECharts (vue-echarts)                              | MIT          | https://github.com/ecomfe/vue-echarts
+- Day.js (dayjs)                                         | MIT          | https://day.js.org/
+- Marked (marked)                                        | MIT          | https://marked.js.org/
+- github-markdown-css                                    | MIT          | https://github.com/sindresorhus/github-markdown-css
+- Tiptap (@tiptap/*)                                     | MIT          | https://tiptap.dev/
+- vxe-table / vxe-pc-ui                                  | MIT          | https://github.com/x-extends/vxe-table
+- Reka UI (reka-ui)                                      | MIT          | https://github.com/unovue/reka-ui
+- Iconify (@iconify/vue, @iconify/json)                  | MIT          | https://iconify.design/
+- Lucide Vue Next (lucide-vue-next)                      | ISC          | https://lucide.dev/ (部分源自 Feather, MIT)
+- QRCode (qrcode)                                        | MIT          | https://github.com/soldair/node-qrcode
+- VeeValidate (vee-validate, @vee-validate/zod)          | MIT          | https://vee-validate.logaretm.com/
+- Zod (zod)                                              | MIT          | https://zod.dev/
+- Tippy.js (tippy.js, vue-tippy)                         | MIT          | https://atomiks.github.io/tippyjs/
+- SortableJS (sortablejs)                                | MIT          | https://github.com/SortableJS/Sortable
+- NProgress (nprogress)                                  | MIT          | https://github.com/rstacruz/nprogress
+- TanStack Vue Store (@tanstack/vue-store)               | MIT          | https://tanstack.com/store
+- qs                                                     | BSD-3-Clause | https://github.com/ljharb/qs
+- class-variance-authority                               | Apache-2.0   | https://github.com/joe-bell/cva
+- clsx                                                   | MIT          | https://github.com/lukeed/clsx
+- defu / theme-colors                                    | MIT          | https://github.com/unjs/defu
+- es-toolkit                                             | MIT          | https://es-toolkit.dev/
+- tailwind-merge                                         | MIT          | https://github.com/dcastil/tailwind-merge
+- @ctrl/tinycolor                                        | MIT          | https://tinycolor.vercel.app/
+- lodash.clonedeep                                       | MIT          | https://lodash.com/
+- json-bigint                                            | MIT          | https://github.com/sidorares/json-bigint
+- secure-ls                                              | MIT          | https://github.com/softvar/secure-ls
+- vue-json-pretty                                        | MIT          | https://leezng.github.io/vue-json-pretty
+- watermark-js-plus                                      | MIT          | https://zhensherlock.github.io/watermark-js-plus/
+
+前端构建与开发期主要工具：Vite (MIT)、Tailwind CSS (MIT)、TypeScript (Apache-2.0)、
+Vitest (MIT)、Turborepo (MIT) 等，仅用于开发与编译阶段，不以源码形态打包至最终产物。
+
+================================================================================
+三、后端主要第三方开源依赖（核对自 smart/go.mod 直接依赖）
+================================================================================
+
+1. Web / RPC 框架与 JSON 编解码
+- github.com/cloudwego/hertz                             | Apache-2.0
+- github.com/cloudwego/kitex                             | Apache-2.0
+- github.com/cloudwego/prutal                            | Apache-2.0
+- github.com/hertz-contrib/cors                          | Apache-2.0
+- github.com/hertz-contrib/i18n                          | Apache-2.0
+- github.com/hertz-contrib/jwt                           | Apache-2.0
+- github.com/hertz-contrib/monitor-prometheus            | Apache-2.0
+- github.com/hertz-contrib/obs-opentelemetry/provider    | Apache-2.0
+- github.com/hertz-contrib/requestid                     | Apache-2.0
+- github.com/hertz-contrib/secure                        | Apache-2.0
+- github.com/hertz-contrib/websocket                     | Apache-2.0
+- github.com/bytedance/sonic                             | Apache-2.0
+- github.com/goccy/go-json                               | MIT
+
+2. 数据库、缓存与消息队列
+- github.com/jackc/pgx/v5                                | MIT
+- github.com/henvic/pgq                                  | MIT
+- github.com/cridenour/go-postgis                        | MIT
+- github.com/redis/go-redis/v9                           | BSD-2-Clause
+- github.com/nats-io/nats.go                             | Apache-2.0
+
+3. 插件运行时、通信与标准扩展
+- github.com/tetratelabs/wazero                          | Apache-2.0
+- github.com/gorilla/websocket                           | BSD-2-Clause
+- google.golang.org/protobuf                             | BSD-3-Clause
+- golang.org/x/crypto                                    | BSD-3-Clause
+- golang.org/x/net                                       | BSD-3-Clause
+- golang.org/x/text                                      | BSD-3-Clause
+- golang.org/x/tools                                     | BSD-3-Clause
+
+4. 认证、安全与验证码
+- github.com/golang-jwt/jwt/v4                           | MIT
+- github.com/pquerna/otp                                 | Apache-2.0
+- github.com/mojocn/base64Captcha                        | Apache-2.0
+- github.com/tjfoc/gmsm                                  | Apache-2.0
+
+5. 计费精度、任务调度、文档导出与系统工具
+- github.com/shopspring/decimal                          | MIT
+- github.com/robfig/cron/v3                              | MIT
+- github.com/xuri/excelize/v2                            | BSD-3-Clause
+- github.com/sony/sonyflake                              | MIT
+- github.com/google/uuid                                 | BSD-3-Clause
+- github.com/caarlos0/env/v11                            | MIT
+- github.com/joho/godotenv                               | MIT
+- github.com/shirou/gopsutil/v3                          | BSD-3-Clause
+- github.com/prometheus/client_golang                    | Apache-2.0
+- gopkg.in/natefinch/lumberjack.v2                       | MIT
+- github.com/swaggo/http-swagger                         | MIT
+- github.com/swaggo/swag                                 | MIT
+- github.com/stretchr/testify                            | MIT
+
+6. 支付与短信服务 SDK
+- github.com/smartwalle/alipay/v3                        | MIT
+- github.com/alibabacloud-go/darabonba-openapi/v2        | Apache-2.0
+- github.com/alibabacloud-go/dysmsapi-20170525/v5        | Apache-2.0
+- github.com/alibabacloud-go/tea                         | Apache-2.0
+- github.com/alibabacloud-go/tea-utils/v2                | Apache-2.0
+
+================================================================================
+四、上游 Apache-2.0 组件原始 NOTICE 声明保留
+================================================================================
+
+依据 Apache License 2.0 第 4(d) 条，以下保留含 NOTICE 文件的上游组件原始归属声明：
+
+- CloudWeGo (hertz, kitex, hertz-contrib/*)
+  Copyright 2021-2022 CloudWeGo Authors
+  Apache Thrift: Copyright (C) 2006 - 2019, The Apache Software Foundation
+  This product includes software developed at
+  The Apache Software Foundation (http://www.apache.org/).
+
+- Apache ECharts
+  Copyright 2017-2026 The Apache Software Foundation
+  This product includes software developed at
+  The Apache Software Foundation (https://www.apache.org/).
+
+- Prometheus instrumentation library for Go applications (client_golang)
+  Copyright 2012-2015 The Prometheus Authors
+  This product includes software developed at SoundCloud Ltd. (http://soundcloud.com/).
+
+- wazero
+  Copyright 2020-2023 wazero authors
+
+- otp (github.com/pquerna/otp)
+  Copyright (c) 2014, Paul Querna
+  This product includes software developed by Paul Querna (http://paul.querna.org/).
+
+================================================================================
+说明
+================================================================================
+
+完整直接及传递依赖清单与精确版本号，请参阅仓库中的 go.mod、go.sum 及前端各模块
+package.json、pnpm-workspace.yaml 与 pnpm-lock.yaml 文件。如发现遗漏或标注不准确，
+请通过公开仓库 Issue 反馈，我们将及时更正。

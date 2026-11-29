@@ -1,0 +1,140 @@
+// idl/hertz/auth/auth.proto - 用户认证HTTP API定义
+syntax = "proto3";
+
+package auth;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/auth";
+
+// ==================== 请求消息 ====================
+
+// LoginReq 用户名密码登录请求
+message LoginReq {
+  string username = 1
+      [ (api.body) = "username", (api.vd) = "len($)>=3 && len($)<=64" ];
+  string password = 2 [ (api.body) = "password", (api.vd) = "len($)>=6" ];
+}
+
+// RegisterReq 用户注册请求
+message RegisterReq {
+  string username = 1
+      [ (api.body) = "username", (api.vd) = "len($)>=3 && len($)<=64" ];
+  string password = 2 [ (api.body) = "password", (api.vd) = "len($)>=6" ];
+  optional string ref = 3 [ (api.body) = "ref" ]; // 推广码（可选，注册即绑定推荐关系）
+}
+
+// OAuthLoginReq OAuth第三方登录请求
+message OAuthLoginReq {
+  string provider = 1 [
+    (api.path) = "provider",
+    (api.vd) = "len($)>=1"
+  ]; // 提供商: qq/wechat/google/github
+  string code = 2
+      [ (api.body) = "code", (api.vd) = "len($)>=1" ]; // OAuth授权码
+  optional string state = 3 [ (api.body) = "state" ];  // OAuth state参数
+  optional string redirect_uri = 4 [ (api.body) = "redirect_uri" ]; // 回调地址
+}
+
+// RefreshTokenReq 刷新令牌请求
+message RefreshTokenReq {
+  string refresh_token = 1
+      [ (api.body) = "refresh_token", (api.vd) = "len($)>=1" ];
+}
+
+// LogoutReq 登出请求（通过Authorization header获取token）
+message LogoutReq {}
+
+// GetOAuthURLReq 获取OAuth授权URL请求
+message GetOAuthURLReq {
+  string provider = 1 [(api.path) = "provider", (api.vd) = "len($)>=1"];
+  optional string redirect_uri = 2 [(api.query) = "redirect_uri"]; // 认证成功后重定向的前端地址
+  optional string state = 3 [(api.query) = "state"]; // 自定义 state 参数
+}
+
+// GetOAuthURLResp 获取OAuth授权URL响应（实际会直接重定向）
+message GetOAuthURLResp {}
+
+// OAuthCallbackReq OAuth回调请求
+message OAuthCallbackReq {
+  string provider = 1 [(api.path) = "provider"];
+  string code = 2 [(api.query) = "code"];
+  optional string state = 3 [(api.query) = "state"];
+}
+
+// ==================== 响应消息 ====================
+
+// LoginResp 登录响应
+message LoginResp {
+  string token = 1;
+  string expire = 2;
+}
+
+// RegisterResp 注册响应
+message RegisterResp {
+  string token = 1;
+  string expire = 2;
+}
+
+// OAuthLoginResp OAuth登录响应
+message OAuthLoginResp {
+  string token = 1;
+  string expire = 2;
+  bool is_new_user = 3; // 是否为新用户（首次OAuth登录自动注册）
+}
+
+// RefreshTokenResp 刷新令牌响应
+message RefreshTokenResp {
+  string token = 1;
+  string expire = 2;
+}
+
+// CommonResp 通用响应（用于不需要返回数据的接口）
+message CommonResp {}
+
+// ==================== 服务定义 ====================
+
+// AuthService 认证服务
+service AuthService {
+  // Login 用户名密码登录
+  // POST /api/v1/auth/login
+  rpc Login(LoginReq) returns (LoginResp) {
+    option (api.post) = "/api/v1/auth/login";
+  }
+
+  // Register 用户注册
+  // POST /api/v1/auth/register
+  rpc Register(RegisterReq) returns (RegisterResp) {
+    option (api.post) = "/api/v1/auth/register";
+  }
+
+  // OAuthLogin OAuth第三方登录
+  // POST /api/v1/auth/oauth/:provider
+  rpc OAuthLogin(OAuthLoginReq) returns (OAuthLoginResp) {
+    option (api.post) = "/api/v1/auth/oauth/:provider";
+  }
+
+  // GetOAuthURL 获取OAuth授权URL（重定向到第三方授权页面）
+  // GET /api/v1/auth/oauth/:provider/authorize
+  rpc GetOAuthURL(GetOAuthURLReq) returns (GetOAuthURLResp) {
+    option (api.get) = "/api/v1/auth/oauth/:provider/authorize";
+  }
+
+  // OAuthCallback OAuth回调处理
+  // GET /api/v1/auth/oauth/:provider/callback
+  rpc OAuthCallback(OAuthCallbackReq) returns (CommonResp) {
+    option (api.get) = "/api/v1/auth/oauth/:provider/callback";
+  }
+
+  // RefreshToken 刷新访问令牌
+  // POST /api/v1/auth/refresh
+  rpc RefreshToken(RefreshTokenReq) returns (RefreshTokenResp) {
+    option (api.post) = "/api/v1/auth/refresh";
+  }
+
+  // Logout 用户登出
+  // POST /api/v1/auth/logout
+  rpc Logout(LogoutReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/auth/logout";
+  }
+}

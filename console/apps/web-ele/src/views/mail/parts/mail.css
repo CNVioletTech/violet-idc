@@ -1,0 +1,124 @@
+/*
+ * 企业邮箱各页面、弹窗共用的样式（mb- 前缀）。
+ * 页头、提示条、键值清单、筛选条这些直接用域名那一份的 dm-*（views/domain/parts/domain.css），
+ * 一排可选的小块（年限）用 styles/console.css 的 fm-seg。
+ * 这里只放它们没有的几样；数值和域名续费弹窗里的同类元素一致。
+ */
+
+/* 弹窗里的清单：一行一个邮箱 */
+.mb-list {
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.mb-list-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.mb-list-row:first-child {
+  border-top: 0;
+}
+
+.mb-list-row > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mb-list-row b {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.mb-list-row.off b {
+  color: hsl(var(--muted-foreground));
+}
+
+.mb-skip {
+  flex: none;
+  font-size: 12px;
+  color: #b4540a;
+}
+
+/* 加减数量 */
+.mb-stepper {
+  display: inline-flex;
+  overflow: hidden;
+  vertical-align: middle;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.mb-stepper button {
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  background: hsl(var(--muted) / 45%);
+  border: 0;
+}
+
+.mb-stepper button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.mb-stepper input {
+  width: 72px;
+  height: 32px;
+  color: inherit;
+  text-align: center;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 0;
+  border-right: 1px solid hsl(var(--border));
+  border-left: 1px solid hsl(var(--border));
+}
+
+/* 弹窗底部的金额小结 */
+.mb-box {
+  padding: 4px 14px;
+  margin-top: 16px;
+  background: hsl(var(--muted) / 45%);
+  border-radius: 8px;
+}
+
+.mb-total {
+  font-size: 22px;
+  font-weight: 600;
+  color: #c62f2f;
+}
+
+.mb-total.dim {
+  opacity: 0.5;
+}
+
+.mb-coupon {
+  display: block;
+  max-width: 320px;
+}
+
+.mb-coupon .dm-label {
+  display: block;
+}
+
+/* 等宽的一段可复制的内容：账号、记录值、密码 */
+.mb-copy {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.mb-copy code {
+  min-width: 0;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}

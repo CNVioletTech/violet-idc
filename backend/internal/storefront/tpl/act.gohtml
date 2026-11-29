@@ -1,0 +1,25 @@
+{{define "content"}}
+{{- $a := .Act}}
+<section class="phero dark"><div class="sf-in"><div>
+  <div class="crumb"><a href="/">首页</a> / 最新活动</div>
+  {{with $a.Hero.Tag}}<span class="chip chip-hot" style="margin-bottom:12px">{{.}}</span>{{end}}
+  <h1>{{$a.Hero.Title}}</h1>{{with $a.Hero.Desc}}<p>{{.}}</p>{{end}}
+  {{if $a.Hero.EndsAt}}<div class="cd" data-countdown="{{$a.Hero.EndsAt}}" style="display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:24px"></div>{{end}}
+  <div class="acts"><a class="btn btn-hot" href="{{url $a.Hero.Link}}">立即参与</a><a class="btn btn-glass" href="{{.Site.CatalogURL}}">全部产品</a></div>
+</div><img class="art" src="{{asset "img/hero-promo.webp"}}" alt=""></div></section>
+{{if $a.Coupons}}
+<section class="blk"><div class="sf-in"><h2 class="h2">先领券，再下单</h2><p class="h2sub">领取后自动放进你的账户，结算时直接抵扣</p>
+  <div class="coupons">{{range $a.Coupons}}<div class="coupon rvx"><div class="amt"><b>{{if not .IsRate}}<small>¥</small>{{end}}{{.Amount}}{{if .IsRate}}<small style="margin:0 0 0 2px">折</small>{{end}}</b>{{with .Valid}}<span>{{.}}</span>{{end}}</div><div class="inf"><b>{{.Name}}</b><span>{{.Cond}}</span><button class="btn btn-hot btn-sm" data-claim="{{.ID}}">立即领取</button></div></div>{{end}}</div>
+  <p class="claim-tip" id="claim-tip" hidden></p>
+</div></section>
+{{end}}
+{{range $i, $s := $a.Sections}}
+<section class="blk{{if mod $i 2}} alt{{end}}"><div class="sf-in"><h2 class="h2">{{$s.Name}}</h2><p class="h2sub">{{$s.Desc}}</p>
+  <div class="dgrid">{{range $s.Items}}<div class="deal rvx"><header><h4>{{.Title}}</h4>{{with .Tag}}<span class="chip chip-hot">{{.}}</span>{{end}}</header>
+    {{template "deal-desc" .Desc}}
+    {{if .Limit}}<div class="bar"><i style="width:{{.Pct}}%"></i></div><div class="stock"><span>已抢 {{.Pct}}%</span><span>限量 {{.Limit}} 台</span></div>{{end}}
+    <div class="row"><div>{{if .Price}}<span class="price"><span class="cur">¥</span><span class="n">{{.Price}}</span>{{with .Cycle}}<span class="per">/{{.}}起</span>{{end}}</span>{{else}}{{with .Note}}<span class="dnote">{{.}}</span>{{end}}{{end}}</div><a class="btn btn-hot btn-sm" href="{{url .Link}}">{{if .Price}}立即抢购{{else}}查看详情{{end}}</a></div></div>{{end}}</div>
+</div></section>
+{{end}}
+{{if $a.Rules}}<section class="blk"><div class="sf-in"><h2 class="h2" id="rules">活动规则</h2><div style="height:16px"></div><ol class="rules">{{range $a.Rules}}<li>{{.}}</li>{{end}}</ol></div></section>{{end}}
+{{end}}

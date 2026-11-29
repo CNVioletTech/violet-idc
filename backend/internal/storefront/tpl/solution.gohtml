@@ -1,0 +1,25 @@
+{{define "content"}}
+{{- $p := .Solution}}{{$s := $p.Solution}}
+<section class="phero dark"><div class="sf-in"><div>
+  <div class="crumb"><a href="/">首页</a> / <a href="/#solutions">解决方案</a> / {{$s.Name}}</div>
+  <h1>{{$s.Title}}</h1>{{with $s.Desc}}<p>{{.}}</p>{{end}}
+  <div class="acts">{{if $s.Products}}{{with index $s.Products 0}}<a class="btn btn-primary" href="{{.URL}}">按推荐配置购买</a>{{end}}{{else}}<a class="btn btn-primary" href="{{$.Site.CatalogURL}}">查看全部产品</a>{{end}}{{with .Site.Phone}}<a class="btn btn-glass" href="tel:{{.}}">咨询顾问</a>{{end}}</div>
+</div><img class="art" src="{{img $s.Image (pick $p.Index "sol-ecommerce" "sol-game" "sol-website" "sol-overseas" "sol-security" "sol-enterprise")}}" alt=""></div></section>
+{{if gt (len $p.All) 1}}<div class="subnav"><div class="sf-in">{{range $p.All}}<a href="/solution/{{.Key}}.html"{{if eq .Key $s.Key}} aria-selected="true"{{end}}>{{.Name}}</a>{{end}}</div></div>{{end}}
+{{if $s.Pains}}<section class="blk"><div class="sf-in"><h2 class="h2">你可能正遇到这些问题</h2><div style="height:20px"></div>
+  <div class="vgrid">{{range $i, $pt := $s.Pains}}<div class="vcard pain rvx"><i>?</i><b>{{$pt.Title}}</b>{{with $pt.Desc}}<span>{{.}}</span>{{end}}</div>{{end}}</div></div></section>{{end}}
+{{if $s.Points}}<section class="blk{{if $s.Pains}} alt{{end}}"><div class="sf-in"><h2 class="h2">方案优势</h2><div style="height:20px"></div>
+  <div class="vgrid">{{range $i, $pt := $s.Points}}<div class="vcard rvx"><i>{{pad2 (add $i 1)}}</i><b>{{$pt.Title}}</b>{{with $pt.Desc}}<span>{{.}}</span>{{end}}</div>{{end}}</div></div></section>{{end}}
+{{if $s.Products}}<section class="blk"><div class="sf-in"><h2 class="h2">推荐架构</h2><p class="h2sub">从访问入口到数据备份，每一层用什么</p>
+  <div class="arch rvx">
+    <div class="layer"><h6>访问入口</h6><div class="box"><img src="{{asset "img/icons-product-4.webp"}}" alt="" loading="lazy"><div>你的用户<small>网页 / App / 客户端</small></div></div></div><div class="arr">→</div>
+    <div class="layer"><h6>接入层</h6><div class="box"><img src="{{asset "img/icons-product-3.webp"}}" alt="" loading="lazy"><div>线路与防护<small>按地区选线路，按需加防护</small></div></div><div class="box"><img src="{{asset "img/icons-product-6.webp"}}" alt="" loading="lazy"><div>SSL 证书<small>全站 HTTPS</small></div></div></div><div class="arr">→</div>
+    <div class="layer"><h6>业务层</h6>{{range $i, $pr := $s.Products}}{{if lt $i 2}}<div class="box"><img src="{{asset "img/icons-product-1.webp"}}" alt="" loading="lazy"><div>{{$pr.Name}}<small>{{range $j, $sp := $pr.Specs}}{{if lt $j 3}}{{if $j}} · {{end}}{{index (kv $sp) 1}}{{end}}{{end}}</small></div></div>{{end}}{{end}}</div><div class="arr">→</div>
+    <div class="layer"><h6>数据层</h6>{{range $i, $pr := $s.Products}}{{if eq $i 2}}<div class="box"><img src="{{asset "img/icons-product-5.webp"}}" alt="" loading="lazy"><div>数据库<small>{{$pr.Name}}</small></div></div>{{end}}{{end}}<div class="box"><img src="{{asset "img/icons-feature-5.webp"}}" alt="" loading="lazy"><div>快照与备份<small>出问题可以回滚</small></div></div></div>
+    <div class="afoot"><span class="tick">✓</span>全部资源在同一个控制台里管理<span class="tick" style="margin-left:14px">✓</span>配置不够随时升级</div>
+  </div></div></section>{{end}}
+{{if $s.Products}}<section class="blk alt"><div class="sf-in"><h2 class="h2">推荐配置</h2><p class="h2sub">按这个方案起步，够用又不浪费</p>
+  <div class="pgrid pgrid-3">{{range $s.Products}}{{template "pcard" .}}{{end}}</div></div></section>{{end}}
+{{if gt (len $p.All) 1}}<section class="blk"><div class="sf-in"><h2 class="h2">其它解决方案</h2><div style="height:20px"></div>
+  <div class="others">{{range $i, $o := $p.All}}{{if ne $o.Key $s.Key}}<a class="other" href="/solution/{{$o.Key}}.html"><img src="{{img $o.Image (pick $i "sol-ecommerce" "sol-game" "sol-website" "sol-overseas" "sol-security" "sol-enterprise")}}" alt="" loading="lazy">{{$o.Name}}</a>{{end}}{{end}}</div></div></section>{{end}}
+{{end}}

@@ -1,0 +1,118 @@
+// idl/entity/usage_record.proto; 用量记录实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+import "google/protobuf/struct.proto";
+
+// UsageRecord 用量记录表 - 服务实例的用量采集数据
+message UsageRecord {
+  option (orm.table) = "usage_records";
+  option (orm.table_comment) = "用量记录表";
+  option (orm.indexes) = { name: "idx_ur_service_instance_id" columns: "service_instance_id" };
+  option (orm.indexes) = { name: "idx_ur_metric_name" columns: "metric_name" };
+  option (orm.indexes) = { name: "idx_ur_billing_period" columns: "billing_period_start,billing_period_end" };
+  option (orm.indexes) = { name: "idx_ur_billed" columns: "billed" };
+  option (orm.indexes) = { name: "idx_ur_recorded_at" columns: "recorded_at" };
+  option (orm.foreign_keys) = { column: "service_instance_id" foreign_table: "service_instances" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 服务实例ID
+  int64 service_instance_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "服务实例ID"
+  ];
+
+  // ==================== 用量数据 ====================
+
+  // 指标名称
+  string metric_name = 3 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "指标名称"
+  ];
+
+  // 用量值
+  string metric_value = 4 [
+    (orm.type) = "numeric(20,6)",
+    (orm.not_null) = true,
+    (orm.comment) = "用量值"
+  ];
+
+  // 单位
+  optional string unit = 5 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "单位"
+  ];
+
+  // ==================== 计费周期 ====================
+
+  // 计费周期开始
+  int64 billing_period_start = 6 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "计费周期开始"
+  ];
+
+  // 计费周期结束
+  int64 billing_period_end = 7 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "计费周期结束"
+  ];
+
+  // ==================== 计费关联 ====================
+
+  // 是否已计入账单
+  bool billed = 8 [
+    (orm.type) = "boolean",
+    (orm.default) = "false",
+    (orm.comment) = "是否已计入账单"
+  ];
+
+  // 关联的账单项ID
+  optional int64 invoice_item_id = 9 [
+    (orm.type) = "bigint",
+    (orm.comment) = "关联的账单项ID"
+  ];
+
+  // ==================== 来源信息 ====================
+
+  // 数据来源标识
+  optional string source = 10 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "数据来源标识"
+  ];
+
+  // 原始采集数据
+  optional google.protobuf.Struct raw_data = 11 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "原始采集数据"
+  ];
+
+  // 记录时间
+  int64 recorded_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.default) = "now()",
+    (orm.comment) = "记录时间"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

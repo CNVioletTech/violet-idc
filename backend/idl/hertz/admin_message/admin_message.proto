@@ -1,0 +1,152 @@
+// idl/hertz/admin_message/admin_message.proto - 消息HTTP API定义
+syntax = "proto3";
+
+package admin_message;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_message";
+
+// ==================== 数据模型 ====================
+
+// MessageInfo 消息基本信息
+message MessageInfo {
+  int64 id = 1; // 消息ID
+  string type = 2; // 消息类型
+  int32 status = 3; // 消息状态: 1待发送 2已发送 3已读 4已完成
+  string title = 4; // 消息标题
+  optional string content = 5; // 消息内容
+  optional string description = 6; // 消息描述
+  int64 creator_id = 7; // 创建者ID
+  optional int64 admin_id = 8; // 管理员ID
+  optional int64 target_id = 9; // 目标用户ID
+  optional string remark = 10; // 备注
+  optional string metadata = 11; // 元数据（JSON）
+  optional string read_at = 12; // 阅读时间
+  optional string notice_at = 13; // 通知时间
+  string created_at = 14; // 创建时间
+  string updated_at = 15; // 更新时间
+  optional string completed_at = 16; // 完成时间
+}
+
+// AdminInfo 管理员简要信息
+message AdminInfo {
+  int64 id = 1; // 管理员ID
+  string name = 2; // 管理员名称
+}
+
+// UserInfo 用户简要信息
+message UserInfo {
+  int64 id = 1; // 用户ID
+  string name = 2; // 用户名称
+}
+
+// MessageListItem 消息列表项（包含关联信息）
+message MessageListItem {
+  MessageInfo message = 1; // 消息信息
+  AdminInfo send_admin = 2; // 发送管理员
+  AdminInfo receive_admin = 3; // 接收管理员
+  UserInfo user = 4; // 用户信息
+}
+
+// ==================== 请求消息 ====================
+
+// CreateMessageReq 创建消息请求
+message CreateMessageReq {
+  string type = 1 [(api.body) = "type", (api.vd) = "len($)>0 && len($)<=64"]; // 消息类型（必填，1-64字符）
+  string title = 2 [(api.body) = "title", (api.vd) = "len($)>0 && len($)<=255"]; // 消息标题（必填，1-255字符）
+  optional string content = 3 [(api.body) = "content"]; // 消息内容（可选）
+  optional string description = 4 [(api.body) = "description"]; // 消息描述（可选）
+  int64 creator_id = 5 [(api.body) = "creator_id", (api.vd) = "$>0"]; // 创建者ID（必填）
+  optional int64 admin_id = 6 [(api.body) = "admin_id"]; // 管理员ID（可选）
+  optional int64 target_id = 7 [(api.body) = "target_id"]; // 目标用户ID（可选）
+  optional string remark = 8 [(api.body) = "remark"]; // 备注（可选）
+  optional string metadata = 9 [(api.body) = "metadata"]; // 元数据（可选，JSON格式）
+  optional string notice_at = 10 [(api.body) = "notice_at"]; // 通知时间（可选，Unix时间戳）
+}
+
+// ListMessageReq 获取消息列表请求
+message ListMessageReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码（必填，必须大于0）
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量（必填，必须大于0）
+  optional int32 status = 3 [(api.query) = "status"]; // 消息状态筛选（可选）
+  optional string type = 4 [(api.query) = "type"]; // 消息类型筛选（可选）
+  optional string title = 5 [(api.query) = "title"]; // 标题模糊查询（可选）
+  optional int64 creator_id = 6 [(api.query) = "creator_id"]; // 创建者ID筛选（可选）
+  optional int64 admin_id = 7 [(api.query) = "admin_id"]; // 管理员ID筛选（可选）
+  optional int64 target_id = 8 [(api.query) = "target_id"]; // 目标用户ID筛选（可选）
+}
+
+// ListMessageResp 获取消息列表响应
+message ListMessageResp {
+  repeated MessageInfo list = 1; // 消息列表
+  int64 count = 2; // 总数量
+}
+
+// GetMessageReq 获取单个消息详情请求
+message GetMessageReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 消息ID（路径参数，必须大于0）
+}
+
+// UpdateMessageReq 更新消息请求
+message UpdateMessageReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 消息ID（路径参数，必须大于0）
+  optional string type = 2 [(api.body) = "type"]; // 消息类型（可选）
+  optional int32 status = 3 [(api.body) = "status"]; // 消息状态（可选）
+  optional string title = 4 [(api.body) = "title"]; // 消息标题（可选）
+  optional string content = 5 [(api.body) = "content"]; // 消息内容（可选）
+  optional string description = 6 [(api.body) = "description"]; // 消息描述（可选）
+  optional int64 admin_id = 7 [(api.body) = "admin_id"]; // 管理员ID（可选）
+  optional int64 target_id = 8 [(api.body) = "target_id"]; // 目标用户ID（可选）
+  optional string remark = 9 [(api.body) = "remark"]; // 备注（可选）
+  optional string metadata = 10 [(api.body) = "metadata"]; // 元数据（可选，JSON格式）
+  optional string read_at = 11 [(api.body) = "read_at"]; // 阅读时间（可选，Unix时间戳）
+  optional string notice_at = 12 [(api.body) = "notice_at"]; // 通知时间（可选，Unix时间戳）
+  optional string completed_at = 13 [(api.body) = "completed_at"]; // 完成时间（可选，Unix时间戳）
+}
+
+// DeleteMessageReq 删除消息请求
+message DeleteMessageReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 消息ID（路径参数，必须大于0）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+service AdminMessageService {
+  // CreateMessage 创建新消息
+  // POST /api/v1/admin/messages
+  rpc CreateMessage(CreateMessageReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/messages";
+  }
+
+  // GetMessage 获取单个消息详情
+  // GET /api/v1/admin/messages/:id
+  rpc GetMessage(GetMessageReq) returns (MessageInfo) {
+    option (api.get) = "/api/v1/admin/messages/:id";
+  }
+
+  // ListMessage 获取消息列表
+  // GET /api/v1/admin/messages?page=1&limit=20&type=xxx
+  rpc ListMessage(ListMessageReq) returns (ListMessageResp) {
+    option (api.get) = "/api/v1/admin/messages";
+  }
+
+  // UpdateMessage 更新消息信息
+  // PUT /api/v1/admin/messages/:id
+  rpc UpdateMessage(UpdateMessageReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/messages/:id";
+  }
+
+  // DeleteMessage 删除消息
+  // DELETE /api/v1/admin/messages/:id
+  rpc DeleteMessage(DeleteMessageReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/messages/:id";
+  }
+}

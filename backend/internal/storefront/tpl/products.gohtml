@@ -1,0 +1,24 @@
+{{define "content"}}
+{{- $p := .Products}}
+<section class="phero"><div class="sf-in"><div>
+  <div class="crumb"><a href="/">首页</a> / {{if $p.Cur}}<a href="/products.html">产品与服务</a> / {{$p.Cur.Name}}{{else}}产品与服务{{end}}</div>
+  <h1>{{if $p.Cur}}{{$p.Cur.Name}}{{else}}全部产品{{end}}</h1>
+  <p>{{if and $p.Cur $p.Cur.Tagline}}{{$p.Cur.Tagline}}{{else}}共 {{$p.Total}} 款在售，在线下单，系统自动开通。{{end}}</p>
+</div><img class="art" src="{{asset "img/hero-cloud.webp"}}" alt=""></div></section>
+<div class="sf-in lwrap">
+  <aside class="filter"><h6>产品分类</h6><div class="cats">
+    <a class="cat" href="{{plist "" $p.Region $p.Sort}}"{{if not $p.Cur}} aria-current="true"{{end}}><img src="{{asset "img/icons-product-4.webp"}}" alt="">全部产品<em>{{$p.Total}}</em></a>
+    {{range $i, $c := $p.Categories}}<a class="cat" href="{{plist $c.Key $p.Region $p.Sort}}"{{if and $p.Cur (eq $p.Cur.Key $c.Key)}} aria-current="true"{{end}}><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="">{{$c.Name}}<em>{{len $c.Products}}</em></a>{{end}}</div>
+    {{if $p.Regions}}<h6>地区</h6><div class="fchips"><a href="{{plist $p.CurKey "" $p.Sort}}"{{if not $p.Region}} aria-current="true"{{end}}>不限</a>{{range $p.Regions}}<a href="{{plist $p.CurKey . $p.Sort}}"{{if eq . $p.Region}} aria-current="true"{{end}}>{{.}}</a>{{end}}</div>{{end}}
+    {{if or .Site.Phone .Site.Email}}<div class="ask"><b>没有合适的配置？</b>大带宽、多 IP、定制硬件都可以谈。<br>{{if .Site.Phone}}<a href="tel:{{.Site.Phone}}">{{.Site.Phone}}</a>{{else}}<a href="mailto:{{.Site.Email}}">{{.Site.Email}}</a>{{end}}</div>{{end}}
+  </aside>
+  <div><div class="ltool"><span>共 <b>{{len $p.Products}}</b> 款商品{{with $p.Region}} · {{.}}{{end}}</span>
+    <div class="sort">
+      <a href="{{plist $p.CurKey $p.Region ""}}"{{if eq $p.Sort ""}} aria-current="true"{{end}}>综合</a>
+      <a href="{{plist $p.CurKey $p.Region "asc"}}"{{if eq $p.Sort "asc"}} aria-current="true"{{end}}>价格从低到高</a>
+      <a href="{{plist $p.CurKey $p.Region "desc"}}"{{if eq $p.Sort "desc"}} aria-current="true"{{end}}>价格从高到低</a>
+    </div></div>
+    <div class="pgrid">{{range $p.Products}}{{template "pcard" .}}{{else}}<div class="lempty">这个条件下暂时没有商品，<a href="/products.html">看看全部产品</a></div>{{end}}</div>
+  </div>
+</div>
+{{end}}

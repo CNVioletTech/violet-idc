@@ -1,0 +1,86 @@
+{{/* 多个页面共用的局部模板 */}}
+
+{{define "mega"}}
+<div class="mega"><div class="sf-in">
+  <div class="cats">{{range $i, $c := .Categories}}<a href="/products.html?cat={{$c.Key}}" class="{{if eq $i 0}}on{{end}}" data-mega="{{$i}}"><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="">{{$c.Name}}</a>{{end}}</div>
+  <div class="lists">{{range $i, $c := .Categories}}<div class="list{{if eq $i 0}} on{{end}}" data-mega-panel="{{$i}}">
+    <h6>{{$c.Name}}{{with $c.Tagline}}<small>{{.}}</small>{{end}}</h6>
+    {{range $c.Products}}<a href="{{.URL}}"><b>{{.Name}}{{with .Tag}}<em>{{.}}</em>{{end}}</b>{{with .Desc}}<span>{{.}}</span>{{end}}{{if .Price}}<span><em>¥{{.Price}}</em>{{with .Cycle}}/{{.}}{{end}}起</span>{{end}}</a>{{end}}
+  </div>{{end}}</div>
+  <div class="side">{{if .Hot}}<h6>精选推荐</h6><div class="rank">{{range $i, $p := .Hot}}<a href="{{$p.URL}}"><i>{{pad2 (add $i 1)}}</i><div>{{$p.Name}}{{with $p.Category}}<span>{{.}}</span>{{end}}</div></a>{{end}}</div>{{end}}
+    <a class="ad" href="{{.Site.CatalogURL}}"><b>全部产品</b><span>查看所有在售商品与价格</span><img src="{{asset "img/icons-product-4.webp"}}" alt=""></a></div>
+</div></div>
+{{end}}
+
+{{define "pcard"}}
+<div class="pcard">
+  {{with .Tag}}<span class="flag">{{.}}</span>{{end}}
+  {{if or .Region .Category}}<div class="top">{{with .Region}}<span class="chip">{{.}}</span>{{end}}{{if and .Category (not .Region)}}<span class="chip">{{.Category}}</span>{{end}}</div>{{end}}
+  <h3>{{.Name}}</h3>
+  {{with .Desc}}<p class="line">{{.}}</p>{{end}}
+  {{if .Specs}}<dl>{{range .Specs}}{{$kv := kv .}}<div><dt>{{index $kv 0}}</dt><dd>{{index $kv 1}}</dd></div>{{end}}</dl>{{end}}
+  <div class="pfoot"><div>{{if eq .Price "0"}}<span class="price free"><span class="n">免费</span></span>{{else if .Price}}<span class="price"><span class="cur">¥</span><span class="n">{{.Price}}</span>{{with .Cycle}}<span class="per">/{{.}}起</span>{{end}}</span>{{else}}<span class="ask-price">价格面议</span>{{end}}</div>
+    <div class="acts"><a class="btn btn-primary btn-sm" href="{{.URL}}">立即购买</a></div></div>
+</div>
+{{end}}
+
+{{define "cert"}}<div class="cert">{{if .Image}}<div class="doc img"><img src="{{.Image}}" alt="{{.Name}}" loading="lazy"></div>{{else}}<div class="doc"><span class="t">{{or .Short .Name}}</span><span class="l"></span><span class="l s"></span><span class="l"></span></div>{{end}}<b>{{.Name}}</b>{{with .Desc}}<small>{{.}}</small>{{end}}</div>{{end}}
+
+{{define "news-side"}}
+<aside>{{$hot := .SideArticles}}{{if $hot}}<div class="scard"><h5>{{.SideTitle}}</h5>{{range $i, $a := $hot}}<a class="rk" href="{{$a.URL}}"><i>{{pad2 (add $i 1)}}</i><span>{{$a.Title}}</span></a>{{end}}</div>{{end}}
+  <div class="scard call"><h5>需要帮助？</h5>{{if .Site.Phone}}<p>服务热线{{with .Site.Hours}}（{{.}}）{{end}}</p><div class="tel">{{.Site.Phone}}</div>{{else}}<p style="margin-bottom:12px">有问题可以直接提交工单</p>{{end}}<a class="btn btn-white btn-sm" href="/console/support/tickets">提交工单</a></div></aside>
+{{end}}
+
+{{/* 页头、页脚单独成块：官网每页用，控制台的访客选购页也通过 /api/v1/site/shell 取这两块。
+     登录态约定（site.css 按它显隐，site.js 负责判断；嵌进控制台时由控制台在宿主元素上打类）：
+     data-auth   只给访客看（登录 / 注册），根元素（<html> 或 Shadow DOM 宿主）带 sf-authed 时隐藏；
+     data-authed 只给已登录客户看（进入控制台），不带 sf-authed 时隐藏。 */}}
+{{define "shell-header"}}<header class="nav" id="nav"><div class="sf-in">
+  <a class="brand" href="/">{{if .Site.Logo}}<img class="logo" src="{{.Site.Logo}}" alt="{{.Site.Name}}">{{else}}<span class="mark">{{.Site.Initial}}</span>{{end}}{{if not (and .Site.Logo .Site.LogoOnly)}}{{.Site.Name}}{{end}}</a>
+  <ul class="menu">
+  {{- range .Nav}}
+    <li class="{{if .Mega}}has-mega{{end}}{{if .Groups}} has-drop{{end}}{{if .Active}} cur{{end}}"><a href="{{url .Link}}"{{if .Blank}} target="_blank" rel="noopener"{{end}}>{{.Label}}{{with .Badge}}<span class="hot">{{.}}</span>{{end}}</a>
+    {{- if .Mega}}{{template "mega" $}}{{end}}
+    {{- if .Groups}}<div class="drop"><div class="sf-in">{{range .Groups}}<div class="dgroup"><h6>{{.Title}}</h6>{{range .Links}}<a href="{{url .URL}}"{{if external .URL}} target="_blank" rel="noopener"{{end}}><b>{{.Title}}</b>{{with .Desc}}<span>{{.}}</span>{{end}}</a>{{end}}</div>{{end}}</div></div>{{end}}
+    </li>
+  {{- end}}
+  </ul>
+  <form class="search hide-m" action="/search.html" method="get" role="search"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.500-3.500"/></svg><input type="search" name="q" placeholder="搜索商品、文档" aria-label="搜索" maxlength="40"></form>
+  <div class="right">
+    {{with .DocsLink}}<a class="hide-m" href="{{url .URL}}">{{.Title}}</a>{{end}}
+    <a class="hide-m to-console" href="/console/">控制台</a>
+    <a href="/console/login" data-auth="login">登录</a>
+    <a class="btn btn-primary btn-sm" href="/console/register" data-auth="register">免费注册</a>
+    <button class="menu-btn" aria-label="菜单" aria-expanded="false" data-mnav>☰</button>
+  </div>
+</div>
+<div class="mnav">
+  {{if .Categories}}<div class="sub">{{range $i, $c := .Categories}}{{if lt $i 6}}<a href="/products.html?cat={{$c.Key}}"><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="">{{$c.Name}}</a>{{end}}{{end}}</div>{{end}}
+  {{range .Nav}}<a class="l" href="{{url .Link}}">{{.Label}}</a>{{end}}
+  <a class="l" href="/console/">控制台</a>
+  <div class="acts"><a class="btn btn-line" href="/console/login" data-auth="login">登录</a><a class="btn btn-primary" href="/console/register" data-auth="register">免费注册</a><a class="btn btn-primary" href="/console/" data-authed>进入控制台</a></div>
+</div>
+</header>{{end}}
+
+{{define "shell-footer"}}<footer class="foot">
+  {{if .Guarantees}}<div class="sf-in gu">{{range $i, $g := .Guarantees}}<div><img src="{{img $g.Icon (pick $i "icons-feature-4" "icons-feature-1" "icons-feature-6" "icons-promo-2")}}" alt="" loading="lazy"><div><b>{{$g.Title}}</b><span>{{$g.Desc}}</span></div></div>{{end}}</div>{{end}}
+  <div class="sf-in cols">
+    {{range .Footer}}<div><h5>{{.Title}}</h5>{{range .Links}}<a href="{{url .URL}}"{{if external .URL}} target="_blank" rel="noopener"{{end}}>{{.Title}}</a>{{end}}</div>{{end}}
+    {{if or .Site.Phone .Site.Email .QRs}}<div class="contact"><h5>联系我们</h5>
+      {{if .Site.Phone}}<div style="font-size:13px">服务热线{{with .Site.Hours}}（{{.}}）{{end}}</div><div class="tel">{{.Site.Phone}}</div>{{end}}
+      {{with .Site.Email}}<p>邮箱：{{.}}</p>{{end}}
+      {{with .Site.QQ}}<p>QQ：{{.}}</p>{{end}}
+      {{with .Site.Address}}<p>地址：{{.}}</p>{{end}}
+      {{if .QRs}}<div class="qrs">{{range .QRs}}<div class="qr"><i><img src="{{.URL}}" alt="{{.Title}}" loading="lazy"></i>{{.Title}}</div>{{end}}</div>{{end}}
+    </div>{{end}}
+  </div>
+  {{if .Links}}<div class="sf-in links"><b>友情链接</b>{{range .Links}}<a href="{{url .URL}}" target="_blank" rel="noopener">{{.Title}}</a>{{end}}</div>{{end}}
+  <div class="sf-in legal">
+    <span>{{if .Site.Copyright}}{{.Site.Copyright}}{{else}}© {{or .Site.CompanyName .Site.Name}}{{end}}</span>
+    {{with .Site.ICP}}<a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener">{{.}}</a>{{end}}
+    {{with .Site.Police}}<span>{{.}}</span>{{end}}
+    {{range .LegalLinks}}<a href="{{url .URL}}"{{if external .URL}} target="_blank" rel="noopener"{{end}}>{{.Title}}</a>{{end}}
+  </div>
+</footer>{{end}}
+
+{{define "deal-desc"}}{{if .}}{{$d := dots .}}{{if $d}}<div class="spec">{{range $d}}<span>{{.}}</span>{{end}}</div>{{else}}<p class="ddesc">{{.}}</p>{{end}}{{end}}{{end}}

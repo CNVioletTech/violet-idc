@@ -1,0 +1,348 @@
+// idl/hertz/pricing/pricing.proto - 计价管理HTTP API定义
+syntax = "proto3";
+
+package pricing;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/pricing";
+
+// ==================== 数据模型 ====================
+
+// PricingPlanInfo 计价方案信息
+message PricingPlanInfo {
+  int64 id = 1; // 计价方案ID
+  int64 product_id = 2; // 商品ID
+  string name = 3; // 方案名称
+  string description = 4; // 描述
+  int32 billing_type = 5; // 计费类型: 1包周期 2按量 3一次性
+  string base_price = 6; // 基础价格
+  string currency = 7; // 货币（CNY/USD）
+  int32 billing_cycle = 8; // 计费周期: 1月 2季 3半年 4年
+  int32 status = 9; // 状态: 1启用 2禁用
+  int32 priority = 10; // 优先级（数值越大优先级越高）
+  google.protobuf.Struct conditions = 11; // 适用条件（JSON）
+  google.protobuf.Struct extra = 12; // 扩展信息（JSON）
+  string created_at = 13; // 创建时间
+  string updated_at = 14; // 更新时间
+  string renewal_price = 15; // 续费价格（空表示续费沿用现价）
+}
+
+// PricingItemInfo 计价项信息
+message PricingItemInfo {
+  int64 id = 1; // 计价项ID
+  int64 pricing_plan_id = 2; // 所属计价方案ID
+  string spec_code = 3; // 关联规格编码
+  string name = 4; // 计价项名称
+  string price_type = 5; // 定价类型: fixed/linear/tiered/step
+  string unit_price = 6; // 单价
+  string unit = 7; // 计量单位
+  string min_quantity = 8; // 最小数量
+  string max_quantity = 9; // 最大数量
+  int32 sort_order = 10; // 排序
+  google.protobuf.Struct extra = 11; // 扩展信息（JSON）
+  string created_at = 12; // 创建时间
+  string updated_at = 13; // 更新时间
+}
+
+// PricingTierInfo 阶梯定价信息
+message PricingTierInfo {
+  int64 id = 1; // 阶梯ID
+  int64 pricing_item_id = 2; // 所属计价项ID
+  string start_quantity = 3; // 起始数量
+  string end_quantity = 4; // 结束数量（空表示无上限）
+  string unit_price = 5; // 阶梯单价
+  string flat_price = 6; // 固定费用
+  int32 sort_order = 7; // 排序
+  string created_at = 8; // 创建时间
+  string updated_at = 9; // 更新时间
+}
+
+// ==================== 计价方案请求 ====================
+
+// ListPricingPlanReq 计价方案列表请求
+message ListPricingPlanReq {
+  int64 product_id = 1 [(api.path) = "productId", (api.vd) = "$>0"]; // 商品ID（路径参数）
+  optional int32 status = 2 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 billing_type = 3 [(api.query) = "billing_type"]; // 计费类型筛选（可选）
+}
+
+// ListPricingPlanResp 计价方案列表响应
+message ListPricingPlanResp {
+  repeated PricingPlanInfo list = 1; // 计价方案列表
+  int64 count = 2; // 总数
+}
+
+// CreatePricingPlanReq 创建计价方案请求
+message CreatePricingPlanReq {
+  int64 product_id = 1 [(api.path) = "productId", (api.vd) = "$>0"]; // 商品ID（路径参数）
+  string name = 2 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 方案名称（必填）
+  optional string description = 3 [(api.body) = "description"]; // 描述（可选）
+  int32 billing_type = 4 [(api.body) = "billing_type", (api.vd) = "$>0"]; // 计费类型（必填）
+  string base_price = 5 [(api.body) = "base_price", (api.vd) = "len($)>0"]; // 基础价格（必填）
+  optional string currency = 6 [(api.body) = "currency"]; // 货币（可选，默认CNY）
+  optional int32 billing_cycle = 7 [(api.body) = "billing_cycle"]; // 计费周期（可选）
+  optional int32 status = 8 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional int32 priority = 9 [(api.body) = "priority"]; // 优先级（可选）
+  optional google.protobuf.Struct conditions = 10 [(api.body) = "conditions"]; // 适用条件（可选）
+  optional google.protobuf.Struct extra = 11 [(api.body) = "extra"]; // 扩展信息（可选）
+  // 续费价格（可选）。留空/不传 = 续费沿用现价；填了则续费按它算，
+  // 用于「首年优惠价 + 续费恢复原价」。传空串等价于清空。
+  optional string renewal_price = 12 [(api.body) = "renewal_price"];
+}
+
+// UpdatePricingPlanReq 更新计价方案请求
+message UpdatePricingPlanReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 计价方案ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 方案名称（可选）
+  optional string description = 3 [(api.body) = "description"]; // 描述（可选）
+  optional int32 billing_type = 4 [(api.body) = "billing_type"]; // 计费类型（可选）
+  optional string base_price = 5 [(api.body) = "base_price"]; // 基础价格（可选）
+  optional string currency = 6 [(api.body) = "currency"]; // 货币（可选）
+  optional int32 billing_cycle = 7 [(api.body) = "billing_cycle"]; // 计费周期（可选）
+  optional int32 status = 8 [(api.body) = "status"]; // 状态（可选）
+  optional int32 priority = 9 [(api.body) = "priority"]; // 优先级（可选）
+  optional google.protobuf.Struct conditions = 10 [(api.body) = "conditions"]; // 适用条件（可选）
+  optional google.protobuf.Struct extra = 11 [(api.body) = "extra"]; // 扩展信息（可选）
+  // 续费价格（可选）。不传 = 不改动；传空串 = 清空（续费回到沿用现价）。
+  optional string renewal_price = 12 [(api.body) = "renewal_price"];
+}
+
+// DeletePricingPlanReq 删除计价方案请求
+message DeletePricingPlanReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 计价方案ID（路径参数）
+}
+
+// ==================== 计价项请求 ====================
+
+// ListPricingItemReq 计价项列表请求
+message ListPricingItemReq {
+  int64 plan_id = 1 [(api.path) = "planId", (api.vd) = "$>0"]; // 计价方案ID（路径参数）
+}
+
+// ListPricingItemResp 计价项列表响应
+message ListPricingItemResp {
+  repeated PricingItemInfo list = 1; // 计价项列表
+  int64 count = 2; // 总数
+}
+
+// BatchSavePricingItemReq 创建/批量更新计价项请求
+message BatchSavePricingItemReq {
+  int64 plan_id = 1 [(api.path) = "planId", (api.vd) = "$>0"]; // 计价方案ID（路径参数）
+  repeated PricingItemInput items = 2 [(api.body) = "items"]; // 计价项列表
+}
+
+// PricingItemInput 计价项输入
+message PricingItemInput {
+  optional int64 id = 1 [(api.body) = "id"]; // 计价项ID（可选，有则更新无则创建）
+  string spec_code = 2 [(api.body) = "spec_code", (api.vd) = "len($)>0"]; // 关联规格编码（必填）
+  string name = 3 [(api.body) = "name", (api.vd) = "len($)>0"]; // 计价项名称（必填）
+  string price_type = 4 [(api.body) = "price_type", (api.vd) = "len($)>0"]; // 定价类型（必填）
+  optional string unit_price = 5 [(api.body) = "unit_price"]; // 单价（可选）
+  optional string unit = 6 [(api.body) = "unit"]; // 计量单位（可选）
+  optional string min_quantity = 7 [(api.body) = "min_quantity"]; // 最小数量（可选）
+  optional string max_quantity = 8 [(api.body) = "max_quantity"]; // 最大数量（可选）
+  optional int32 sort_order = 9 [(api.body) = "sort_order"]; // 排序（可选）
+  optional google.protobuf.Struct extra = 10 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// DeletePricingItemReq 删除计价项请求
+message DeletePricingItemReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 计价项ID（路径参数）
+}
+
+// ==================== 阶梯定价请求 ====================
+
+// ListPricingTierReq 阶梯列表请求
+message ListPricingTierReq {
+  int64 item_id = 1 [(api.path) = "itemId", (api.vd) = "$>0"]; // 计价项ID（路径参数）
+}
+
+// ListPricingTierResp 阶梯列表响应
+message ListPricingTierResp {
+  repeated PricingTierInfo list = 1; // 阶梯列表
+  int64 count = 2; // 总数
+}
+
+// BatchSavePricingTierReq 创建/批量更新阶梯请求
+message BatchSavePricingTierReq {
+  int64 item_id = 1 [(api.path) = "itemId", (api.vd) = "$>0"]; // 计价项ID（路径参数）
+  repeated PricingTierInput tiers = 2 [(api.body) = "tiers"]; // 阶梯列表
+}
+
+// PricingTierInput 阶梯输入
+message PricingTierInput {
+  optional int64 id = 1 [(api.body) = "id"]; // 阶梯ID（可选，有则更新无则创建）
+  string start_quantity = 2 [(api.body) = "start_quantity", (api.vd) = "len($)>0"]; // 起始数量（必填）
+  optional string end_quantity = 3 [(api.body) = "end_quantity"]; // 结束数量（可选）
+  string unit_price = 4 [(api.body) = "unit_price", (api.vd) = "len($)>0"]; // 阶梯单价（必填）
+  optional string flat_price = 5 [(api.body) = "flat_price"]; // 固定费用（可选）
+  optional int32 sort_order = 6 [(api.body) = "sort_order"]; // 排序（可选）
+}
+
+// ==================== 价格计算请求 ====================
+
+// CalculatePriceReq 价格计算请求
+message CalculatePriceReq {
+  int64 product_id = 1 [(api.body) = "product_id", (api.vd) = "$>0"]; // 商品ID（必填）
+  google.protobuf.Struct specs = 2 [(api.body) = "specs"]; // 规格选择（JSON，必填）
+  int32 billing_type = 3 [(api.body) = "billing_type", (api.vd) = "$>0"]; // 计费类型（必填）
+  optional int32 billing_cycle = 4 [(api.body) = "billing_cycle"]; // 计费周期（可选）
+  optional int32 quantity = 5 [(api.body) = "quantity"]; // 数量（可选，默认1）
+  optional string coupon_code = 6 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+}
+
+// CalculatePriceResp 价格计算响应
+message CalculatePriceResp {
+  string original_price = 1; // 原价
+  string discount_amount = 2; // 优惠金额
+  string final_price = 3; // 最终价格
+  string currency = 4; // 货币
+  repeated PriceDetailItem details = 5; // 价格明细
+  string member_discount = 6; // 会员/代理折扣金额（含在 discount_amount 内）
+  string member_discount_name = 7; // 折扣名称（如 黄金会员）
+}
+
+// PriceDetailItem 价格明细项
+message PriceDetailItem {
+  string spec_code = 1; // 规格编码
+  string spec_name = 2; // 规格名称
+  string unit_price = 3; // 单价
+  string quantity = 4; // 数量
+  string subtotal = 5; // 小计
+}
+
+// ==================== 升降配/续费预览 (架构 §6.4) ====================
+
+// UpgradePreviewReq 升配预览
+message UpgradePreviewReq {
+  int64 service_instance_id = 1 [(api.body) = "service_instance_id", (api.vd) = "$>0"];
+  google.protobuf.Struct new_specs = 2 [(api.body) = "new_specs"]; // 新规格 JSON
+}
+
+// UpgradePreviewResp 升配预览响应
+message UpgradePreviewResp {
+  string old_period_total = 1; // 旧规格本周期已付金额
+  string new_period_total = 2; // 新规格本周期总价
+  string remaining_value = 3; // 旧规格剩余价值（按比例折算）
+  string difference = 4; // 应补差价 = new_period_total - remaining_value
+  string currency = 5;
+}
+
+// DowngradePreviewReq 降配预览
+message DowngradePreviewReq {
+  int64 service_instance_id = 1 [(api.body) = "service_instance_id", (api.vd) = "$>0"];
+  google.protobuf.Struct new_specs = 2 [(api.body) = "new_specs"]; // 新规格 JSON
+}
+
+// DowngradePreviewResp 降配预览响应（不退差，下周期生效）
+message DowngradePreviewResp {
+  string current_cycle_price = 1; // 当前周期保持
+  string next_cycle_price = 2; // 下周期价格
+  int64 effective_at = 3; // 生效时间（下周期开始）
+  string currency = 4;
+}
+
+// RenewalPreviewReq 续费预览
+message RenewalPreviewReq {
+  int64 service_instance_id = 1 [(api.body) = "service_instance_id", (api.vd) = "$>0"];
+  int32 cycles = 2 [(api.body) = "cycles", (api.vd) = "$>0"]; // 续费周期数
+}
+
+// RenewalPreviewResp 续费预览响应
+message RenewalPreviewResp {
+  string per_cycle_price = 1; // 单周期价格
+  int32 cycles = 2;
+  string subtotal = 3; // cycles × per_cycle_price
+  string discount_amount = 4; // 周期折扣（如年付 0.85）
+  string total = 5; // 实付
+  string currency = 6;
+  int64 new_expires_at = 7; // 续费后的到期时间预测
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// PricingService 计价管理服务
+service PricingService {
+  // ---- 计价方案管理（管理端） ----
+
+  // ListPricingPlan 商品计价方案列表
+  rpc ListPricingPlan(ListPricingPlanReq) returns (ListPricingPlanResp) {
+    option (api.get) = "/api/v1/admin/products/:productId/pricing-plans";
+  }
+
+  // CreatePricingPlan 创建计价方案
+  rpc CreatePricingPlan(CreatePricingPlanReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/products/:productId/pricing-plans";
+  }
+
+  // UpdatePricingPlan 更新计价方案
+  rpc UpdatePricingPlan(UpdatePricingPlanReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/pricing-plans/:id";
+  }
+
+  // DeletePricingPlan 删除计价方案
+  rpc DeletePricingPlan(DeletePricingPlanReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/pricing-plans/:id";
+  }
+
+  // ---- 计价项管理（管理端） ----
+
+  // ListPricingItem 计价项列表
+  rpc ListPricingItem(ListPricingItemReq) returns (ListPricingItemResp) {
+    option (api.get) = "/api/v1/admin/pricing-plans/:planId/items";
+  }
+
+  // BatchSavePricingItem 创建/批量更新计价项
+  rpc BatchSavePricingItem(BatchSavePricingItemReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/pricing-plans/:planId/items";
+  }
+
+  // DeletePricingItem 删除计价项
+  rpc DeletePricingItem(DeletePricingItemReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/pricing-items/:id";
+  }
+
+  // ---- 阶梯定价管理（管理端） ----
+
+  // ListPricingTier 阶梯列表
+  rpc ListPricingTier(ListPricingTierReq) returns (ListPricingTierResp) {
+    option (api.get) = "/api/v1/admin/pricing-items/:itemId/tiers";
+  }
+
+  // BatchSavePricingTier 创建/批量更新阶梯
+  rpc BatchSavePricingTier(BatchSavePricingTierReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/pricing-items/:itemId/tiers";
+  }
+
+  // ---- 用户端 ----
+
+  // CalculatePrice 价格计算（选规格预览价格）
+  rpc CalculatePrice(CalculatePriceReq) returns (CalculatePriceResp) {
+    option (api.post) = "/api/v1/pricing/calculate";
+  }
+
+  // UpgradePreview 升配价差预览
+  rpc UpgradePreview(UpgradePreviewReq) returns (UpgradePreviewResp) {
+    option (api.post) = "/api/v1/pricing/upgrade-preview";
+  }
+
+  // DowngradePreview 降配预览（下周期生效）
+  rpc DowngradePreview(DowngradePreviewReq) returns (DowngradePreviewResp) {
+    option (api.post) = "/api/v1/pricing/downgrade-preview";
+  }
+
+  // RenewalPreview 续费价格预览
+  rpc RenewalPreview(RenewalPreviewReq) returns (RenewalPreviewResp) {
+    option (api.post) = "/api/v1/pricing/renewal-preview";
+  }
+}

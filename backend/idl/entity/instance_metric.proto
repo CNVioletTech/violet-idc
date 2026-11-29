@@ -1,0 +1,114 @@
+// idl/entity/instance_metric.proto; 实例利用率采样
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// InstanceMetric 服务实例利用率采样（时序）。
+//
+// 数据来自 provisioner 插件的 MetricsSource.BatchMetrics（如魔方云 v1/clouds
+// 列表已直接返回 cpu_usage/memory_usage/traffic_used 等）。
+// 明细按小时采样，由 metrics_rollup 任务聚合为日粒度后清理，避免无限膨胀。
+message InstanceMetric {
+  option (orm.table) = "instance_metrics";
+  option (orm.table_comment) = "实例利用率采样";
+  option (orm.indexes) = { name: "idx_instance_metrics_si_time" columns: "service_instance_id,collected_at" };
+  option (orm.indexes) = { name: "idx_instance_metrics_time" columns: "collected_at" };
+
+  // 采样ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "采样ID"
+  ];
+
+  // 服务实例
+  int64 service_instance_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "服务实例ID"
+  ];
+
+  // 租户（冗余，便于按租户聚合）
+  int64 tenant_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "租户ID"
+  ];
+
+  // CPU 使用率 %
+  string cpu_usage = 4 [
+    (orm.type) = "numeric(6,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "CPU使用率%"
+  ];
+
+  // 内存使用率 %
+  string mem_usage = 5 [
+    (orm.type) = "numeric(6,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "内存使用率%"
+  ];
+
+  // 内存总量 MB
+  int64 mem_total_mb = 6 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "内存总量MB"
+  ];
+
+  // 入带宽 Mbps
+  string bandwidth_in = 7 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "入带宽Mbps"
+  ];
+
+  // 出带宽 Mbps
+  string bandwidth_out = 8 [
+    (orm.type) = "numeric(12,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "出带宽Mbps"
+  ];
+
+  // 已用流量 GB
+  string traffic_used_gb = 9 [
+    (orm.type) = "numeric(14,3)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "已用流量GB"
+  ];
+
+  // 流量配额使用率 %
+  string traffic_percent = 10 [
+    (orm.type) = "numeric(6,2)",
+    (orm.not_null) = true,
+    (orm.default) = "0",
+    (orm.comment) = "流量使用率%"
+  ];
+
+  // 粒度: raw 明细 / day 日聚合
+  string granularity = 11 [
+    (orm.type) = "varchar(8)",
+    (orm.not_null) = true,
+    (orm.default) = "'raw'",
+    (orm.comment) = "粒度: raw/day"
+  ];
+
+  // 采样时间
+  int64 collected_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "采样时间"
+  ];
+}

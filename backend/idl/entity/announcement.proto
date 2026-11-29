@@ -1,0 +1,111 @@
+// idl/entity/announcement.proto; 公告实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Announcement 公告表
+message Announcement {
+  option (orm.table) = "announcements";
+  option (orm.table_comment) = "公告表";
+  option (orm.indexes) = { name: "idx_announcements_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_announcements_lang" columns: "lang" };
+  option (orm.indexes) = { name: "idx_announcements_version" columns: "version" };
+  option (orm.indexes) = { name: "idx_announcements_published_at" columns: "published_at" };
+  option (orm.indexes) = { name: "idx_announcements_category" columns: "category" };
+
+  // ==================== 核心字段 ====================
+
+  // 公告ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "公告ID"
+  ];
+
+  // 标题
+  string title = 2 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "公告标题"
+  ];
+
+  // 版本号 (如 "1.0.0")
+  string version = 3 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "版本号"
+  ];
+
+  // 内容 (Markdown)
+  string content = 4 [
+    (orm.type) = "text",
+    (orm.not_null) = true,
+    (orm.comment) = "公告内容"
+  ];
+
+  // 外部链接
+  optional string link = 5 [
+    (orm.type) = "text",
+    (orm.comment) = "外部链接"
+  ];
+
+  // 语言代码 (如 "zh-CN", "en-US")
+  string lang = 6 [
+    (orm.type) = "varchar(16)",
+    (orm.not_null) = true,
+    (orm.default) = "'zh-CN'",
+    (orm.comment) = "语言代码"
+  ];
+
+  // 分类 (如 "update", "maintenance", "event")
+  string category = 7 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "公告分类"
+  ];
+
+  // ==================== 状态 ====================
+
+  // 状态: 1已发布 2草稿
+  int32 status = 8 [
+    (orm.type) = "smallint",
+    (orm.default) = "2",
+    (orm.not_null) = true,
+    (orm.comment) = "状态: 1已发布 2草稿"
+  ];
+
+  // 发布时间
+  optional int64 published_at = 9 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "发布时间"
+  ];
+
+  // ==================== 时间类 ====================
+
+  // 创建时间
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间
+  optional int64 deleted_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间"
+  ];
+}

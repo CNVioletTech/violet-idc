@@ -1,0 +1,1139 @@
+/*
+ * 管理后台的观感：把 Element Plus 的组件调成和客户端同一套（2026-11 的原型）。
+ *
+ * 数值是量原型的计算样式得来的（reports/console-2026-11.prototype.html、
+ * console-instance-2026-11.prototype.html），不是凭眼睛对的：
+ *   正文 14px/22.4px #171a21，次要文字 #6a7181，边线 #e3e6ec，浅边线 #eef0f4；
+ *   卡片白底、1px 边线、8px 圆角；按钮和输入框 32px 高、6px 圆角；
+ *   表头 12px/500 #6a7181、底色 #fafbfc、上下各一条边线、内距 8px 12px；
+ *   单元格内距 11px 12px、下边一条浅边线；
+ *   状态标签 12px、内距 1px 8px、圆角 99px、前面一个 6px 的圆点；
+ *   成功 #18794e / #e8f5ee，警示 #b4540a / #fdf1e3，危险 #c62f2f / #fdecec。
+ *
+ * 所有规则都挂在 html.adm-ui 下面：这个类只在显示后台页面时才有（见 kit/scope.ts），
+ * 客户端自己的页面不受影响——客户端有几页沿用后台的旧页面，进过那几页以后这份样式
+ * 已经加载了，不挂类的话会把客户端别的页面上的弹窗、按钮也改掉。
+ * 弹窗、下拉这些是挂到 body 上的，所以类加在 html 上而不是页面容器上。
+ */
+html.adm-ui {
+  /* ---------- 这一套用到的颜色 ---------- */
+  --k-ink: hsl(var(--foreground));
+  --k-ink-2: #4a5160;
+  --k-ink-3: #6a7181;
+  --k-line: hsl(var(--border));
+  --k-line-2: #eef0f4;
+  --k-head: #fafbfc;
+  --k-surface: hsl(var(--card));
+  --k-paper: hsl(var(--background-deep));
+  --k-brand: hsl(var(--primary));
+  --k-brand-soft: hsl(var(--primary) / 9%);
+  --k-ok: #18794e;
+  --k-ok-soft: #e8f5ee;
+  --k-warn: #b4540a;
+  --k-warn-soft: #fdf1e3;
+  --k-bad: #c62f2f;
+  --k-bad-soft: #fdecec;
+  --k-plain: #4a5160;
+  --k-plain-soft: #eef0f4;
+
+  /* ---------- Element Plus 的基础变量 ---------- */
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-font-size-base: 14px;
+  --el-text-color-secondary: var(--k-ink-3);
+  --el-text-color-placeholder: #9aa0ad;
+  --el-text-color-disabled: #a9aebb;
+  --el-border-color: var(--k-line);
+  --el-border-color-light: var(--k-line);
+  --el-border-color-lighter: var(--k-line-2);
+  --el-border-color-extra-light: var(--k-line-2);
+  --el-border-color-hover: #c5cad5;
+  --el-fill-color-light: #f4f5f7;
+  --el-fill-color-lighter: var(--k-head);
+  --el-fill-color: #eef0f4;
+  --el-disabled-bg-color: #f4f5f7;
+  --el-box-shadow-light: 0 8px 24px rgb(23 26 33 / 12%);
+  --el-mask-color: rgb(255 255 255 / 80%);
+  --el-overlay-color-lighter: rgb(23 26 33 / 32%);
+
+  /* 成功 / 警示 / 危险 / 中性：深色字配浅色底（标签、提示条、链接都跟着走） */
+  --el-color-success: var(--k-ok);
+  --el-color-success-dark-2: #126240;
+  --el-color-success-light-3: #5aa17f;
+  --el-color-success-light-5: #8bbda6;
+  --el-color-success-light-7: #bfe3cf;
+  --el-color-success-light-8: #d5eddf;
+  --el-color-success-light-9: var(--k-ok-soft);
+  --el-color-warning: var(--k-warn);
+  --el-color-warning-dark-2: #934308;
+  --el-color-warning-light-3: #cb8650;
+  --el-color-warning-light-5: #d9a984;
+  --el-color-warning-light-7: #f3cfa2;
+  --el-color-warning-light-8: #f9e2c6;
+  --el-color-warning-light-9: var(--k-warn-soft);
+  --el-color-danger: var(--k-bad);
+  --el-color-danger-dark-2: #a32424;
+  --el-color-danger-light-3: #d76d6d;
+  --el-color-danger-light-5: #e29797;
+  --el-color-danger-light-7: #f3c4c4;
+  --el-color-danger-light-8: #f8d8d8;
+  --el-color-danger-light-9: var(--k-bad-soft);
+  --el-color-error: var(--k-bad);
+  --el-color-error-dark-2: #a32424;
+  --el-color-error-light-3: #d76d6d;
+  --el-color-error-light-5: #e29797;
+  --el-color-error-light-7: #f3c4c4;
+  --el-color-error-light-8: #f8d8d8;
+  --el-color-error-light-9: var(--k-bad-soft);
+  --el-color-info: var(--k-plain);
+  --el-color-info-dark-2: #363b47;
+  --el-color-info-light-3: #808590;
+  --el-color-info-light-5: #a4a8af;
+  --el-color-info-light-7: #c9ced8;
+  --el-color-info-light-8: #dfe2e8;
+  --el-color-info-light-9: var(--k-plain-soft);
+}
+
+/* ---------- 按钮 ---------- */
+.adm-ui .el-button {
+  --el-button-font-weight: 400;
+
+  height: 32px;
+  padding: 0 14px;
+}
+
+.adm-ui .el-button--small {
+  --el-button-size: 28px;
+
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.adm-ui .el-button--large {
+  height: 40px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+.adm-ui .el-button.is-circle {
+  width: 32px;
+  padding: 0;
+}
+
+.adm-ui .el-button--small.is-circle {
+  width: 28px;
+}
+
+.adm-ui .el-button.is-link,
+.adm-ui .el-button.is-text {
+  height: auto;
+  padding: 2px 4px;
+}
+
+.adm-ui .el-button.is-text:not(.is-link) {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.adm-ui .el-button--small.is-text:not(.is-link) {
+  height: 28px;
+  padding: 0 8px;
+}
+
+/* 普通按钮：鼠标移上去只变边线和文字的颜色，不铺浅色底 */
+.adm-ui
+  .el-button:not(
+    .el-button--primary,
+    .el-button--success,
+    .el-button--warning,
+    .el-button--danger,
+    .el-button--info,
+    .is-link,
+    .is-text
+  ) {
+  --el-button-text-color: var(--k-ink);
+  --el-button-bg-color: var(--k-surface);
+  --el-button-border-color: var(--k-line);
+  --el-button-hover-text-color: var(--k-brand);
+  --el-button-hover-bg-color: var(--k-surface);
+  --el-button-hover-border-color: var(--k-brand);
+  --el-button-active-text-color: var(--k-brand);
+  --el-button-active-bg-color: var(--k-brand-soft);
+  --el-button-active-border-color: var(--k-brand);
+}
+
+/* 主按钮：鼠标移上去变深，不是变浅 */
+.adm-ui .el-button--primary:not(.is-plain, .is-link, .is-text) {
+  --el-button-hover-bg-color: var(--el-color-primary-dark-2);
+  --el-button-hover-border-color: var(--el-color-primary-dark-2);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+}
+
+.adm-ui .el-button--warning:not(.is-plain, .is-link, .is-text),
+.adm-ui .el-button--danger:not(.is-plain, .is-link, .is-text),
+.adm-ui .el-button--info:not(.is-plain, .is-link, .is-text) {
+  --el-button-hover-bg-color: var(--el-button-active-bg-color);
+  --el-button-hover-border-color: var(--el-button-active-border-color);
+}
+
+/* 实心的绿色按钮（旧页面里「新建」「通过」多用它）并到主色：
+ * 这一版一个页面只有一种主要按钮的颜色。浅色的绿色按钮（plain）不动 */
+.adm-ui .el-button--success:not(.is-plain, .is-link, .is-text) {
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-hover-bg-color: var(--el-color-primary-dark-2);
+  --el-button-hover-border-color: var(--el-color-primary-dark-2);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-5);
+  --el-button-disabled-border-color: var(--el-color-primary-light-5);
+}
+
+/* 浅色按钮（plain）：浅色底、同色字，不要描边 */
+.adm-ui .el-button.is-plain:not(.is-disabled) {
+  --el-button-border-color: transparent;
+}
+
+.adm-ui .el-button + .el-button {
+  margin-left: 8px;
+}
+
+.adm-ui .el-button-group > .el-button + .el-button {
+  margin-left: 0;
+}
+
+/* ---------- 输入框、下拉、数字框 ---------- */
+.adm-ui .el-input,
+.adm-ui .el-textarea,
+.adm-ui .el-select,
+.adm-ui .el-input-number,
+.adm-ui .el-date-editor {
+  --el-input-border-color: var(--k-line);
+  --el-input-hover-border-color: #c5cad5;
+  --el-input-text-color: var(--k-ink);
+  --el-input-placeholder-color: #9aa0ad;
+  --el-select-border-color-hover: #c5cad5;
+  --el-select-input-color: #9aa0ad;
+}
+
+.adm-ui .el-input__wrapper,
+.adm-ui .el-select__wrapper {
+  padding-right: 10px;
+  padding-left: 10px;
+}
+
+.adm-ui .el-textarea__inner {
+  padding: 6px 10px;
+  line-height: 1.6;
+}
+
+.adm-ui .el-input-group__append,
+.adm-ui .el-input-group__prepend {
+  padding: 0 12px;
+  color: var(--k-ink-3);
+  background: var(--k-head);
+}
+
+/* ---------- 表单 ---------- */
+.adm-ui .el-form-item__label {
+  font-size: 13px;
+  color: var(--k-ink-2);
+}
+
+.adm-ui .el-form--label-top .el-form-item__label {
+  margin-bottom: 6px;
+  line-height: 1.6;
+}
+
+/*
+ * 标签放不下时（插件配置项、站点配置项的名字是后端给的，长短不定）折成均匀的两行，
+ * 不在单个字处折行（「任务轮询几次才出结 / 果」）。行高收紧、上下内边距补足 32px：
+ * 单行时文字位置和原来一样；两行时标签跟着变高，不再压到下面的说明文字上。
+ */
+.adm-ui
+  .el-form-item--default:is(
+    .el-form-item--label-right,
+    .el-form-item--label-left
+  )
+  > .el-form-item__label,
+.adm-ui
+  .el-form-item--default:is(
+    .el-form-item--label-right,
+    .el-form-item--label-left
+  )
+  > .el-form-item__label-wrap
+  > .el-form-item__label {
+  height: auto;
+  min-height: 32px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  line-height: 18px;
+  text-wrap: balance;
+}
+
+.adm-ui .el-form-item__error {
+  color: var(--k-bad);
+}
+
+/* 表单项下面的说明文字，很多页面写成 .form-tip / .tip / .hint */
+.adm-ui .el-form-item__content .form-tip,
+.adm-ui .el-form-item__content .tip,
+.adm-ui .el-form-item__content .hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--k-ink-3);
+}
+
+/* ---------- 开关、单选、多选 ---------- */
+.adm-ui .el-switch {
+  --el-switch-off-color: #c9ced8;
+}
+
+.adm-ui .el-switch:not(.el-switch--small, .el-switch--large) .el-switch__core {
+  min-width: 34px;
+}
+
+.adm-ui .el-radio,
+.adm-ui .el-checkbox {
+  --el-radio-text-color: var(--k-ink);
+  --el-checkbox-text-color: var(--k-ink);
+  --el-radio-font-weight: 400;
+  --el-checkbox-font-weight: 400;
+}
+
+/* 一排连着的单选按钮：选中是浅色底加主色边，不是整块主色 */
+.adm-ui .el-radio-button {
+  --el-radio-button-checked-bg-color: var(--k-brand-soft);
+  --el-radio-button-checked-text-color: var(--k-brand);
+  --el-radio-button-checked-border-color: var(--k-brand);
+}
+
+.adm-ui .el-radio-button__inner {
+  padding: 8px 14px;
+  font-weight: 400;
+  color: var(--k-ink);
+}
+
+.adm-ui .el-radio-button--small .el-radio-button__inner {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.adm-ui .el-radio-button.is-active .el-radio-button__inner {
+  font-weight: 600;
+}
+
+.adm-ui .el-segmented {
+  --el-segmented-item-selected-bg-color: var(--k-surface);
+  --el-segmented-item-selected-color: var(--k-brand);
+  --el-segmented-bg-color: #eef0f4;
+  --el-border-radius-base: 6px;
+}
+
+.adm-ui .el-segmented__item-selected {
+  box-shadow: 0 1px 2px rgb(23 26 33 / 12%);
+}
+
+.adm-ui .el-segmented__item.is-selected {
+  font-weight: 600;
+}
+
+/* ---------- 表格 ---------- */
+.adm-ui .el-table {
+  --el-table-border-color: var(--k-line-2);
+  --el-table-header-bg-color: var(--k-head);
+  --el-table-header-text-color: var(--k-ink-3);
+  --el-table-text-color: var(--k-ink);
+  --el-table-row-hover-bg-color: var(--k-head);
+  --el-table-current-row-bg-color: var(--k-brand-soft);
+  --el-table-expanded-cell-bg-color: var(--k-head);
+
+  font-size: 14px;
+}
+
+.adm-ui .el-table .cell {
+  padding: 0 12px;
+  line-height: 22.4px;
+}
+
+.adm-ui .el-table .el-table__cell {
+  padding: 11px 0;
+}
+
+/* 选择器写到 th.el-table__cell.is-leaf：Element 自己给表头底线的规则就是这么长，
+ * 短了盖不过它（两份样式谁后加载不一定） */
+.adm-ui .el-table thead th.el-table__cell,
+.adm-ui .el-table thead th.el-table__cell.is-leaf {
+  padding: 8px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--k-ink-3);
+  background: var(--k-head);
+  border-bottom: 1px solid var(--k-line);
+}
+
+.adm-ui .el-table thead .el-table__cell .cell {
+  line-height: 19.2px;
+  white-space: nowrap;
+}
+
+/* 紧凑表格（弹窗里、详情页的小表） */
+.adm-ui .el-table--small {
+  font-size: 13px;
+}
+
+.adm-ui .el-table--small .el-table__cell {
+  padding: 7px 0;
+}
+
+.adm-ui .el-table--small thead th.el-table__cell,
+.adm-ui .el-table--small thead th.el-table__cell.is-leaf {
+  padding: 6px 0;
+}
+
+.adm-ui .el-table--small .cell {
+  line-height: 20.8px;
+}
+
+/* 不带竖线的表格：最后一行不留底线，表格底下那条线也不要（卡片或翻页条自己有边） */
+.adm-ui
+  .el-table:not(.el-table--border)
+  .el-table__body
+  tr:last-child
+  > td.el-table__cell {
+  border-bottom: 0;
+}
+
+.adm-ui .el-table:not(.el-table--border) .el-table__inner-wrapper::before {
+  display: none;
+}
+
+.adm-ui .el-table--border {
+  --el-table-border-color: var(--k-line);
+
+  border-radius: 6px;
+}
+
+.adm-ui .el-table__empty-block {
+  min-height: 96px;
+}
+
+.adm-ui .el-table__empty-text {
+  width: auto;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--k-ink-3);
+}
+
+/* 只放一个标签的单元格（状态列）：列宽是按旧的小标签定的，新标签多了圆点、内距也大一些。
+ * 把单元格的内距让出来，并且不裁标签——宁可稍微压到隔壁的留白，也不能把状态截成省略号 */
+.adm-ui .el-table .cell:has(> .el-tag:only-child) {
+  padding: 0 4px;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* 固定在右边的列（操作列）：左边一条细线代替阴影 */
+.adm-ui .el-table .el-table-fixed-column--right.is-first-column::before {
+  box-shadow: none;
+}
+
+.adm-ui
+  .el-table.is-scrolling-left
+  .el-table-fixed-column--right.is-first-column::before,
+.adm-ui
+  .el-table.is-scrolling-middle
+  .el-table-fixed-column--right.is-first-column::before {
+  border-left: 1px solid var(--k-line);
+  box-shadow: -6px 0 8px -6px rgb(23 26 33 / 10%);
+}
+
+/* 行内操作：链接之间不要竖线，留 12px 的空 */
+.adm-ui .el-table .el-divider--vertical {
+  width: 0;
+  height: 0;
+  margin: 0 6px;
+  border: 0;
+}
+
+.adm-ui .el-table .el-link {
+  vertical-align: baseline;
+}
+
+/* 行内的「更多」下拉：和旁边的链接对齐 */
+.adm-ui .el-table .cell > .el-dropdown {
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+.adm-ui .el-table .el-button.is-link {
+  padding: 0;
+}
+
+.adm-ui .el-table .el-button.is-link + .el-button.is-link {
+  margin-left: 12px;
+}
+
+/* ---------- 链接 ---------- */
+.adm-ui .el-link {
+  --el-link-font-weight: 400;
+  --el-link-text-color: var(--k-ink);
+}
+
+.adm-ui .el-link.el-link--info {
+  --el-link-text-color: var(--k-ink-2);
+  --el-link-hover-text-color: var(--k-brand);
+}
+
+/* ---------- 翻页 ---------- */
+.adm-ui .el-pagination {
+  --el-pagination-font-size: 13px;
+  --el-pagination-button-width: 28px;
+  --el-pagination-button-height: 28px;
+  --el-pagination-button-color: var(--k-ink);
+  --el-pagination-button-bg-color: transparent;
+  --el-pagination-hover-color: var(--k-brand);
+  --el-pagination-item-gap: 4px;
+
+  font-weight: 400;
+  color: var(--k-ink-3);
+}
+
+.adm-ui .el-pagination__total,
+.adm-ui .el-pagination__jump {
+  color: var(--k-ink-3);
+}
+
+.adm-ui .el-pagination .el-pager li {
+  margin: 0 2px;
+  font-weight: 400;
+  background: transparent;
+  border-radius: 6px;
+}
+
+.adm-ui .el-pagination .el-pager li.is-active {
+  font-weight: 600;
+  color: var(--k-brand);
+  background: var(--k-brand-soft);
+}
+
+.adm-ui .el-pagination .btn-prev,
+.adm-ui .el-pagination .btn-next {
+  margin: 0 2px;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: 6px;
+}
+
+.adm-ui .el-pagination .btn-prev:not(:disabled):hover,
+.adm-ui .el-pagination .btn-next:not(:disabled):hover {
+  color: var(--k-brand);
+  border-color: var(--k-brand);
+}
+
+.adm-ui .el-pagination .btn-prev:disabled,
+.adm-ui .el-pagination .btn-next:disabled {
+  background: var(--k-surface);
+  opacity: 0.45;
+}
+
+.adm-ui .el-pagination .el-select {
+  width: 104px;
+}
+
+.adm-ui .el-pagination .el-select__wrapper {
+  min-height: 28px;
+  font-size: 13px;
+}
+
+.adm-ui .el-pagination__editor.el-input {
+  width: 48px;
+}
+
+.adm-ui .el-pagination__editor .el-input__wrapper {
+  height: 28px;
+}
+
+/* ---------- 标签 ----------
+ * 默认的（浅色底）当状态标签：圆角 99px，前面一个圆点；
+ * plain 的当提示标签：方角 3px，没有圆点。两种都不描边。
+ */
+.adm-ui .el-tag {
+  --el-tag-font-size: 12px;
+  --el-tag-border-radius: 99px;
+  --el-tag-border-color: transparent;
+
+  gap: 5px;
+  height: auto;
+  min-height: 21px;
+  padding: 1px 8px;
+  line-height: 19.2px;
+  white-space: nowrap;
+  border: 0;
+}
+
+.adm-ui .el-tag.el-tag--plain {
+  --el-tag-border-radius: 3px;
+  --el-tag-bg-color: var(--el-color-primary-light-9);
+}
+
+.adm-ui .el-tag.el-tag--plain.el-tag--primary {
+  --el-tag-bg-color: var(--k-brand-soft);
+}
+
+.adm-ui .el-tag.el-tag--light.el-tag--primary {
+  --el-tag-bg-color: var(--k-brand-soft);
+}
+
+.adm-ui .el-tag.el-tag--plain.el-tag--success {
+  --el-tag-bg-color: var(--k-ok-soft);
+}
+
+.adm-ui .el-tag.el-tag--plain.el-tag--warning {
+  --el-tag-bg-color: var(--k-warn-soft);
+}
+
+.adm-ui .el-tag.el-tag--plain.el-tag--danger {
+  --el-tag-bg-color: var(--k-bad-soft);
+}
+
+.adm-ui .el-tag.el-tag--plain.el-tag--info {
+  --el-tag-bg-color: var(--k-plain-soft);
+}
+
+.adm-ui .el-tag.el-tag--dark {
+  --el-tag-border-radius: 3px;
+}
+
+.adm-ui .el-tag.el-tag--light:not(.is-closable, .is-round)::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  content: '';
+  background: currentcolor;
+  border-radius: 50%;
+}
+
+.adm-ui .el-tag .el-tag__content {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.adm-ui .el-tag--large {
+  padding: 3px 10px;
+  font-size: 13px;
+}
+
+/* 下拉多选里已选的项、可删除的标签：方角，不当状态看 */
+.adm-ui .el-select__selected-item .el-tag,
+.adm-ui .el-tag.is-closable {
+  --el-tag-border-radius: 3px;
+}
+
+.adm-ui .el-select__selected-item .el-tag::before {
+  display: none;
+}
+
+/* ---------- 页签 ---------- */
+.adm-ui .el-tabs {
+  --el-tabs-header-height: 40px;
+}
+
+.adm-ui .el-tabs--top > .el-tabs__header {
+  margin-bottom: 16px;
+}
+
+.adm-ui .el-tabs--top > .el-tabs__header .el-tabs__nav-wrap::after {
+  height: 1px;
+  background: var(--k-line);
+}
+
+.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  .el-tabs__item {
+  padding: 0 12px;
+  font-weight: 400;
+  color: var(--k-ink-2);
+}
+
+.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  .el-tabs__item.is-active {
+  font-weight: 600;
+  color: var(--k-brand);
+}
+
+.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  .el-tabs__item:hover {
+  color: var(--k-brand);
+}
+
+/* 页签之间留 4px：页签本身只有左右各 12px 的内距 */
+.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  .el-tabs__item
+  + .el-tabs__item {
+  margin-left: 4px;
+}
+
+.adm-ui .el-tabs__active-bar {
+  height: 2px;
+}
+
+/* 整张卡片就是一组页签（详情页、设置页）：页签条贴着卡片的上边，和原型详情页的页签一个样
+ * （左右各留 12px，每个页签 46px 高）。卡片里只有一组页签时自动这样排；
+ * 页签旁边还有别的东西的，给卡片加 is-tabs */
+.adm-ui .kit-card.is-tabs > .kit-card__body,
+.adm-ui .kit-card__body:has(> .el-tabs--top:only-child) {
+  padding: 0 16px 16px !important;
+}
+
+.adm-ui .kit-card.is-tabs > .kit-card__body > .el-tabs > .el-tabs__header,
+.adm-ui .kit-card__body > .el-tabs--top:only-child > .el-tabs__header {
+  padding: 0 12px;
+  margin: 0 -16px 16px;
+  border-bottom: 1px solid var(--k-line);
+}
+
+/* 底线画在整条页签栏上（通到卡片两边），页签自己那条就不要了 */
+.adm-ui
+  .kit-card.is-tabs
+  > .kit-card__body
+  > .el-tabs
+  > .el-tabs__header
+  .el-tabs__nav-wrap::after,
+.adm-ui
+  .kit-card__body
+  > .el-tabs--top:only-child
+  > .el-tabs__header
+  .el-tabs__nav-wrap::after {
+  display: none;
+}
+
+.adm-ui
+  .kit-card.is-tabs
+  > .kit-card__body
+  > .el-tabs
+  > .el-tabs__header
+  .el-tabs__nav-wrap,
+.adm-ui
+  .kit-card__body
+  > .el-tabs--top:only-child
+  > .el-tabs__header
+  .el-tabs__nav-wrap {
+  margin-bottom: -1px;
+}
+
+.adm-ui
+  .kit-card.is-tabs
+  > .kit-card__body
+  > .el-tabs
+  > .el-tabs__header
+  .el-tabs__item,
+.adm-ui
+  .kit-card__body
+  > .el-tabs--top:only-child
+  > .el-tabs__header
+  .el-tabs__item {
+  height: 46px;
+}
+
+.adm-ui .el-tabs--card > .el-tabs__header {
+  border-bottom-color: var(--k-line);
+}
+
+.adm-ui .el-tabs--card > .el-tabs__header .el-tabs__nav {
+  border-color: var(--k-line);
+  border-radius: 6px 6px 0 0;
+}
+
+.adm-ui .el-tabs--card > .el-tabs__header .el-tabs__item {
+  color: var(--k-ink-2);
+  border-left-color: var(--k-line);
+}
+
+.adm-ui .el-tabs--card > .el-tabs__header .el-tabs__item.is-active {
+  font-weight: 600;
+  color: var(--k-brand);
+}
+
+/* ---------- 弹窗 ---------- */
+.adm-ui .el-dialog {
+  --el-dialog-border-radius: 8px;
+  --el-dialog-padding-primary: 16px;
+  --el-dialog-title-font-size: 15px;
+  --el-dialog-box-shadow: 0 16px 48px rgb(23 26 33 / 18%);
+
+  padding: 0;
+}
+
+.adm-ui .el-dialog__header {
+  padding: 13px 48px 13px 16px;
+  border-bottom: 1px solid var(--k-line-2);
+}
+
+.adm-ui .el-dialog__header.show-close {
+  padding-right: 48px;
+}
+
+.adm-ui .el-dialog__title {
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--k-ink);
+}
+
+.adm-ui .el-dialog__headerbtn {
+  top: 1px;
+  right: 2px;
+  width: 46px;
+  height: 48px;
+}
+
+.adm-ui .el-dialog__body {
+  padding: 16px;
+  color: var(--k-ink);
+}
+
+.adm-ui .el-dialog__footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--k-line-2);
+}
+
+/* ---------- 抽屉 ---------- */
+.adm-ui .el-drawer {
+  --el-drawer-padding-primary: 16px;
+}
+
+.adm-ui .el-drawer__header {
+  padding: 13px 16px;
+  margin-bottom: 0;
+  color: var(--k-ink);
+  border-bottom: 1px solid var(--k-line-2);
+}
+
+.adm-ui .el-drawer__title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.adm-ui .el-drawer__body {
+  padding: 16px;
+}
+
+.adm-ui .el-drawer__footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--k-line-2);
+}
+
+/* ---------- 确认框 ---------- */
+.adm-ui .el-message-box {
+  --el-messagebox-border-radius: 8px;
+  --el-messagebox-title-color: var(--k-ink);
+  --el-messagebox-content-color: var(--k-ink-2);
+  --el-messagebox-font-size: 15px;
+  --el-messagebox-padding-primary: 16px;
+
+  box-shadow: 0 16px 48px rgb(23 26 33 / 18%);
+}
+
+.adm-ui .el-message-box__title {
+  font-weight: 600;
+}
+
+/* ---------- 提示条 ---------- */
+.adm-ui .el-alert {
+  --el-alert-padding: 10px 12px;
+  --el-alert-border-radius-base: 6px;
+  --el-alert-title-font-size: 13px;
+  --el-alert-title-font-size-with-desc: 14px;
+  --el-alert-description-font-size: 13px;
+  --el-alert-close-font-size: 14px;
+
+  align-items: flex-start;
+}
+
+.adm-ui .el-alert .el-alert__icon {
+  margin-top: 2px;
+}
+
+.adm-ui .el-alert .el-alert__icon.is-big {
+  margin-top: 1px;
+}
+
+.adm-ui .el-alert__title {
+  line-height: 1.6;
+}
+
+.adm-ui .el-alert__title.with-description {
+  font-weight: 600;
+}
+
+.adm-ui .el-alert .el-alert__description {
+  margin-top: 2px;
+  line-height: 1.6;
+}
+
+.adm-ui .el-alert--info.is-light {
+  --el-alert-bg-color: var(--k-brand-soft);
+  --el-alert-text-color: var(--k-ink-2);
+}
+
+.adm-ui .el-alert--info.is-light .el-alert__icon {
+  color: var(--k-brand);
+}
+
+.adm-ui .el-alert--info.is-light .el-alert__description {
+  color: var(--k-ink-2);
+}
+
+/* ---------- 详情列表 ---------- */
+.adm-ui .el-descriptions {
+  --el-descriptions-item-bordered-label-background: var(--k-head);
+  --el-descriptions-table-border: 1px solid var(--k-line-2);
+}
+
+.adm-ui .el-descriptions__title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.adm-ui .el-descriptions__header {
+  margin-bottom: 10px;
+}
+
+.adm-ui .el-descriptions__body .el-descriptions__table {
+  font-size: 13px;
+}
+
+.adm-ui
+  .el-descriptions__body
+  .el-descriptions__table
+  .el-descriptions__cell.el-descriptions__label {
+  font-weight: 400;
+  color: var(--k-ink-3);
+}
+
+.adm-ui
+  .el-descriptions__body
+  .el-descriptions__table.is-bordered
+  .el-descriptions__cell {
+  padding: 8px 12px;
+}
+
+.adm-ui
+  .el-descriptions__body
+  .el-descriptions__table:not(.is-bordered)
+  .el-descriptions__cell {
+  padding-bottom: 10px;
+  line-height: 1.6;
+}
+
+/* ---------- 空状态：配图换成和客户端一样的 3D 图标 ---------- */
+.adm-ui .el-empty {
+  --el-empty-padding: 32px 0;
+  --el-empty-description-margin-top: 8px;
+}
+
+.adm-ui .el-empty__image:not(:has(img)) {
+  width: 88px;
+  height: 88px;
+  background: url('../../assets/line/icons-product-5.webp') center / contain
+    no-repeat;
+}
+
+.adm-ui .el-empty__image:not(:has(img)) svg {
+  display: none;
+}
+
+.adm-ui .el-empty__description p {
+  font-size: 13px;
+  color: var(--k-ink-3);
+}
+
+.adm-ui .el-empty__bottom {
+  margin-top: 14px;
+}
+
+/* ---------- 结果页、进度条、步骤条、时间线 ---------- */
+.adm-ui .el-result__title p {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.adm-ui .el-result__subtitle p {
+  font-size: 13px;
+  color: var(--k-ink-3);
+}
+
+.adm-ui .el-progress-bar__outer {
+  background: #eef0f4;
+}
+
+.adm-ui .el-step__title {
+  font-size: 14px;
+  line-height: 32px;
+}
+
+.adm-ui .el-timeline-item__timestamp {
+  font-size: 12px;
+  color: var(--k-ink-3);
+}
+
+/* ---------- 浮层：下拉菜单、选择框的选项、气泡确认 ---------- */
+.adm-ui .el-popper.is-light,
+.adm-ui .el-dropdown__popper {
+  --el-popper-border-radius: 6px;
+
+  border-color: var(--k-line);
+  box-shadow: 0 8px 24px rgb(23 26 33 / 12%);
+}
+
+.adm-ui .el-dropdown-menu {
+  padding: 4px;
+}
+
+.adm-ui .el-dropdown-menu__item {
+  padding: 5px 10px;
+  line-height: 22px;
+  color: var(--k-ink);
+  border-radius: 4px;
+}
+
+.adm-ui .el-dropdown-menu__item:not(.is-disabled):hover,
+.adm-ui .el-dropdown-menu__item:not(.is-disabled):focus {
+  color: var(--k-ink);
+  background: var(--k-paper);
+}
+
+.adm-ui .el-dropdown-menu__item--divided {
+  margin: 4px 0;
+  border-top-color: var(--k-line-2);
+}
+
+.adm-ui .el-select-dropdown__list {
+  padding: 4px;
+}
+
+.adm-ui .el-select-dropdown__item {
+  padding: 0 28px 0 10px;
+  color: var(--k-ink);
+  border-radius: 4px;
+}
+
+.adm-ui .el-select-dropdown__item.is-hovering {
+  background: var(--k-paper);
+}
+
+.adm-ui .el-select-dropdown__item.is-selected {
+  font-weight: 600;
+  color: var(--k-brand);
+}
+
+.adm-ui .el-popconfirm__main {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.adm-ui .el-popconfirm__action {
+  margin-top: 10px;
+}
+
+.adm-ui .el-popover.el-popper {
+  --el-popover-border-radius: 6px;
+  --el-popover-title-font-size: 14px;
+  --el-popover-title-text-color: var(--k-ink);
+}
+
+/* ---------- 分隔线、树、上传 ---------- */
+.adm-ui .el-divider {
+  --el-border-color: var(--k-line-2);
+}
+
+.adm-ui .el-divider--horizontal {
+  margin: 16px 0;
+}
+
+.adm-ui .el-divider__text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--k-ink-2);
+}
+
+.adm-ui .el-tree {
+  --el-tree-node-hover-bg-color: var(--k-paper);
+  --el-tree-text-color: var(--k-ink);
+}
+
+.adm-ui .el-tree-node__content {
+  height: 32px;
+  border-radius: 6px;
+}
+
+.adm-ui
+  .el-tree--highlight-current
+  .el-tree-node.is-current
+  > .el-tree-node__content {
+  font-weight: 600;
+  color: var(--k-brand);
+  background: var(--k-brand-soft);
+}
+
+.adm-ui .el-upload-dragger {
+  padding: 24px 16px;
+  border-color: var(--k-line);
+  border-radius: 8px;
+}
+
+/* ---------- 手机宽度下的弹窗、抽屉 ----------
+ * 弹窗、抽屉宽度的上限写在 styles/console.css（全站都加载，后台也吃）。这里只管后台弹窗里的表单：
+ * 后台表单大多写了 label-width（90–130px），手机上弹窗只剩 358px 宽，标签占掉三分之一，
+ * 输入框、单选组被挤成好几行。窄屏下改成标签在上。
+ * 标签宽度、没有标签那一项的左缩进是组件写在内联样式里的，要 !important 才盖得住。 */
+@media (width <= 640px) {
+  .adm-ui
+    :is(.el-dialog, .el-drawer)
+    .el-form:not(.el-form--inline)
+    .el-form-item {
+    display: block;
+  }
+
+  .adm-ui
+    :is(.el-dialog, .el-drawer)
+    .el-form:not(.el-form--inline)
+    .el-form-item__label-wrap {
+    display: block;
+    margin: 0 !important;
+  }
+
+  .adm-ui
+    :is(.el-dialog, .el-drawer)
+    .el-form:not(.el-form--inline)
+    .el-form-item__label {
+    display: block;
+    width: auto !important;
+    height: auto;
+    padding-right: 0;
+    margin-bottom: 4px;
+    line-height: 22px;
+    text-align: left;
+  }
+
+  .adm-ui
+    :is(.el-dialog, .el-drawer)
+    .el-form:not(.el-form--inline)
+    .el-form-item__content {
+    margin-left: 0 !important;
+  }
+
+  /* 小标题后面跟着的说明太长时整段换到下一行，不把标题挤成「加价规 / 则」 */
+  .adm-ui .kit-sub {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+}

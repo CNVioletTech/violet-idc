@@ -1,0 +1,46 @@
+// idl/entity/referral.proto; 推广关系实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Referral 推广绑定关系（注册时通过推广码绑定，一次绑定不可变）
+message Referral {
+  option (orm.table) = "referrals";
+  option (orm.table_comment) = "推广关系表";
+  option (orm.indexes) = { name: "idx_referrals_referrer" columns: "referrer_user_id" };
+  option (orm.indexes) = { name: "uq_referrals_referee" columns: "referee_user_id" unique: true };
+
+  // 关系ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "关系ID"
+  ];
+
+  // 推广人用户ID
+  int64 referrer_user_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "推广人用户ID"
+  ];
+
+  // 被推荐人用户ID（唯一：一个用户只能被绑定一次）
+  int64 referee_user_id = 3 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.unique) = true,
+    (orm.comment) = "被推荐人用户ID"
+  ];
+
+  // 绑定时间
+  int64 created_at = 4 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "绑定时间"
+  ];
+}

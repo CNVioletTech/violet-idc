@@ -1,0 +1,45 @@
+package service_instance_service
+
+import (
+	"Printf/backend_template/biz/middleware"
+	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/pkg/code"
+	"context"
+
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
+)
+
+// GetServiceInstance 用户端服务实例详情（带租户校验）
+//
+// 用户端路由挂的是 JWTAuthOptional，匿名请求同样会进到这里，因此租户必须
+// fail-closed：取不到租户一律当作查不到实例，绝不能退化成「不加租户条件」的全表查询。
+func (s *ServiceInstanceService) GetServiceInstance(ctx context.Context, c *app.RequestContext, req *service_instance.GetServiceInstanceReq) (*service_instance.ServiceInstanceInfo, int) {
+	tenantId, ok := requireTenant(c)
+	if !ok {
+		hlog.CtxWarnf(ctx, "GetServiceInstance rejected: missing tenant, id=%v", req.Id)
+		return nil, code.ServiceInstanceNotFound
+	}
+
+	result := s.service_instanceRepo.GetServiceInstance(ctx, req.Id, tenantId)
+	if result == nil {
+		hlog.CtxWarnf(ctx, "ServiceInstance not found, id=%v", req.Id)
+		return nil, code.ServiceInstanceNotFound
+	}
+
+	// 用户端详情是唯一会把初始密码解密回明文的出口（列表/管理端都不解），
+	// 用户就是靠这个页面拿到第一次登录的口令。
+	//
+	// 正因为是"唯一出口"，这里必须按租户内角色分流。TenantResolver 的
+	// sensitiveReadFragments 只挡住了 /console 与 /ssl/*，这条 GET 不在其列，
+	// 于是 readonly / finance 子账号打开实例详情就能读到机器的 root 明文密码 ——
+	// 比 /console 那张一次性凭据更彻底（密码不会随会话失效），而且看上去
+	// 只是"只读子账号在只读页面上做了一次只读操作"，审计里毫无异常。
+	//
+	// owner/admin 是租户的管理者，本来就该拿到开机口令；受限子账号走不解密的
+	// 那条路径，页面其余信息（规格、到期时间、状态）照常可见。
+	if !middleware.TenantRoleIsManager(middleware.TenantRoleFromRequest(c)) {
+		return instanceToProto(result), code.Success
+	}
+	return instanceToProtoWithSecrets(result), code.Success
+}

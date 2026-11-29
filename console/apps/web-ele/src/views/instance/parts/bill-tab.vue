@@ -1,0 +1,66 @@
+<script lang="ts" setup>
+import type { BillingRecord } from '#/api/billing';
+
+import { onMounted } from 'vue';
+
+import { listInstanceBilling } from '#/api/billing';
+import { money } from '#/api/shop';
+import Pager from '#/views/billing/parts/pager.vue';
+import { usePaged } from '#/views/billing/parts/use-paged';
+
+import { fmtDate } from './shared';
+
+/** 这台实例的费用记录：新购、续费、升降配各一条 */
+const props = defineProps<{ id: number }>();
+
+const TYPE: Record<string, string> = {
+  addon: '加购',
+  downgrade: '降配',
+  new: '新购',
+  renew: '续费',
+  upgrade: '升配',
+};
+
+const { limit, load, loading, page, rows, total } = usePaged<BillingRecord>(
+  (p, l) => listInstanceBilling(props.id, p, l),
+  10,
+);
+
+onMounted(load);
+</script>
+
+<template>
+  <div v-loading="loading">
+    <div v-if="rows.length > 0" class="tb-scroll">
+      <table class="sc-table">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>类型</th>
+            <th>说明</th>
+            <th>订单号</th>
+            <th class="is-right">金额</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id">
+            <td>{{ fmtDate(r.created_at, true) }}</td>
+            <td>{{ TYPE[r.type ?? ''] ?? r.type ?? '费用' }}</td>
+            <td>{{ r.description || '无' }}</td>
+            <td class="sc-mono">{{ r.order_no }}</td>
+            <td class="is-right" style="font-weight: 600">
+              ¥{{ money(r.payable_amount ?? r.amount ?? 0) }}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p v-else-if="!loading" class="tb-none">这台实例还没有费用记录。</p>
+    <Pager
+      v-if="total > limit"
+      v-model:page="page"
+      :limit="limit"
+      :total="total"
+    />
+  </div>
+</template>

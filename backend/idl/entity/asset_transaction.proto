@@ -1,0 +1,97 @@
+// idl/entity/asset_transaction.proto; 资产流水实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// AssetTransaction 资产流水表 - 资产账户变动记录
+message AssetTransaction {
+  option (orm.table) = "asset_transactions";
+  option (orm.table_comment) = "资产流水表";
+  option (orm.indexes) = { name: "idx_at_account_id" columns: "account_id" };
+  option (orm.indexes) = { name: "idx_at_type" columns: "type" };
+  option (orm.indexes) = { name: "idx_at_related" columns: "related_type,related_id" };
+  option (orm.indexes) = { name: "idx_at_created_at" columns: "created_at" };
+  option (orm.foreign_keys) = { column: "account_id" foreign_table: "asset_accounts" foreign_column: "id" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 资产账户ID
+  int64 account_id = 2 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "资产账户ID"
+  ];
+
+  // 交易类型
+  string type = 3 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "交易类型: credit/debit/freeze/unfreeze"
+  ];
+
+  // 金额
+  string amount = 4 [
+    (orm.type) = "numeric(16,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "金额"
+  ];
+
+  // ==================== 余额快照 ====================
+
+  // 变动前余额
+  string balance_before = 5 [
+    (orm.type) = "numeric(16,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "变动前余额"
+  ];
+
+  // 变动后余额
+  string balance_after = 6 [
+    (orm.type) = "numeric(16,4)",
+    (orm.not_null) = true,
+    (orm.comment) = "变动后余额"
+  ];
+
+  // ==================== 关联信息 ====================
+
+  // 关联类型
+  optional string related_type = 7 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "关联类型: order/payment/refund/recharge/withdrawal/commission/transfer"
+  ];
+
+  // 关联ID
+  optional int64 related_id = 8 [
+    (orm.type) = "bigint",
+    (orm.comment) = "关联ID"
+  ];
+
+  // 描述
+  optional string description = 9 [
+    (orm.type) = "text",
+    (orm.comment) = "描述"
+  ];
+
+  // 操作人ID
+  optional int64 operator_id = 10 [
+    (orm.type) = "bigint",
+    (orm.comment) = "操作人ID"
+  ];
+
+  // ==================== 时间戳 ====================
+
+  // 创建时间
+  int64 created_at = 28 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+}

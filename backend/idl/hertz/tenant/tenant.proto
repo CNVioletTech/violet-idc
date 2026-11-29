@@ -1,0 +1,214 @@
+// idl/hertz/tenant/tenant.proto - 租户管理HTTP API定义
+syntax = "proto3";
+
+package tenant;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/tenant";
+
+// ==================== 数据模型 ====================
+
+// TenantInfo 租户信息
+message TenantInfo {
+  int64 id = 1; // 租户ID
+  string name = 2; // 租户名称
+  string code = 3; // 租户编码
+  int32 tenant_type = 4; // 租户类型: 1个人 2企业
+  string contact_name = 5; // 联系人姓名
+  string contact_phone = 6; // 联系人电话
+  string contact_email = 7; // 联系人邮箱
+  string address = 8; // 地址
+  string company_name = 9; // 公司名称
+  string business_license = 10; // 营业执照号
+  string legal_person = 11; // 法人姓名
+  int32 real_name_status = 12; // 实名认证状态: 0未认证 1审核中 2已认证 3认证失败
+  int32 status = 13; // 状态: 1正常 2冻结 3注销
+  string credit_level = 14; // 信用等级
+  string remark = 15; // 备注
+  google.protobuf.Struct real_name_info = 16; // 实名认证信息（JSON）
+  google.protobuf.Struct extra = 17; // 扩展信息（JSON）
+  string created_at = 18; // 创建时间
+  string updated_at = 19; // 更新时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListTenantReq 管理端租户列表请求
+message AdminListTenantReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string name = 3 [(api.query) = "name"]; // 名称筛选（可选）
+  optional string code = 4 [(api.query) = "code"]; // 编码筛选（可选）
+  optional int32 tenant_type = 5 [(api.query) = "tenant_type"]; // 类型筛选（可选）
+  optional int32 status = 6 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 real_name_status = 7 [(api.query) = "real_name_status"]; // 实名状态筛选（可选）
+}
+
+// AdminListTenantResp 管理端租户列表响应
+message AdminListTenantResp {
+  repeated TenantInfo list = 1; // 租户列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetTenantReq 管理端租户详情请求
+message AdminGetTenantReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 租户ID（路径参数）
+}
+
+// AdminUpdateTenantReq 管理端更新租户请求
+message AdminUpdateTenantReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 租户ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional int32 tenant_type = 3 [(api.body) = "tenant_type"]; // 类型（可选）
+  optional string contact_name = 4 [(api.body) = "contact_name"]; // 联系人（可选）
+  optional string contact_phone = 5 [(api.body) = "contact_phone"]; // 联系电话（可选）
+  optional string contact_email = 6 [(api.body) = "contact_email"]; // 联系邮箱（可选）
+  optional string address = 7 [(api.body) = "address"]; // 地址（可选）
+  optional int32 real_name_status = 8 [(api.body) = "real_name_status"]; // 实名状态（可选）
+  optional string credit_level = 9 [(api.body) = "credit_level"]; // 信用等级（可选）
+  optional string remark = 10 [(api.body) = "remark"]; // 备注（可选）
+  optional google.protobuf.Struct extra = 11 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// AdminFreezeTenantReq 管理端冻结租户请求
+message AdminFreezeTenantReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 租户ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 冻结原因（可选）
+}
+
+// AdminUnfreezeTenantReq 管理端解冻租户请求
+message AdminUnfreezeTenantReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 租户ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 解冻原因（可选）
+}
+
+// ==================== 用户端请求 ====================
+
+// GetMyTenantReq 用户端获取我的租户信息请求（无参数，从JWT获取）
+message GetMyTenantReq {}
+
+// UpdateMyTenantReq 用户端更新租户信息请求
+message UpdateMyTenantReq {
+  optional string name = 1 [(api.body) = "name"]; // 名称（可选）
+  optional string contact_name = 2 [(api.body) = "contact_name"]; // 联系人（可选）
+  optional string contact_phone = 3 [(api.body) = "contact_phone"]; // 联系电话（可选）
+  optional string contact_email = 4 [(api.body) = "contact_email"]; // 联系邮箱（可选）
+  optional string address = 5 [(api.body) = "address"]; // 地址（可选）
+}
+
+// SubmitRealNameReq 用户端提交实名认证请求
+message SubmitRealNameReq {
+  int32 tenant_type = 1 [(api.body) = "tenant_type", (api.vd) = "$>0"]; // 租户类型（必填: 1个人 2企业）
+  string contact_name = 2 [(api.body) = "contact_name", (api.vd) = "len($)>=2"]; // 联系人姓名（必填）
+  string contact_phone = 3 [(api.body) = "contact_phone", (api.vd) = "len($)>=11"]; // 联系电话（必填）
+  optional string company_name = 4 [(api.body) = "company_name"]; // 公司名称（企业认证必填）
+  optional string business_license = 5 [(api.body) = "business_license"]; // 营业执照号（企业认证必填）
+  optional string legal_person = 6 [(api.body) = "legal_person"]; // 法人姓名（企业认证必填）
+  optional string address = 7 [(api.body) = "address"]; // 地址（可选）
+  optional google.protobuf.Struct real_name_info = 8 [(api.body) = "real_name_info"]; // 实名认证附件信息（可选，JSON）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 仪表盘 / 账单概览 (架构 §6.2) ====================
+
+// GetTenantDashboardReq 仪表盘请求 (基于 JWT user)
+message GetTenantDashboardReq {}
+
+// TenantDashboardResp 仪表盘响应
+message TenantDashboardResp {
+  string total_balance = 1; // 全部资产账户余额合计
+  string current_month_consumption = 2; // 本月已消费
+  int64 pending_invoice_count = 3; // 待支付账单数
+  string pending_invoice_amount = 4; // 待支付账单金额合计
+  int64 active_service_count = 5; // 在线服务实例数
+  int64 expiring_service_count = 6; // 7 天内到期服务实例数
+  string credit_limit = 7; // 信用额度
+  int32 real_name_status = 8; // 实名认证状态
+}
+
+// GetTenantBillingSummaryReq 费用汇总请求
+message GetTenantBillingSummaryReq {
+  optional string period = 1 [(api.query) = "period"]; // 周期：today/week/month/year（默认 month）
+}
+
+// BillingSummaryItem 单项费用汇总
+message BillingSummaryItem {
+  string product_name = 1; // 商品名
+  string amount = 2; // 金额
+  int64 count = 3; // 实例数
+}
+
+// TenantBillingSummaryResp 费用汇总响应
+message TenantBillingSummaryResp {
+  string period = 1; // 周期
+  string total_amount = 2; // 总金额
+  repeated BillingSummaryItem items = 3; // 按商品聚合的明细
+}
+
+// ==================== 服务定义 ====================
+
+// TenantService 租户管理服务
+service TenantService {
+  // ---- 管理端 ----
+
+  // AdminListTenant 管理端租户列表
+  rpc AdminListTenant(AdminListTenantReq) returns (AdminListTenantResp) {
+    option (api.get) = "/api/v1/admin/tenants";
+  }
+
+  // AdminGetTenant 管理端租户详情
+  rpc AdminGetTenant(AdminGetTenantReq) returns (TenantInfo) {
+    option (api.get) = "/api/v1/admin/tenants/:id";
+  }
+
+  // AdminUpdateTenant 管理端更新租户
+  rpc AdminUpdateTenant(AdminUpdateTenantReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/tenants/:id";
+  }
+
+  // AdminFreezeTenant 管理端冻结租户
+  rpc AdminFreezeTenant(AdminFreezeTenantReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/tenants/:id/freeze";
+  }
+
+  // AdminUnfreezeTenant 管理端解冻租户
+  rpc AdminUnfreezeTenant(AdminUnfreezeTenantReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/tenants/:id/unfreeze";
+  }
+
+  // ---- 用户端 ----
+
+  // GetMyTenant 我的租户信息
+  rpc GetMyTenant(GetMyTenantReq) returns (TenantInfo) {
+    option (api.get) = "/api/v1/tenant";
+  }
+
+  // UpdateMyTenant 更新租户信息
+  rpc UpdateMyTenant(UpdateMyTenantReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/tenant";
+  }
+
+  // SubmitRealName 提交实名认证
+  rpc SubmitRealName(SubmitRealNameReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/tenant/real-name";
+  }
+
+  // GetTenantDashboard 计费仪表盘 (架构 §6.2)
+  rpc GetTenantDashboard(GetTenantDashboardReq) returns (TenantDashboardResp) {
+    option (api.get) = "/api/v1/tenants/dashboard";
+  }
+
+  // GetTenantBillingSummary 费用汇总
+  rpc GetTenantBillingSummary(GetTenantBillingSummaryReq) returns (TenantBillingSummaryResp) {
+    option (api.get) = "/api/v1/tenants/billing-summary";
+  }
+}

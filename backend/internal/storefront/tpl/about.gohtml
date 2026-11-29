@@ -1,0 +1,30 @@
+{{define "content"}}
+{{- $a := .About}}
+<section class="phero photo"><div class="bg" style="background-image:url({{asset "img/photo-dc.webp"}})"></div><div class="sf-in" style="min-height:300px"><div>
+  <div class="crumb"><a href="/">首页</a> / 关于我们</div>
+  <h1>关于{{.Site.Name}}</h1>{{with .Site.Slogan}}<p>{{.}}</p>{{end}}
+  <div class="acts"><a class="btn btn-white" href="#contact">联系我们</a></div></div></div></section>
+{{if or $a.Intro $a.Stats}}<section class="blk"><div class="sf-in intro{{if not $a.Stats}} solo{{end}}">{{if $a.Intro}}<div><h2 class="h2">公司简介</h2><div style="height:12px"></div>{{range $a.Intro}}<p>{{.}}</p>{{end}}</div>{{end}}
+  {{if $a.Stats}}<div class="sgrid">{{range $a.Stats}}<div><b><span data-count="{{.Value}}">{{.Value}}</span><small>{{.Unit}}</small></b><span>{{.Label}}</span></div>{{end}}</div>{{end}}</div></section>{{end}}
+{{if $a.Values}}<section class="blk alt"><div class="sf-in"><h2 class="h2">我们坚持的事</h2><div style="height:20px"></div>
+  <div class="vgrid">{{range $i, $v := $a.Values}}<div class="vcard rvx"><i>{{pad2 (add $i 1)}}</i><b>{{$v.Title}}</b><span>{{$v.Desc}}</span></div>{{end}}</div></div></section>{{end}}
+{{if $a.Timeline}}<section class="blk"><div class="sf-in"><h2 class="h2">发展历程</h2><div style="height:20px"></div>
+  <ol class="tl" style="grid-template-columns:repeat({{len $a.Timeline}},1fr)">{{range $a.Timeline}}<li><b>{{.Year}}</b><strong>{{.Title}}</strong><span>{{.Desc}}</span></li>{{end}}</ol></div></section>{{end}}
+{{if $a.Certs}}<section class="sec certs"><div class="sf-in"><div class="sec-head"><div class="eyebrow">QUALIFICATIONS</div><h2>资质与认证</h2></div><div class="cgrid">{{range $a.Certs}}{{template "cert" .}}{{end}}</div></div></section>{{end}}
+<section class="blk alt" id="contact"><div class="sf-in"><h2 class="h2">联系我们</h2><p class="h2sub">售前咨询、定制配置、商务合作都可以找我们</p>
+  <div class="contact2"><div class="cinfo">
+    {{with .Site.Phone}}<div><small>服务热线</small><b>{{.}}</b></div>{{end}}
+    {{with .Site.Email}}<div><small>邮箱</small><b>{{.}}</b></div>{{end}}
+    {{with .Site.QQ}}<div><small>QQ</small><b>{{.}}</b></div>{{end}}
+    {{with .Site.Hours}}<div><small>服务时间</small><b>{{.}}</b></div>{{end}}
+    <div><small>工单</small><b><a href="/console/support/tickets" style="color:var(--brand)">登录后提交工单 →</a></b></div>
+    {{with .Site.Address}}<div style="grid-column:1/-1"><small>公司地址</small><b>{{.}}</b></div>{{end}}
+  </div>
+  <form class="cform" id="lead-form" novalidate><h4>留下需求，我们会尽快联系你</h4>
+    <label>称呼<input name="name" maxlength="20" placeholder="怎么称呼你" required></label>
+    <label>联系方式<input name="contact" maxlength="50" placeholder="手机号或邮箱" required></label>
+    <label class="w">需求描述<textarea name="message" maxlength="500" placeholder="比如：需要 10 台香港云服务器，带宽 50M 以上" required></textarea></label>
+    <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+    <button class="btn btn-primary" type="submit">提交</button><p class="lead-tip" id="lead-tip" hidden></p></form>
+  </div></div></section>
+{{end}}

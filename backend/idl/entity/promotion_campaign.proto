@@ -1,0 +1,99 @@
+// idl/entity/promotion_campaign.proto; 营销活动实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// PromotionCampaign 营销活动（限时折扣；命中商品在时间窗内按活动价，
+// 与会员/代理折扣取更优，不叠乘）
+message PromotionCampaign {
+  option (orm.table) = "promotion_campaigns";
+  option (orm.table_comment) = "营销活动表";
+  option (orm.indexes) = { name: "idx_promo_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_promo_window" columns: "starts_at" };
+
+  // 活动ID
+  int64 id = 1 [
+    (orm.pk) = true,
+    (orm.auto) = true,
+    (orm.comment) = "活动ID"
+  ];
+
+  // 活动名称
+  string name = 2 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "活动名称"
+  ];
+
+  // 类型: 1限时折扣（v1 仅此）
+  int32 campaign_type = 3 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "类型: 1限时折扣"
+  ];
+
+  // 折扣率（0.80=8折）
+  string discount = 4 [
+    (orm.type) = "numeric(5,4)",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "折扣率"
+  ];
+
+  // 适用商品ID列表（jsonb 数组；空=全场）
+  optional string product_ids = 5 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "适用商品ID列表(空=全场)"
+  ];
+
+  // 开始时间
+  int64 starts_at = 6 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "开始时间"
+  ];
+
+  // 结束时间
+  int64 ends_at = 7 [
+    (orm.type) = "timestamptz",
+    (orm.not_null) = true,
+    (orm.comment) = "结束时间"
+  ];
+
+  // 活动文案（角标/横幅）
+  string banner_text = 8 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.default) = "''",
+    (orm.comment) = "活动文案"
+  ];
+
+  // 状态: 1启用 2停用（是否生效还取决于时间窗）
+  int32 status = 9 [
+    (orm.type) = "smallint",
+    (orm.not_null) = true,
+    (orm.default) = "1",
+    (orm.comment) = "状态: 1启用 2停用"
+  ];
+
+  // 创建时间
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+}

@@ -1,0 +1,54 @@
+// idl/entity/status_incident.proto; 故障与维护公告
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// StatusIncident 故障/计划维护公告（含进展更新）。
+message StatusIncident {
+  option (orm.table) = "status_incidents";
+  option (orm.table_comment) = "故障与维护公告";
+  option (orm.indexes) = { name: "idx_status_incidents_started" columns: "started_at" };
+
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "公告ID"];
+
+  string title = 2 [(orm.type) = "varchar(255)", (orm.not_null) = true, (orm.comment) = "标题"];
+
+  // 类型: 1故障 2计划维护
+  int32 incident_type = 3 [
+    (orm.type) = "smallint", (orm.not_null) = true, (orm.default) = "1", (orm.comment) = "类型: 1故障 2计划维护"
+  ];
+
+  // 影响级别: 1轻微 2中等 3严重
+  int32 impact = 4 [
+    (orm.type) = "smallint", (orm.not_null) = true, (orm.default) = "2", (orm.comment) = "影响级别"
+  ];
+
+  // 处理状态: 1调查中 2已定位 3修复中 4已恢复
+  int32 status = 5 [
+    (orm.type) = "smallint", (orm.not_null) = true, (orm.default) = "1",
+    (orm.comment) = "状态: 1调查中 2已定位 3修复中 4已恢复"
+  ];
+
+  // 受影响组件ID列表
+  optional string component_ids = 6 [(orm.type) = "jsonb", (orm.comment) = "受影响组件"];
+
+  // 进展更新（数组：{at,status,content}）
+  optional string updates = 7 [(orm.type) = "jsonb", (orm.comment) = "进展更新"];
+
+  int64 started_at = 8 [
+    (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "开始时间"
+  ];
+
+  optional int64 resolved_at = 9 [(orm.type) = "timestamptz", (orm.comment) = "恢复时间"];
+
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "创建时间"
+  ];
+  int64 updated_at = 11 [
+    (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "更新时间"
+  ];
+}

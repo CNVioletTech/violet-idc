@@ -1,0 +1,227 @@
+// idl/hertz/asset/asset.proto - 资产账户管理HTTP API定义
+syntax = "proto3";
+
+package asset;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/asset";
+
+// ==================== 数据模型 ====================
+
+// AssetAccountInfo 资产账户信息
+message AssetAccountInfo {
+  int64 id = 1; // 账户ID
+  int64 tenant_id = 2; // 租户ID
+  string tenant_name = 3; // 租户名称
+  int32 account_type = 4; // 账户类型: 1现金账户 2信用账户 3赠送账户
+  string balance = 5; // 可用余额
+  string frozen_amount = 6; // 冻结金额
+  string total_recharge = 7; // 累计充值
+  string total_consumption = 8; // 累计消费
+  string credit_limit = 9; // 信用额度
+  string currency = 10; // 货币
+  int32 status = 11; // 状态: 1正常 2冻结
+  google.protobuf.Struct extra = 12; // 扩展信息（JSON）
+  string created_at = 13; // 创建时间
+  string updated_at = 14; // 更新时间
+}
+
+// AssetTransactionInfo 资产流水信息
+message AssetTransactionInfo {
+  int64 id = 1; // 流水ID
+  string transaction_no = 2; // 流水号
+  int64 account_id = 3; // 账户ID
+  int64 tenant_id = 4; // 租户ID
+  int32 transaction_type = 5; // 交易类型: 1充值 2消费 3退款 4调整 5冻结 6解冻
+  string amount = 6; // 交易金额
+  string balance_before = 7; // 交易前余额
+  string balance_after = 8; // 交易后余额
+  string description = 9; // 描述
+  int64 related_id = 10; // 关联ID
+  string related_type = 11; // 关联类型（order/invoice/refund/manual）
+  string operator = 12; // 操作人
+  string remark = 13; // 备注
+  google.protobuf.Struct extra = 14; // 扩展信息（JSON）
+  string created_at = 15; // 创建时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListAssetAccountReq 管理端租户资产账户列表请求
+message AdminListAssetAccountReq {
+  int64 tenant_id = 1 [(api.path) = "tenantId", (api.vd) = "$>0"]; // 租户ID（路径参数）
+  optional int32 account_type = 2 [(api.query) = "account_type"]; // 账户类型筛选（可选）
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// AdminListAssetAccountResp 管理端租户资产账户列表响应
+message AdminListAssetAccountResp {
+  repeated AssetAccountInfo list = 1; // 账户列表
+  int64 count = 2; // 总数
+}
+
+// AdminAdjustAssetAccountReq 管理端调整余额请求（充值/扣款）
+message AdminAdjustAssetAccountReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账户ID（路径参数）
+  string amount = 2 [(api.body) = "amount", (api.vd) = "len($)>0"]; // 调整金额（必填，正数充值负数扣款）
+  string reason = 3 [(api.body) = "reason", (api.vd) = "len($)>0"]; // 调整原因（必填）
+  optional string remark = 4 [(api.body) = "remark"]; // 备注（可选）
+}
+
+// AdminFreezeAssetAccountReq 管理端冻结账户请求
+message AdminFreezeAssetAccountReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账户ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 冻结原因（可选）
+}
+
+// AdminUnfreezeAssetAccountReq 管理端解冻账户请求
+message AdminUnfreezeAssetAccountReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账户ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 解冻原因（可选）
+}
+
+// AdminListAssetTransactionReq 管理端资产流水请求
+message AdminListAssetTransactionReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账户ID（路径参数）
+  int32 page = 2 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 3 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 transaction_type = 4 [(api.query) = "transaction_type"]; // 交易类型筛选（可选）
+  optional string start_time = 5 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 6 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// AdminListAssetTransactionResp 管理端资产流水响应
+message AdminListAssetTransactionResp {
+  repeated AssetTransactionInfo list = 1; // 流水列表
+  int64 count = 2; // 总数
+}
+
+// ==================== 用户端请求 ====================
+
+// ListAssetAccountReq 用户端资产账户列表请求
+message ListAssetAccountReq {
+  optional int32 account_type = 1 [(api.query) = "account_type"]; // 账户类型筛选（可选）
+}
+
+// ListAssetAccountResp 用户端资产账户列表响应
+message ListAssetAccountResp {
+  repeated AssetAccountInfo list = 1; // 账户列表
+  int64 count = 2; // 总数
+}
+
+// ListAssetTransactionReq 用户端资产流水请求
+message ListAssetTransactionReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 账户ID（路径参数）
+  int32 page = 2 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 3 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 transaction_type = 4 [(api.query) = "transaction_type"]; // 交易类型筛选（可选）
+  optional string start_time = 5 [(api.query) = "start_time"]; // 开始时间筛选（可选）
+  optional string end_time = 6 [(api.query) = "end_time"]; // 结束时间筛选（可选）
+}
+
+// ListAssetTransactionResp 用户端资产流水响应
+message ListAssetTransactionResp {
+  repeated AssetTransactionInfo list = 1; // 流水列表
+  int64 count = 2; // 总数
+}
+
+// RechargeReq 用户端充值请求
+message RechargeReq {
+  string amount = 1 [(api.body) = "amount", (api.vd) = "len($)>0"]; // 充值金额（必填）
+  string pay_method = 2 [(api.body) = "pay_method", (api.vd) = "len($)>0"]; // 支付方式（必填: alipay/wechat/bank）
+  optional int32 account_type = 3 [(api.body) = "account_type"]; // 账户类型（可选，默认1现金账户）
+  optional string return_url = 4 [(api.body) = "return_url"]; // 支付回调URL（可选）
+}
+
+// RechargeResp 用户端充值响应
+message RechargeResp {
+  string order_no = 1; // 充值订单号（即支付单号）
+  string pay_url = 2; // 支付链接
+  string amount = 3; // 充值金额
+  string payment_no = 4; // 支付单号（线下渠道上传凭证时用）
+  string instructions = 5; // 付款指引（对公转账/USDT 等线下渠道）
+  bool manual = 6; // 需人工/外部确认到账
+}
+
+// ==================== 提现 (架构 §6.10 + §5.7) ====================
+
+// WithdrawReq 用户端提现请求
+message WithdrawReq {
+  int64 account_id = 1 [(api.body) = "account_id", (api.vd) = "$>0"]; // 来源账户
+  string amount = 2 [(api.body) = "amount", (api.vd) = "len($)>0"]; // 提现金额
+  string method = 3 [(api.body) = "method", (api.vd) = "len($)>0"]; // bank/alipay/wechat
+  optional string account_no = 4 [(api.body) = "account_no"]; // 收款账号
+  optional string account_holder = 5 [(api.body) = "account_holder"]; // 户名
+  optional string remark = 6 [(api.body) = "remark"];
+}
+
+// WithdrawResp 提现响应
+message WithdrawResp {
+  string withdraw_no = 1; // 提现单号
+  int32 status = 2; // 1 待审核
+  string amount = 3;
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// AssetService 资产账户管理服务
+service AssetService {
+  // ---- 管理端 ----
+
+  // AdminListAssetAccount 管理端租户资产账户列表
+  rpc AdminListAssetAccount(AdminListAssetAccountReq) returns (AdminListAssetAccountResp) {
+    option (api.get) = "/api/v1/admin/tenants/:tenantId/asset-accounts";
+  }
+
+  // AdminAdjustAssetAccount 管理端调整余额（充值/扣款）
+  rpc AdminAdjustAssetAccount(AdminAdjustAssetAccountReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/asset-accounts/:id/adjust";
+  }
+
+  // AdminFreezeAssetAccount 管理端冻结账户
+  rpc AdminFreezeAssetAccount(AdminFreezeAssetAccountReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/asset-accounts/:id/freeze";
+  }
+
+  // AdminUnfreezeAssetAccount 管理端解冻账户
+  rpc AdminUnfreezeAssetAccount(AdminUnfreezeAssetAccountReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/asset-accounts/:id/unfreeze";
+  }
+
+  // AdminListAssetTransaction 管理端资产流水
+  rpc AdminListAssetTransaction(AdminListAssetTransactionReq) returns (AdminListAssetTransactionResp) {
+    option (api.get) = "/api/v1/admin/asset-accounts/:id/transactions";
+  }
+
+  // ---- 用户端 ----
+
+  // ListAssetAccount 我的资产账户
+  rpc ListAssetAccount(ListAssetAccountReq) returns (ListAssetAccountResp) {
+    option (api.get) = "/api/v1/asset-accounts";
+  }
+
+  // ListAssetTransaction 资产流水
+  rpc ListAssetTransaction(ListAssetTransactionReq) returns (ListAssetTransactionResp) {
+    option (api.get) = "/api/v1/asset-accounts/:id/transactions";
+  }
+
+  // Recharge 充值
+  rpc Recharge(RechargeReq) returns (RechargeResp) {
+    option (api.post) = "/api/v1/asset-accounts/recharge";
+  }
+
+  // Withdraw 提现申请 (架构 §6.10)
+  rpc Withdraw(WithdrawReq) returns (WithdrawResp) {
+    option (api.post) = "/api/v1/asset-accounts/withdraw";
+  }
+}

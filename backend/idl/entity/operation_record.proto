@@ -1,0 +1,44 @@
+// idl/entity/operation_record.proto; 操作日志实体定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+message OperationRecord {
+  option (orm.table) = "operation_records";
+  option (orm.table_comment) = "操作日志表";
+  option (orm.indexes) = { name: "idx_operation_records_user_id" columns: "user_id" };
+  option (orm.indexes) = { name: "idx_operation_records_tenant_id" columns: "tenant_id" };
+  option (orm.indexes) = { name: "idx_operation_records_created_at" columns: "created_at" };
+  option (orm.indexes) = { name: "idx_operation_records_module" columns: "module" };
+  option (orm.foreign_keys) = {
+    column: "user_id"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: CASCADE
+  };
+
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+  int64 user_id = 2 [(orm.json_name) = "userId", (orm.type) = "bigint", (orm.not_null) = true, (orm.comment) = "管理员ID"];
+  string module = 3 [(orm.type) = "varchar(64)", (orm.not_null) = true, (orm.comment) = "操作模块"];
+  string description = 4 [(orm.type) = "varchar(255)", (orm.not_null) = true, (orm.comment) = "操作描述"];
+  optional string url = 5 [(orm.type) = "varchar(512)", (orm.comment) = "请求URL"];
+  optional string request_method = 6 [(orm.json_name) = "requestMethod", (orm.type) = "varchar(16)", (orm.comment) = "请求方式"];
+  optional string method = 7 [(orm.type) = "varchar(255)", (orm.comment) = "方法名"];
+  optional string params = 8 [(orm.type) = "text", (orm.comment) = "请求参数"];
+  optional string result = 9 [(orm.type) = "text", (orm.comment) = "返回结果"];
+  optional string error = 10 [(orm.type) = "text", (orm.comment) = "错误信息"];
+  optional string comments = 11 [(orm.type) = "text", (orm.comment) = "备注"];
+  int32 spend_time = 12 [(orm.json_name) = "spendTime", (orm.type) = "integer", (orm.default) = "0", (orm.comment) = "耗时(毫秒)"];
+  optional string os = 13 [(orm.type) = "varchar(64)", (orm.comment) = "操作系统"];
+  optional string device = 14 [(orm.type) = "varchar(128)", (orm.comment) = "设备信息"];
+  optional string browser = 15 [(orm.type) = "varchar(64)", (orm.comment) = "浏览器"];
+  optional string ip = 16 [(orm.type) = "varchar(64)", (orm.comment) = "IP地址"];
+  int32 status = 17 [(orm.type) = "smallint", (orm.default) = "0", (orm.not_null) = true, (orm.comment) = "操作状态: 0成功 1异常"];
+  int64 tenant_id = 18 [(orm.json_name) = "tenantId", (orm.type) = "bigint", (orm.default) = "0", (orm.not_null) = true, (orm.comment) = "租户ID"];
+  int64 created_at = 19 [(orm.json_name) = "createTime", (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "创建时间"];
+  int64 updated_at = 20 [(orm.json_name) = "updateTime", (orm.type) = "timestamptz", (orm.default) = "now()", (orm.not_null) = true, (orm.comment) = "更新时间"];
+}

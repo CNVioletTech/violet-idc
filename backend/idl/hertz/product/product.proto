@@ -1,0 +1,395 @@
+// idl/hertz/product/product.proto - 商品管理HTTP API定义
+syntax = "proto3";
+
+package product;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/product";
+
+// ==================== 数据模型 ====================
+
+// CloudResourceTypeInfo 云资源类型信息
+message CloudResourceTypeInfo {
+  int64 id = 1; // 资源类型ID
+  string name = 2; // 资源类型名称
+  string code = 3; // 资源类型编码（唯一标识）
+  string description = 4; // 描述
+  string icon = 5; // 图标
+  int32 sort_order = 6; // 排序
+  int32 status = 7; // 状态: 1启用 2禁用
+  string provisioner_type = 8; // 开通器类型（对接的 provisioner 插件名，如 mofang；manual=状态流转）
+  string created_at = 9; // 创建时间
+  string updated_at = 10; // 更新时间
+}
+
+// ProductCategoryInfo 商品分类信息（树形）
+message ProductCategoryInfo {
+  int64 id = 1; // 分类ID
+  int64 parent_id = 2; // 父分类ID（0为顶级）
+  string name = 3; // 分类名称
+  string code = 4; // 分类编码
+  string description = 5; // 描述
+  string icon = 6; // 图标
+  int32 sort_order = 7; // 排序
+  int32 status = 8; // 状态: 1启用 2禁用
+  repeated ProductCategoryInfo children = 9; // 子分类列表
+  string created_at = 10; // 创建时间
+  string updated_at = 11; // 更新时间
+  string badge = 12; // 角标（购买页分类导航里的短标签，如「不限流」）
+}
+
+// ProductInfo 商品信息
+message ProductInfo {
+  int64 id = 1; // 商品ID
+  string name = 2; // 商品名称
+  string code = 3; // 商品编码
+  int64 category_id = 4; // 分类ID
+  string category_name = 5; // 分类名称
+  int64 resource_type_id = 6; // 云资源类型ID
+  string resource_type_name = 7; // 云资源类型名称
+  string description = 8; // 商品描述
+  string short_description = 9; // 简短描述
+  string icon = 10; // 图标
+  string cover_image = 11; // 封面图
+  int32 billing_type = 12; // 计费类型: 1包周期 2按量 3一次性
+  int32 status = 13; // 状态: 1上架 2下架 3草稿
+  int32 sort_order = 14; // 排序
+  google.protobuf.Struct attributes = 15; // 商品属性（JSON）
+  google.protobuf.Struct extra = 16; // 扩展信息（JSON）
+  string created_at = 17; // 创建时间
+  string updated_at = 18; // 更新时间
+  map<string, string> provision_params = 19; // 开通参数（provisioner 用，如魔方云 os/region/node）
+}
+
+// ProductDetailInfo 商品详情（含规格和价格）
+message ProductDetailInfo {
+  ProductInfo product = 1; // 商品基本信息
+  repeated SpecTemplateInfo spec_templates = 2; // 规格模板列表
+  repeated PricingPlanBrief pricing_plans = 3; // 计价方案列表
+}
+
+// SpecTemplateInfo 规格模板信息（商品详情内嵌）
+message SpecTemplateInfo {
+  int64 id = 1; // 模板ID
+  string name = 2; // 规格名称（如CPU、内存、带宽）
+  string code = 3; // 规格编码
+  string input_type = 4; // 输入类型: select/input/slider
+  string unit = 5; // 单位（如核、GB、Mbps）
+  int32 required = 6; // 是否必选: 1是 0否
+  int32 sort_order = 7; // 排序
+  repeated SpecOptionInfo options = 8; // 规格选项列表
+  string min_value = 9; // 最小值（input/slider 类型）
+  string max_value = 10; // 最大值（input/slider 类型）
+  string step = 11; // 步长（input/slider 类型）
+  string default_value = 12; // 默认值
+  map<string, string> when = 13; // 显示条件：其它规格取这些值时才显示/生效（如 {"line_id":"2"} = 只有选了 2 号线路才显示这档带宽）
+}
+
+// SpecOptionInfo 规格选项信息
+message SpecOptionInfo {
+  int64 id = 1; // 选项ID
+  string label = 2; // 显示名称
+  string value = 3; // 选项值
+  string description = 4; // 描述
+  int32 sort_order = 5; // 排序
+  int32 status = 6; // 状态: 1启用 2禁用
+}
+
+// PricingPlanBrief 计价方案简要信息
+message PricingPlanBrief {
+  int64 id = 1; // 计价方案ID
+  string name = 2; // 方案名称
+  int32 billing_type = 3; // 计费类型
+  string base_price = 4; // 基础价格
+  string currency = 5; // 货币
+  string billing_cycle = 6; // 计费周期: monthly/quarterly/semi_annually/annually，空为隐式月付
+}
+
+// ==================== 云资源类型请求 ====================
+
+// ListCloudResourceTypeReq 云资源类型列表请求
+message ListCloudResourceTypeReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string name = 3 [(api.query) = "name"]; // 名称筛选（可选）
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// ListCloudResourceTypeResp 云资源类型列表响应
+message ListCloudResourceTypeResp {
+  repeated CloudResourceTypeInfo list = 1; // 列表
+  int64 count = 2; // 总数
+}
+
+// CreateCloudResourceTypeReq 创建云资源类型请求
+message CreateCloudResourceTypeReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 2 [(api.body) = "code"]; // 编码（可留空，后端自动生成）
+  optional string description = 3 [(api.body) = "description"]; // 描述（可选）
+  optional string icon = 4 [(api.body) = "icon"]; // 图标（可选）
+  optional int32 sort_order = 5 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 6 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional string provisioner_type = 7 [(api.body) = "provisioner_type"]; // 开通器类型（可选，默认 manual）
+}
+
+// UpdateCloudResourceTypeReq 更新云资源类型请求
+message UpdateCloudResourceTypeReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 编码（可选）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  optional string icon = 5 [(api.body) = "icon"]; // 图标（可选）
+  optional int32 sort_order = 6 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 状态（可选）
+  optional string provisioner_type = 8 [(api.body) = "provisioner_type"]; // 开通器类型（可选）
+}
+
+// DeleteCloudResourceTypeReq 删除云资源类型请求
+message DeleteCloudResourceTypeReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+}
+
+// ==================== 商品分类请求 ====================
+
+// ListProductCategoryReq 商品分类列表请求（树形）
+message ListProductCategoryReq {
+  optional int32 status = 1 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// ListProductCategoryResp 商品分类列表响应
+message ListProductCategoryResp {
+  repeated ProductCategoryInfo list = 1; // 分类树列表
+  int64 count = 2; // 总数
+}
+
+// CreateProductCategoryReq 创建商品分类请求
+message CreateProductCategoryReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 2 [(api.body) = "code"]; // 编码（可留空，后端自动生成）
+  optional int64 parent_id = 3 [(api.body) = "parent_id"]; // 父分类ID（可选，默认0顶级；只能是一级分类，最多两级）
+  optional string description = 4 [(api.body) = "description"]; // 描述（可选）
+  optional string icon = 5 [(api.body) = "icon"]; // 图标（可选）
+  optional int32 sort_order = 6 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional string badge = 8 [(api.body) = "badge"]; // 角标（可选）
+}
+
+// UpdateProductCategoryReq 更新商品分类请求
+message UpdateProductCategoryReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 编码（可选）
+  optional int64 parent_id = 4 [(api.body) = "parent_id"]; // 父分类ID（可选；只能是一级分类，已有子分类的不能再挂到别处）
+  optional string description = 5 [(api.body) = "description"]; // 描述（可选）
+  optional string icon = 6 [(api.body) = "icon"]; // 图标（可选）
+  optional int32 sort_order = 7 [(api.body) = "sort_order"]; // 排序（可选）
+  optional int32 status = 8 [(api.body) = "status"]; // 状态（可选）
+  optional string badge = 9 [(api.body) = "badge"]; // 角标（可选，传空串清除）
+}
+
+// DeleteProductCategoryReq 删除商品分类请求
+message DeleteProductCategoryReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // ID（路径参数）
+}
+
+// ==================== 商品请求 ====================
+
+// ListProductReq 商品列表请求（管理端）
+message ListProductReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string name = 3 [(api.query) = "name"]; // 名称筛选（可选）
+  optional int64 category_id = 4 [(api.query) = "category_id"]; // 分类筛选（可选）
+  optional int64 resource_type_id = 5 [(api.query) = "resource_type_id"]; // 资源类型筛选（可选）
+  optional int32 status = 6 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 billing_type = 7 [(api.query) = "billing_type"]; // 计费类型筛选（可选）
+}
+
+// ListProductResp 商品列表响应
+message ListProductResp {
+  repeated ProductInfo list = 1; // 商品列表
+  int64 count = 2; // 总数
+}
+
+// GetProductReq 获取商品详情请求
+message GetProductReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 商品ID（路径参数）
+}
+
+// CreateProductReq 创建商品请求
+message CreateProductReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 2 [(api.body) = "code"]; // 编码（可留空，后端自动生成）
+  int64 category_id = 3 [(api.body) = "category_id", (api.vd) = "$>0"]; // 分类ID（必填）
+  int64 resource_type_id = 4 [(api.body) = "resource_type_id", (api.vd) = "$>0"]; // 资源类型ID（必填）
+  optional string description = 5 [(api.body) = "description"]; // 描述（可选）
+  optional string short_description = 6 [(api.body) = "short_description"]; // 简短描述（可选）
+  optional string icon = 7 [(api.body) = "icon"]; // 图标（可选）
+  optional string cover_image = 8 [(api.body) = "cover_image"]; // 封面图（可选）
+  int32 billing_type = 9 [(api.body) = "billing_type", (api.vd) = "$>0"]; // 计费类型（必填）
+  optional int32 status = 10 [(api.body) = "status"]; // 状态（可选，默认3草稿）
+  map<string, string> provision_params = 20 [(api.body) = "provision_params"]; // 开通参数（可选）
+  optional int32 sort_order = 11 [(api.body) = "sort_order"]; // 排序（可选）
+  optional google.protobuf.Struct attributes = 12 [(api.body) = "attributes"]; // 商品属性（可选）
+  optional google.protobuf.Struct extra = 13 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// UpdateProductReq 更新商品请求
+message UpdateProductReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 商品ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 编码（可选）
+  optional int64 category_id = 4 [(api.body) = "category_id"]; // 分类ID（可选）
+  optional int64 resource_type_id = 5 [(api.body) = "resource_type_id"]; // 资源类型ID（可选）
+  optional string description = 6 [(api.body) = "description"]; // 描述（可选）
+  optional string short_description = 7 [(api.body) = "short_description"]; // 简短描述（可选）
+  optional string icon = 8 [(api.body) = "icon"]; // 图标（可选）
+  optional string cover_image = 9 [(api.body) = "cover_image"]; // 封面图（可选）
+  optional int32 billing_type = 10 [(api.body) = "billing_type"]; // 计费类型（可选）
+  optional int32 status = 11 [(api.body) = "status"]; // 状态（可选）
+  optional int32 sort_order = 12 [(api.body) = "sort_order"]; // 排序（可选）
+  optional google.protobuf.Struct attributes = 13 [(api.body) = "attributes"]; // 商品属性（可选）
+  optional google.protobuf.Struct extra = 14 [(api.body) = "extra"]; // 扩展信息（可选）
+  map<string, string> provision_params = 15 [(api.body) = "provision_params"]; // 开通参数（可选）
+}
+
+// DeleteProductReq 删除商品请求
+message DeleteProductReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 商品ID（路径参数）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListPublicProductReq 用户端商品列表请求（上架的）
+message ListPublicProductReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string name = 3 [(api.query) = "name"]; // 名称筛选（可选）
+  optional int64 category_id = 4 [(api.query) = "category_id"]; // 分类筛选（可选）
+  optional int64 resource_type_id = 5 [(api.query) = "resource_type_id"]; // 资源类型筛选（可选）
+}
+
+// ==================== 商品-资源域 (架构 §6.3) ====================
+
+// GetProductDomainsReq 商品资源域查询
+message GetProductDomainsReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 商品ID
+}
+
+// ProductDomainInfo 资源域信息
+message ProductDomainInfo {
+  int64 id = 1;
+  string code = 2; // cn-east-1
+  string name = 3; // 华东一区
+  string provider = 4; // self/aws/aliyun/...
+  int32 status = 5; // 1 active / 2 maintenance / 3 retired
+}
+
+// GetProductDomainsResp 商品资源域响应
+message GetProductDomainsResp {
+  repeated ProductDomainInfo list = 1;
+  int64 count = 2;
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// ProductService 商品管理服务
+service ProductService {
+  // ---- 云资源类型管理（管理端） ----
+
+  // ListCloudResourceType 云资源类型列表
+  rpc ListCloudResourceType(ListCloudResourceTypeReq) returns (ListCloudResourceTypeResp) {
+    option (api.get) = "/api/v1/admin/cloud-resource-types";
+  }
+
+  // CreateCloudResourceType 创建云资源类型
+  rpc CreateCloudResourceType(CreateCloudResourceTypeReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/cloud-resource-types";
+  }
+
+  // UpdateCloudResourceType 更新云资源类型
+  rpc UpdateCloudResourceType(UpdateCloudResourceTypeReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/cloud-resource-types/:id";
+  }
+
+  // DeleteCloudResourceType 删除云资源类型
+  rpc DeleteCloudResourceType(DeleteCloudResourceTypeReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/cloud-resource-types/:id";
+  }
+
+  // ---- 商品分类管理（管理端） ----
+
+  // ListProductCategory 商品分类列表（树形）
+  rpc ListProductCategory(ListProductCategoryReq) returns (ListProductCategoryResp) {
+    option (api.get) = "/api/v1/admin/product-categories";
+  }
+
+  // CreateProductCategory 创建商品分类
+  rpc CreateProductCategory(CreateProductCategoryReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/product-categories";
+  }
+
+  // UpdateProductCategory 更新商品分类
+  rpc UpdateProductCategory(UpdateProductCategoryReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/product-categories/:id";
+  }
+
+  // DeleteProductCategory 删除商品分类
+  rpc DeleteProductCategory(DeleteProductCategoryReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/product-categories/:id";
+  }
+
+  // ---- 商品管理（管理端） ----
+
+  // ListProduct 商品列表
+  rpc ListProduct(ListProductReq) returns (ListProductResp) {
+    option (api.get) = "/api/v1/admin/products";
+  }
+
+  // GetProduct 商品详情
+  rpc GetProduct(GetProductReq) returns (ProductDetailInfo) {
+    option (api.get) = "/api/v1/admin/products/:id";
+  }
+
+  // CreateProduct 创建商品
+  rpc CreateProduct(CreateProductReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/products";
+  }
+
+  // UpdateProduct 更新商品
+  rpc UpdateProduct(UpdateProductReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/products/:id";
+  }
+
+  // DeleteProduct 删除商品
+  rpc DeleteProduct(DeleteProductReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/products/:id";
+  }
+
+  // ---- 用户端 ----
+
+  // ListPublicProduct 用户端商品列表（上架的）
+  rpc ListPublicProduct(ListPublicProductReq) returns (ListProductResp) {
+    option (api.get) = "/api/v1/products";
+  }
+
+  // GetPublicProduct 用户端商品详情（含规格和价格）
+  rpc GetPublicProduct(GetProductReq) returns (ProductDetailInfo) {
+    option (api.get) = "/api/v1/products/:id";
+  }
+
+  // GetProductDomains 商品支持的资源域列表 (架构 §6.3)
+  rpc GetProductDomains(GetProductDomainsReq) returns (GetProductDomainsResp) {
+    option (api.get) = "/api/v1/catalog/products/:id/domains";
+  }
+}

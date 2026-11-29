@@ -1,0 +1,384 @@
+/*
+ * 域名各页面共用的样式（dm- 前缀）。
+ * 查询页、已选域名面板的数值来自原型 reports/console-2026-11.prototype.html 的「域名查询加车」，逐项量过。
+ * 颜色跟主题变量走；绿、橙、红三个状态色和 styles/console.css 里的一致。
+ */
+
+/* 页头：标题加一句说明，白底通栏（和选购页、购物车同一种） */
+.dm-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 14px 16px;
+  background: hsl(var(--card));
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.dm-head h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.dm-head .sp {
+  flex: 1;
+}
+
+.dm-head-ic {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+/* 只启用了测试注册商时的小标记 */
+.dm-test {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  color: #b4540a;
+  background: #fdf1e3;
+  border-radius: 3px;
+}
+
+.dm-page {
+  padding: 16px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 左边内容、右边吸顶面板 */
+.dm-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 12px;
+  align-items: start;
+}
+
+.dm-sec {
+  margin-bottom: 12px;
+}
+
+/* 卡片标题：14px 加粗，右边可以带一句小字或链接 */
+.dm-h2 {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 14px 16px 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dm-h2 small,
+.dm-h2 a,
+.dm-h2 button {
+  font-size: 12px;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+.dm-h2 a,
+.dm-h2 button {
+  color: hsl(var(--primary));
+}
+
+.dm-pad {
+  padding: 14px 16px 16px;
+}
+
+.dm-side {
+  position: sticky;
+  top: 12px;
+}
+
+/* 大号按钮：查询、去结算 */
+.dm-lg {
+  justify-content: center;
+  height: 40px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+/* 提示条 */
+.dm-note {
+  padding: 10px 12px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.dm-note--warn {
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+.dm-note--info {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+}
+
+.dm-note--bad {
+  color: #c62f2f;
+  background: #fdecec;
+}
+
+.dm-note a,
+.dm-note button {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.dm-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 方角的小标签：可以注册 / 已被注册 */
+.dm-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 3px;
+}
+
+.dm-badge--ok {
+  color: #18794e;
+  background: #e8f5ee;
+}
+
+.dm-badge--no {
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--muted));
+}
+
+.dm-badge--warn {
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+/* 行内的类型标记：域名 */
+.dm-kind {
+  padding: 0 6px;
+  margin-right: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  color: hsl(var(--primary));
+  white-space: nowrap;
+  background: hsl(var(--primary) / 9%);
+  border-radius: 3px;
+}
+
+/* 可选卡片：持有人模板、DNS 方式 */
+.dm-radios {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 360px));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dm-radio {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  cursor: pointer;
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.dm-radio.on {
+  background: hsl(var(--primary) / 9%);
+  border-color: hsl(var(--primary));
+}
+
+.dm-radio.off {
+  color: hsl(var(--muted-foreground));
+  cursor: not-allowed;
+  background: hsl(var(--muted) / 45%);
+}
+
+.dm-radio input {
+  margin-top: 4px;
+  accent-color: hsl(var(--primary));
+}
+
+.dm-radio b {
+  font-weight: 600;
+}
+
+.dm-radio span {
+  min-width: 0;
+}
+
+.dm-label {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.dm-label:first-child {
+  margin-top: 0;
+}
+
+.dm-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.dm-check input {
+  accent-color: hsl(var(--primary));
+}
+
+/* 多行输入：批量域名、DNS 服务器 */
+.dm-area {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+  font: inherit;
+  line-height: 1.7;
+  color: inherit;
+  resize: vertical;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.dm-area:focus {
+  border-color: hsl(var(--primary));
+}
+
+.dm-select {
+  height: 32px;
+  padding: 0 8px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.dm-select:focus {
+  border-color: hsl(var(--primary));
+}
+
+/* 列表上方的筛选条 */
+.dm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+}
+
+.dm-bar .sp {
+  flex: 1;
+}
+
+.dm-search {
+  width: 240px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  color: inherit;
+  outline: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.dm-search:focus {
+  border-color: hsl(var(--primary));
+}
+
+.dm-name {
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  word-break: break-all;
+}
+
+a.dm-name:hover {
+  color: hsl(var(--primary));
+}
+
+.dm-check-col {
+  width: 36px;
+}
+
+.dm-check-col input {
+  width: 14px;
+  height: 14px;
+  accent-color: hsl(var(--primary));
+}
+
+/* 键值清单：左边名称，右边值 */
+.dm-kv {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  font-size: 13px;
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.dm-kv:first-child {
+  border-top: 0;
+}
+
+.dm-kv > :first-child {
+  flex: none;
+  color: hsl(var(--muted-foreground));
+}
+
+.dm-kv > :last-child {
+  min-width: 0;
+  text-align: right;
+  word-break: break-all;
+}
+
+.dm-money {
+  font-weight: 600;
+  color: #c62f2f;
+}
+
+/* 弹窗里的按钮行 */
+.dm-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+@media (width <= 980px) {
+  .dm-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dm-side {
+    position: static;
+  }
+}
+
+@media (width <= 640px) {
+  .dm-page {
+    padding: 12px;
+  }
+
+  /* 标题右边的说明太长时换到标题下面，不把标题挤成一个字一行 */
+  .dm-h2 {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .dm-radios {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

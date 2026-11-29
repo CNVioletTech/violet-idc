@@ -1,0 +1,126 @@
+// idl/hertz/admin_menu/admin_menu.proto - 菜单HTTP API定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package admin_menu;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_menu";
+
+// ==================== 数据模型 ====================
+
+// MenuInfo 菜单信息（匹配 EleAdmin Plus 格式）
+message MenuInfo {
+  int64 id = 1 [(api.body) = "menuId"];
+  int64 parentId = 2;
+  string title = 3;
+  string path = 4;
+  string component = 5;
+  int32 menuType = 6;
+  int32 sortNumber = 7;
+  string authority = 8;
+  string icon = 9;
+  bool hide = 10;
+  string meta = 11;
+  bool deleted = 12;
+  int64 tenantId = 13;
+  string createTime = 14;
+  string updateTime = 15;
+  repeated MenuInfo children = 16;
+  optional bool checked = 17;
+}
+
+// ==================== 请求消息 ====================
+
+// ListMenuReq 获取菜单列表请求
+message ListMenuReq {
+  optional int64 parentId = 1 [(api.query) = "parentId"];
+  optional int64 tenantId = 2 [(api.query) = "tenantId"];
+  optional string title = 3 [(api.query) = "title"];
+  optional int32 menuType = 4 [(api.query) = "menuType"];
+  optional string authority = 5 [(api.query) = "authority"];
+  optional string path = 6 [(api.query) = "path"];
+}
+
+// ListMenuResp 获取菜单列表响应
+message ListMenuResp {
+  repeated MenuInfo list = 1;
+  int64 count = 2;
+}
+
+// GetMenuReq 获取单个菜单详情请求
+message GetMenuReq {
+  int64 menuId = 1 [(api.path) = "menuId", (api.vd) = "$>0"];
+}
+
+// CreateMenuReq 创建菜单请求
+message CreateMenuReq {
+  optional int64 parentId = 1 [(api.body) = "parentId"];
+  string title = 2 [(api.body) = "title", (api.vd) = "len($)>0 && len($)<=64"];
+  optional string path = 3 [(api.body) = "path"];
+  optional string component = 4 [(api.body) = "component"];
+  int32 menuType = 5 [(api.body) = "menuType", (api.vd) = "$>=0 && $<=1"];
+  optional int32 sortNumber = 6 [(api.body) = "sortNumber"];
+  optional string authority = 7 [(api.body) = "authority"];
+  optional string icon = 8 [(api.body) = "icon"];
+  optional bool hide = 9 [(api.body) = "hide"];
+  optional string meta = 10 [(api.body) = "meta"];
+  int64 tenantId = 11 [(api.body) = "tenantId"];
+}
+
+// UpdateMenuReq 更新菜单请求
+message UpdateMenuReq {
+  int64 menuId = 1 [(api.path) = "menuId", (api.vd) = "$>0"];
+  optional int64 parentId = 2 [(api.body) = "parentId"];
+  optional string title = 3 [(api.body) = "title"];
+  optional string path = 4 [(api.body) = "path"];
+  optional string component = 5 [(api.body) = "component"];
+  optional int32 menuType = 6 [(api.body) = "menuType"];
+  optional int32 sortNumber = 7 [(api.body) = "sortNumber"];
+  optional string authority = 8 [(api.body) = "authority"];
+  optional string icon = 9 [(api.body) = "icon"];
+  optional bool hide = 10 [(api.body) = "hide"];
+  optional string meta = 11 [(api.body) = "meta"];
+  optional int64 tenantId = 12 [(api.body) = "tenantId"];
+}
+
+// DeleteMenuReq 删除菜单请求
+message DeleteMenuReq {
+  int64 menuId = 1 [(api.path) = "menuId", (api.vd) = "$>0"];
+}
+
+// ==================== 响应消息 ====================
+
+message CommonResp {
+  int32 code = 1;
+  string msg = 2;
+}
+
+// ==================== 服务定义 ====================
+
+service AdminMenuService {
+  // ListMenu 获取菜单列表（不分页，返回全部）
+  rpc ListMenu(ListMenuReq) returns (ListMenuResp) {
+    option (api.get) = "/api/v1/admin/menus";
+  }
+
+  // GetMenu 获取单个菜单详情
+  rpc GetMenu(GetMenuReq) returns (MenuInfo) {
+    option (api.get) = "/api/v1/admin/menus/:menuId";
+  }
+
+  // CreateMenu 创建新菜单
+  rpc CreateMenu(CreateMenuReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/menus";
+  }
+
+  // UpdateMenu 更新菜单信息
+  rpc UpdateMenu(UpdateMenuReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/menus/:menuId";
+  }
+
+  // DeleteMenu 删除菜单
+  rpc DeleteMenu(DeleteMenuReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/menus/:menuId";
+  }
+}

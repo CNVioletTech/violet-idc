@@ -1,0 +1,157 @@
+import { reactive, shallowRef } from 'vue';
+
+import { updatePreferences } from '@vben/preferences';
+
+import { requestClient } from '#/api/request';
+import { overridesPreferences } from '#/preferences';
+
+import { editionHas } from './edition';
+
+/**
+ * 站点信息：站名、logo、标语、品牌主色、登录页的背景图 / 卖点 / 公告。
+ * 来自后台「站点信息」，登录前就能取。全站只取一次，登录页和控制台外壳共用。
+ */
+export interface SellingPoint {
+  desc: string;
+  title: string;
+}
+
+export const site = reactive({
+  brandColor: '',
+  /**
+   * 功能开关（后台「站点信息 › 功能开关」）：关掉的功能客户端不显示入口。
+   * 没配或取不到一律当作开着——别因为一次请求失败把客户的发票入口藏起来。
+   */
+  features: {
+    // 访问密钥、实例过户是商业版功能，这一版可能没有：默认当没有，确认有了才显示。
+    // 实例过户看站点信息里有没有 features.instance_transfer 这一项（没有这个功能的版本不会有这个键）；
+    // 访问密钥没有站点开关，登录后探一次接口，见 console/features.ts
+    access_key: false,
+    contract: true,
+    icp: true,
+    instance_transfer: false,
+    invoice: true,
+    realname: true,
+    reseller: true,
+  } as Record<string, boolean>,
+  loaded: false,
+  loginBackground: '',
+  loginNotice: '',
+  loginPoints: [] as SellingPoint[],
+  logo: '',
+  name: '',
+  slogan: '',
+});
+
+/**
+ * 官网装修的内容块（features / faqs / guarantees …），原样留着。
+ * 访客选购页借用其中几块（见 api/storefront.ts），没配的块就没有这个键。
+ */
+export const siteBlocks = shallowRef<Record<string, { payload?: unknown }>>({});
+
+/** 站点信息里有哪些键。有的功能这一版没有，就看对应的键在不在（见 console/features.ts） */
+export const siteKeys = shallowRef<Set<string>>(new Set());
+
+/** 菜单定制的原始配置（JSON 字符串）。客户端菜单怎么套用见 console/menu-custom.ts */
+export const menuCustomRaw = shallowRef('');
+
+function parsePoints(raw?: string): SellingPoint[] {
+  try {
+    const list = JSON.parse((raw || '').trim() || '[]');
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((p: any) => ({
+        desc: String(p?.desc ?? '').trim(),
+        title: String(p?.title ?? '').trim(),
+      }))
+      .filter((p) => p.title)
+      .slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+/** 只接受站内路径或 http(s) 地址，别的（javascript: 等）一律当没配 */
+const safeUrl = (v?: string) => {
+  const s = (v || '').trim();
+  return /^(?:https?:\/\/|\/)/.test(s) ? s : '';
+};
+
+/**
+ * 没配 logo 时，站名前面那个方块字标里的字：站名的第一个字，和官网页头一样（官网也是取站名首字）。
+ * 站名没配时用 S。
+ */
+export function siteInitial(name: string = site.name) {
+  return [...name.trim()][0] ?? 'S';
+}
+
+let pending: Promise<void> | undefined;
+
+/**
+ * force：重新取一次。后台改了站点信息（品牌主色、站名）以后调，本页面就换上新的；
+ * 带个时间戳绕过浏览器缓存（这个接口回的 Cache-Control 允许缓存 15 秒）。
+ */
+export function loadSite(force = false): Promise<void> {
+  if (force) pending = undefined;
+  pending ??= (async () => {
+    try {
+      const d = await requestClient.get<{
+        blocks?: Record<string, { payload?: unknown }>;
+        site?: Record<string, string>;
+      }>('/v1/site/bootstrap', {
+        ...(force ? { params: { _: Date.now() } } : {}),
+        silent: true,
+      } as any);
+      const s = d?.site ?? {};
+      siteBlocks.value = d?.blocks ?? {};
+      siteKeys.value = new Set(Object.keys(s));
+      menuCustomRaw.value = (s['menu.custom'] || '').trim();
+      site.name = (s['site.name'] || '').trim();
+      site.logo = safeUrl(s['site.logo']);
+      site.slogan = (s['site.slogan'] || '').trim();
+      site.loginBackground = safeUrl(s['login.background']);
+      site.loginNotice = (s['login.notice'] || '').trim();
+      site.loginPoints = parsePoints(s['login.selling_points']);
+      site.brandColor = (s['site.brand_color'] || '').trim();
+      for (const k of Object.keys(site.features)) {
+        const v = s[`features.${k}`];
+        if (v !== undefined && v !== null && v !== '') {
+          site.features[k] = String(v).trim() !== 'false';
+        }
+      }
+      // 品牌主色：后台配了就让整个控制台（客户端和管理后台）跟着走；没配用默认蓝。
+      // 偏好存在浏览器本地，清掉品牌色时要显式改回默认，不然一直是上次的颜色
+      updatePreferences({
+        theme: {
+          colorPrimary: /^#[\da-f]{6}$/i.test(site.brandColor)
+            ? site.brandColor
+            : (overridesPreferences.theme?.colorPrimary ?? 'hsl(228 82% 55%)'),
+        },
+      });
+      if (site.name)
+        document.title = document.title.replace(/控制台$/, site.name);
+    } catch {
+      /* 取不到就用默认值：站名显示「控制台」，主色用默认蓝 */
+    } finally {
+      site.loaded = true;
+    }
+  })();
+  return pending;
+}
+
+/**
+ * 站点开关对应的版本功能键（docs/editions.md）：名字不一样的写在这里，其余同名
+ * （contract、realname、reseller、access_key、instance_transfer）。
+ */
+const EDITION_OF: Record<string, string> = { invoice: 'fapiao' };
+
+/**
+ * 这个功能有没有开：这一版得有（社区版没有商业版功能，见 console/edition.ts），后台也没关掉。
+ * 不认识的名字、没有名字都算开着
+ */
+export const featureOn = (name?: string) =>
+  !name || (featureInEdition(name) && site.features[name] !== false);
+
+/** 这个站点开关对应的功能这一版有没有（不管后台开没开）。菜单定制页的客户端菜单树用 */
+export const featureInEdition = (name?: string) =>
+  !name || editionHas(EDITION_OF[name] ?? name);

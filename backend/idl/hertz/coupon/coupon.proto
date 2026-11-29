@@ -1,0 +1,241 @@
+// idl/hertz/coupon/coupon.proto - 优惠券管理HTTP API定义
+syntax = "proto3";
+
+package coupon;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/coupon";
+
+// ==================== 数据模型 ====================
+
+// CouponTemplateInfo 优惠券模板信息
+message CouponTemplateInfo {
+  int64 id = 1; // 模板ID
+  string name = 2; // 模板名称
+  string code = 3; // 模板编码
+  int32 coupon_type = 4; // 优惠券类型: 1满减 2折扣 3固定金额 4免费试用
+  string discount_value = 5; // 优惠值（金额或折扣率）
+  string min_order_amount = 6; // 最低订单金额
+  string max_discount_amount = 7; // 最大优惠金额（折扣券适用）
+  string currency = 8; // 货币
+  int32 validity_type = 9; // 有效期类型: 1固定日期 2领取后N天
+  string valid_start = 10; // 有效期开始（固定日期类型）
+  string valid_end = 11; // 有效期结束（固定日期类型）
+  int32 validity_days = 12; // 有效天数（领取后N天类型）
+  int32 total_count = 13; // 发行总量（-1不限）
+  int32 issued_count = 14; // 已发放数量
+  int32 used_count = 15; // 已使用数量
+  int32 per_user_limit = 16; // 每人限领数量
+  google.protobuf.Struct applicable_products = 17; // 适用商品范围（JSON）
+  google.protobuf.Struct applicable_categories = 18; // 适用分类范围（JSON）
+  string description = 19; // 描述
+  int32 status = 20; // 状态: 1启用 2禁用 3已过期
+  google.protobuf.Struct extra = 21; // 扩展信息（JSON）
+  string created_at = 22; // 创建时间
+  string updated_at = 23; // 更新时间
+}
+
+// CouponInfo 优惠券信息
+message CouponInfo {
+  int64 id = 1; // 优惠券ID
+  int64 template_id = 2; // 模板ID
+  string template_name = 3; // 模板名称
+  string coupon_code = 4; // 券码
+  int32 coupon_type = 5; // 优惠券类型
+  string discount_value = 6; // 优惠值
+  string min_order_amount = 7; // 最低订单金额
+  string max_discount_amount = 8; // 最大优惠金额
+  string currency = 9; // 货币
+  int64 tenant_id = 10; // 所属租户ID
+  int64 user_id = 11; // 所属用户ID
+  string username = 12; // 用户名
+  int32 status = 13; // 状态: 1未使用 2已使用 3已过期 4已作废
+  string valid_start = 14; // 有效期开始
+  string valid_end = 15; // 有效期结束
+  int64 used_order_id = 16; // 使用的订单ID
+  string used_at = 17; // 使用时间
+  string created_at = 18; // 创建时间
+  string updated_at = 19; // 更新时间
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListCouponTemplateReq 管理端优惠券模板列表请求
+message AdminListCouponTemplateReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional string name = 3 [(api.query) = "name"]; // 名称筛选（可选）
+  optional int32 coupon_type = 4 [(api.query) = "coupon_type"]; // 类型筛选（可选）
+  optional int32 status = 5 [(api.query) = "status"]; // 状态筛选（可选）
+}
+
+// AdminListCouponTemplateResp 管理端优惠券模板列表响应
+message AdminListCouponTemplateResp {
+  repeated CouponTemplateInfo list = 1; // 模板列表
+  int64 count = 2; // 总数
+}
+
+// AdminCreateCouponTemplateReq 管理端创建优惠券模板请求
+message AdminCreateCouponTemplateReq {
+  string name = 1 [(api.body) = "name", (api.vd) = "len($)>=2"]; // 名称（必填）
+  string code = 2 [(api.body) = "code", (api.vd) = "len($)>=2"]; // 编码（必填）
+  int32 coupon_type = 3 [(api.body) = "coupon_type", (api.vd) = "$>0"]; // 类型（必填）
+  string discount_value = 4 [(api.body) = "discount_value", (api.vd) = "len($)>0"]; // 优惠值（必填）
+  optional string min_order_amount = 5 [(api.body) = "min_order_amount"]; // 最低订单金额（可选）
+  optional string max_discount_amount = 6 [(api.body) = "max_discount_amount"]; // 最大优惠金额（可选）
+  optional string currency = 7 [(api.body) = "currency"]; // 货币（可选，默认CNY）
+  int32 validity_type = 8 [(api.body) = "validity_type", (api.vd) = "$>0"]; // 有效期类型（必填）
+  optional string valid_start = 9 [(api.body) = "valid_start"]; // 有效期开始（可选）
+  optional string valid_end = 10 [(api.body) = "valid_end"]; // 有效期结束（可选）
+  optional int32 validity_days = 11 [(api.body) = "validity_days"]; // 有效天数（可选）
+  optional int32 total_count = 12 [(api.body) = "total_count"]; // 发行总量（可选，默认-1不限）
+  optional int32 per_user_limit = 13 [(api.body) = "per_user_limit"]; // 每人限领（可选，默认1）
+  optional google.protobuf.Struct applicable_products = 14 [(api.body) = "applicable_products"]; // 适用商品（可选）
+  optional google.protobuf.Struct applicable_categories = 15 [(api.body) = "applicable_categories"]; // 适用分类（可选）
+  optional string description = 16 [(api.body) = "description"]; // 描述（可选）
+  optional int32 status = 17 [(api.body) = "status"]; // 状态（可选，默认1启用）
+  optional google.protobuf.Struct extra = 18 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// AdminUpdateCouponTemplateReq 管理端更新优惠券模板请求
+message AdminUpdateCouponTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  optional string name = 2 [(api.body) = "name"]; // 名称（可选）
+  optional string code = 3 [(api.body) = "code"]; // 编码（可选）
+  optional int32 coupon_type = 4 [(api.body) = "coupon_type"]; // 类型（可选）
+  optional string discount_value = 5 [(api.body) = "discount_value"]; // 优惠值（可选）
+  optional string min_order_amount = 6 [(api.body) = "min_order_amount"]; // 最低订单金额（可选）
+  optional string max_discount_amount = 7 [(api.body) = "max_discount_amount"]; // 最大优惠金额（可选）
+  optional string currency = 8 [(api.body) = "currency"]; // 货币（可选）
+  optional int32 validity_type = 9 [(api.body) = "validity_type"]; // 有效期类型（可选）
+  optional string valid_start = 10 [(api.body) = "valid_start"]; // 有效期开始（可选）
+  optional string valid_end = 11 [(api.body) = "valid_end"]; // 有效期结束（可选）
+  optional int32 validity_days = 12 [(api.body) = "validity_days"]; // 有效天数（可选）
+  optional int32 total_count = 13 [(api.body) = "total_count"]; // 发行总量（可选）
+  optional int32 per_user_limit = 14 [(api.body) = "per_user_limit"]; // 每人限领（可选）
+  optional google.protobuf.Struct applicable_products = 15 [(api.body) = "applicable_products"]; // 适用商品（可选）
+  optional google.protobuf.Struct applicable_categories = 16 [(api.body) = "applicable_categories"]; // 适用分类（可选）
+  optional string description = 17 [(api.body) = "description"]; // 描述（可选）
+  optional int32 status = 18 [(api.body) = "status"]; // 状态（可选）
+  optional google.protobuf.Struct extra = 19 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// AdminDeleteCouponTemplateReq 管理端删除优惠券模板请求
+message AdminDeleteCouponTemplateReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+}
+
+// AdminGenerateCouponReq 管理端生成优惠券请求（批量）
+message AdminGenerateCouponReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  int32 count = 2 [(api.body) = "count", (api.vd) = "$>0"]; // 生成数量（必填）
+  optional string prefix = 3 [(api.body) = "prefix"]; // 券码前缀（可选）
+}
+
+// AdminIssueCouponReq 管理端发放优惠券给用户请求
+message AdminIssueCouponReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 模板ID（路径参数）
+  repeated int64 user_ids = 2 [(api.body) = "user_ids"]; // 用户ID列表（必填）
+  optional int32 count_per_user = 3 [(api.body) = "count_per_user"]; // 每人发放数量（可选，默认1）
+}
+
+// AdminListCouponReq 管理端优惠券列表请求
+message AdminListCouponReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 template_id = 3 [(api.query) = "template_id"]; // 模板ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional int32 status = 5 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string coupon_code = 6 [(api.query) = "coupon_code"]; // 券码筛选（可选）
+}
+
+// AdminListCouponResp 管理端优惠券列表响应
+message AdminListCouponResp {
+  repeated CouponInfo list = 1; // 优惠券列表
+  int64 count = 2; // 总数
+}
+
+// ==================== 用户端请求 ====================
+
+// ListCouponReq 用户端我的优惠券列表请求
+message ListCouponReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 coupon_type = 4 [(api.query) = "coupon_type"]; // 类型筛选（可选）
+}
+
+// ListCouponResp 用户端我的优惠券列表响应
+message ListCouponResp {
+  repeated CouponInfo list = 1; // 优惠券列表
+  int64 count = 2; // 总数
+}
+
+// RedeemCouponReq 用户端兑换优惠券请求（输入券码）
+message RedeemCouponReq {
+  string coupon_code = 1 [(api.body) = "coupon_code", (api.vd) = "len($)>=6"]; // 券码（必填）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// CouponService 优惠券管理服务
+service CouponService {
+  // ---- 管理端 ----
+
+  // AdminListCouponTemplate 管理端模板列表
+  rpc AdminListCouponTemplate(AdminListCouponTemplateReq) returns (AdminListCouponTemplateResp) {
+    option (api.get) = "/api/v1/admin/coupon-templates";
+  }
+
+  // AdminCreateCouponTemplate 管理端创建模板
+  rpc AdminCreateCouponTemplate(AdminCreateCouponTemplateReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/coupon-templates";
+  }
+
+  // AdminUpdateCouponTemplate 管理端更新模板
+  rpc AdminUpdateCouponTemplate(AdminUpdateCouponTemplateReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/coupon-templates/:id";
+  }
+
+  // AdminDeleteCouponTemplate 管理端删除模板
+  rpc AdminDeleteCouponTemplate(AdminDeleteCouponTemplateReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/coupon-templates/:id";
+  }
+
+  // AdminGenerateCoupon 管理端生成优惠券（批量）
+  rpc AdminGenerateCoupon(AdminGenerateCouponReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/coupon-templates/:id/generate";
+  }
+
+  // AdminIssueCoupon 管理端发放优惠券给用户
+  rpc AdminIssueCoupon(AdminIssueCouponReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/coupon-templates/:id/issue";
+  }
+
+  // AdminListCoupon 管理端优惠券列表
+  rpc AdminListCoupon(AdminListCouponReq) returns (AdminListCouponResp) {
+    option (api.get) = "/api/v1/admin/coupons";
+  }
+
+  // ---- 用户端 ----
+
+  // ListCoupon 我的优惠券
+  rpc ListCoupon(ListCouponReq) returns (ListCouponResp) {
+    option (api.get) = "/api/v1/coupons";
+  }
+
+  // RedeemCoupon 兑换优惠券（输入券码）
+  rpc RedeemCoupon(RedeemCouponReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/coupons/redeem";
+  }
+}

@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="登录">登录</title>
+<link rel="stylesheet" href="shop.css">
+<style>
+.sc-tabs { display:flex; gap:18px; margin-bottom:14px; font-size:14px }
+.sc-tabs a { color:var(--sc-ink-2); cursor:pointer; padding-bottom:6px; border-bottom:2px solid transparent }
+.sc-tabs a.on { color:var(--sc-primary); border-bottom-color:var(--sc-primary); font-weight:600 }
+.sc-row { display:flex; gap:8px; align-items:center }
+.sc-row input { flex:1 }
+.sc-cap-img { width:120px; height:40px; border:1px solid #dcdfe6; border-radius:6px; cursor:pointer; background:#fff; object-fit:contain }
+.sc-cap-click { border:1px solid #dcdfe6; border-radius:6px; padding:8px; background:#fff }
+.sc-cap-click .head { display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:6px }
+.sc-cap-click .head span { flex:1 }
+.sc-cap-click .head img { width:24px; height:24px; border:1px solid #eee; border-radius:4px }
+.sc-cap-canvas { position:relative; line-height:0; cursor:crosshair; user-select:none }
+.sc-cap-canvas img { width:100%; display:block; border-radius:4px }
+.sc-cap-dot { position:absolute; width:20px; height:20px; margin:-10px 0 0 -10px; border-radius:50%; background:var(--sc-primary); color:#fff; font-size:12px; line-height:20px; text-align:center; box-shadow:0 0 0 2px #fff }
+.sc-hint { font-size:12px; color:var(--sc-ink-2); margin:4px 0 0 }
+.sc-agree { font-size:13px; margin-top:10px; display:flex; flex-wrap:wrap; align-items:center; gap:2px }
+.sc-agree:empty { display:none }
+.sc-agree a { color:var(--sc-primary) }
+</style>
+</head>
+<body>
+<div id="sc-header"></div>
+<main class="sc-main" style="max-width:440px">
+  <div class="sc-panel sc-form">
+    <div class="sc-tabs" id="tabs"></div>
+
+    <!-- 密码登录 -->
+    <section data-tab="pwd">
+      <label data-i18n="login.username">账号</label>
+      <input id="u" autocomplete="username" placeholder="用户名 / 邮箱 / 手机号">
+      <label data-i18n="login.password">密码</label>
+      <input id="p" type="password" autocomplete="current-password" placeholder="至少 6 位" data-i18n-attr="placeholder:至少 6 位">
+      <div id="cap-pwd"></div>
+      <div class="sc-agree" data-agree></div>
+      <button class="sc-btn" id="go-pwd" style="width:100%;margin-top:18px" data-i18n="login.title">登录</button>
+      <p class="sc-hint" style="text-align:right"><a href="javascript:;" id="to-reset" hidden>忘记密码？</a></p>
+    </section>
+
+    <!-- 验证码登录 -->
+    <section data-tab="code" hidden>
+      <label id="code-target-label">邮箱 / 手机号</label>
+      <input id="code-target" placeholder="邮箱或手机号">
+      <div id="cap-code"></div>
+      <label>验证码</label>
+      <div class="sc-row"><input id="code-code" maxlength="8" placeholder="验证码"><button class="sc-btn ghost sm" id="send-code" type="button">发送验证码</button></div>
+      <p class="sc-hint" id="code-hint" hidden></p>
+      <div class="sc-agree" data-agree></div>
+      <button class="sc-btn" id="go-code" style="width:100%;margin-top:18px">登录</button>
+    </section>
+
+    <!-- 注册 -->
+    <section data-tab="reg" hidden>
+      <label>用户名</label>
+      <input id="r-u" autocomplete="username" placeholder="至少 3 位">
+      <label>密码</label>
+      <input id="r-p" type="password" autocomplete="new-password" placeholder="至少 8 位，含字母和数字">
+      <div id="r-email-wrap" hidden>
+        <label id="r-email-label">邮箱</label>
+        <div class="sc-row"><input id="r-email" placeholder="邮箱"><button class="sc-btn ghost sm" id="r-email-send" type="button">发送验证码</button></div>
+        <input id="r-email-code" maxlength="8" placeholder="邮箱验证码" style="margin-top:8px">
+      </div>
+      <div id="r-phone-wrap" hidden>
+        <label id="r-phone-label">手机号</label>
+        <div class="sc-row"><input id="r-phone" placeholder="手机号"><button class="sc-btn ghost sm" id="r-phone-send" type="button">发送验证码</button></div>
+        <input id="r-phone-code" maxlength="8" placeholder="短信验证码" style="margin-top:8px">
+      </div>
+      <div id="cap-reg"></div>
+      <div class="sc-agree" data-agree></div>
+      <button class="sc-btn" id="go-reg" style="width:100%;margin-top:18px">注册并登录</button>
+    </section>
+
+    <!-- 找回密码 -->
+    <section data-tab="reset" hidden>
+      <label id="reset-target-label">已绑定的邮箱 / 手机号</label>
+      <input id="reset-target" placeholder="邮箱或手机号">
+      <div id="cap-reset"></div>
+      <label>验证码</label>
+      <div class="sc-row"><input id="reset-code" maxlength="8" placeholder="验证码"><button class="sc-btn ghost sm" id="reset-send" type="button">发送验证码</button></div>
+      <label>新密码</label>
+      <input id="reset-p" type="password" autocomplete="new-password" placeholder="至少 8 位，含字母和数字">
+      <button class="sc-btn" id="go-reset" style="width:100%;margin-top:18px">重置密码</button>
+      <p class="sc-hint" style="text-align:center"><a href="javascript:;" id="back-login">返回登录</a></p>
+    </section>
+    <!-- 显隐用 class：早先写的是 hidden 属性 + 内联 display:flex，内联样式优先级更高，
+         hidden 根本不生效——遮罩一直盖着整页、「我已阅读」点了像没反应。 -->
+    <div id="agree-modal" class="sc-modal" style="display:none">
+      <div style="background:#fff;border-radius:10px;max-width:720px;width:92%;max-height:80vh;overflow:auto;padding:20px 24px">
+        <h2 id="agree-title" style="font-size:18px;margin:0 0 12px"></h2>
+        <div id="agree-body" style="font-size:14px;line-height:1.8"></div>
+        <div style="text-align:right;margin-top:12px"><button class="sc-btn sm" id="agree-close">我已阅读</button></div>
+      </div>
+    </div>
+  </div>
+</main>
+<div class="sc-foot">Powered by Smart Cloud</div>
+<script src="shop.js"></script>
+<script>
+Shop.renderHeader('');
+var $ = function (id) { return document.getElementById(id); };
+var opts = { login: { password: true }, register: { enabled: true, require: 'none' }, captcha: { provider: '', mode: 'challenge' }, code: { interval: 60 } };
+var isEmail = function (s) { return /^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/.test(s.trim().toLowerCase()); };
+var isPhone = function (s) { return /^(1[3-9]\d{9}|\+\d{8,15})$/.test(s.replace(/[\s-]/g, '')); };
+
+/* ---------- 人机验证：内置出题（文本/算术/点选）或 极验/Turnstile 小组件 ---------- */
+function Captcha(el) {
+  this.el = el; this.value = null; this.ch = null; this.clicks = []; this.widget = null;
+}
+Captcha.prototype.render = function () {
+  var self = this, el = this.el; el.innerHTML = ''; self.value = null; self.clicks = [];
+  var c = opts.captcha;
+  if (c.mode === 'widget') {
+    if (c.provider === 'geetest') return self.geetest();
+    if (c.provider === 'turnstile') return self.turnstile();
+    el.innerHTML = '<p class="sc-hint">验证码服务未配置</p>'; return;
+  }
+  Shop.get('/auth/captcha').then(function (d) {
+    self.ch = d;
+    if (!d || !d.id) { el.innerHTML = '<p class="sc-hint">验证码加载失败，<a href="javascript:;" id="' + el.id + '-retry">点击重试</a></p>'; $(el.id + '-retry').onclick = function () { self.render(); }; return; }
+    if (d.kind === 'click') {
+      el.innerHTML = '<label>人机验证</label><div class="sc-cap-click"><div class="head">' + (d.thumb ? '<img src="' + d.thumb + '">' : '') +
+        '<span></span><a href="javascript:;" class="reset">重选</a>&nbsp;<a href="javascript:;" class="refresh">换一张</a></div><div class="sc-cap-canvas"><img src="' + d.image + '" draggable="false"></div></div>';
+      el.querySelector('.head span').textContent = d.prompt || '';
+      el.querySelector('.refresh').onclick = function () { self.render(); };
+      el.querySelector('.reset').onclick = function () { self.clicks = []; self.sync(); };
+      var canvas = el.querySelector('.sc-cap-canvas');
+      canvas.onclick = function (e) {
+        var img = canvas.querySelector('img'), r = img.getBoundingClientRect();
+        if (self.clicks.length >= 8) return;
+        var dx = e.clientX - r.left, dy = e.clientY - r.top;
+        self.clicks.push({ x: Math.round(dx / r.width * (d.width || img.naturalWidth)), y: Math.round(dy / r.height * (d.height || img.naturalHeight)), dx: dx, dy: dy });
+        self.sync();
+      };
+    } else {
+      el.innerHTML = '<label>验证码</label><div class="sc-row"><input maxlength="16" placeholder="' + (d.prompt || '请输入验证码') + '"><img class="sc-cap-img" src="' + d.image + '" title="点击换一张"></div>';
+      el.querySelector('img').onclick = function () { self.render(); };
+      el.querySelector('input').oninput = function () { self.value = this.value.trim() ? { captcha_id: d.id, captcha_code: this.value.trim() } : null; };
+    }
+  }).catch(function (e) { el.innerHTML = '<p class="sc-hint">' + e.message + '</p>'; });
+};
+Captcha.prototype.sync = function () {
+  var canvas = this.el.querySelector('.sc-cap-canvas'); if (!canvas) return;
+  canvas.querySelectorAll('.sc-cap-dot').forEach(function (n) { n.remove(); });
+  this.clicks.forEach(function (p, i) { var s = document.createElement('span'); s.className = 'sc-cap-dot'; s.style.left = p.dx + 'px'; s.style.top = p.dy + 'px'; s.textContent = i + 1; canvas.appendChild(s); });
+  this.value = this.clicks.length ? { captcha_id: this.ch.id, captcha_code: this.clicks.map(function (p) { return p.x + ',' + p.y; }).join(';') } : null;
+};
+function loadScript(src) {
+  return new Promise(function (res, rej) { if (document.querySelector('script[src="' + src + '"]')) return res(); var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { rej(new Error('脚本加载失败')); }; document.head.appendChild(s); });
+}
+Captcha.prototype.geetest = function () {
+  var self = this, p = opts.captcha.params || {}, product = p.product || 'bind';
+  self.el.innerHTML = '<div class="gt"></div>' + (product === 'bind' ? '<button type="button" class="sc-btn ghost" style="width:100%;margin-top:8px">点击完成人机验证</button>' : '');
+  var btn = self.el.querySelector('button');
+  loadScript('https://static.geetest.com/v4/gt4.js').then(function () {
+    window.initGeetest4({ captchaId: p.captcha_id, product: product, language: 'zho' }, function (cap) {
+      self.widget = cap;
+      cap.onSuccess(function () { var r = cap.getValidate(); self.value = r ? { captcha_token: JSON.stringify(r) } : null; if (btn) btn.textContent = '人机验证已通过'; });
+      if (product !== 'bind') cap.appendTo(self.el.querySelector('.gt'));
+      if (btn) btn.onclick = function () { if (!self.value) cap.showCaptcha(); };
+    });
+  }).catch(function (e) { self.el.innerHTML = '<p class="sc-hint">' + e.message + '</p>'; });
+};
+Captcha.prototype.turnstile = function () {
+  var self = this, p = opts.captcha.params || {};
+  self.el.innerHTML = '<div class="ts" style="margin-top:8px"></div>';
+  loadScript('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit').then(function () {
+    self.widget = window.turnstile.render(self.el.querySelector('.ts'), { sitekey: p.site_key, callback: function (t) { self.value = { captcha_token: t }; }, 'expired-callback': function () { self.value = null; } });
+  }).catch(function (e) { self.el.innerHTML = '<p class="sc-hint">' + e.message + '</p>'; });
+};
+Captcha.prototype.refresh = function () {
+  if (opts.captcha.mode !== 'widget') return this.render();
+  this.value = null;
+  if (opts.captcha.provider === 'geetest' && this.widget) { this.widget.reset(); var b = this.el.querySelector('button'); if (b) b.textContent = '点击完成人机验证'; }
+  if (opts.captcha.provider === 'turnstile' && window.turnstile) window.turnstile.reset(this.widget);
+};
+Captcha.prototype.need = function (key) { return !!opts.captcha[key]; };
+var caps = { pwd: new Captcha($('cap-pwd')), code: new Captcha($('cap-code')), reg: new Captcha($('cap-reg')), reset: new Captcha($('cap-reset')) };
+
+/* ---------- 用户协议 ---------- */
+var agreed = false;
+function agreeNeeded() { return !!(opts.agreement_required && opts.agreements && opts.agreements.length); }
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function md(src) {
+  return esc(src || '').split(/\n{2,}/).map(function (b) {
+    var m = b.match(/^(#{1,4})\s+(.*)$/); if (m) return '<h' + (m[1].length + 2) + '>' + m[2] + '</h' + (m[1].length + 2) + '>';
+    return '<p>' + b.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>') + '</p>';
+  }).join('');
+}
+function renderAgree() {
+  if (!agreeNeeded()) return;
+  document.querySelectorAll('[data-agree]').forEach(function (el) {
+    el.innerHTML = '<label style="display:inline-flex;align-items:center;gap:6px;margin:0"><input type="checkbox" class="agree-box" style="width:auto;margin:0">我已阅读并同意</label>' +
+      opts.agreements.map(function (a) { return '<a href="javascript:;" data-id="' + a.id + '">《' + esc(a.title) + '》</a>'; }).join('');
+  });
+  document.querySelectorAll('.agree-box').forEach(function (b) { b.onchange = function () { agreed = this.checked; document.querySelectorAll('.agree-box').forEach(function (x) { x.checked = agreed; }); }; });
+  document.querySelectorAll('[data-agree] a').forEach(function (a) {
+    a.onclick = function () {
+      $('agree-title').textContent = a.textContent; $('agree-body').innerHTML = '加载中…'; $('agree-modal').style.display = 'flex';
+      Shop.get('/announcements/' + a.getAttribute('data-id')).then(function (d) { $('agree-body').innerHTML = md(d && d.content); }).catch(function (e) { $('agree-body').textContent = e.message; });
+    };
+  });
+}
+$('agree-close').onclick = function () { $('agree-modal').style.display = 'none'; };
+/* 点遮罩空白处也关掉：弹窗盖住整页时这是最直觉的退出方式 */
+$('agree-modal').onclick = function (e) { if (e.target === this) this.style.display = 'none'; };
+function checkAgree(body) { if (!agreeNeeded()) return true; if (!agreed) { Shop.toast('请先阅读并同意用户协议'); return false; } body.agree = true; return true; }
+
+/* ---------- 页签 ---------- */
+var tabs = [];
+function showTab(name) {
+  document.querySelectorAll('section[data-tab]').forEach(function (s) { s.hidden = s.getAttribute('data-tab') !== name; });
+  document.querySelectorAll('#tabs a').forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-tab') === name); });
+}
+function buildTabs() {
+  tabs = [];
+  if (opts.login.password) tabs.push(['pwd', Shop.t('密码登录')]);
+  if (opts.login.email_code || opts.login.sms_code) tabs.push(['code', Shop.t('验证码登录')]);
+  if (opts.register.enabled) tabs.push(['reg', Shop.t('注册')]);
+  $('tabs').innerHTML = tabs.map(function (t) { return '<a data-tab="' + t[0] + '">' + t[1] + '</a>'; }).join('');
+  document.querySelectorAll('#tabs a').forEach(function (a) { a.onclick = function () { showTab(a.getAttribute('data-tab')); }; });
+  var want = Shop.qs('tab') === 'reg' && opts.register.enabled ? 'reg' : (tabs[0] ? tabs[0][0] : 'pwd');
+  showTab(want);
+}
+
+function done(d) {
+  Shop.setToken(d.token);
+  var back = Shop.qs('back');
+  location.href = /^[a-z-]+\.html(\?[^\/\\]*)?$/.test(back) ? back : 'index.html';
+}
+function countdown(btn, n) {
+  var left = n; btn.disabled = true; btn.textContent = left + 's';
+  var t = setInterval(function () { left--; if (left <= 0) { clearInterval(t); btn.disabled = false; btn.textContent = Shop.t('发送验证码'); } else btn.textContent = left + 's'; }, 1000);
+}
+
+/* ---------- 密码登录 ---------- */
+$('go-pwd').onclick = function () {
+  var u = $('u').value.trim(), p = $('p').value;
+  if (u.length < 3 || p.length < 6) { Shop.toast(Shop.t('请检查用户名与密码长度')); return; }
+  var body = { username: u, password: p };
+  if (!checkAgree(body)) return;
+  if (caps.pwd.need('login')) { if (!caps.pwd.value) { Shop.toast('请先完成人机验证'); return; } Object.assign(body, caps.pwd.value); }
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/login', body).then(done).catch(function (e) { Shop.toast(e.message); btn.disabled = false; if (caps.pwd.need('login')) caps.pwd.refresh(); });
+};
+$('p').addEventListener('keyup', function (e) { if (e.key === 'Enter') $('go-pwd').click(); });
+
+/* ---------- 验证码登录 ---------- */
+function codeChannel(target) {
+  if (opts.login.email_code && !opts.login.sms_code) return 'email';
+  if (opts.login.sms_code && !opts.login.email_code) return 'sms';
+  return isEmail(target) ? 'email' : 'sms';
+}
+$('send-code').onclick = function () {
+  var target = $('code-target').value.trim(), ch = codeChannel(target);
+  if (ch === 'email' ? !isEmail(target) : !isPhone(target)) { Shop.toast(ch === 'email' ? '邮箱格式不正确' : '手机号格式不正确'); return; }
+  var body = { channel: ch, target: target, scene: 'login' };
+  if (caps.code.need('send_code')) { if (!caps.code.value) { Shop.toast('请先完成人机验证'); return; } Object.assign(body, caps.code.value); }
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/send-code', body).then(function (d) { Shop.toast(Shop.t('验证码已发送')); countdown(btn, (d && d.interval) || opts.code.interval); })
+    .catch(function (e) { Shop.toast(e.message); btn.disabled = false; }).finally(function () { if (caps.code.need('send_code')) caps.code.refresh(); });
+};
+$('go-code').onclick = function () {
+  var target = $('code-target').value.trim(), code = $('code-code').value.trim();
+  if (!target || !code) { Shop.toast('请填写账号与验证码'); return; }
+  var body = { channel: codeChannel(target), target: target, code: code };
+  if (!checkAgree(body)) return;
+  // 开了「验证码登录自动注册」时，这一步可能就是注册，推荐码跟注册页一样带上
+  var ref = Shop.qs('ref'); if (ref) body.ref = ref;
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/login/code', body).then(done).catch(function (e) { Shop.toast(e.message); btn.disabled = false; });
+};
+
+// 未注册的号码：开了自动注册就提示「验证后自动注册」，没开则后端不发码，提前说清楚免得用户干等
+function renderCodeHint() {
+  var l = opts.login, auto = [], none = [];
+  if (l.sms_code) (l.auto_register_sms ? auto : none).push('手机号');
+  if (l.email_code) (l.auto_register_email ? auto : none).push('邮箱');
+  var parts = [];
+  if (auto.length) parts.push('未注册的' + auto.join(' / ') + '验证后将自动注册');
+  if (none.length) parts.push('未注册的' + none.join(' / ') + '收不到验证码，请先注册');
+  var el = $('code-hint');
+  el.hidden = !parts.length;
+  el.textContent = parts.join('；');
+  if (none.length && opts.register.enabled) {
+    var a = document.createElement('a'); a.href = 'javascript:;'; a.textContent = ' 去注册';
+    a.onclick = function () { showTab('reg'); };
+    el.appendChild(a);
+  }
+}
+
+/* ---------- 找回密码 ---------- */
+function resetChannel(target) {
+  var r = opts.reset || {};
+  if (r.email && !r.sms) return 'email';
+  if (r.sms && !r.email) return 'sms';
+  return isEmail(target) ? 'email' : 'sms';
+}
+$('to-reset').onclick = function () { showTab('reset'); if (caps.reset.need('send_code') && !caps.reset.ch) caps.reset.render(); };
+$('back-login').onclick = function () { showTab(tabs[0] ? tabs[0][0] : 'pwd'); };
+$('reset-send').onclick = function () {
+  var target = $('reset-target').value.trim(), ch = resetChannel(target);
+  if (ch === 'email' ? !isEmail(target) : !isPhone(target)) { Shop.toast(ch === 'email' ? '邮箱格式不正确' : '手机号格式不正确'); return; }
+  var body = { channel: ch, target: target, scene: 'reset' };
+  if (caps.reset.need('send_code')) { if (!caps.reset.value) { Shop.toast('请先完成人机验证'); return; } Object.assign(body, caps.reset.value); }
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/send-code', body).then(function (d) { Shop.toast('验证码已发送（如该账号已绑定）'); countdown(btn, (d && d.interval) || opts.code.interval); })
+    .catch(function (e) { Shop.toast(e.message); btn.disabled = false; }).finally(function () { if (caps.reset.need('send_code')) caps.reset.refresh(); });
+};
+$('go-reset').onclick = function () {
+  var target = $('reset-target').value.trim(), code = $('reset-code').value.trim(), p = $('reset-p').value;
+  if (!target || !code) { Shop.toast('请填写账号与验证码'); return; }
+  if (p.length < 8 || !/[A-Za-z]/.test(p) || !/\d/.test(p)) { Shop.toast('密码至少 8 位，且需同时包含字母和数字'); return; }
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/reset-password', { channel: resetChannel(target), target: target, code: code, new_password: p })
+    .then(function () { Shop.toast('密码已重置，请使用新密码登录'); $('u').value = target; $('reset-code').value = ''; $('reset-p').value = ''; showTab('pwd'); btn.disabled = false; })
+    .catch(function (e) { Shop.toast(e.message); btn.disabled = false; });
+};
+
+/* ---------- 注册 ---------- */
+function regSend(ch) {
+  var target = (ch === 'email' ? $('r-email') : $('r-phone')).value.trim();
+  if (ch === 'email' ? !isEmail(target) : !isPhone(target)) { Shop.toast(ch === 'email' ? '邮箱格式不正确' : '手机号格式不正确'); return; }
+  var body = { channel: ch, target: target, scene: 'register' };
+  if (caps.reg.need('send_code')) { if (!caps.reg.value) { Shop.toast('请先完成人机验证'); return; } Object.assign(body, caps.reg.value); }
+  var btn = ch === 'email' ? $('r-email-send') : $('r-phone-send'); btn.disabled = true;
+  Shop.post('/auth/send-code', body).then(function (d) { Shop.toast(Shop.t('验证码已发送')); countdown(btn, (d && d.interval) || opts.code.interval); })
+    .catch(function (e) { Shop.toast(e.message); btn.disabled = false; }).finally(function () { if (caps.reg.need('send_code')) caps.reg.refresh(); });
+}
+$('r-email-send').onclick = function () { regSend('email'); };
+$('r-phone-send').onclick = function () { regSend('sms'); };
+$('go-reg').onclick = function () {
+  var u = $('r-u').value.trim(), p = $('r-p').value, req = opts.register.require;
+  if (u.length < 3) { Shop.toast('用户名至少 3 位'); return; }
+  if (p.length < 8 || !/[A-Za-z]/.test(p) || !/\d/.test(p)) { Shop.toast('密码至少 8 位，且需同时包含字母和数字'); return; }
+  var email = $('r-email').value.trim(), phone = $('r-phone').value.trim();
+  if ((req === 'email' || req === 'both') && !email) { Shop.toast('请填写邮箱'); return; }
+  if ((req === 'phone' || req === 'both') && !phone) { Shop.toast('请填写手机号'); return; }
+  if (req === 'either' && !email && !phone) { Shop.toast('邮箱与手机号至少填一个'); return; }
+  var body = { username: u, password: p };
+  if (!checkAgree(body)) return;
+  if (email) { body.email = email; body.email_code = $('r-email-code').value.trim(); if (!body.email_code) { Shop.toast('请填写邮箱验证码'); return; } }
+  if (phone) { body.phone = phone; body.sms_code = $('r-phone-code').value.trim(); if (!body.sms_code) { Shop.toast('请填写短信验证码'); return; } }
+  if (caps.reg.need('register')) { if (!caps.reg.value) { Shop.toast('请先完成人机验证'); return; } Object.assign(body, caps.reg.value); }
+  var ref = Shop.qs('ref'); if (ref) body.ref = ref;
+  var btn = this; btn.disabled = true;
+  Shop.post('/auth/register', body).then(done).catch(function (e) { Shop.toast(e.message); btn.disabled = false; caps.reg.refresh(); });
+};
+
+/* ---------- 按后台设置渲染 ---------- */
+Shop.get('/auth/options').then(function (d) { if (d) opts = d; }).catch(function () {}).finally(function () {
+  buildTabs();
+  renderAgree();
+  var rs = opts.reset || {}; $('to-reset').hidden = !(rs.email || rs.sms) || !opts.login.password;
+  if (caps.pwd.need('login')) caps.pwd.render();
+  if (caps.code.need('send_code')) caps.code.render();
+  var r = opts.register || {}, req = r.require || 'none';
+  var showEmail = r.email_available || req === 'email' || req === 'both' || req === 'either';
+  var showPhone = r.sms_available || req === 'phone' || req === 'both' || req === 'either';
+  $('r-email-wrap').hidden = !showEmail; $('r-phone-wrap').hidden = !showPhone;
+  $('r-email-label').textContent = (req === 'email' || req === 'both') ? '邮箱（必填）' : '邮箱（选填）';
+  $('r-phone-label').textContent = (req === 'phone' || req === 'both') ? '手机号（必填）' : '手机号（选填）';
+  if (opts.login.email_code && !opts.login.sms_code) { $('code-target-label').textContent = '邮箱'; $('code-target').placeholder = '邮箱'; }
+  if (opts.login.sms_code && !opts.login.email_code) { $('code-target-label').textContent = '手机号'; $('code-target').placeholder = '手机号'; }
+  renderCodeHint();
+  if (caps.reg.need('register') || (caps.reg.need('send_code') && (showEmail || showPhone))) caps.reg.render();
+});
+</script>
+</body>
+</html>

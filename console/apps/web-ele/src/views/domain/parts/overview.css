@@ -1,0 +1,391 @@
+/*
+ * 产品线总览页的版式（do- 前缀）：数量卡、状态环图、需要留意、两栏清单、底部入口、「怎么开始」。
+ * 域名总览和企业邮箱总览共用这一份，各自用 <style scoped src> 引进来，样式仍然只作用在本页面。
+ */
+
+.do {
+  font-variant-numeric: tabular-nums;
+}
+
+.do-ic {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.do-body {
+  min-height: 240px;
+}
+
+.do-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1.25fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.do-top h2,
+.do-head h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.do-count {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      260px 160px at 100% 100%,
+      hsl(var(--primary) / 10%),
+      transparent 70%
+    ),
+    hsl(var(--card));
+}
+
+.do-num {
+  margin: 4px 0;
+  font-size: 44px;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.do-num small {
+  margin-left: 6px;
+  font-size: 14px;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+.do-count img {
+  flex: none;
+  width: 168px;
+  height: auto;
+  margin-right: -14px;
+}
+
+.do-state,
+.do-care {
+  padding: 14px 16px 12px;
+}
+
+.do-state-in {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  padding-top: 8px;
+}
+
+.do-state svg {
+  flex: none;
+  width: 116px;
+  height: 116px;
+}
+
+.do-ring {
+  fill: none;
+  stroke: hsl(var(--muted));
+  stroke-width: 12;
+}
+
+.do-ring-n {
+  font-size: 22px;
+  font-weight: 600;
+  dominant-baseline: middle;
+  text-anchor: middle;
+  fill: hsl(var(--foreground));
+}
+
+.do-ring-u {
+  font-size: 9px;
+  dominant-baseline: middle;
+  text-anchor: middle;
+  fill: hsl(var(--muted-foreground));
+}
+
+.do-state ul {
+  flex: 1;
+  min-width: 0;
+}
+
+.do-state li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 40px;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+}
+
+.do-state li i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.do-state li b {
+  font-weight: 600;
+}
+
+.do-state li span:last-child {
+  text-align: right;
+}
+
+.do-care-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+  color: hsl(var(--foreground));
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.do-care h2 + .do-care-row {
+  margin-top: 6px;
+  border-top: 0;
+}
+
+.do-care-row img {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.do-care-row > span:nth-child(2) {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.do-care-row b {
+  min-width: 22px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.do-care-row b.hot {
+  color: #c62f2f;
+}
+
+.do-go {
+  flex: none;
+  font-size: 12px;
+  color: hsl(var(--primary));
+}
+
+.do-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+
+.do-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 14px 16px 10px;
+}
+
+.do-head h2 small {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+.do-head a {
+  font-size: 12px;
+  color: hsl(var(--primary));
+}
+
+.do-quiet {
+  padding: 28px 16px 32px;
+  color: hsl(var(--muted-foreground));
+  text-align: center;
+}
+
+.do-feed {
+  padding: 0 16px 8px;
+}
+
+.do-feed li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid hsl(var(--border) / 60%);
+}
+
+.do-feed li:first-child {
+  border-top: 0;
+}
+
+.do-feed-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.do-feed-main b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 底部一排入口 */
+.do-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.do-link {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  color: hsl(var(--foreground));
+}
+
+.do-link:hover {
+  border-color: hsl(var(--primary));
+}
+
+.do-link img {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.do-link span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.do-link b {
+  font-weight: 600;
+}
+
+.do-link small {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 还没有域名时 */
+.do-hello {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 168px;
+  padding: 22px 24px;
+  margin-bottom: 12px;
+  overflow: hidden;
+  background: linear-gradient(
+    100deg,
+    hsl(var(--card)) 0 46%,
+    hsl(var(--primary) / 9%) 100%
+  );
+}
+
+.do-hello h2 {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.do-hello-act {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.do-hello img {
+  flex: none;
+  width: 260px;
+  height: auto;
+  margin: -20px 2% -20px 0;
+}
+
+.do-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.do-step {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 16px;
+  color: hsl(var(--foreground));
+}
+
+.do-step:hover {
+  border-color: hsl(var(--primary));
+}
+
+.do-step img {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+}
+
+.do-step > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.do-step b {
+  font-weight: 600;
+}
+
+@media (width <= 1100px) {
+  .do-top {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .do-count {
+    grid-column: 1 / -1;
+  }
+
+  .do-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 700px) {
+  .do-top,
+  .do-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .do-count img {
+    width: 120px;
+  }
+
+  .do-hello img {
+    position: absolute;
+    right: -40px;
+    width: 200px;
+    opacity: 0.25;
+  }
+}

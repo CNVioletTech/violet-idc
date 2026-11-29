@@ -1,0 +1,296 @@
+// idl/hertz/service_instance/service_instance.proto - 服务实例管理HTTP API定义
+syntax = "proto3";
+
+package service_instance;
+
+import "idl/base/api.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "hertz/service_instance";
+
+// ==================== 数据模型 ====================
+
+// ServiceInstanceInfo 服务实例信息
+message ServiceInstanceInfo {
+  int64 id = 1; // 服务实例ID
+  int64 tenant_id = 2; // 租户ID
+  string tenant_name = 3; // 租户名称
+  int64 user_id = 4; // 用户ID
+  string username = 5; // 用户名
+  int64 product_id = 6; // 商品ID
+  string product_name = 7; // 商品名称
+  int64 order_id = 8; // 关联订单ID
+  string instance_no = 9; // 服务实例编号
+  string name = 10; // 实例名称
+  google.protobuf.Struct specs = 11; // 规格配置（JSON）
+  int32 billing_type = 12; // 计费类型: 1包周期 2按量 3一次性
+  int32 billing_cycle = 13; // 计费周期: 1月 2季 3半年 4年
+  int32 status = 14; // 状态: 1运行中 2已暂停 3已过期 4已终止
+  string start_at = 15; // 生效时间
+  string expire_at = 16; // 到期时间
+  int32 auto_renew = 17; // 是否自动续费: 0否 1是
+  int64 domain_id = 18; // 资源域ID
+  string domain_name = 19; // 资源域名称
+  string remark = 20; // 备注
+  google.protobuf.Struct extra = 21; // 扩展信息（JSON）
+  string created_at = 22; // 创建时间
+  string updated_at = 23; // 更新时间
+  string terminated_at = 24; // 终止/退订时间（格式同 expire_at，未终止为空）
+  string termination_reason = 25; // 终止原因（用户退订 / 退款终止 / 管理端终止原因）
+}
+
+// ==================== 管理端请求 ====================
+
+// AdminListServiceInstanceReq 管理端服务实例列表请求
+message AdminListServiceInstanceReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 tenant_id = 3 [(api.query) = "tenant_id"]; // 租户ID筛选（可选）
+  optional int64 user_id = 4 [(api.query) = "user_id"]; // 用户ID筛选（可选）
+  optional int64 product_id = 5 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional int32 status = 6 [(api.query) = "status"]; // 状态筛选（可选）
+  optional int32 billing_type = 7 [(api.query) = "billing_type"]; // 计费类型筛选（可选）
+  optional string instance_no = 8 [(api.query) = "instance_no"]; // 实例编号筛选（可选）
+  optional string name = 9 [(api.query) = "name"]; // 名称筛选（可选）
+}
+
+// AdminListServiceInstanceResp 管理端服务实例列表响应
+message AdminListServiceInstanceResp {
+  repeated ServiceInstanceInfo list = 1; // 服务实例列表
+  int64 count = 2; // 总数
+}
+
+// AdminGetServiceInstanceReq 管理端服务实例详情请求
+message AdminGetServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+}
+
+// AdminUpdateServiceInstanceReq 管理端更新服务实例请求
+message AdminUpdateServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  optional int32 status = 2 [(api.body) = "status"]; // 状态（可选）
+  optional string remark = 3 [(api.body) = "remark"]; // 备注（可选）
+  optional int32 auto_renew = 4 [(api.body) = "auto_renew"]; // 自动续费（可选）
+  optional string expire_at = 5 [(api.body) = "expire_at"]; // 到期时间（可选）
+  optional google.protobuf.Struct extra = 6 [(api.body) = "extra"]; // 扩展信息（可选）
+}
+
+// AdminActionServiceInstanceReq 管理端操作服务实例请求（暂停/恢复/终止）
+message AdminActionServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 操作原因（可选）
+}
+
+// AdminRenewServiceInstanceReq 管理端手动续费请求
+message AdminRenewServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  int32 billing_cycle = 2 [(api.body) = "billing_cycle", (api.vd) = "$>0"]; // 续费周期（必填）
+  optional int32 periods = 3 [(api.body) = "periods"]; // 续费期数（可选，默认1）
+  optional string reason = 4 [(api.body) = "reason"]; // 操作原因（可选）
+}
+
+// ==================== 用户端请求 ====================
+
+// ListServiceInstanceReq 用户端服务实例列表请求
+message ListServiceInstanceReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 product_id = 3 [(api.query) = "product_id"]; // 商品ID筛选（可选）
+  optional int32 status = 4 [(api.query) = "status"]; // 状态筛选（可选）
+  optional string name = 5 [(api.query) = "name"]; // 名称筛选（可选）
+  bool exclude_terminated = 6 [(api.query) = "exclude_terminated"]; // 为 true 时不返回已终止(status=4)的实例；默认返回全部
+  optional int64 resource_type_id = 7 [(api.query) = "resource_type_id"]; // 产品线（资源类型）ID 筛选（可选），见 GET /api/v1/product-lines
+}
+
+// ListServiceInstanceResp 用户端服务实例列表响应
+message ListServiceInstanceResp {
+  repeated ServiceInstanceInfo list = 1; // 服务实例列表
+  int64 count = 2; // 总数
+}
+
+// GetServiceInstanceReq 用户端服务实例详情请求
+message GetServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+}
+
+// RenewServiceInstanceReq 用户端续费请求
+message RenewServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  int32 billing_cycle = 2 [(api.body) = "billing_cycle", (api.vd) = "$>0"]; // 续费周期（必填）
+  optional int32 periods = 3 [(api.body) = "periods"]; // 续费期数（可选，默认1）
+  optional string coupon_code = 4 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+}
+
+// UpgradeServiceInstanceReq 用户端升级配置请求
+message UpgradeServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  google.protobuf.Struct specs = 2 [(api.body) = "specs"]; // 新规格配置（必填）
+  optional string coupon_code = 3 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+}
+
+// DowngradeServiceInstanceReq 用户端降级配置请求
+message DowngradeServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  google.protobuf.Struct specs = 2 [(api.body) = "specs"]; // 新规格配置（必填）
+}
+
+// DeleteServiceInstanceReq 用户端退订请求
+message DeleteServiceInstanceReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
+  optional string reason = 2 [(api.body) = "reason"]; // 退订原因（可选）
+}
+
+// ==================== 用量 / 计费历史 (架构 §6.6) ====================
+
+// GetServiceInstanceUsageReq 服务实例用量查询
+message GetServiceInstanceUsageReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+  optional int64 start_at = 2 [(api.query) = "start_at"]; // 起始时间戳
+  optional int64 end_at = 3 [(api.query) = "end_at"]; // 截止时间戳
+  optional string metric_code = 4 [(api.query) = "metric_code"]; // 计量指标筛选
+}
+
+// ServiceInstanceUsageItem 单条用量
+message ServiceInstanceUsageItem {
+  int64 id = 1;
+  string metric_code = 2;
+  string quantity = 3;
+  string unit = 4;
+  int64 period_start = 5;
+  int64 period_end = 6;
+  bool billed = 7;
+}
+
+// GetServiceInstanceUsageResp 用量响应
+message GetServiceInstanceUsageResp {
+  repeated ServiceInstanceUsageItem list = 1;
+  int64 count = 2;
+  string total_quantity = 3; // 当前过滤条件下的合计
+}
+
+// GetServiceInstanceBillingHistoryReq 计费历史查询
+message GetServiceInstanceBillingHistoryReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"];
+  optional int32 page = 2 [(api.query) = "page"];
+  optional int32 limit = 3 [(api.query) = "limit"];
+}
+
+// BillingHistoryItem 计费历史条目
+message BillingHistoryItem {
+  int64 invoice_id = 1;
+  string invoice_no = 2;
+  int64 billing_period_start = 3;
+  int64 billing_period_end = 4;
+  string total_amount = 5;
+  string paid_amount = 6;
+  int32 status = 7;
+  int64 paid_at = 8;
+}
+
+// GetServiceInstanceBillingHistoryResp 计费历史响应
+message GetServiceInstanceBillingHistoryResp {
+  repeated BillingHistoryItem list = 1;
+  int64 count = 2;
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ChangeOrderResp 变配（续费/升配/降配）两步式响应：返回待支付订单
+// 客户端拿到 order_id 后调用订单支付接口完成支付，支付成功由 provisioning 生效变更
+message ChangeOrderResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+  int64 order_id = 3; // 待支付订单ID
+  string order_no = 4; // 订单号
+  string payable_amount = 5; // 应付金额
+}
+
+// ==================== 服务定义 ====================
+
+// ServiceInstanceService 服务实例管理服务
+service ServiceInstanceService {
+  // ---- 管理端 ----
+
+  // AdminListServiceInstance 管理端服务实例列表
+  rpc AdminListServiceInstance(AdminListServiceInstanceReq) returns (AdminListServiceInstanceResp) {
+    option (api.get) = "/api/v1/admin/service-instances";
+  }
+
+  // AdminGetServiceInstance 管理端服务实例详情
+  rpc AdminGetServiceInstance(AdminGetServiceInstanceReq) returns (ServiceInstanceInfo) {
+    option (api.get) = "/api/v1/admin/service-instances/:id";
+  }
+
+  // AdminUpdateServiceInstance 管理端更新服务实例
+  rpc AdminUpdateServiceInstance(AdminUpdateServiceInstanceReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/service-instances/:id";
+  }
+
+  // AdminSuspendServiceInstance 管理端暂停服务实例
+  rpc AdminSuspendServiceInstance(AdminActionServiceInstanceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/service-instances/:id/suspend";
+  }
+
+  // AdminUnsuspendServiceInstance 管理端恢复服务实例
+  rpc AdminUnsuspendServiceInstance(AdminActionServiceInstanceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/service-instances/:id/unsuspend";
+  }
+
+  // AdminTerminateServiceInstance 管理端终止服务实例
+  rpc AdminTerminateServiceInstance(AdminActionServiceInstanceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/service-instances/:id/terminate";
+  }
+
+  // AdminRenewServiceInstance 管理端手动续费
+  rpc AdminRenewServiceInstance(AdminRenewServiceInstanceReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/service-instances/:id/renew";
+  }
+
+  // ---- 用户端 ----
+
+  // ListServiceInstance 我的服务列表
+  rpc ListServiceInstance(ListServiceInstanceReq) returns (ListServiceInstanceResp) {
+    option (api.get) = "/api/v1/service-instances";
+  }
+
+  // GetServiceInstance 服务详情
+  rpc GetServiceInstance(GetServiceInstanceReq) returns (ServiceInstanceInfo) {
+    option (api.get) = "/api/v1/service-instances/:id";
+  }
+
+  // RenewServiceInstance 续费
+  rpc RenewServiceInstance(RenewServiceInstanceReq) returns (ChangeOrderResp) {
+    option (api.post) = "/api/v1/service-instances/:id/renew";
+  }
+
+  // UpgradeServiceInstance 升级配置
+  rpc UpgradeServiceInstance(UpgradeServiceInstanceReq) returns (ChangeOrderResp) {
+    option (api.post) = "/api/v1/service-instances/:id/upgrade";
+  }
+
+  // DowngradeServiceInstance 降级配置
+  rpc DowngradeServiceInstance(DowngradeServiceInstanceReq) returns (ChangeOrderResp) {
+    option (api.post) = "/api/v1/service-instances/:id/downgrade";
+  }
+
+  // DeleteServiceInstance 退订
+  rpc DeleteServiceInstance(DeleteServiceInstanceReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/service-instances/:id";
+  }
+
+  // GetServiceInstanceUsage 服务实例用量 (架构 §6.6)
+  rpc GetServiceInstanceUsage(GetServiceInstanceUsageReq) returns (GetServiceInstanceUsageResp) {
+    option (api.get) = "/api/v1/service-instances/:id/usage";
+  }
+
+  // GetServiceInstanceBillingHistory 服务实例计费历史
+  rpc GetServiceInstanceBillingHistory(GetServiceInstanceBillingHistoryReq) returns (GetServiceInstanceBillingHistoryResp) {
+    option (api.get) = "/api/v1/service-instances/:id/billing-history";
+  }
+}

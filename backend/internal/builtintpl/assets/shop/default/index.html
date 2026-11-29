@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="云产品">云产品</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<div id="sc-header"></div>
+<main class="sc-shop">
+  <aside class="sc-side">
+    <div class="sc-side-search">
+      <input id="kw" placeholder="搜索商品名称" data-i18n-attr="placeholder:搜索商品名称" autocomplete="off">
+    </div>
+    <nav class="sc-cats" id="cats"></nav>
+  </aside>
+  <section class="sc-list">
+    <div class="sc-list-head">
+      <h1 id="list-title" data-i18n="nav.home">云产品</h1>
+      <span class="sc-list-sub" id="list-sub"></span>
+    </div>
+    <div class="sc-grid" id="grid"><div class="sc-empty" data-i18n="加载中…">加载中…</div></div>
+    <div style="text-align:center;margin-top:22px">
+      <button class="sc-btn ghost" id="more" style="display:none" data-i18n="加载更多">加载更多</button>
+    </div>
+  </section>
+</main>
+<div class="sc-foot">Powered by Smart Cloud</div>
+<script src="shop.js"></script>
+<script>
+Shop.renderHeader('index');
+var PAGE_SIZE = 24;
+var page = 1, loaded = 0, kw = '', catId = 0, catDesc = '', cats = [];
+
+/* 商品描述多是「CPU：2核心 E5-2699 v4」这种一行一项的写法（运营在后台填的富文本）。
+   拆成「标签 值」两栏，卡片才像配置表而不是一坨文字；拆不出来就原样按纯文本显示。 */
+function specRows(p) {
+  var raw = p.description || p.short_description || '';
+  var text = raw.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|h[1-6]|li)>/gi, '\n').replace(/<[^>]+>/g, '');
+  var lines = text.split(/\n+/).map(function (l) {
+    return l.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  }).filter(Boolean);
+  if (!lines.length) return '';
+  return lines.slice(0, 9).map(function (l) {
+    var m = l.match(/^([^:：]{1,10})[:：]\s*(.+)$/);
+    return m
+      ? '<div class="sc-spec"><span class="k">' + Shop.esc(m[1]) + '</span><span class="v">' + Shop.esc(m[2]) + '</span></div>'
+      : '<div class="sc-spec"><span class="v plain">' + Shop.esc(l) + '</span></div>';
+  }).join('');
+}
+
+var CYCLE_TEXT = {
+  monthly: '月', quarterly: '季', semi_annually: '半年', annually: '年',
+  biennially: '两年', triennially: '三年', hourly: '小时', daily: '天', once: '次'
+};
+
+function card(p) {
+  return '<a class="sc-card" href="product.html?id=' + p.id + '">' +
+    '<div class="sc-card-hd"><h3>' + Shop.esc(p.name) + '</h3></div>' +
+    '<div class="sc-card-bd">' + specRows(p) + '</div>' +
+    '<div class="sc-card-price" data-price="' + p.id + '">' +
+      '<em>' + Shop.t('按配置计价') + '</em>' +
+    '</div>' +
+    '<span class="sc-card-buy" data-i18n="立即购买">立即购买</span>' +
+    '</a>';
+}
+
+/* 左侧分类：公开接口只给「子树里有上架商品」的分类和在售数量（含子分类）。
+   分类最多两级：列表是扁平的，parent_id 标出归属——一级分类当分组标题，
+   子分类缩进列在下面、带角标；点一级分类看整组商品（/products 的 category_id 含子分类）。 */
+function renderCats() {
+  var el = document.getElementById('cats');
+  var byId = {};
+  cats.forEach(function (c) { byId[c.id] = c; });
+  var roots = cats.filter(function (c) { return !c.parent_id || !byId[c.parent_id]; });
+  var total = roots.reduce(function (n, c) { return n + Number(c.count || 0); }, 0);
+  var item = function (c, cls) {
+    return '<a href="javascript:;" data-cat="' + c.id + '" class="' + cls + (catId === c.id ? ' on' : '') + '">' +
+      '<span>' + Shop.esc(c.name) + (c.badge ? '<b class="sc-cat-badge">' + Shop.esc(c.badge) + '</b>' : '') + '</span>' +
+      '<i>' + Number(c.count || 0) + '</i></a>';
+  };
+  el.innerHTML = item({ id: 0, name: Shop.t('全部产品'), count: total }, 'lv0') +
+    roots.map(function (r) {
+      var kids = cats.filter(function (c) { return c.parent_id === r.id; });
+      return item(r, kids.length ? 'lv1' : 'lv0') + kids.map(function (k) { return item(k, 'lv2'); }).join('');
+    }).join('');
+  el.querySelectorAll('a[data-cat]').forEach(function (a) {
+    a.onclick = function () {
+      catId = Number(a.getAttribute('data-cat'));
+      renderCats();
+      var hit = byId[catId];
+      catDesc = (hit && hit.description) || '';
+      document.getElementById('list-title').textContent = hit ? hit.name : Shop.t('全部产品');
+      load(true);
+    };
+  });
+}
+
+function loadCats() {
+  Shop.get('/product-categories').then(function (d) {
+    cats = (d && d.list) || [];
+    renderCats();
+  }).catch(function () { renderCats(); });
+}
+
+/* 价格另取：公开商品列表只给商品本身，起价来自计价方案（/product-prices） */
+function fillPrices(list) {
+  var ids = list.map(function (p) { return p.id; });
+  if (!ids.length) return;
+  Shop.get('/product-prices?ids=' + ids.join(',')).then(function (d) {
+    ((d && d.list) || []).forEach(function (it) {
+      var el = document.querySelector('.sc-card-price[data-price="' + it.id + '"]');
+      if (!el || !it.price) return;
+      var cyc = CYCLE_TEXT[it.cycle] || '';
+      el.innerHTML = '¥<b>' + Shop.esc(it.price) + '</b> <em>' + Shop.t('起') +
+        (cyc ? ' / ' + Shop.t(cyc) : '') + '</em>';
+    });
+  }).catch(function () {});
+}
+
+function load(reset) {
+  var grid = document.getElementById('grid');
+  if (reset) { page = 1; loaded = 0; grid.innerHTML = '<div class="sc-empty" data-i18n="加载中…">加载中…</div>'; }
+  var q = '/products?page=' + page + '&limit=' + PAGE_SIZE +
+    (kw ? '&name=' + encodeURIComponent(kw) : '') +
+    (catId ? '&category_id=' + catId : '');
+  Shop.get(q).then(function (d) {
+    var list = (d && d.list) || [];
+    var count = Number((d && d.count) || 0);
+    if (reset) grid.innerHTML = '';
+    if (!list.length && !loaded) {
+      grid.innerHTML = '<div class="sc-empty">' + (kw ? Shop.t('没有匹配的商品') : Shop.t('暂无上架商品')) + '</div>';
+    } else {
+      grid.insertAdjacentHTML('beforeend', list.map(card).join(''));
+    }
+    fillPrices(list);
+    loaded += list.length;
+    var countText = count ? Shop.t('共 {n} 款').replace('{n}', count) : '';
+    document.getElementById('list-sub').textContent =
+      catDesc ? catDesc + (countText ? ' · ' + countText : '') : countText;
+    document.getElementById('more').style.display = loaded < count ? '' : 'none';
+  }).catch(function (e) {
+    grid.innerHTML = '<div class="sc-empty">' + Shop.esc(e.message) + '</div>';
+  });
+}
+
+loadCats();
+load(true);
+
+document.getElementById('kw').addEventListener('keyup', function (e) {
+  if (e.key === 'Enter') { kw = this.value.trim(); load(true); }
+});
+document.getElementById('more').onclick = function () { page++; load(false); };
+</script>
+</body>
+</html>

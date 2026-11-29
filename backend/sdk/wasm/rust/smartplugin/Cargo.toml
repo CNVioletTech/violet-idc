@@ -1,0 +1,11 @@
+[package]
+name = "smartplugin"
+version = "0.1.0"
+edition = "2021"
+description = "Smart Cloud WASM 插件 Rust SDK：清单、动词分发、宿主能力封装"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"

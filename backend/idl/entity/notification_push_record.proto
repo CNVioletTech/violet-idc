@@ -1,0 +1,132 @@
+// idl/entity/NotificationPushRecord.proto; 通知/推送记录实体定义
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// NotificationPushRecord 通知/推送记录表
+message NotificationPushRecord {
+  option (orm.table) = "notification_push_records";
+  option (orm.table_comment) = "通知/推送记录表";
+
+  option (orm.indexes) = { name: "idx_notification_push_records_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_notification_push_records_created_at" columns: "created_at" };
+  option (orm.indexes) = { name: "idx_notification_push_records_received_user_id" columns: "received_user_id" };
+  option (orm.indexes) = { name: "idx_notification_push_records_configname" columns: "configname" };
+  option (orm.indexes) = { name: "idx_notification_push_records_deleted_at" columns: "deleted_at" };
+
+  option (orm.checks) = { name: "chk_notification_push_records_status" expr: "status in (-1,0,1)" };
+
+  option (orm.foreign_keys) = {
+    column: "creator"
+    foreign_table: "admins"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  option (orm.foreign_keys) = {
+    column: "received_user_id"
+    foreign_table: "users"
+    foreign_column: "id"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  option (orm.foreign_keys) = {
+    column: "configname"
+    foreign_table: "notification_config"
+    foreign_column: "configname"
+    on_delete: RESTRICT
+    on_update: CASCADE
+  };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID"];
+
+  // 创建者(管理员ID)
+  int64 creator_id = 2 [
+    (orm.column) = "creator",
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "创建者(管理员ID)"
+  ];
+
+  // 推送对象名称（谁收到这个消息）
+  string recipient = 3 [
+    (orm.type) = "varchar(128)",
+    (orm.not_null) = true,
+    (orm.comment) = "推送对象名称"
+  ];
+
+  // 关联用户ID（外键到 users.id）
+  int64 received_user_id = 4 [
+    (orm.type) = "bigint",
+    (orm.not_null) = true,
+    (orm.comment) = "关联用户ID"
+  ];
+
+  // 接受者电话
+  string account = 5 [
+    (orm.type) = "varchar(32)",
+    (orm.not_null) = true,
+    (orm.comment) = "接受者账号"
+  ];
+
+  // 推送渠道（外键到 notification_config.configname）
+  string configname = 6 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "推送渠道"
+  ];
+
+  // 推送内容（JSON）
+  optional string metadata = 7 [
+    (orm.column) = "matedata",
+    (orm.type) = "jsonb",
+    (orm.comment) = "推送内容(JSON)"
+  ];
+
+  // 推送状态: 0待发送 1成功 -1失败
+  int32 status = 8 [
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "推送状态: 0待发送 1成功 -1失败"
+  ];
+
+  // 推送日志（JSON）
+  optional string log = 9 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "推送日志(JSON)"
+  ];
+
+  // ==================== 时间字段 ====================
+
+  // 创建时间
+  int64 created_at = 10 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 修改时间
+  int64 updated_at = 11 [
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // 删除时间（软删除）
+  optional int64 deleted_at = 12 [
+    (orm.type) = "timestamptz",
+    (orm.comment) = "删除时间(软删除)"
+  ];
+}

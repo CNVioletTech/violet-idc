@@ -1,0 +1,119 @@
+// idl/hertz/notification_push_record/notification_push_record.proto - 通知/推送记录 HTTP API 定义
+syntax = "proto3";
+
+package notification_push_record;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/notification_push_record";
+
+// ==================== 数据模型 ====================
+
+// NotificationPushRecordInfo 推送记录信息
+message NotificationPushRecordInfo {
+  int64 id = 1; // 记录ID
+  int64 creator_id = 2; // 创建者ID（管理员）
+  string recipient = 3; // 推送对象名称（谁收到这个消息）
+  int64 received_user_id = 4; // 关联用户ID（users.id）
+  string account = 5; // 接受者电话
+  string configname = 6; // 推送渠道（如 sms/email/dingtalk/wecom）
+  optional string metadata = 7; // 推送内容（JSON）
+  int32 status = 8; // 推送状态: 0待发送 1成功 -1失败
+  optional string log = 9; // 推送日志（JSON）
+  string created_at = 10; // 创建时间
+  string updated_at = 11; // 修改时间
+  optional string deleted_at = 12; // 删除时间（软删除）
+}
+
+// ==================== 请求/响应 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// CreateNotificationPushRecordReq 创建推送记录请求
+message CreateNotificationPushRecordReq {
+  int64 creator_id = 1 [(api.body) = "creator_id", (api.vd) = "$>0"]; // 创建者ID（管理员）
+  string recipient = 2 [(api.body) = "recipient", (api.vd) = "len($)>0 && len($)<=128"]; // 推送对象名称
+  int64 received_user_id = 3 [(api.body) = "received_user_id", (api.vd) = "$>0"]; // 关联用户ID
+  string account = 4 [(api.body) = "account", (api.vd) = "len($)>0 && len($)<=32"]; // 接受者电话
+  string configname = 5 [(api.body) = "configname", (api.vd) = "len($)>0 && len($)<=64"]; // 推送渠道
+  optional string metadata = 6 [(api.body) = "metadata"]; // 推送内容（JSON，可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 推送状态（可选，默认由后端处理）
+  optional string log = 8 [(api.body) = "log"]; // 推送日志（JSON，可选）
+}
+
+// GetNotificationPushRecordReq 获取推送记录详情请求
+message GetNotificationPushRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 记录ID（路径参数）
+}
+
+// ListNotificationPushRecordReq 获取推送记录列表请求
+message ListNotificationPushRecordReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int64 creator_id = 3 [(api.query) = "creator_id"]; // 创建者ID筛选（可选）
+  optional int64 received_user_id = 4 [(api.query) = "received_user_id"]; // 接收用户ID筛选（可选）
+  optional string account = 5 [(api.query) = "account"]; // 接受者电话筛选（可选）
+  optional string configname = 6 [(api.query) = "configname"]; // 推送渠道筛选（可选）
+  optional int32 status = 7 [(api.query) = "status"]; // 推送状态筛选（可选）
+}
+
+// ListNotificationPushRecordResp 获取推送记录列表响应
+message ListNotificationPushRecordResp {
+  repeated NotificationPushRecordInfo list = 1; // 推送记录列表
+  int64 count = 2; // 总数量
+}
+
+// UpdateNotificationPushRecordReq 更新推送记录请求
+message UpdateNotificationPushRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 记录ID（路径参数）
+  optional string recipient = 2 [(api.body) = "recipient"]; // 推送对象名称（可选）
+  optional int64 received_user_id = 3 [(api.body) = "received_user_id"]; // 关联用户ID（可选）
+  optional string account = 4 [(api.body) = "account"]; // 接受者电话（可选）
+  optional string configname = 5 [(api.body) = "configname"]; // 推送渠道（可选）
+  optional string metadata = 6 [(api.body) = "metadata"]; // 推送内容（JSON，可选）
+  optional int32 status = 7 [(api.body) = "status"]; // 推送状态（可选）
+  optional string log = 8 [(api.body) = "log"]; // 推送日志（JSON，可选）
+}
+
+// DeleteNotificationPushRecordReq 删除推送记录请求（软删除）
+message DeleteNotificationPushRecordReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 记录ID（路径参数）
+}
+
+// ==================== 服务定义 ====================
+
+service NotificationPushRecordService {
+  // CreateNotificationPushRecord 创建推送记录
+  // POST /api/v1/admin/notification-push-records
+  rpc CreateNotificationPushRecord(CreateNotificationPushRecordReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/notification-push-records";
+  }
+
+  // GetNotificationPushRecord 获取推送记录详情
+  // GET /api/v1/admin/notification-push-records/:id
+  rpc GetNotificationPushRecord(GetNotificationPushRecordReq) returns (NotificationPushRecordInfo) {
+    option (api.get) = "/api/v1/admin/notification-push-records/:id";
+  }
+
+  // ListNotificationPushRecord 获取推送记录列表
+  // GET /api/v1/admin/notification-push-records?page=1&limit=20
+  rpc ListNotificationPushRecord(ListNotificationPushRecordReq) returns (ListNotificationPushRecordResp) {
+    option (api.get) = "/api/v1/admin/notification-push-records";
+  }
+
+  // UpdateNotificationPushRecord 更新推送记录
+  // PUT /api/v1/admin/notification-push-records/:id
+  rpc UpdateNotificationPushRecord(UpdateNotificationPushRecordReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/notification-push-records/:id";
+  }
+
+  // DeleteNotificationPushRecord 删除推送记录（软删除）
+  // DELETE /api/v1/admin/notification-push-records/:id
+  rpc DeleteNotificationPushRecord(DeleteNotificationPushRecordReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/admin/notification-push-records/:id";
+  }
+}

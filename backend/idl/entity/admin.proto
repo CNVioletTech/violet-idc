@@ -1,0 +1,235 @@
+// idl/entity/admin.proto; 管理员实体定义 (EleAdmin Plus)
+syntax = "proto3";
+
+package entity;
+
+option go_package = "model/entity";
+
+import "idl/base/orm.proto";
+
+// Admin 管理员表 - 后台管理系统管理员账号
+message Admin {
+  option (orm.table) = "admins";
+  option (orm.table_comment) = "管理员表";
+  option (orm.indexes) = { name: "uk_admins_username" columns: "username" unique: true };
+  option (orm.indexes) = { name: "uk_admins_email" columns: "email" unique: true };
+  option (orm.indexes) = { name: "idx_admins_status" columns: "status" };
+  option (orm.indexes) = { name: "idx_admins_created_at" columns: "created_at" };
+  option (orm.foreign_keys) = {
+    column: "organization_id"
+    foreign_table: "organizations"
+    foreign_column: "id"
+    on_delete: SET_NULL
+  };
+  option (orm.foreign_keys) = {
+    column: "role_id"
+    foreign_table: "roles"
+    foreign_column: "id"
+    on_delete: SET_NULL
+  };
+  option (orm.checks) = { name: "chk_admin_username_length" expr: "length(username) >= 3" };
+
+  // ==================== 基础字段 ====================
+
+  // 主键ID
+  int64 id = 1 [(orm.pk) = true, (orm.auto) = true, (orm.comment) = "主键ID", (orm.json_name) = "userId"];
+
+  // 用户名（登录账号）
+  string username = 2 [
+    (orm.type) = "varchar(64)",
+    (orm.not_null) = true,
+    (orm.comment) = "用户名"
+  ];
+
+  // 密码（加密存储）
+  string password = 3 [
+    (orm.type) = "varchar(255)",
+    (orm.not_null) = true,
+    (orm.comment) = "密码(加密)"
+  ];
+
+  // 昵称
+  optional string nickname = 7 [
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "昵称"
+  ];
+
+  // 头像URL
+  optional string avatar = 8 [
+    (orm.type) = "varchar(512)",
+    (orm.comment) = "头像URL"
+  ];
+
+  // 性别: "0"未知 "1"男 "2"女
+  optional string sex = 9 [
+    (orm.type) = "varchar(2)",
+    (orm.comment) = "性别: 0未知 1男 2女"
+  ];
+
+  // 手机号
+  optional string phone = 11 [
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "手机号"
+  ];
+
+  // 邮箱
+  optional string email = 10 [
+    (orm.type) = "varchar(128)",
+    (orm.comment) = "邮箱"
+  ];
+
+  // 邮箱是否已验证
+  int32 email_verified = 30 [
+    (orm.json_name) = "emailVerified",
+    (orm.type) = "smallint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "邮箱验证: 0未验证 1已验证"
+  ];
+
+  // 真实姓名
+  optional string real_name = 31 [
+    (orm.json_name) = "realName",
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "真实姓名"
+  ];
+
+  // 身份证号
+  optional string id_card = 32 [
+    (orm.json_name) = "idCard",
+    (orm.type) = "varchar(32)",
+    (orm.comment) = "身份证号"
+  ];
+
+  // 生日
+  optional string birthday = 33 [
+    (orm.type) = "varchar(16)",
+    (orm.comment) = "生日"
+  ];
+
+  // 个人简介
+  optional string introduction = 34 [
+    (orm.type) = "text",
+    (orm.comment) = "个人简介"
+  ];
+
+  // 组织机构ID
+  optional int64 organization_id = 17 [
+    (orm.json_name) = "organizationId",
+    (orm.type) = "bigint",
+    (orm.comment) = "组织机构ID"
+  ];
+
+  // 状态
+  orm.Status status = 4 [
+    (orm.type) = "smallint",
+    (orm.default) = "1",
+    (orm.not_null) = true,
+    (orm.comment) = "状态: 1正常 2未激活 3禁用 4锁定 5待验证"
+  ];
+
+  // 是否已删除
+  bool deleted = 22 [
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "软删除标记"
+  ];
+
+  // 租户ID
+  int64 tenant_id = 35 [
+    (orm.json_name) = "tenantId",
+    (orm.type) = "bigint",
+    (orm.default) = "0",
+    (orm.not_null) = true,
+    (orm.comment) = "租户ID"
+  ];
+
+  // 创建时间
+  int64 created_at = 20 [
+    (orm.json_name) = "createTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "创建时间"
+  ];
+
+  // 更新时间
+  int64 updated_at = 21 [
+    (orm.json_name) = "updateTime",
+    (orm.type) = "timestamptz",
+    (orm.default) = "now()",
+    (orm.not_null) = true,
+    (orm.comment) = "更新时间"
+  ];
+
+  // ==================== TOTP 二步验证 ====================
+
+  // TOTP 密钥（Base32编码）
+  optional string totp_secret = 5 [
+    (orm.json_name) = "totpSecret",
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "TOTP密钥(Base32)"
+  ];
+
+  // 是否已启用TOTP
+  bool totp_enabled = 6 [
+    (orm.json_name) = "totpEnabled",
+    (orm.default) = "false",
+    (orm.not_null) = true,
+    (orm.comment) = "是否启用TOTP二步验证"
+  ];
+
+  // ==================== 登录信息 ====================
+
+  // 最后登录IP
+  optional string last_login_ip = 12 [
+    (orm.json_name) = "lastLoginIp",
+    (orm.type) = "varchar(64)",
+    (orm.comment) = "最后登录IP"
+  ];
+
+  // 最后登录时间
+  optional int64 last_login_at = 13 [
+    (orm.json_name) = "lastLoginAt",
+    (orm.type) = "timestamptz",
+    (orm.comment) = "最后登录时间"
+  ];
+
+  // 登录失败次数（用于账号锁定）
+  int32 login_fail_count = 14 [
+    (orm.json_name) = "loginFailCount",
+    (orm.type) = "integer",
+    (orm.default) = "0",
+    (orm.comment) = "登录失败次数"
+  ];
+
+  // 账号锁定截止时间
+  optional int64 locked_until = 15 [
+    (orm.json_name) = "lockedUntil",
+    (orm.type) = "timestamptz",
+    (orm.comment) = "锁定截止时间"
+  ];
+
+  // ==================== 角色 ====================
+
+  // 角色ID（外键到role表）
+  optional int64 role_id = 16 [
+    (orm.json_name) = "roleId",
+    (orm.type) = "bigint",
+    (orm.comment) = "角色ID"
+  ];
+
+  // ==================== 扩展信息 ====================
+
+  // 备注
+  optional string remark = 18 [
+    (orm.type) = "text",
+    (orm.comment) = "备注"
+  ];
+
+  // 扩展信息（JSON格式）
+  optional string extra = 19 [
+    (orm.type) = "jsonb",
+    (orm.comment) = "扩展信息"
+  ];
+}

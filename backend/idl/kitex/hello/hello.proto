@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package kitex.hello;
+
+option go_package = "kitex/hello";
+
+message HelloRequest {
+  string name = 1;
+}
+
+message HelloResponse {
+  string message = 1;
+  int64 timestamp = 2;
+}
+
+service HelloService {
+  rpc SayHello(HelloRequest) returns(HelloResponse);
+}
