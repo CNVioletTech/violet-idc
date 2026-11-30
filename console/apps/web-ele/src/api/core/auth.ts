@@ -39,10 +39,15 @@ export async function loginApi(
   await requestClient.post(
     ENDPOINT[via ?? 'password'],
     body,
+    // noExpire：登录失败（客户登录密码不对时后端回 HTTP 401）不是「登录过期」，不能触发退出、跳登录页。
     // 管理员登录的失败（含「需要动态码」）由登录页自己提示
-    admin
-      ? ({ headers: { 'X-Admin-Entry': getAdminEntry() }, silent: true } as any)
-      : undefined,
+    (admin
+      ? {
+          headers: { 'X-Admin-Entry': getAdminEntry() },
+          noExpire: true,
+          silent: true,
+        }
+      : { noExpire: true }) as any,
   );
   setLoginMode(admin ? 'admin' : 'user');
   return { accessToken: COOKIE_SESSION_MARK };

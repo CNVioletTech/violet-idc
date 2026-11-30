@@ -155,8 +155,8 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
       if (error instanceof ApiError) return;
       const body = error?.response?.data ?? {};
       // 只有真正的登录失效（HTTP 401 且业务码不是「没有权限」）才回登录页
-      if (error?.response?.status === 401) {
-        if (!error?.config?.noExpire) handleExpired();
+      if (error?.response?.status === 401 && !error?.config?.noExpire) {
+        handleExpired();
         return;
       }
       if (error?.config?.silent) return;

@@ -35,11 +35,23 @@ export const isAdminMode = () => getLoginMode() === 'admin';
  * 存 localStorage：登录过期后要能回到入口页，否则管理员得去翻安装记录找入口地址。
  * 入口码本身不是凭据，只是不公开的地址。
  */
+const ENTRY_CODE = /^[a-z0-9]{4,32}$/;
+
 export function setAdminEntry(code: string) {
-  if (code) localStorage.setItem(ENTRY_KEY, code);
+  if (ENTRY_CODE.test(code)) localStorage.setItem(ENTRY_KEY, code);
 }
 
-export const getAdminEntry = () => localStorage.getItem(ENTRY_KEY) ?? '';
+/**
+ * 记着的入口码。新控制台记在 localStorage；经典版控制台（/classic/）只在本标签页的
+ * sessionStorage 里记了一份（同一个键），从经典版过来的标签页也认它。
+ */
+export function getAdminEntry(): string {
+  for (const store of [localStorage, sessionStorage]) {
+    const code = store.getItem(ENTRY_KEY) ?? '';
+    if (ENTRY_CODE.test(code)) return code;
+  }
+  return '';
+}
 
 /** 没登录时该去哪：管理后台回入口页，客户端回登录页 */
 export function loginPathOf(mode: LoginMode = getLoginMode()) {
@@ -48,11 +60,30 @@ export function loginPathOf(mode: LoginMode = getLoginMode()) {
 }
 
 /**
+ * 是不是可以放心跳过去的同源站内路径：以单个 / 开头，不以 // 或 /\ 开头，
+ * 不含 \ 和控制字符（浏览器会删掉地址里的换行、Tab，/\t/x 就成了 //x），
+ * 第一个 /、?、# 之前不出现 :（带协议的地址）。redirect 和 back 都按它把关，防开放跳转。
+ */
+export function isSafeSitePath(s: string): boolean {
+  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\'))
+    return false;
+  const control = [...s].some((c) => {
+    const code = c.codePointAt(0) ?? 0;
+    // C0（0–31）、DEL（127）、C1（128–159）
+    return code < 32 || (code >= 127 && code <= 159);
+  });
+  if (control) return false;
+  const scheme = s.split(/[#/?]/, 1)[0] ?? '';
+  return !scheme.includes(':');
+}
+
+/**
  * 登录页地址上的 ?redirect=（登录后回到哪一页）。
  *
  * 写的时候把站内路径原样放进 query，由路由器编码一次。早先先 encodeURIComponent 一遍再交给路由器，
  * 地址里就成了 %252F；登录页上再被登出一次，还会把登录页自己（带着它的 redirect）套进去，
- * 越套越长。读的时候两种写法都认，套娃取最里面那一层，只认站内路径。
+ * 越套越长。读的时候两种写法都认，套娃取最里面那一层；只认站内路径（isSafeSitePath），
+ * //evil.example.com、https://…、javascript: 这类一律丢掉。写的时候也先过一遍它（见 router/guard.ts）。
  */
 export function readRedirect(value: unknown, depth = 0): string {
   let s = Array.isArray(value) ? value[0] : value;
@@ -64,7 +95,7 @@ export function readRedirect(value: unknown, depth = 0): string {
       return '';
     }
   }
-  if (!s.startsWith('/') || s.startsWith('//')) return '';
+  if (!isSafeSitePath(s)) return '';
   const url = new URL(s, 'http://local.invalid');
   return isLoginPath(url.pathname)
     ? readRedirect(url.searchParams.get('redirect'), depth + 1)
@@ -81,17 +112,16 @@ export function readRedirect(value: unknown, depth = 0): string {
  */
 export function readBack(value: unknown): string {
   const s = Array.isArray(value) ? value[0] : value;
-  if (typeof s !== 'string' || !s.startsWith('/')) return '';
-  if (s.startsWith('//') || s.includes('\\')) return '';
-  const control = [...s].some((c) => {
-    const code = c.codePointAt(0) ?? 0;
-    // C0（0–31）、DEL（127）、C1（128–159）
-    return code < 32 || (code >= 127 && code <= 159);
-  });
-  if (control) return '';
-  const scheme = s.split(/[#/?]/, 1)[0] ?? '';
-  return scheme.includes(':') ? '' : s;
+  return typeof s === 'string' && isSafeSitePath(s) ? s : '';
 }
+
+/**
+ * 把地址里连续的斜杠合成一个：//console/e/<入口码> → /console/e/<入口码>。
+ * 路由的 base 是 /console/，//console/… 对不上，整个地址会被当成不存在的页面，
+ * 管理员入口就被送去了客户登录页（2.5.0.0 生产上出过）。见 router/index.ts。
+ */
+export const collapseSlashes = (path: string) =>
+  path.replaceAll(/\/{2,}/g, '/');
 
 /**
  * 官网页头「客户登录着」的本地记录：官网每页 <head> 里先按它画页头，免得等 /api/v1/user/me

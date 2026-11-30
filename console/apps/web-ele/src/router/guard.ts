@@ -38,6 +38,7 @@ import {
   isCustomerAuthPath,
   loginPathOf,
   readRedirect,
+  setAdminEntry,
 } from '#/console/mode';
 import { featureOn, loadSite } from '#/console/site';
 import { accessRoutes, coreRouteNames } from '#/router/routes';
@@ -194,6 +195,9 @@ function setupAccessGuard(router: Router) {
       // 管理后台入口页：已经以管理员身份登录的直接进后台；
       // 以客户身份登录着的不拦，让他在这里登录管理员账号
       if (to.name === 'AdminLogin') {
+        // 先记下入口码：下面直接放进工作台时入口页不会渲染，之后登录过期要靠它回到这里，
+        // 没记的话会被送去客户登录页
+        setAdminEntry(String(to.params.entry ?? ''));
         return accessStore.accessToken && isAdminMode() ? ADMIN_HOME : true;
       }
       // 客户登录页、注册页：只有客户登录着才跳走（去 redirect 或客户端首页）；
@@ -227,13 +231,15 @@ function setupAccessGuard(router: Router) {
       // 没有访问权限，跳转登录页面。这个标签页上次是管理后台的就回管理入口
       const loginPath = loginPathOf();
       if (to.fullPath !== LOGIN_PATH) {
+        // 只把合格的站内路径写进 redirect（//evil.example.com 这类不写）
+        const back = readRedirect(to.fullPath);
         return {
           path: loginPath,
           // 如不需要，直接删除 query
           query:
-            to.fullPath === preferences.app.defaultHomePath
+            !back || to.fullPath === preferences.app.defaultHomePath
               ? {}
-              : { redirect: to.fullPath },
+              : { redirect: back },
           // 携带当前跳转的页面，登录后重新跳转该页面
           replace: true,
         };

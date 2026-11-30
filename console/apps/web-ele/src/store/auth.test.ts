@@ -66,6 +66,25 @@ describe('authStore：官网页头的 sf-authed 记录', () => {
     expect(atLeave).toBe('1');
   });
 
+  it('登录请求不算「登录过期」：客户登录密码不对时后端回 HTTP 401，不能触发退出', async () => {
+    await useAuthStore().authLogin({ password: 'x', username: 'u' });
+    expect(http.post).toHaveBeenCalledWith(
+      '/v1/auth/login',
+      expect.anything(),
+      expect.objectContaining({ noExpire: true }),
+    );
+    await useAuthStore().authLogin({
+      password: 'x',
+      username: 'a',
+      via: 'admin',
+    });
+    expect(http.post).toHaveBeenCalledWith(
+      '/v1/admin/login',
+      expect.anything(),
+      expect.objectContaining({ noExpire: true, silent: true }),
+    );
+  });
+
   it('客户登录失败：不记', async () => {
     http.post.mockRejectedValueOnce(new Error('密码不对'));
     await expect(

@@ -6,8 +6,25 @@ import {
 
 import { resetStaticRoutes } from '@vben/utils';
 
+import { collapseSlashes } from '#/console/mode';
+
 import { createRouterGuard } from './guard';
 import { routes } from './routes';
+
+/**
+ * 地址里有连续的斜杠（//console/e/<入口码>：外面的跳转、书签、手抄都可能带出来）时，
+ * 先在地址栏里合成一个再建路由（只换地址，不刷新）。不然 base /console/ 对不上，
+ * 整个地址被当成不存在的页面，管理员入口就被送去了客户登录页。
+ */
+const { hash, pathname, search } = window.location;
+const cleanPath = collapseSlashes(pathname);
+if (cleanPath !== pathname) {
+  window.history.replaceState(
+    window.history.state,
+    '',
+    cleanPath + search + hash,
+  );
+}
 
 /**
  *  @zh_CN 创建vue-router实例
