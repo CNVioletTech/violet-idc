@@ -1,5 +1,5 @@
 {
-  "name": "Smart Cloud 安装部署手册",
+  "name": "紫薇 IDC 业务管理系统安装部署手册",
   "description": "从一台空的 Linux 服务器到可对外营业的站点：安装、配置、HTTPS、授权激活、备份、升级与排错。",
   "version": "1.9.0",
   "kind": "install",

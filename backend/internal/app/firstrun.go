@@ -88,7 +88,7 @@ func writeInstallInfo(cfg *config.Config, lines []string) {
 	}
 	path := filepath.Join(cfg.DataDir, "install-info.txt")
 	body := fmt.Sprintf("%s\n\n%s\n\n%s\n",
-		"Smart Cloud 首次初始化 "+time.Now().Format("2006-01-02 15:04:05"),
+		"紫薇 IDC 业务管理系统首次初始化 "+time.Now().Format("2006-01-02 15:04:05"),
 		strings.Join(lines, "\n"),
 		"改完密码后请删除本文件。")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

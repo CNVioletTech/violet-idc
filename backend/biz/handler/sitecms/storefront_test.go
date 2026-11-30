@@ -21,7 +21,7 @@ func TestSfSite_ShopEntry(t *testing.T) {
 	if s.CatalogURL != "/shop" || s.BuyURL != "/shop?id=" {
 		t.Fatalf("开了商店模板入口后应走 /shop: %+v", s)
 	}
-	if s.Name != "Smart Cloud" {
+	if s.Name != "紫薇 IDC 业务管理系统" {
 		t.Fatalf("没配站名时应有兜底，得到 %q", s.Name)
 	}
 }

@@ -88,6 +88,9 @@ img{display:block;max-width:100%}
    时打在宿主元素上，所以 :host 也写一份）。data-auth 只给访客看，data-authed 只给已登录客户看 */
 html.sf-authed [data-auth],:host(.sf-authed) [data-auth],
 html:not(.sf-authed) [data-authed],:host(:not(.sf-authed)) [data-authed]{display:none!important}
+/* 后台内容（轮播按钮、快捷入口、活动条目……）里运营自己填的注册链接没法带 data-auth：按地址兜底，已登录客户一样看不到 */
+html.sf-authed a[href="/console/register"],html.sf-authed a[href^="/console/register?"],
+:host(.sf-authed) a[href="/console/register"],:host(.sf-authed) a[href^="/console/register?"]{display:none!important}
 @media (max-width:1380px){.nav .search{width:36px;padding:0;justify-content:center;font-size:0}}
 .menu-btn{display:none;border:1px solid var(--line-2);background:transparent;border-radius:8px;height:36px;padding:0 12px}
 .mega{display:none;position:absolute;left:0;right:0;top:100%;background:#fff;box-shadow:0 24px 48px -20px rgba(15,26,51,.25);border-top:1px solid var(--line)}

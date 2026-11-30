@@ -39,7 +39,7 @@ func (s Site) Initial() string {
 	for _, r := range s.Name {
 		return string(r)
 	}
-	return "S"
+	return "紫"
 }
 
 // NavItem 顶栏一级导航。
@@ -276,7 +276,10 @@ type Shell struct {
 
 type CTA struct {
 	Title, Sub string
-	Gift       bool
+	// AuthedTitle 客户已登录时换上的标题（Title 是写给访客的「现在注册……」）。空 = 不分登录态，都显示 Title。
+	// 两句都渲染进页面，按 data-auth / data-authed 约定由 site.css 根据 sf-authed 显隐（见 partials.gohtml 的说明）。
+	AuthedTitle string
+	Gift        bool
 }
 
 // Page 传给模板的根对象。

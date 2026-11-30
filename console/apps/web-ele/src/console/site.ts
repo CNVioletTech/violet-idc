@@ -18,6 +18,8 @@ export interface SellingPoint {
 
 export const site = reactive({
   brandColor: '',
+  /** 运营商的公司名（后台「站点信息」里的 company.name，官网页脚也用它）：没配站名时的退路 */
+  company: '',
   /**
    * 功能开关（后台「站点信息 › 功能开关」）：关掉的功能客户端不显示入口。
    * 没配或取不到一律当作开着——别因为一次请求失败把客户的发票入口藏起来。
@@ -107,6 +109,7 @@ export function loadSite(force = false): Promise<void> {
       siteKeys.value = new Set(Object.keys(s));
       menuCustomRaw.value = (s['menu.custom'] || '').trim();
       site.name = (s['site.name'] || '').trim();
+      site.company = (s['company.name'] || '').trim();
       site.logo = safeUrl(s['site.logo']);
       site.slogan = (s['site.slogan'] || '').trim();
       site.loginBackground = safeUrl(s['login.background']);

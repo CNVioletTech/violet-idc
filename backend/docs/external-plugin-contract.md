@@ -3,7 +3,7 @@
 > 对外文档，门户「开发者文档 → 进程外插件」同内容。主程序实现见 `pkg/extplugin`，
 > 参考实现见 `docs/examples/external-plugin-go`，自检工具 `smart plugin-check`。
 
-进程外插件是**你自己部署的一个 HTTP 服务**。Smart Cloud 主程序按本契约签名调用它，
+进程外插件是**你自己部署的一个 HTTP 服务**。紫薇 IDC 业务管理系统主程序按本契约签名调用它，
 不需要把你的代码编进主程序：你发新版、主程序不用重新打包。支持的插件类型：
 `payment`（支付）、`notification`（通知）、`captcha`（验证码）、`realname`（实名）。
 开通（provisioner）类继续用「HTTP 开通驱动」契约；域名注册商（`registrar`）的动词见 `docs/registrar-plugin.md`。

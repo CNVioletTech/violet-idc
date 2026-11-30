@@ -6,4 +6,4 @@ smart plugin-check http://127.0.0.1:9000 change-me --smoke --config merchant_id=
 ```
 
 生产部署放到 nginx + php-fpm 后面，所有路径都指向 `index.php`（`try_files $uri /index.php;`）。
-在 Smart Cloud 后台「插件管理 → 添加外部插件」填地址与密钥登记。契约见 `docs/external-plugin-contract.md`。
+在紫薇 IDC 业务管理系统后台「插件管理 → 添加外部插件」填地址与密钥登记。契约见 `docs/external-plugin-contract.md`。

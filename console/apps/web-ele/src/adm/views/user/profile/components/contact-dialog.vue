@@ -82,7 +82,7 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, reactive, computed } from 'vue';
+  import { ref, reactive, computed, watch } from 'vue';
   import type { FormInstance, FormRules } from 'element-plus';
   import { KitMessage } from '#/admin/kit';
   import { useI18n } from '#/admin/kit';
@@ -128,6 +128,26 @@
   const captcha = ref<CaptchaPayload | null>(null);
   const captchaRef = ref<InstanceType<typeof CaptchaBox> | null>(null);
   const cd = useSendCode(60);
+
+  // 这个组件在个人中心常驻、手机和邮箱共用一个实例，destroy-on-close 只销毁弹窗 DOM，
+  // 不会清这里的状态：换个渠道打开时要清掉上次填的号码、验证码和倒计时，
+  // 否则邮箱框里还是刚才的手机号，倒计时也会锁住邮箱的「获取验证码」。
+  // 同一渠道关了再开保留输入（可能正等着验证码），但人机验证框是重建的，旧票据作废。
+  const resetState = () => {
+    form.target = '';
+    form.code = '';
+    cd.stop();
+  };
+  let lastChannel = props.channel;
+  watch(
+    () => props.modelValue,
+    (open) => {
+      if (!open) return;
+      captcha.value = null;
+      if (props.channel !== lastChannel) resetState();
+      lastChannel = props.channel;
+    }
+  );
 
   const rules = computed<FormRules>(() => ({
     target: [
@@ -189,7 +209,7 @@
           code: form.code.trim()
         });
         KitMessage.success(t('绑定成功'));
-        cd.stop();
+        resetState();
         emit('done');
         emit('update:modelValue', false);
       } catch (e: any) {

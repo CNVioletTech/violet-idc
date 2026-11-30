@@ -1,4 +1,4 @@
-# Smart Cloud 单文件部署
+# 紫薇 IDC 业务管理系统单文件部署
 
 这个包里只有两个文件：
 
@@ -125,7 +125,7 @@ systemd：
 
 ```ini
 [Unit]
-Description=Smart Cloud
+Description=紫薇 IDC 业务管理系统
 After=network.target postgresql.service
 
 [Service]

@@ -1,4 +1,4 @@
-// Package smartplugin Smart Cloud WASM 插件的 Go SDK。
+// Package smartplugin 紫薇 IDC 业务管理系统 WASM 插件的 Go SDK。
 //
 // 把本目录复制进你的模块，用 Go 1.25+ 编译：
 //

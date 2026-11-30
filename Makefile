@@ -1,4 +1,4 @@
-# Smart Cloud 社区版：一条命令从源码编出单文件可执行程序。
+# 紫薇 IDC 业务管理系统社区版：一条命令从源码编出单文件可执行程序。
 #
 #   make            构建控制台（console/）→ 放进后端内嵌目录 → 编出 backend/smart
 #   make web        只构建控制台

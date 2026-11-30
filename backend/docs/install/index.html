@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Smart Cloud 安装部署手册</title>
-<meta name="description" content="Smart Cloud 的安装、配置、HTTPS、授权激活、备份、升级与排错：从一台空的 Linux 服务器到可对外营业的站点。">
+<title>紫薇 IDC 业务管理系统安装部署手册</title>
+<meta name="description" content="紫薇 IDC 业务管理系统的安装、配置、HTTPS、授权激活、备份、升级与排错：从一台空的 Linux 服务器到可对外营业的站点。">
 <link rel="stylesheet" href="docs.css">
 <style>[hidden]{display:none!important}</style>
 </head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="sidebar">
-  <div class="brand"><div class="brand-mark">SC</div><div><div class="brand-name">Smart Cloud</div><div class="brand-sub">安装部署手册</div></div></div>
+  <div class="brand"><div class="brand-mark">VI</div><div><div class="brand-name">紫薇 IDC</div><div class="brand-sub">安装部署手册</div></div></div>
   <input class="nav-search" id="nav-search" type="search" placeholder="搜索本手册…" aria-label="搜索">
   <nav class="nav" id="nav">
     <div class="nav-group"><div class="nav-group-title">开始</div>
@@ -49,7 +49,7 @@
 <button class="menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">☰ 目录</button>
 
 <section>
-<div class="eyebrow">Smart Cloud · 安装部署</div>
+<div class="eyebrow">紫薇 IDC 业务管理系统 · 安装部署</div>
 <h1 id="overview">安装部署手册</h1>
 <p class="lede">从一台空的 Linux 服务器，到一个能对外接单、自动开通、自动出账的站点。全程用官方安装包，一条命令，不需要懂 Go、不需要自己配 Nginx 和数据库。</p>
 <div class="meta-row"><span>适用版本 <b>1.9.x</b></span><span>目标系统 <b>Linux x86_64</b></span><span>安装方式 <b>宝塔面板（单文件）/ Docker</b></span><span>预计耗时 <b>10–20 分钟</b></span></div>
@@ -238,7 +238,7 @@ location /zjmf/ {
 <p>没装宝塔的机器，用 systemd 守护也一样，反代自己配一份 Nginx：</p>
 <div class="code"><span class="lang">ini</span><pre data-lang="ini"># /etc/systemd/system/smart.service
 [Unit]
-Description=Smart Cloud
+Description=紫薇 IDC 业务管理系统
 After=network.target postgresql.service
 
 [Service]
@@ -307,7 +307,7 @@ docker exec smart-backend /app/seed --minimal --i-know   # Docker</pre></div>
 <li><b>改掉管理员密码</b>，并在 <span class="ui">系统管理 › 管理员</span> 里给每个同事开各自的账号，不要共用。</li>
 <li><b>激活授权</b>：<span class="ui">系统管理 › 系统授权</span>，见 <a href="#license">授权激活</a>。</li>
 <li><b>换一次后台入口码</b>（可选）：<span class="ui">系统管理 › 后台入口</span>。安装日志里那串码在终端记录、聊天记录里可能到处都是。</li>
-<li><b>按业务把系统配起来</b>：站点信息、支付与通知插件、商品与定价。这部分见《Smart Cloud 使用手册》。</li>
+<li><b>按业务把系统配起来</b>：站点信息、支付与通知插件、商品与定价。这部分见《紫薇 IDC 业务管理系统使用手册》。</li>
 </ol>
 </section>
 
@@ -704,7 +704,7 @@ SERVER=root@1.2.3.4 SEED=1 ./deploy/remote-deploy.sh   # 首次部署，顺便�
 </section>
 
 <footer>
-Smart Cloud 安装部署手册 · 与产品同版本发布 · 日常使用见《Smart Cloud 使用手册》，二次开发见《开放接口文档》
+紫薇 IDC 业务管理系统安装部署手册 · 与产品同版本发布 · 日常使用见《紫薇 IDC 业务管理系统使用手册》，二次开发见《开放接口文档》
 </footer>
 </main>
 </div>

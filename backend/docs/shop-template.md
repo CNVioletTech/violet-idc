@@ -36,7 +36,7 @@ shop-mytheme.zip
   "entry": "index.html",
   "preview": "preview.png",
   "config": [
-    { "key": "brand_name", "label": "商店名称", "type": "text", "default": "Smart Cloud" },
+    { "key": "brand_name", "label": "商店名称", "type": "text", "default": "紫薇 IDC 业务管理系统" },
     { "key": "primary_color", "label": "主色", "type": "color", "default": "#2f54eb" }
   ]
 }

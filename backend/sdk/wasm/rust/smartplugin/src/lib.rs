@@ -1,4 +1,4 @@
-//! Smart Cloud WASM 插件 Rust SDK。
+//! 紫薇 IDC 业务管理系统 WASM 插件 Rust SDK。
 //!
 //! ```toml
 //! [lib]

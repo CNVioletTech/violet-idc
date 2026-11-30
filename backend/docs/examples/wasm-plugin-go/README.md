@@ -7,5 +7,5 @@ smart plugin-check fakepay.wasm --smoke --config merchant_id=m1 --config api_key
 ```
 
 在自己的模块里：把 `sdk/wasm/go/smartplugin` 目录复制进去，改 import 路径，同样的命令编译。
-产物是一个 `.wasm` 文件，在 Smart Cloud 后台「插件管理 → 上传 WASM 插件」上传即可；
+产物是一个 `.wasm` 文件，在紫薇 IDC 业务管理系统后台「插件管理 → 上传 WASM 插件」上传即可；
 或提交到门户插件市场，审核签名后客户可一键安装。契约见 `docs/external-plugin-contract.md`。

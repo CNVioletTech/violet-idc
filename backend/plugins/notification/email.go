@@ -30,7 +30,7 @@ func (emailPlugin) Manifest() plugin.Manifest {
 			{Key: "username", Label: "账号", Type: plugin.FieldText, Required: true},
 			{Key: "password", Label: "密码/授权码", Type: plugin.FieldPassword, Required: true, Secret: true},
 			{Key: "from", Label: "发件邮箱", Type: plugin.FieldText, Help: "留空则用账号。多数邮箱服务商要求与账号一致，填了别的地址会被拒收时系统会自动改用账号发送"},
-			{Key: "from_name", Label: "发件人名称", Type: plugin.FieldText, Default: "Smart Cloud"},
+			{Key: "from_name", Label: "发件人名称", Type: plugin.FieldText, Default: "紫薇 IDC 业务管理系统"},
 			{Key: "encoding", Label: "邮件编码", Type: plugin.FieldSelect, Default: "8bit",
 				Options: []plugin.Option{
 					{Value: "8bit", Label: "utf-8（8bit，默认）"}, {Value: "base64", Label: "base64"},

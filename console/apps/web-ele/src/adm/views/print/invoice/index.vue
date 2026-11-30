@@ -14,7 +14,8 @@
           <h1>{{ $t('账单') }}</h1>
           <div class="inv-no">{{ inv.invoice_no }}</div>
         </div>
-        <div class="inv-brand">Smart Cloud</div>
+        <!-- 开单的是运营商：写它自己的站名，没配站名用公司名，都没配就不写 -->
+        <div v-if="brand" class="inv-brand">{{ brand }}</div>
       </div>
       <div class="inv-meta">
         <div>
@@ -111,6 +112,7 @@
   import { KitMessage } from '#/admin/kit';
   import { adminGetInvoice, fmtMoney } from '@/api/smart/finance';
   import { getMyInvoice } from '@/api/smart/market';
+  import { loadSite, site } from '#/console/site';
 
   defineOptions({ name: 'PrintInvoice' });
 
@@ -129,11 +131,14 @@
 
   const day = (t: any) => (t ? String(t).slice(0, 10) : '-');
   const lateFee = computed(() => inv.value?.extra?.late_fee || '');
+  /** 账单抬头上的开单方：运营商自己的站名，退而用公司名（和登录页一样取站点信息） */
+  const brand = computed(() => site.name || site.company);
 
   const doPrint = () => window.print();
   const close = () => window.close();
 
   onMounted(() => {
+    loadSite();
     const id = Number(route.params.id);
     if (!id) return;
     loading.value = true;

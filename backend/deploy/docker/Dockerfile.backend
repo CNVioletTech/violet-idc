@@ -29,7 +29,7 @@ ENV NODE_OPTIONS=--max-old-space-size=6144
 # 注意：VITE_LICENSE 是敏感值，用 ARG 传会留在 `docker history` 里。
 # 装了 buildx 的机器建议改成 --mount=type=secret；当前部署机只有 legacy builder。
 ARG VITE_API_URL=/api
-ARG VITE_APP_NAME="Smart Cloud"
+ARG VITE_APP_NAME="紫薇 IDC 业务管理系统"
 ARG VITE_LICENSE=
 ARG VITE_MAP_KEY=
 ARG VITE_MAP_SECRET=

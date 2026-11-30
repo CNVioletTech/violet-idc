@@ -81,7 +81,7 @@
       v-model="dlg.password"
       :has-password="state.hasPassword"
       @password-set="state.hasPassword = true"
-      @bind="onAction('phone')"
+      @bind="onAction('contact')"
     />
     <contact-dialog
       v-if="ctx.isTenant"
@@ -173,6 +173,15 @@
         contactChannel.value = name === 'phone' ? 'sms' : 'email';
         dlg.contact = true;
         break;
+      case 'contact': {
+        // 「绑定手机或邮箱」：站点没开短信、只开了邮箱时直接打开邮箱绑定，
+        // 不然弹出来的手机绑定框发不了验证码
+        const reg = state.options?.register;
+        onAction(
+          reg && !reg.sms_available && reg.email_available ? 'email' : 'phone'
+        );
+        break;
+      }
       case 'totp':
         dlg.totp = true;
         break;

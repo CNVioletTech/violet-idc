@@ -360,7 +360,7 @@ func (p *pvecloudPlugin) securityPolicy(ctx context.Context, ref plugin.Resource
 			ID string `json:"securityPolicyId"`
 		}
 		if err := p.postInto(ctx, http.MethodPost, "/api/v1/security-policies", map[string]any{
-			"name": want, "description": "由 Smart Cloud 自动创建", "vpcId": inst.VpcID, "priority": 100, "rules": []pvSecurityRule{},
+			"name": want, "description": "由紫薇 IDC 业务管理系统自动创建", "vpcId": inst.VpcID, "priority": 100, "rules": []pvSecurityRule{},
 		}, "", &cr); err != nil {
 			return nil, nil, err
 		}

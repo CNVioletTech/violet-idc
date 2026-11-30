@@ -27,7 +27,7 @@ func (smartPlugin) Manifest() plugin.Manifest {
 	return plugin.Manifest{
 		Name:        SmartName,
 		Type:        plugin.TypeCaptcha,
-		Title:       "Smart 图形验证码",
+		Title:       "紫薇 IDC 图形验证码",
 		Version:     "1.0.0",
 		Description: "内置图形验证码：数字 / 字母 / 中文 / 算术题 / 点选相同图形，无需第三方账号",
 		ConfigSchema: []plugin.ConfigField{

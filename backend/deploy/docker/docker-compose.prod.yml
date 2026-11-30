@@ -93,7 +93,7 @@ services:
         # 值来自 /opt/smart/.env（compose 的 --env-file），由 deploy/remote-deploy.sh 生成占位。
         # VITE_API_URL 必须与 nginx 里 /api/ 的反代前缀一致。
         VITE_API_URL: ${VITE_API_URL:-/api}
-        VITE_APP_NAME: ${VITE_APP_NAME:-Smart Cloud}
+        VITE_APP_NAME: ${VITE_APP_NAME:-紫薇 IDC 业务管理系统}
         # EleAdminPlus 构建期授权码。留空 → 控制台出试用水印。
         VITE_LICENSE: ${VITE_LICENSE:-}
         VITE_MAP_KEY: ${VITE_MAP_KEY:-}

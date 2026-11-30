@@ -3,11 +3,11 @@
   "scope": "shop",
   "name": "默认商店",
   "version": "1.1.0",
-  "author": "Smart Cloud",
+  "author": "紫薇科技",
   "description": "出厂默认商店模板：商品列表/详情计价/购物车/订单支付，纯静态直调平台用户端 API",
   "entry": "index.html",
   "config": [
-    { "key": "brand_name", "label": "商店名称", "type": "text", "default": "Smart Cloud" },
+    { "key": "brand_name", "label": "商店名称", "type": "text", "default": "紫薇 IDC 业务管理系统" },
     { "key": "primary_color", "label": "主色", "type": "color", "default": "#2f54eb" },
     { "key": "announcement", "label": "顶部公告", "type": "text", "default": "" },
     {

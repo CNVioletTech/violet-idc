@@ -25,7 +25,7 @@ var defaultConfigs = []struct {
 	Sort  int
 	Value string
 }{
-	{"site.name", "站点名称", "text", "basic", 10, "Smart Cloud"},
+	{"site.name", "站点名称", "text", "basic", 10, "紫薇 IDC 业务管理系统"},
 	{"site.slogan", "站点标语", "text", "basic", 20, ""},
 	{"site.logo", "站点 Logo", "image", "basic", 30, ""},
 	// Logo 图里本身就带了站名时打开：官网顶栏/页脚、控制台左上角、登录页只放图片，

@@ -17,9 +17,9 @@ BEGIN;
 /* ==================== 站点信息 ==================== */
 
 INSERT INTO site_configs (config_key,config_value,value_type,config_group,label,sort) VALUES
-  ('site_name',        'Smart Cloud',                    'text','basic','站点名称',0),
+  ('site_name',        '紫薇 IDC 业务管理系统',            'text','basic','站点名称',0),
   ('site_description', '一站式云资源计费与运营平台。',      'text','basic','站点简介',1),
-  ('copyright',        '© 2026 Smart Cloud',             'text','footer','版权信息',2),
+  ('copyright',        '© 2026 紫薇 IDC 业务管理系统',     'text','footer','版权信息',2),
   ('icp',              '',                               'text','footer','ICP 备案号',3),
   ('police_beian',     '',                               'text','footer','公安备案号',4),
   ('contact_email',    '',                               'text','contact','客服邮箱',5),

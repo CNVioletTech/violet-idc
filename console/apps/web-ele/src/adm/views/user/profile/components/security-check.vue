@@ -76,7 +76,7 @@
         key: 'contact',
         label: t('登录手机或邮箱'),
         ok: !!(s.phone || s.email),
-        action: 'phone',
+        action: 'contact',
         actionLabel: t('去绑定')
       }
     ];

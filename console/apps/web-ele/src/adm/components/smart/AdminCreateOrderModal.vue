@@ -358,6 +358,8 @@
     specTemplates.value = [];
     pricingPlans.value = [];
     preview.value = null;
+    // 客户级参数（如证书域名）渲染在商品区块外面，不清的话再次打开会留着上一单的字段和值
+    resetCustomerParams();
   };
 
   // ==================== 客户 ====================

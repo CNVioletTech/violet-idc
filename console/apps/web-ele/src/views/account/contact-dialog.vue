@@ -99,6 +99,7 @@ async function submit() {
       });
       ElMessage.success(`登录${label.value}已绑定`);
     }
+    resetAll();
     open.value = false;
     emit('done');
   } catch {
@@ -108,11 +109,24 @@ async function submit() {
   }
 }
 
+/** 清掉上一次的号码、验证码、密码、发码渠道和倒计时 */
+function resetAll() {
+  Object.assign(form, { again: '', code: '', password: '', target: '' });
+  sentVia.value = '';
+  cd.stop();
+}
+
+// 弹窗 destroy-on-close 只销毁 DOM，这里的状态和倒计时一直在（手机、邮箱、设密码共用这一个）。
+// 换了一种打开：全部清掉，否则手机那边的倒计时会锁住邮箱的「发送验证码」。
+// 同一种关了再开：号码、验证码和发到了哪个渠道都留着（可能正等着验证码），只清密码框。
+// 人机验证框是重建的，旧票据作废。
+let lastKind = props.kind;
 watch(open, async (v) => {
   if (!v) return;
-  Object.assign(form, { again: '', code: '', password: '', target: '' });
+  if (props.kind === lastKind) Object.assign(form, { again: '', password: '' });
+  else resetAll();
+  lastKind = props.kind;
   captcha.value = null;
-  sentVia.value = '';
   options.value = await getAuthOptions();
 });
 </script>

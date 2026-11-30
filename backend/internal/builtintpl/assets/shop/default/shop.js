@@ -394,7 +394,7 @@
       } else if (name) {
         el.textContent = name;
       }
-      if (name) document.title = document.title.replace(/Smart Cloud/g, name);
+      if (name) document.title = document.title.replace(/紫薇 IDC 业务管理系统/g, name);
       var fav = (site['site.favicon'] || '').trim();
       if (fav) { var l = document.querySelector('link[rel~="icon"]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); } l.href = fav; }
     };
@@ -424,7 +424,7 @@
       '<svg class="brand-mark" viewBox="0 0 42 32" aria-hidden="true">' +
       '<path d="M12.3 25.7H30c5.5 0 9.2-3.3 9.2-8 0-4.2-3-7.2-7.2-7.8C30.3 5.3 26.2 2 21.1 2c-5.3 0-9.9 3.7-11.2 8.8-4.4.5-7.5 3.5-7.5 7.7 0 4.3 3.5 7.2 9.9 7.2Z" fill="none" stroke="currentColor" stroke-width="2.6"/>' +
       '<path d="m13.8 19.6 5.1-7.2 4.3 5.3 5.2-7.3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"/>' +
-      '</svg><span id="sc-brand">Smart Cloud</span></a>' +
+      '</svg><span id="sc-brand">紫薇 IDC 业务管理系统</span></a>' +
       '<nav class="desktop-nav">' +
       nav('/', t('nav.home')) +
       nav('index.html', t('nav.products'), active === 'index') +

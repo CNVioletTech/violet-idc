@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smart Cloud 离线安装 / 升级脚本（随 make dist 产出的安装包分发）。
+# 紫薇 IDC 业务管理系统离线安装 / 升级脚本（随 make dist 产出的安装包分发）。
 #
 #   tar xzf smart-<版本>-linux-amd64.tar.gz
 #   cd smart-<版本>-linux-amd64
@@ -37,7 +37,7 @@ if [ "$(id -u)" != 0 ]; then
   warn "不是 root：数据目录属主无法设置为容器内用户（uid 100），上传/日志可能写不进去。建议 sudo 执行。"
 fi
 
-say "Smart Cloud $VERSION → $SMART_ROOT"
+say "紫薇 IDC 业务管理系统 $VERSION → $SMART_ROOT"
 
 # ---------------------------------------------------------------- 目录
 # uploads/logs/templates/nats/bin/license 由后端容器以非 root 的 app 用户（uid 100 gid 101）写；

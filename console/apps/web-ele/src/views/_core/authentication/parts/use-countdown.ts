@@ -35,5 +35,5 @@ export function useCountdown(fallback = 60) {
   }
 
   onUnmounted(stop);
-  return { run, seconds, sending };
+  return { run, seconds, sending, stop };
 }

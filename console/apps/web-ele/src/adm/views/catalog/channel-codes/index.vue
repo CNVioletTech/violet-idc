@@ -418,10 +418,22 @@
       form.name.trim() !== '' &&
       (form.id > 0 || /^[A-Z0-9_-]{4,32}$/.test(form.code.trim()))
   );
-  const loadTemplates = () =>
+  // 下拉只列启用的模板；正在编辑的码挂的模板若已停用，单独补一项标明，
+  // 否则选框只剩一个裸数字（后端对没换的模板不再校验启用状态，照样能保存）。
+  const loadTemplates = (keep?: ChannelCode) =>
     adminListCouponTemplates({ page: 1, limit: 200 })
       .then((d: any) => {
-        templates.value = (d.list || []).filter((x: any) => x.status === 1);
+        const list: { id: number; name: string }[] = (d.list || []).filter(
+          (x: any) => x.status === 1
+        );
+        const keepId = keep?.coupon_template_id || 0;
+        if (keepId && !list.some((x) => x.id === keepId)) {
+          list.push({
+            id: keepId,
+            name: `${keep?.coupon_template_name || `#${keepId}`}（${t('已停用')}）`
+          });
+        }
+        templates.value = list;
       })
       .catch(() => {});
   const openEdit = (row?: ChannelCode) => {
@@ -445,7 +457,7 @@
             remark: ''
           }
     );
-    loadTemplates();
+    loadTemplates(row);
     editVisible.value = true;
   };
   const submit = async () => {

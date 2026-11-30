@@ -171,7 +171,7 @@ func CreateInvoice(ctx context.Context, c *app.RequestContext) {
 // 测试渠道连通性只需要"能不能收到"，一句固定文案就够了。
 const (
 	testNotifySubject = "通知渠道测试"
-	testNotifyContent = "这是一条来自 Smart Cloud 的测试通知，收到即表示通知渠道配置正确。"
+	testNotifyContent = "这是一条来自紫薇 IDC 业务管理系统的测试通知，收到即表示通知渠道配置正确。"
 
 	// testNotifyInterval 同一管理员两次测试之间的最小间隔。
 	// 没有它，正文固定也挡不住"对同一个手机号连发一千条"的骚扰式滥用，

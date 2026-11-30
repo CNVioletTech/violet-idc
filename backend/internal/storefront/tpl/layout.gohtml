@@ -24,9 +24,9 @@
 {{template "content" .}}
 </main>
 <section class="cta"><div class="bg" style="background-image:url({{asset "img/photo-city.webp"}})"></div><div class="sf-in">
-  <div><h2>{{.CTA.Title}}</h2>{{with .CTA.Sub}}<p>{{.}}</p>{{end}}</div>
+  <div><h2{{if .CTA.AuthedTitle}} data-auth="cta"{{end}}>{{.CTA.Title}}</h2>{{with .CTA.AuthedTitle}}<h2 data-authed>{{.}}</h2>{{end}}{{with .CTA.Sub}}<p>{{.}}</p>{{end}}</div>
   {{if .CTA.Gift}}<img class="gift" src="{{asset "img/hero-promo.webp"}}" alt="" loading="lazy">{{end}}
-  <div class="acts"><a class="btn btn-white" href="/console/register">免费注册</a>{{if .Site.Phone}}<a class="btn btn-glass" href="tel:{{.Site.Phone}}">联系销售</a>{{else}}<a class="btn btn-glass" href="{{.Site.CatalogURL}}">查看全部产品</a>{{end}}</div>
+  <div class="acts"><a class="btn btn-white" href="/console/register" data-auth="register">免费注册</a><a class="btn btn-white" href="/console/" data-authed>进入控制台</a>{{if .Site.Phone}}<a class="btn btn-glass" href="tel:{{.Site.Phone}}">联系销售</a>{{else}}<a class="btn btn-glass" href="{{.Site.CatalogURL}}">查看全部产品</a>{{end}}</div>
 </div></section>
 {{template "shell-footer" .}}
 <div class="float" id="float">

@@ -173,7 +173,7 @@ func sfSite(cfg map[string]string) storefront.Site {
 		CatalogURL: "/console/market/catalog", BuyURL: "/console/market/buy/",
 	}
 	if s.Name == "" {
-		s.Name = "Smart Cloud"
+		s.Name = "紫薇 IDC 业务管理系统"
 	}
 	// 「客服入口」里填的可以是电话、QQ 或网址；是网址才能当「在线咨询」的链接
 	if entry := g("console.service_entry"); strings.HasPrefix(entry, "https://") || strings.HasPrefix(entry, "http://") {
@@ -727,7 +727,7 @@ func sfFooter(cats []storefront.Category, sols []storefront.Solution, hasNews bo
 }
 
 func sfCTA(cats []storefront.Category) storefront.CTA {
-	cta := storefront.CTA{Title: "现在注册，开通你的第一个服务"}
+	cta := storefront.CTA{Title: "现在注册，开通你的第一个服务", AuthedTitle: "欢迎回来，进入控制台管理你的服务"}
 	var names []string
 	var all []storefront.Product
 	for i, c := range cats {

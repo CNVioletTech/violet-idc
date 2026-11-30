@@ -107,7 +107,7 @@ func TestRenderHomeFull(t *testing.T) {
 // 出厂状态：只有站名和商品。没配的栏目整块不能出现，更不能出现虚构内容。
 func TestRenderHomeFactory(t *testing.T) {
 	sh := fixtureShell()
-	sh.Site = Site{Name: "Smart Cloud", CatalogURL: "/console/market/catalog", BuyURL: "/console/market/buy/"}
+	sh.Site = Site{Name: "紫薇 IDC 业务管理系统", CatalogURL: "/console/market/catalog", BuyURL: "/console/market/buy/"}
 	sh.Guarantees, sh.Links, sh.Hot = nil, nil, nil
 	sh.Nav = []NavItem{{Label: "产品与服务", Link: "/products.html", Mega: true}}
 	h := &Home{
@@ -129,7 +129,7 @@ func TestRenderHomeFactory(t *testing.T) {
 			t.Errorf("出厂状态不该出现 %q", gone)
 		}
 	}
-	for _, want := range []string{"买完之后，在控制台里全都自己来", "四步上云", "© Smart Cloud", `<span class="mark">S</span>`} {
+	for _, want := range []string{"买完之后，在控制台里全都自己来", "四步上云", "© 紫薇 IDC 业务管理系统", `<span class="mark">紫</span>`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("出厂状态缺少 %q", want)
 		}
@@ -352,5 +352,62 @@ func TestLoginRedirectInNode(t *testing.T) {
 	out, err := cmd.Output()
 	if err != nil || strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("node 模拟失败: %v\n%s\n%s", err, out, stderr.String())
+	}
+}
+
+// 已登录客户看不到任何注册入口：模板里每个指向 /console/register 的链接都要带 data-auth="register"
+// （页头、手机菜单、页脚上方 CTA、首页「控制台」介绍区），CTA 和首页介绍区要有只给已登录客户看的
+// 「进入控制台」顶上，免得按钮区空出来；后台内容里运营填的注册链接带不上标记，样式表按地址兜底。
+func TestRegisterEntriesHiddenWhenAuthed(t *testing.T) {
+	html, err := Render("home", &Page{Shell: fixtureShell(), Home: fixtureHome()})
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	s := string(html)
+	n := strings.Count(s, `href="/console/register"`)
+	marked := strings.Count(s, `href="/console/register" data-auth="register"`)
+	if n < 4 || marked != n {
+		t.Errorf("首页指向注册页的链接 %d 个，带 data-auth=\"register\" 的 %d 个：应当全部带上（至少页头、手机菜单、CTA、控制台介绍区 4 处）", n, marked)
+	}
+	cta := s[strings.Index(s, `<section class="cta">`):]
+	cta = cta[:strings.Index(cta, `</section>`)]
+	if !strings.Contains(cta, `href="/console/" data-authed>进入控制台</a>`) {
+		t.Error("CTA 缺少只给已登录客户看的「进入控制台」")
+	}
+	con := s[strings.Index(s, `<div class="console"`):]
+	con = con[:strings.Index(con, `<div class="steps">`)]
+	if !strings.Contains(con, `data-auth="register">免费注册体验</a>`) || !strings.Contains(con, `href="/console/" data-authed>进入控制台</a>`) {
+		t.Error("首页控制台介绍区：「免费注册体验」要带 data-auth，并有「进入控制台」顶上")
+	}
+	css, err := embedded.ReadFile("assets/css/site.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), `html.sf-authed a[href="/console/register"],html.sf-authed a[href^="/console/register?"],`) {
+		t.Error("site.css 缺少按地址兜底隐藏注册链接的规则")
+	}
+}
+
+// 页脚上方 CTA 的标题按登录态换：访客看「现在注册……」（data-auth），已登录客户看 AuthedTitle（data-authed），
+// 由 site.css 按 sf-authed 显隐。没配 AuthedTitle 时只出一个不带标记的标题，谁都看得到（行为和以前一样）。
+func TestCTATitleByAuthState(t *testing.T) {
+	p := &Page{Shell: fixtureShell(), Home: fixtureHome()}
+	p.CTA.AuthedTitle = "欢迎回来，进入控制台管理你的服务"
+	html, err := Render("home", p)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	s := string(html)
+	if !strings.Contains(s, `<h2 data-auth="cta">`+p.CTA.Title+`</h2><h2 data-authed>欢迎回来，进入控制台管理你的服务</h2>`) {
+		t.Error("CTA 标题应当是：访客标题带 data-auth，紧跟只给已登录客户看的 data-authed 标题")
+	}
+
+	p.CTA.AuthedTitle = ""
+	html, err = Render("home", p)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	if s := string(html); !strings.Contains(s, `<h2>`+p.CTA.Title+`</h2>`) || strings.Contains(s, `data-auth="cta"`) {
+		t.Error("没配 AuthedTitle 时 CTA 标题不该带登录态标记")
 	}
 }

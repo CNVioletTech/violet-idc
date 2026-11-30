@@ -33,7 +33,7 @@
 
 {{/* 页头、页脚单独成块：官网每页用，控制台的访客选购页也通过 /api/v1/site/shell 取这两块。
      登录态约定（site.css 按它显隐，site.js 负责判断；嵌进控制台时由控制台在宿主元素上打类）：
-     data-auth   只给访客看（登录 / 注册），根元素（<html> 或 Shadow DOM 宿主）带 sf-authed 时隐藏；
+     data-auth   只给访客看（登录 / 注册入口，以及写给访客的文案，如页脚上方 CTA 的标题），根元素（<html> 或 Shadow DOM 宿主）带 sf-authed 时隐藏；
      data-authed 只给已登录客户看（进入控制台），不带 sf-authed 时隐藏。 */}}
 {{define "shell-header"}}<header class="nav" id="nav"><div class="sf-in">
   <a class="brand" href="/">{{if .Site.Logo}}<img class="logo" src="{{.Site.Logo}}" alt="{{.Site.Name}}">{{else}}<span class="mark">{{.Site.Initial}}</span>{{end}}{{if not (and .Site.Logo .Site.LogoOnly)}}{{.Site.Name}}{{end}}</a>

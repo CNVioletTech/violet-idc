@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Smart Cloud 开发者文档</title>
-<meta name="description" content="Smart Cloud 社区版开发者文档：主题与官网可用的公开接口、HTTP 开通驱动、进程外插件与 WASM 插件开发契约、错误码与枚举参考。">
+<title>紫薇 IDC 业务管理系统开发者文档</title>
+<meta name="description" content="紫薇 IDC 业务管理系统社区版开发者文档：主题与官网可用的公开接口、HTTP 开通驱动、进程外插件与 WASM 插件开发契约、错误码与枚举参考。">
 <style>
 @font-face{font-family:"Inter";font-style:normal;font-weight:400 800;font-display:swap;src:url("/site/inter-latin.woff2") format("woff2");
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -179,7 +179,7 @@ pre{border-radius:10px;background:#060a1c}
 <body>
 <div class="layout">
 <aside class="sidebar" id="sidebar">
-  <div class="brand"><div class="brand-mark">SC</div><div><div class="brand-name">Smart Cloud</div><div class="brand-sub">开发者文档 · 社区版</div></div></div>
+  <div class="brand"><div class="brand-mark">VI</div><div><div class="brand-name">紫薇 IDC</div><div class="brand-sub">开发者文档 · 社区版</div></div></div>
   <input class="nav-search" id="nav-search" type="search" placeholder="搜索接口或路径…" aria-label="搜索接口">
   <nav class="nav" id="nav">
     <div class="nav-group"><div class="nav-group-title">开始</div>
@@ -200,9 +200,9 @@ pre{border-radius:10px;background:#060a1c}
 <main class="main">
 <button class="menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">☰ 目录</button>
 <section id="overview">
-<div class="eyebrow">Smart Cloud · 开发者文档</div>
+<div class="eyebrow">紫薇 IDC 业务管理系统 · 开发者文档</div>
 <h1>开发者文档</h1>
-<p class="lede">面向在 Smart Cloud 社区版之上做二次开发的开发者：制作官网/商城主题、接入自有资源池（HTTP 开通驱动），以及编写支付、通知、验证码等进程外或 WASM 插件。本文档只收录<b>允许对外暴露</b>的接口面与插件契约；管理后台接口与内部接口不在其中，也不应被第三方代码调用。</p>
+<p class="lede">面向在紫薇 IDC 业务管理系统社区版之上做二次开发的开发者：制作官网/商城主题、接入自有资源池（HTTP 开通驱动），以及编写支付、通知、验证码等进程外或 WASM 插件。本文档只收录<b>允许对外暴露</b>的接口面与插件契约；管理后台接口与内部接口不在其中，也不应被第三方代码调用。</p>
 <div class="meta-row"><span>适用版本 <b>社区版</b></span><span>公开接口前缀 <b><code>/api/v1</code></b></span><span>响应格式 <b>JSON</b></span><span>字符编码 <b>UTF-8</b></span></div>
 
 <h2>两类扩展面</h2>

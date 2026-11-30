@@ -107,7 +107,7 @@ func (r *Runtime) Compile(ctx context.Context, wasm []byte) (*Module, error) {
 	for _, name := range []string{"smart_alloc", "smart_call"} {
 		if cm.ExportedFunctions()[name] == nil {
 			_ = cm.Close(ctx)
-			return nil, fmt.Errorf("wasm 缺少导出函数 %s（不是 Smart 插件，或 SDK 版本不对）", name)
+			return nil, fmt.Errorf("wasm 缺少导出函数 %s（不是紫薇 IDC 业务管理系统的插件，或 SDK 版本不对）", name)
 		}
 	}
 	m := &Module{rt: r, compiled: cm, SHA256: key, Size: len(wasm)}
