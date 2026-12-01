@@ -77,20 +77,28 @@ chmod +x smart
 
 ## 4. 反向代理
 
-程序只监听 `127.0.0.1:8848`，对外要由 nginx 反代并终结 HTTPS。
-宝塔面板在「Go 项目」里填了绑定域名会自动建站，但**生成的站点配置需要补四处**，
-否则会出现「站点能打开、但某个功能坏了」：
+程序只监听 `127.0.0.1:8848`（`APP_SERVER_PORT`），对外要由 nginx 反代并终结 HTTPS。
+宝塔面板在「Go 项目」里填了绑定域名会自动建站，但**生成的站点配置需要补几处**，
+否则会出现「站点能打开、但某个功能坏了」。配置文件在「网站 › Go项目 › 项目那一行的
+设置 › 配置文件」，分两步：
+
+**① 在面板已有的 `location / { … }` 里加一行。** 面板在「HTTP反向代理相关配置」那段里
+已经生成过 `location /`，**不要再粘一份新的**（会报 `duplicate location "/"`）。
+找到它里面的 `proxy_set_header X-Forwarded-For …;`，在下面加：
+
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;   # 少了：支付回调地址拼成 http、登录 Cookie 不带 Secure
+```
+
+这一行**必须在花括号里面**。放到外面（`server` 那一层）不报错但不生效：`location`
+里只要写了任何一条 `proxy_set_header`，外层的就一条都不继承。
+
+**② 把下面几段粘进 `server { … }`**（面板那段 `location /` 后面、`server` 结尾的 `}` 之前）。
+**粘之前把 `8848` 换成你的项目端口**（面板那段 `location /` 里 `proxy_pass` 后面的数字）——
+端口不一致时这两段回 502，而且请求到不了程序，后台引导条也看不出来：
 
 ```nginx
 client_max_body_size 64m;                      # 少了：模板包/迁移文件上传报 413
-
-location / {
-    proxy_pass http://127.0.0.1:8848;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;  # 少了：支付回调地址会拼成 http
-}
 
 # 少了这段：控制台实时刷新退回轮询，noVNC 远程控制台直接连不上
 location ~ ^/api/v1/(admin/ws|ws|console/ws/) {
@@ -109,6 +117,21 @@ location ~ ^/api/v1/(admin/ws|ws|console/ws/) {
 # 只有对接魔方（本站作为供应商）才需要：魔方财务 3.x 会拼出 /zjmf//cart/all
 location /zjmf/ {
     rewrite ^ $uri break;
+    proxy_pass http://127.0.0.1:8848;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+保存提示「文件已保存」就生效了，不用重启程序。改坏了：同一页下方「历史文件」，最上面那条是
+这次保存前的原样，点「恢复」。
+
+不用宝塔、自己写 nginx 站点时，`location /` 要自己写全：
+
+```nginx
+location / {
     proxy_pass http://127.0.0.1:8848;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -192,8 +215,12 @@ tar czf /www/backup/smart/data-$(date +%Y%m%d).tar.gz -C /www/wwwroot/smart stor
 没有 `X-Forwarded-Proto`、WebSocket 连接被降级成普通请求，都会在首页的引导条上
 列出现象、后果和要粘进站点配置的那一行，改好后 24 小时内自动消失。
 
-唯一认不出来的是 `client_max_body_size`：那种请求在 nginx 就被拒了（413），
-根本到不了程序这里。
+认不出来的有两种，都是请求根本到不了程序：`client_max_body_size`（在 nginx 就被拒了，413），
+以及 ws、`/zjmf/` 那两段的端口没换成项目端口（nginx 回 502）。后者这样查，返回 401 是通的、502 就是端口不对：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' https://你的域名/api/v1/ws
+```
 
 变量名写错**不会报错**，只会静默退回默认值。改完配置心里没底就跑一下 `envcheck`。
 

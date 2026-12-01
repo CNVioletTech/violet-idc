@@ -9,6 +9,32 @@
 > 1. **名称与标识不随代码授权**：「紫薇」「紫薇科技」「VioletTech」「紫薇 IDC 业务管理系统」「Violet IDC」等名称及相关官方 logo 归临沂市紫薇网络科技有限公司所有（目前未注册商标，项目方保留其作为商号与品牌名称的权利），不在本仓库 AGPL-3.0 代码许可范围内。基于本代码修改或二次分发的项目不得使用上述名称及官方 logo 冒充官方版本，详见 [TRADEMARK.md](./TRADEMARK.md)。
 > 2. **官方收费插件不在开源范围内**：官方收费插件、闭源功能模块及官方商业主题采用独立商业授权与签名解锁机制，不在本仓库开源范围内。
 
+## 在线演示
+
+| 入口 | 地址 |
+| --- | --- |
+| 官网与客户控制台 | https://smart.niandongyun.com/ |
+| 管理后台 | https://smart.niandongyun.com/console/e/basyza |
+| 管理员账号 / 密码 | `admin` / `admin123456` |
+
+- 演示数据每天北京时间 04:00 重置。
+- 管理员账号不能修改密码和资料。
+- 演示站运行的是**商业版**，部分功能社区版没有，以 [EDITIONS.md](./EDITIONS.md) 为准。
+
+## 系统截图
+
+截图来自上面的在线演示站（商业版 2.5.0.1）。
+
+| 官网首页 | 产品选购（未登录也能配置、加购物车） |
+| --- | --- |
+| ![官网首页](./screenshots/storefront-home.png) | ![产品选购](./screenshots/storefront-shop.png) |
+| **客户控制台总览** | **客户费用中心** |
+| ![客户控制台总览](./screenshots/client-dashboard.png) | ![客户费用中心](./screenshots/client-billing.png) |
+| **管理后台工作台** | **客户管理** |
+| ![管理后台工作台](./screenshots/admin-dashboard.png) | ![客户管理](./screenshots/admin-tenants.png) |
+| **插件管理** | **站点信息设置** |
+| ![插件管理](./screenshots/admin-plugins.png) | ![站点信息设置](./screenshots/admin-site-settings.png) |
+
 ## 仓库与发布说明
 
 - **主仓库（GitHub）**：https://github.com/CNVioletTech/violet-idc

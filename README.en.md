@@ -9,6 +9,32 @@ Violet IDC (Violet IDC Business Management System; Chinese: 紫薇 IDC 业务管
 > 1. **Brand Name & Logo Exclusion**: The names "紫薇", "紫薇科技", "VioletTech", "紫薇 IDC 业务管理系统", "Violet IDC", and their official logos belong to 临沂市紫薇网络科技有限公司 (these names are currently unregistered trademarks; the project owner reserves all rights to them as trade names and brand names) and are **not** licensed under AGPL-3.0 with the source code. Modified builds or redistributed derivatives must not use these names or official logos to pass off as official releases. See [TRADEMARK.md](./TRADEMARK.md) (Chinese).
 > 2. **Commercial Plugins Excluded**: Official paid plugins, closed-source modules, and official commercial themes are **not** part of this open-source repository and are not licensed under AGPL-3.0.
 
+## Live Demo
+
+| Entry | URL |
+| --- | --- |
+| Storefront & customer console | https://smart.niandongyun.com/ |
+| Admin console | https://smart.niandongyun.com/console/e/basyza |
+| Admin username / password | `admin` / `admin123456` |
+
+- Demo data is reset every day at 04:00 (UTC+8).
+- The admin account's password and profile cannot be changed.
+- The demo runs the **Commercial Edition**; some features are not available in the Community Edition. See [EDITIONS.md](./EDITIONS.md) (Chinese) for the authoritative list.
+
+## Screenshots
+
+Taken from the live demo above (Commercial Edition 2.5.0.1; the UI is in Chinese).
+
+| Storefront home | Product configurator (guests can configure and add to cart) |
+| --- | --- |
+| ![Storefront home](./screenshots/storefront-home.png) | ![Product configurator](./screenshots/storefront-shop.png) |
+| **Customer console overview** | **Customer billing center** |
+| ![Customer console overview](./screenshots/client-dashboard.png) | ![Customer billing center](./screenshots/client-billing.png) |
+| **Admin dashboard** | **Customer management** |
+| ![Admin dashboard](./screenshots/admin-dashboard.png) | ![Customer management](./screenshots/admin-tenants.png) |
+| **Plugin management** | **Site settings** |
+| ![Plugin management](./screenshots/admin-plugins.png) | ![Site settings](./screenshots/admin-site-settings.png) |
+
 ## Repository & Release Model
 
 - **Primary Repository (GitHub)**: https://github.com/CNVioletTech/violet-idc
