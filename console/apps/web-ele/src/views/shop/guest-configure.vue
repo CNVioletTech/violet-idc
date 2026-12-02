@@ -11,6 +11,7 @@ import { editionHas } from '#/console/edition';
 import { loginLocation } from '#/console/guest';
 import { guestCartCount } from '#/console/guest-cart';
 import { iconUrl } from '#/console/lines';
+import { htmlToLines } from '#/utils/html-lines';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 
 import { heroArt, productIcon } from './parts/art';
@@ -38,6 +39,12 @@ const {
   cycleText,
   editingLine,
   families,
+  imageVersion,
+  isGroupedOs,
+  osGroupsOf,
+  pickSpecFamily,
+  specFamily,
+  specVersions,
   fields,
   form,
   hi,
@@ -102,7 +109,7 @@ const intro = computed(
   () =>
     desc.value.intro ||
     tagline.value.tagline ||
-    (category.value?.description ?? '').split('\n')[0] ||
+    htmlToLines(category.value?.description)[0] ||
     '',
 );
 /** 头图上的标签：先用这款商品自己的规格行，没有再用分类的卖点 */
@@ -239,7 +246,42 @@ onMounted(() => {
           <div v-for="t in visibleSpecs" :key="t.code" class="gb-opt">
             <span class="k">{{ t.name }}</span>
             <div>
-              <div v-if="t.options?.length" class="gb-seg">
+              <!-- 系统选项多（老财务上游的系统是一项规格，几十个）：先选系统，再选版本 -->
+              <div v-if="isGroupedOs(t)" class="gb-osgroup">
+                <div class="gb-oses">
+                  <button
+                    v-for="g in osGroupsOf(t)"
+                    :key="g.family"
+                    :aria-pressed="specFamily(t) === g.family"
+                    type="button"
+                    @click="pickSpecFamily(t, g.family)"
+                  >
+                    <OsIcon bare :name="g.family" :size="30" />
+                    <span>
+                      <b>{{ g.family }}</b>
+                      <small>{{
+                        specFamily(t) === g.family
+                          ? specText(t)
+                          : `${g.items.length} 个版本`
+                      }}</small>
+                    </span>
+                  </button>
+                </div>
+                <div class="gb-seg">
+                  <button
+                    v-for="v in specVersions(t)"
+                    :key="v.item.id"
+                    :aria-pressed="
+                      String(specs[t.code]) === String(v.item.value)
+                    "
+                    type="button"
+                    @click="specs[t.code] = String(v.item.value)"
+                  >
+                    {{ v.version }}
+                  </button>
+                </div>
+              </div>
+              <div v-else-if="t.options?.length" class="gb-seg">
                 <button
                   v-for="o in optionsOf(t)"
                   :key="o.id"
@@ -340,7 +382,7 @@ onMounted(() => {
                     <b>{{ f }}</b>
                     <small>{{
                       form.osFamily === f && pickedImage
-                        ? pickedImage.os_name
+                        ? imageVersion(pickedImage)
                         : `${versionCount(f)} 个版本`
                     }}</small>
                   </span>
@@ -357,7 +399,7 @@ onMounted(() => {
                   type="button"
                   @click="form.osId = v.os_id"
                 >
-                  {{ v.os_name }}
+                  {{ imageVersion(v) }}
                 </button>
               </div>
             </div>
@@ -500,7 +542,7 @@ onMounted(() => {
               </template>
               <template v-if="pickedImage">
                 <dt>系统</dt>
-                <dd>{{ pickedImage.os_name }}</dd>
+                <dd>{{ imageVersion(pickedImage) }}</dd>
               </template>
               <dt>时长与数量</dt>
               <dd>{{ cycleText || '未选' }} × {{ form.quantity }}</dd>
@@ -946,6 +988,13 @@ onMounted(() => {
   content: '✓';
   background: var(--g-brand);
   border-radius: 8px 0 9px;
+}
+
+/* 规格里的操作系统分组：上面一排系统，下面这一族的版本 */
+.gb-osgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .gb-oses {

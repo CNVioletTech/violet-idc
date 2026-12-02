@@ -26,6 +26,12 @@ const {
   cycleText,
   editingLine,
   families,
+  imageVersion,
+  isGroupedOs,
+  osGroupsOf,
+  pickSpecFamily,
+  specFamily,
+  specVersions,
   fields,
   form,
   hi,
@@ -152,7 +158,45 @@ onBeforeUnmount(() => {
           <div v-for="t in visibleSpecs" :key="t.code" class="cf-row">
             <label>{{ t.name }}</label>
             <div>
-              <div v-if="t.options?.length" class="cf-opts">
+              <!-- 系统选项多（老财务上游的系统是一项规格，几十个）：先选系统，再选版本 -->
+              <div v-if="isGroupedOs(t)" class="cf-osgroup">
+                <div class="cf-oses">
+                  <button
+                    v-for="g in osGroupsOf(t)"
+                    :key="g.family"
+                    :aria-pressed="specFamily(t) === g.family"
+                    class="cf-os"
+                    :class="{ on: specFamily(t) === g.family }"
+                    type="button"
+                    @click="pickSpecFamily(t, g.family)"
+                  >
+                    <OsIcon bare :name="g.family" :size="26" />
+                    <span>
+                      <b>{{ g.family }}</b>
+                      <small>{{
+                        specFamily(t) === g.family
+                          ? specText(t)
+                          : `${g.items.length} 个版本`
+                      }}</small>
+                    </span>
+                  </button>
+                </div>
+                <div class="cf-opts">
+                  <button
+                    v-for="v in specVersions(t)"
+                    :key="v.item.id"
+                    class="cf-opt"
+                    :class="{
+                      on: String(specs[t.code]) === String(v.item.value),
+                    }"
+                    type="button"
+                    @click="specs[t.code] = String(v.item.value)"
+                  >
+                    {{ v.version }}
+                  </button>
+                </div>
+              </div>
+              <div v-else-if="t.options?.length" class="cf-opts">
                 <button
                   v-for="o in optionsOf(t)"
                   :key="o.id"
@@ -227,7 +271,7 @@ onBeforeUnmount(() => {
                     <b>{{ f }}</b>
                     <small>{{
                       form.osFamily === f && pickedImage
-                        ? pickedImage.os_name
+                        ? imageVersion(pickedImage)
                         : `${versionCount(f)} 个版本`
                     }}</small>
                   </span>
@@ -245,7 +289,7 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="form.osId = v.os_id"
                 >
-                  {{ v.os_name }}
+                  {{ imageVersion(v) }}
                 </button>
               </div>
             </div>
@@ -636,6 +680,13 @@ onBeforeUnmount(() => {
 .cf-unit {
   margin-left: 8px;
   color: hsl(var(--muted-foreground));
+}
+
+/* 规格里的操作系统分组：上面一排系统，下面这一族的版本 */
+.cf-osgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .cf-oses {

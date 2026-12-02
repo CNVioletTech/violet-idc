@@ -6,8 +6,8 @@ import type { TransferInstance, TransferStatus } from '#/api/transfer';
 import { requestClient } from '#/api/request';
 
 /**
- * 管理端：产品线配置、访问密钥管理、过户记录。
- * 接口文档：smart/docs/console-api-2026-12.md 第 1.7、2.8、6.4 节。
+ * 管理端：产品线（业务线）配置、访问密钥管理、过户记录。
+ * 接口文档：smart/docs/console-api-2026-12.md 第 1.7、2.8 节；业务线见 reports/ndy-upstream-2026-12-01/API.md 第 2 节。
  * 失败原因由请求层弹提示，页面里 catch 住不用再提示。
  */
 
@@ -23,42 +23,55 @@ async function paged<T>(url: string, q: object): Promise<Paged<T>> {
   return { count: Number(d?.count ?? 0), list: d?.list ?? [] };
 }
 
-/* ---------- 产品线 ---------- */
+/* ---------- 业务线（「产品线配置」页） ---------- */
 
-export interface AdminLine extends ProductLine {
-  /** 自动识别出的面板种类 */
-  auto_kind?: string;
-  /** 在售商品数 */
+/**
+ * 一个开通渠道（资源类型）。渠道只在后台出现：客户看到的是它归到的业务线。
+ * 接口约定见 smart/reports/ndy-upstream-2026-12-01/API.md 第 2 节。
+ */
+export interface LineChannel {
+  /** manual：管理员指定的归属；auto：按对接模块自动归的 */
+  assign: 'auto' | 'manual' | (string & {});
+  /** 不指定时会自动归到哪条线（内置线的 key） */
+  auto_line?: string;
+  code?: string;
+  instance_count: number;
+  /** rt-<资源类型ID> */
+  key?: string;
+  name: string;
   on_sale_count: number;
   product_count: number;
-  /** 对接模块 */
   provisioner_type?: string;
+  resource_type_id: number;
   /** 资源类型状态：1 启用 2 停用 */
   status?: number;
+}
+
+export interface AdminLine extends ProductLine {
+  /** 归到这条线的开通渠道；固定线为空 */
+  channels?: LineChannel[];
+  /** 管理员给这条线配过图标（false = 用的是按页面样式给的默认图标） */
+  icon_customized?: boolean;
 }
 
 export interface LineOptions {
   /** 内置图标的名字，和 src/assets/line 下的文件名一致 */
   icons: string[];
-  /** 可以手选的面板种类（vm / dedicated / ssl / generic） */
+  /** 自建业务线能选的页面样式（vm / dedicated / generic） */
   kinds: Array<{ key: string; label: string }>;
 }
 
 export interface LineInput {
-  /** 仅新建：资源类型编码，留空自动生成 */
-  code?: string;
   /** 内置图标的名字，或上传图片的地址；空串 = 用默认图标 */
   icon?: string;
-  /** 面板种类；空串 = 自动识别。固定线不能改 */
+  /** 页面样式：只有自建线能填、能改 */
   kind?: string;
   name?: string;
-  /** 仅新建：对接模块 */
-  provisioner_type?: string;
   sort_order?: number;
   visible?: boolean;
 }
 
-/** 全部产品线：含隐藏的、停用的、不可用的固定线 */
+/** 全部业务线：含隐藏的、没有渠道的内置线、不可用的固定线，每条带它的开通渠道 */
 export async function listAdminLines() {
   const d = await requestClient.get<{ list: AdminLine[] }>(
     '/v1/admin/product-lines',
@@ -74,7 +87,7 @@ export async function getLineOptions(): Promise<LineOptions> {
   return { icons: d?.icons ?? [], kinds: d?.kinds ?? [] };
 }
 
-/** 新建 = 新建一个资源类型 */
+/** 新建一条自建业务线（key 为 cl-<数字>）。开通渠道仍在「分类与资源类型」里建 */
 export function createLine(d: LineInput) {
   return requestClient.post<AdminLine>('/v1/admin/product-lines', d);
 }
@@ -86,26 +99,20 @@ export function updateLine(key: string, d: LineInput) {
   );
 }
 
-/** 删 = 软删资源类型；还有商品或实例在用时后端拒绝，固定线不能删 */
+/** 只有自建线能删；还有渠道归在它下面时后端拒绝 */
 export function deleteLine(key: string) {
   return requestClient.delete(
     `/v1/admin/product-lines/${encodeURIComponent(key)}`,
   );
 }
 
-/** 对接模块（开通器插件），新建产品线时选 */
-export async function listProvisioners() {
-  try {
-    const d = await requestClient.get<{
-      list: Array<{ name: string; title: string }>;
-    }>('/v1/admin/plugins', {
-      params: { type: 'provisioner' },
-      silent: true,
-    } as any);
-    return d?.list ?? [];
-  } catch {
-    return [];
-  }
+/** 把一个开通渠道归到某条业务线（内置线或自建线的 key）；空串 = 恢复自动。返回改完后的全部业务线 */
+export async function assignChannel(resourceTypeId: number, line: string) {
+  const d = await requestClient.put<{ list: AdminLine[] }>(
+    `/v1/admin/product-lines/channels/${resourceTypeId}`,
+    { line },
+  );
+  return d?.list;
 }
 
 /** 上传一张图片（后台配图的上传接口，只收 jpg / png / webp / gif），返回 /uploads/... 地址 */

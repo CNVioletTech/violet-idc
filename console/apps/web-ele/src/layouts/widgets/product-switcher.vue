@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router';
 
 import { ElDrawer } from 'element-plus';
 
-import { groupIconUrl } from '#/console/lines';
+import { groupIconUrl, legacyLinePath } from '#/console/lines';
 import { clientGroups } from '#/console/menu-custom';
 
 /**
@@ -42,6 +42,18 @@ const favs = ref<string[]>(load(FAV_KEY));
 const recents = ref<string[]>(load(RECENT_KEY));
 
 /**
+ * 2.5 时存下的路径是按开通渠道分线的（/rt-12/instances），换成业务线的路径再查目录。
+ * 业务线还没取到、或者渠道已经不在了的，原样留着（查不到就不显示）。
+ */
+function current(path: string) {
+  if (!/^\/rt-\d+/.test(path)) return path;
+  const to = legacyLinePath(path);
+  return to && to !== '/overview' && !to.startsWith('/instances/') ? to : path;
+}
+const uniq = (list: string[]) => [...new Set(list.map((p) => current(p)))];
+const favSet = computed(() => new Set(uniq(favs.value)));
+
+/**
  * path → { 分组名, 页面名 }，收藏和最近访问只存 path，名称随目录变。
  * 目录是套过「菜单定制」的那一份：改过的名字、藏起来的项、加的链接都算；
  * 后台关掉的功能已经不在里面（收藏、最近访问里存过的也一并不显示）。
@@ -74,17 +86,19 @@ const total = computed(() =>
 );
 
 const favItems = computed(() =>
-  favs.value
+  uniq(favs.value)
     .map((p) => ({ path: p, ...index.value.get(p) }))
     .filter((x) => x.title),
 );
 const recentItems = computed(() =>
-  recents.value
+  uniq(recents.value)
     .map((p) => ({ path: p, ...index.value.get(p) }))
     .filter((x) => x.title),
 );
 
 function toggleFav(path: string) {
+  // 先把旧路径换成新的，免得同一页存两份、取消收藏取消不掉
+  favs.value = uniq(favs.value);
   if (favs.value.includes(path)) {
     favs.value = favs.value.filter((p) => p !== path);
   } else if (favs.value.length < FAV_MAX) {
@@ -95,10 +109,10 @@ function toggleFav(path: string) {
 
 function go(path: string) {
   if (index.value.has(path)) {
-    recents.value = [path, ...recents.value.filter((p) => p !== path)].slice(
-      0,
-      RECENT_MAX,
-    );
+    recents.value = [
+      path,
+      ...uniq(recents.value).filter((p) => p !== path),
+    ].slice(0, RECENT_MAX);
     save(RECENT_KEY, recents.value);
   }
   open.value = false;
@@ -193,10 +207,10 @@ defineExpose({ show: () => (open.value = true) });
             <div v-for="it in g.items" :key="it.path" class="sw-item">
               <a href="javascript:;" @click="go(it.path)">{{ it.title }}</a>
               <button
-                :aria-label="favs.includes(it.path) ? '取消收藏' : '收藏'"
-                :aria-pressed="favs.includes(it.path)"
+                :aria-label="favSet.has(it.path) ? '取消收藏' : '收藏'"
+                :aria-pressed="favSet.has(it.path)"
                 class="sw-star"
-                :class="{ on: favs.includes(it.path) }"
+                :class="{ on: favSet.has(it.path) }"
                 type="button"
                 @click="toggleFav(it.path)"
               >

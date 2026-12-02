@@ -356,6 +356,53 @@ export const enConsole: Record<string, string> = {
     'When off, clients no longer see this line and cannot open instances they already own in it. Normally used only when retiring a product.',
   客户端的样子: 'How clients see it',
   '现在设的是不显示。': 'Currently set to hidden.',
+  // 产品线配置（项目 23 起按业务线配置）
+  '已隐藏，客户端不再出现这条业务线':
+    'Hidden. The client console no longer shows this business line.',
+  '「{v1}」已归到「{v2}」，客户刷新页面后生效':
+    '"{v1}" now belongs to "{v2}". Clients see it after refreshing the page.',
+  '「{v1}」已改回自动归类': '"{v1}" is grouped automatically again',
+  '已新建。到下面的开通渠道里把「归到」改成这条线，客户端才会出现它':
+    'Created. Set "Belongs to" of a provisioning channel below to this line, otherwise clients will not see it.',
+  '「{v1}」下面还有开通渠道，先把它们改归别的业务线再删':
+    '"{v1}" still has provisioning channels. Move them to another business line before deleting it.',
+  '删掉这条自建业务线。开通渠道、商品和实例都不受影响。':
+    'Deletes this custom business line. Provisioning channels, products and instances are not affected.',
+  新建业务线: 'New business line',
+  '客户端按业务线分组：侧栏、「全部产品与服务」、总览「我的产品」都用这里的名称、图标和顺序':
+    'The client console is grouped by business line: the side rail, "All products and services" and "My products" use the names, icons and order set here',
+  '每个开通渠道（资源类型）归到一条业务线，客户只看到业务线，看不到渠道。新加的渠道按对接模块自动归类，不对的话在下面改「归到」。一条线下面没有在售商品、客户也没有实例时，客户端不显示它；域名、企业邮箱装了对应的插件并且可用时才会出现。':
+    'Each provisioning channel (resource type) belongs to one business line. Clients only see business lines, never channels. New channels are grouped automatically by their provisioning module; change "Belongs to" below if that is wrong. A line with no products on sale and no client instances is not shown. Domains and business email appear only when the matching plugin is installed and available.',
+  '系统自带的业务线，不归开通渠道。':
+    'Built-in line; provisioning channels cannot be assigned to it.',
+  '还没有开通渠道归到这条线，客户端不会出现它。到其他线的渠道里把「归到」改成这条线即可。':
+    'No provisioning channel belongs to this line yet, so clients do not see it. Set "Belongs to" of a channel under another line to this one.',
+  '开通渠道（资源类型）': 'Provisioning channel (resource type)',
+  归到: 'Belongs to',
+  '「{v1}」归到': '"{v1}" belongs to',
+  '自动（{v1}）': 'Automatic ({v1})',
+  业务线: 'Business line',
+  管理员自建: 'Created by admin',
+  自建: 'Custom',
+  页面样式: 'Page style',
+  还没有业务线: 'No business lines yet',
+  '没有渠道的内置线（如物理服务器、裸金属）客户端不出现，在这里照样列着，方便把渠道归过去。内置线、系统自带的线不能删，可以隐藏；自建线要先把渠道改归别的线才能删。':
+    'Built-in lines without channels (such as dedicated servers or bare metal) are not shown to clients but stay listed here so channels can be moved to them. Built-in and system lines cannot be deleted, only hidden; move the channels of a custom line elsewhere before deleting it.',
+  '客户看到的名字，如 高防服务器': 'The name clients see, e.g. DDoS-protected servers',
+  '客户进这条线以后看到哪一套页面。建好以后到开通渠道里把「归到」改成这条线。':
+    'Which set of pages clients get in this line. After creating it, set "Belongs to" of a provisioning channel to this line.',
+  '内置的业务线、系统自带的业务线，页面样式不能改。':
+    'The page style of built-in and system lines cannot be changed.',
+  '按页面样式用默认的图标。': 'Uses the default icon of the page style.',
+  '关掉后客户端不出现这条线，已买的实例也进不去，一般只在下线业务时用。':
+    'When off, clients no longer see this line and cannot open instances they already own in it. Normally used only when retiring a business.',
+  云主机页面: 'Cloud server pages',
+  物理机页面: 'Dedicated server pages',
+  证书页面: 'Certificate pages',
+  通用页面: 'Generic pages',
+  '开关机、重装、监控、快照': 'Power, reinstall, monitoring, snapshots',
+  '开关机、重装、IPMI 信息': 'Power, reinstall, IPMI details',
+  只有基本信息和续费: 'Basic details and renewal only',
   云主机: 'Cloud server',
   物理机: 'Dedicated server',
   证书: 'Certificate',

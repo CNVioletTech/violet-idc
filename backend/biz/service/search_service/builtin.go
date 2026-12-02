@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/service/productline_service"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/money"
@@ -45,13 +46,6 @@ func joinNonEmpty(sep string, parts ...string) string {
 	return strings.Join(out, sep)
 }
 
-func lineKey(rt int64) string {
-	if rt <= 0 {
-		return ""
-	}
-	return "rt-" + strconv.FormatInt(rt, 10)
-}
-
 var instanceStatus = map[int16]string{0: "待开通", 1: "运行中", 2: "已暂停", 3: "已过期", 4: "已退订"}
 
 // instanceSQL 实例匹配：名称、编号（identifier）、主 IP、附加 IP / IPv6、实例 ID。
@@ -81,6 +75,8 @@ func searchInstances(ctx context.Context, tenantFilter string, args []any, like 
 	}
 	defer rows.Close()
 	out := []Hit{}
+	var lines map[int64]string // 实例 → 业务线 key（客户端不给渠道 id）
+	rts := []int64{}
 	for rows.Next() {
 		var (
 			sid, rt, tid              int64
@@ -92,14 +88,26 @@ func searchInstances(ctx context.Context, tenantFilter string, args []any, like 
 		}
 		no := service_instance_service.InstanceNoOf(&entity.ServiceInstance{Name: name, Identifier: zeronull.Text(ident)})
 		h := Hit{Id: sid, Title: name, Subtitle: joinNonEmpty(" · ", no, ip, prod, instanceStatus[status]),
-			Extra: map[string]any{"instance_id": sid, "instance_no": no, "resource_type_id": rt, "product_line": lineKey(rt), "status": status, "ip": ip}}
+			Extra: map[string]any{"instance_id": sid, "instance_no": no, "status": status, "ip": ip}}
 		if withTenant {
 			h.Extra["tenant_id"] = tid
+			h.Extra["resource_type_id"] = rt // 管理端才给开通渠道
 			h.Subtitle = joinNonEmpty(" · ", h.Subtitle, tn)
 		}
 		out = append(out, h)
+		rts = append(rts, rt)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	if len(out) > 0 {
+		lines = productline_service.ChannelLineKeys(ctx)
+		for i := range out {
+			out[i].Extra["product_line"] = productline_service.LineKeyOf(lines, rts[i])
+		}
+	}
+	return out, nil
 }
 
 func userInstances(ctx context.Context, q UserQuery) ([]Hit, error) {

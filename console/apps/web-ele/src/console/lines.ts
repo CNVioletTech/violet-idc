@@ -12,17 +12,21 @@ import { editionHas } from './edition';
 import { isAdminMode } from './mode';
 
 /**
- * 产品线与服务目录。
+ * 业务线与服务目录。
  *
  * 窄侧栏、九宫格面板、总览页的「我的产品」都从这一份数据出，分两部分：
  *
- *  - 产品线：来自后端 GET /v1/product-lines（后台「产品线配置」里管理员可改名称、图标、排序、是否显示）。
- *    资源类型线（云服务器、物理机、证书……）按面板种类 kind 套一套内置的页面结构，见 KIND_PANELS；
- *    固定线（域名、企业邮箱）不是资源类型，页面是各自写的，页面结构登记在 FIXED_LINES 里，
+ *  - 业务线：来自后端 GET /v1/product-lines（后台「产品线配置」里管理员可改名称、图标、排序、是否显示，
+ *    还能自建业务线）。客户看到的是业务（云服务器、物理服务器、裸金属、SSL 证书、其他、自建的线），
+ *    开通渠道（资源类型）只在后台出现。实例类的线按页面样式 kind 套一套内置的页面结构，见 KIND_PANELS；
+ *    固定线（域名、企业邮箱）不是实例，页面是各自写的，页面结构登记在 FIXED_LINES 里，
  *    后端说可用（available）才显示。
  *  - 各个中心（费用、支持、账号）：写在代码里，见 centerGroups。
  *
- * 产品线登录后取一次（router/guard.ts 生成菜单之前），之后改了后台配置要刷新页面才生效。
+ * 地址的第一段就是业务线的 key：/vm/instances、/cl-3/overview、/domain/list。
+ * 2.5 时一个资源类型一条线，地址是 /rt-<资源类型ID>/…；这样的旧链接由 legacyLinePath 换到它现在所在的业务线。
+ *
+ * 业务线登录后取一次（router/guard.ts 生成菜单之前），之后改了后台配置要刷新页面才生效。
  * 访客页（选购、域名查询）也会取：这个接口不登录也能调。
  */
 
@@ -85,12 +89,17 @@ export interface ServiceGroup {
   iconSrc?: string;
   items: ServiceItem[];
   key: string;
-  /** 面板种类（vm / dedicated / ssl / generic / domain / mail） */
+  /** 页面样式（vm / dedicated / baremetal / ssl / generic / domain / mail） */
   kind?: string;
-  /** 是不是一条可售卖的产品线（总览页「我的产品」只列这些） */
+  /**
+   * 实例类的业务线（云服务器、物理服务器、证书、自建线……）：有实例列表，
+   * 按业务线筛实例、筛操作记录（见 api/instance.ts 的 lineQuery）。固定线、各个中心没有
+   */
+  instanceLine?: boolean;
+  /** 归到这条线的开通渠道的旧 key（rt-<资源类型ID>）：旧链接、旧菜单定制换成新 key 用 */
+  legacyKeys?: string[];
+  /** 是不是一条可售卖的业务线（总览页「我的产品」只列这些） */
   product?: boolean;
-  /** 资源类型线对应的资源类型 ID（按产品线筛实例、筛操作记录时用） */
-  resourceTypeId?: number;
   /** 窄侧栏上显示的短名 */
   short: string;
   title: string;
@@ -109,20 +118,19 @@ export interface KindPanel {
 }
 
 /**
- * 按面板种类选页面结构。后端的 kind 是管理员手选或自动识别出来的；
- * 不认识的种类按 generic 处理。三种机器类的面板现在页面一样，区别在量词和「实例」这一项叫什么，
+ * 按页面样式选页面结构。内置线的 kind 就是它的 key，自建线的 kind 是管理员选的样式；
+ * 不认识的种类按 generic 处理。机器类的面板（云主机、物理机、裸金属）现在页面一样，区别在量词和「实例」这一项叫什么，
  * 以后哪一种要加自己的页面（比如证书的「验证记录」），在这里加一项、在 linePages 里登记组件即可。
  */
+const MACHINE_PAGES = [
+  { page: 'overview', title: '总览' },
+  { page: 'instances', title: '实例' },
+  { page: 'activities', title: '操作记录' },
+];
+
 export const KIND_PANELS: Record<string, KindPanel> = {
-  dedicated: {
-    icon: 'icons-product-2',
-    pages: [
-      { page: 'overview', title: '总览' },
-      { page: 'instances', title: '实例' },
-      { page: 'activities', title: '操作记录' },
-    ],
-    unit: '台',
-  },
+  baremetal: { icon: 'icons-product-2', pages: MACHINE_PAGES, unit: '台' },
+  dedicated: { icon: 'icons-product-2', pages: MACHINE_PAGES, unit: '台' },
   generic: {
     icon: 'icons-product-5',
     pages: [
@@ -141,16 +149,12 @@ export const KIND_PANELS: Record<string, KindPanel> = {
     ],
     unit: '张',
   },
-  vm: {
-    icon: 'icons-product-1',
-    pages: [
-      { page: 'overview', title: '总览' },
-      { page: 'instances', title: '实例' },
-      { page: 'activities', title: '操作记录' },
-    ],
-    unit: '台',
-  },
+  vm: { icon: 'icons-product-1', pages: MACHINE_PAGES, unit: '台' },
 };
+
+/** 有主机的页面样式（有 IP、系统、电源操作）：云主机、物理机、裸金属 */
+const MACHINE_KINDS = new Set(['baremetal', 'dedicated', 'vm']);
+export const isMachineKind = (kind?: string) => MACHINE_KINDS.has(kind ?? '');
 
 export const panelOf = (kind?: string) =>
   KIND_PANELS[kind ?? ''] ?? KIND_PANELS.generic!;
@@ -306,6 +310,19 @@ const linesFrom = shallowRef<'admin' | 'public'>('public');
 const safeImage = (v: string) =>
   /^(?:https:\/\/|\/uploads\/)/.test(v) ? v : '';
 
+/** 实例类业务线的 key：老后端的 rt-<id>、自建线 cl-<id>，内置线就是页面样式名 */
+const INSTANCE_KEY = /^(?:rt|cl)-\d+$/;
+
+/**
+ * 是不是固定线（域名、企业邮箱）。后端标了 type 就按 type；
+ * 早先单独发布的域名模块的格式里没有 type，这时 key 不是实例类业务线的都算固定线。
+ */
+function isFixedLine(line: ProductLine) {
+  if (line.type === 'fixed') return true;
+  if (line.type) return false;
+  return !INSTANCE_KEY.test(line.key) && !(line.key in KIND_PANELS);
+}
+
 /** full：管理后台那份，还没开通的固定线也要（见 lineGroups） */
 function groupOf(line: ProductLine, full = false): null | ServiceGroup {
   const title = line.name || line.title || line.key;
@@ -322,8 +339,7 @@ function groupOf(line: ProductLine, full = false): null | ServiceGroup {
     product: true,
     title,
   };
-  // 固定线：后端标了 type=fixed；key 不是 rt-<数字> 的也算（域名模块早先单独发布的格式里没有 type）
-  if (line.type === 'fixed' || !/^rt-\d+$/.test(line.key)) {
+  if (isFixedLine(line)) {
     // 固定线的 key 就是版本功能键（domain、mail）：这一版没有就整条不出现
     if (!editionHas(line.key)) return null;
     const fixed = FIXED_LINES[line.key];
@@ -341,15 +357,24 @@ function groupOf(line: ProductLine, full = false): null | ServiceGroup {
     };
   }
   const panel = panelOf(line.kind);
+  // 客户端的接口给 legacy_keys；管理后台那份给的是 channels（开通渠道），旧 key 由渠道编号拼出来。
+  // 老后端（一个资源类型一条线）两样都没有：它自己的 key 就是旧 key
+  const channels = (line as { channels?: Array<{ resource_type_id?: number }> })
+    .channels;
+  const legacy = (
+    line.legacy_keys ??
+    (channels ?? []).map((c) => `rt-${Number(c.resource_type_id) || 0}`)
+  ).filter((k) => /^rt-[1-9]\d*$/.test(k));
   return {
     ...common,
     icon: builtin || panel.icon,
+    instanceLine: true,
     items: panel.pages.map((p) => ({
       page: p.page,
       path: `/${line.key}/${p.page}`,
       title: p.title,
     })),
-    resourceTypeId: line.resource_type_id,
+    legacyKeys: legacy,
     short: title,
     unit: panel.unit,
   };
@@ -472,21 +497,49 @@ export function useLine() {
   return { base, group, key };
 }
 
-/** 某种面板的第一条产品线；不指定种类就是第一条带实例列表的 */
+/** 某种页面样式的第一条业务线；不指定种类就是第一条带实例列表的 */
 export function firstLine(kind?: string): ServiceGroup | undefined {
-  const withList = lineGroups.value.filter((g) => g.resourceTypeId);
+  const withList = lineGroups.value.filter((g) => g.instanceLine);
   return (kind && withList.find((g) => g.kind === kind)) || withList[0];
 }
 
 /**
- * 一台实例的详情地址。知道它在哪条产品线（搜索结果、操作记录里后端给了 product_line）
- * 而且这条线在菜单里，就直接去；否则走 /instances/:id，由那一页查出产品线再跳。
+ * 一个业务线 key（或 2.5 时的旧 key rt-<id>）现在对应菜单里的哪条线。
+ * 新 key 原样认；旧 key 找把它列在 legacy_keys 里的那条线。都对不上返回 undefined。
+ */
+export function lineByKey(key?: string): ServiceGroup | undefined {
+  if (!key) return undefined;
+  return (
+    lineGroups.value.find((g) => g.key === key) ??
+    lineGroups.value.find((g) => g.legacyKeys?.includes(key))
+  );
+}
+
+/**
+ * 2.5 的旧地址 /rt-<资源类型ID>/… 换成新地址：前缀换成这个渠道现在所在业务线的 key，后面原样保留。
+ * 不是旧地址返回 null；是旧地址但找不到对应的业务线时：实例详情交给 /instances/:id 去查，其余回总览。
+ */
+export function legacyLinePath(path: string): null | string {
+  const m = /^\/(rt-\d+)(\/.*)?$/.exec(path);
+  if (!m) return null;
+  const rest = m[2] ?? '';
+  const line = lineByKey(m[1]);
+  // 老后端（一个资源类型一条线）时 rt-<id> 本身就是一条线，不用换
+  if (line) return line.key === m[1] ? null : `/${line.key}${rest}`;
+  const detail = /^\/instances\/(\d+)/.exec(rest);
+  return detail ? `/instances/${detail[1]}` : '/overview';
+}
+
+/**
+ * 一台实例的详情地址。知道它在哪条业务线（搜索结果、操作记录、过户里后端给了 product_line）
+ * 而且这条线在菜单里，就直接去；否则走 /instances/:id，由那一页查出业务线再跳。
  */
 export function instancePath(id: number, line?: string) {
-  return line &&
-    lineGroups.value.some((g) => g.key === line && g.resourceTypeId)
-    ? `/${line}/instances/${id}`
-    : `/instances/${id}`;
+  const g = lineByKey(line);
+  return g?.instanceLine ? `/${g.key}/instances/${id}` : `/instances/${id}`;
 }
+
+/** 业务线的名称（操作记录、搜索结果、过户里显示「属于哪条线」用）；对不上返回空串 */
+export const lineTitleOf = (key?: string) => lineByKey(key)?.title ?? '';
 
 export { iconUrl };

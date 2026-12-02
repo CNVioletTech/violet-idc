@@ -28,10 +28,12 @@ export interface TransferInstance {
   /** true：实时数据；false：发起时的快照（过户完成后发起方回头看） */
   live?: boolean;
   name: string;
+  /** 实例归哪条业务线（key）；2.5 的后端给的是 rt-<资源类型ID>，console/lines.ts 的 lineByKey 两种都认 */
   product_line?: string;
   product_name?: string;
   /** 续费单周期价，和续费、自动续费同一口径 */
   renewal_price: string;
+  /** 只有 2.5 的后端返回 */
   resource_type_id?: number;
   status?: number;
 }

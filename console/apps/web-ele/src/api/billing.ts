@@ -39,6 +39,10 @@ export interface OrderRow {
    * 没有时是空串。老版本的后端不返回这个字段
    */
   fulfillment?: string;
+  /** 付款时间；没付过是空串 */
+  paid_at?: string;
+  /** 订单第一条明细关联的实例（新购付款后才有）。一次买多台时只有第一台，全部的见 listOrderInstances */
+  service_instance_id?: number;
 }
 
 /** 开通结果的标签，标在「已支付」旁边。done 和空串不标 */
@@ -81,6 +85,99 @@ export function listOrders(page: number, limit: number, status?: number) {
 /** 单张订单（全局搜索点进来时只看这一张） */
 export function getOrder(id: number) {
   return requestClient.get<OrderRow>(`/v1/orders/${id}`);
+}
+
+/**
+ * 按订单号找本人的订单（开通结果页的地址里只有订单号）。
+ * 新后端按 order_no 精确查；老后端不认这个参数、返回最近的订单，所以取回来后再按订单号核对一遍，
+ * 刚付的单一定在最近的那一页里。找不到返回 null。
+ */
+export async function findOrderByNo(orderNo: string): Promise<null | OrderRow> {
+  if (!orderNo) return null;
+  const d = await requestClient.get<Paged<OrderRow>>('/v1/orders', {
+    params: { limit: 50, order_no: orderNo, page: 1 },
+    silent: true,
+  } as any);
+  return (d?.list ?? []).find((o) => o.order_no === orderNo) ?? null;
+}
+
+/** 一张订单开出来的实例（开通结果页用） */
+export interface OrderInstance {
+  /** 1 包周期 2 按量 3 一次性；老后端退回时不一定有 */
+  billing_type?: number;
+  /** 1 月 2 季 3 半年 4 年 */
+  billing_cycle?: number;
+  created_at?: string;
+  /** 地域名 */
+  domain_name?: string;
+  expire_at?: string;
+  id: number;
+  instance_no?: string;
+  main_ip?: string;
+  name?: string;
+  os_name?: string;
+  product_id?: number;
+  /** 归哪条业务线（key）；老后端退回时没有 */
+  product_line?: string;
+  product_name?: string;
+  /** 下单时的规格快照（规格编码 → 值） */
+  specs?: null | Record<string, unknown>;
+  /** 0 开通中 1 运行中 2 已暂停 3 已过期 4 已终止 */
+  status: number;
+}
+
+/**
+ * 这张订单开出来的实例：GET /v1/orders/:id/instances（购物车一次买几台就有几项，还没建出来的不返回）。
+ * 后端还没有这个接口时（2.5 的后端），退回订单详情里的 service_instance_id，只能拿到第一台：
+ * 再按实例 ID 取实例和主机信息拼成一样的格式。
+ */
+export async function listOrderInstances(
+  order: Pick<OrderRow, 'id' | 'service_instance_id'>,
+): Promise<OrderInstance[]> {
+  try {
+    const d = await requestClient.get<{ list: OrderInstance[] }>(
+      `/v1/orders/${order.id}/instances`,
+      { silent: true } as any,
+    );
+    if (Array.isArray(d?.list)) return d.list;
+  } catch {
+    /* 老后端：下面退回 */
+  }
+  const fresh = await getOrder(order.id).catch(() => null);
+  const sid = Number(fresh?.service_instance_id ?? order.service_instance_id);
+  if (!sid) return [];
+  const [it, briefs] = await Promise.all([
+    requestClient
+      .get<OrderInstance>(`/v1/service-instances/${sid}`, {
+        silent: true,
+      } as any)
+      .catch(() => null),
+    requestClient
+      .get<{
+        list: Array<{
+          main_ip?: string;
+          os_name?: string;
+          product_line?: string;
+          service_instance_id: number;
+        }>;
+      }>('/v1/service-instances/host-briefs', {
+        params: { ids: String(sid) },
+        silent: true,
+      } as any)
+      .catch(() => null),
+  ]);
+  if (!it) return [];
+  const b = briefs?.list?.find((x) => x.service_instance_id === sid);
+  return [
+    {
+      ...it,
+      id: sid,
+      main_ip: it.main_ip || b?.main_ip || '',
+      os_name: it.os_name || b?.os_name || '',
+      product_line: it.product_line || b?.product_line || '',
+      product_name: it.product_name || fresh?.product_name || '',
+    },
+  ];
 }
 
 export function cancelOrder(id: number) {

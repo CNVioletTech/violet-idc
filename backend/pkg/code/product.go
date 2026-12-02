@@ -19,6 +19,7 @@ const (
 	ProductOffline         = 60107 // 商品已下架
 	ProductInvalidCategory = 60108 // 商品所属分类无效
 	ProductInvalidResource = 60109 // 商品关联的云资源类型无效
+	ProductResourceLocked  = 60110 // 商品已有实例，只能换到对接模块相同的资源类型
 
 	// ---------- ProductCategory 商品分类 ----------
 

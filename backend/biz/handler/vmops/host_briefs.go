@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Printf/backend_template/biz/service/productline_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -22,11 +23,9 @@ type hostBrief struct {
 	OsName            string `json:"os_name"`
 	PowerStatus       string `json:"power_status"`
 	Hostname          string `json:"hostname"`
-	// 实例所属商品的资源类型：前端据此把实例归到产品线（云服务器 / 物理机 / 证书…）
-	ResourceTypeId   int64  `json:"resource_type_id"`
-	ResourceTypeCode string `json:"resource_type_code"`
-	ResourceTypeName string `json:"resource_type_name"`
-	ProvisionerType  string `json:"provisioner_type"`
+	// ProductLine 实例归哪条业务线（vm / dedicated / … / cl-<n>）：前端据此跳到对应的业务线页面。
+	// 开通渠道（资源类型）的名称、编码、插件名不给客户端——那是进货上游和接入点的名字。
+	ProductLine string `json:"product_line"`
 }
 
 // parseHostBriefIDs 解析 ids=1,2,3：去掉非正整数和重复项，超过上限的截掉。
@@ -59,7 +58,7 @@ func parseHostBriefIDs(raw string) []int64 {
 // 要看实时状态点进详情（详情页会现拉）。
 //
 // 只返回属于当前租户的实例；别人的 id、不存在的 id 直接不出现在结果里。
-// 还没有主机行的实例（手动开通、开通中）也会返回，主机字段为空，只带资源类型。
+// 还没有主机行的实例（手动开通、开通中）也会返回，主机字段为空，只带业务线。
 func HostBriefs(ctx context.Context, c *app.RequestContext) {
 	tid := int64(0)
 	if v, has := c.Get("tenant_id"); has {
@@ -78,26 +77,33 @@ func HostBriefs(ctx context.Context, c *app.RequestContext) {
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT si.id, COALESCE(h.main_ip, ''), COALESCE(h.os_name, ''),
 		       COALESCE(h.power_status, 'unknown'), COALESCE(h.hostname, ''),
-		       COALESCE(rt.id, 0), COALESCE(rt.code, ''), COALESCE(rt.name, ''),
-		       COALESCE(rt.provisioner_type, '')
+		       COALESCE(p.resource_type_id, 0)
 		FROM service_instances si
 		LEFT JOIN service_instance_hosts h ON h.service_instance_id = si.id
 		LEFT JOIN products p ON p.id = si.product_id
-		LEFT JOIN cloud_resource_types rt ON rt.id = p.resource_type_id
 		WHERE si.tenant_id = $1 AND si.id = ANY($2)`, tid, ids)
 	if err != nil {
 		utils.Error(ctx, c, code.DBQueryFailed)
 		return
 	}
 	defer rows.Close()
+	rts := make([]int64, 0, len(ids))
 	for rows.Next() {
 		var b hostBrief
-		if err := rows.Scan(&b.ServiceInstanceId, &b.MainIp, &b.OsName, &b.PowerStatus, &b.Hostname,
-			&b.ResourceTypeId, &b.ResourceTypeCode, &b.ResourceTypeName, &b.ProvisionerType); err != nil {
+		var rt int64
+		if err := rows.Scan(&b.ServiceInstanceId, &b.MainIp, &b.OsName, &b.PowerStatus, &b.Hostname, &rt); err != nil {
 			utils.Error(ctx, c, code.DBQueryFailed)
 			return
 		}
 		list = append(list, b)
+		rts = append(rts, rt)
+	}
+	rows.Close()
+	if len(list) > 0 {
+		lines := productline_service.ChannelLineKeys(ctx)
+		for i := range list {
+			list[i].ProductLine = productline_service.LineKeyOf(lines, rts[i])
+		}
 	}
 	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
 }

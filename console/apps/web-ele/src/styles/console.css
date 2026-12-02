@@ -231,6 +231,28 @@ header.bg-header {
   background: #fdecec;
 }
 
+/* 开通中：刚付款、上游还没开好（实例 status 0）。圆点一闪一闪 */
+.sc-tag--provisioning {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+}
+
+.sc-tag--provisioning::before {
+  animation: sc-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes sc-blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-tag--provisioning::before {
+    animation: none;
+  }
+}
+
 /* 方角的小提示标签：N 天后到期、自动续费、已过期 */
 .sc-hint {
   display: inline-block;

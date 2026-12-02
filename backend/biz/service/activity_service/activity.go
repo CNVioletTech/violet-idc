@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"Printf/backend_template/biz/service/productline_service"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -100,7 +101,8 @@ func GroupOf(action string) string {
 // Query 筛选条件。
 type Query struct {
 	TenantID       int64
-	ResourceTypeID int64  // 产品线
+	ResourceTypeID int64  // 开通渠道（旧参数，前端已改传 ProductLine）
+	ProductLine    string // 业务线 key：筛这条线所有渠道下的实例
 	InstanceID     int64  // 某台实例
 	Group          string // 操作类型分组（见 Groups）
 	ActorType      string // user / admin / system / openapi
@@ -110,11 +112,10 @@ type Query struct {
 
 // InstanceRef 记录对应的实例。
 type InstanceRef struct {
-	Id             int64  `json:"id"`
-	Name           string `json:"name"`
-	InstanceNo     string `json:"instance_no"`
-	ResourceTypeId int64  `json:"resource_type_id"`
-	ProductLine    string `json:"product_line"`
+	Id          int64  `json:"id"`
+	Name        string `json:"name"`
+	InstanceNo  string `json:"instance_no"`
+	ProductLine string `json:"product_line"` // 业务线 key（不给开通渠道 id）
 	// Owned 实例现在还在本客户名下。已过户 / 转走的实例只保留编号，不显示现在的名称。
 	Owned bool `json:"owned"`
 }
@@ -192,6 +193,14 @@ func List(ctx context.Context, q Query) ([]Item, int64, int) {
 		where = append(where, `l.service_instance_id IN (SELECT si.id FROM service_instances si
 			JOIN products p ON p.id = si.product_id WHERE p.resource_type_id = `+arg(q.ResourceTypeID)+`)`)
 	}
+	if pl := strings.TrimSpace(q.ProductLine); pl != "" {
+		ids, known := productline_service.ResourceTypesOfLine(ctx, pl)
+		if !known || len(ids) == 0 {
+			return out, 0, code.Success // 认不出的业务线 / 一个渠道都没有：空结果，不报错
+		}
+		where = append(where, `l.service_instance_id IN (SELECT si.id FROM service_instances si
+			JOIN products p ON p.id = si.product_id WHERE p.resource_type_id = ANY(`+arg(ids)+`))`)
+	}
 	if q.ActorType != "" {
 		where = append(where, "l.actor_type = "+arg(q.ActorType))
 	}
@@ -237,6 +246,7 @@ func List(ctx context.Context, q Query) ([]Item, int64, int) {
 		return out, total, code.Success
 	}
 	defer rows.Close()
+	rts := []int64{}
 	for rows.Next() {
 		var (
 			it                   Item
@@ -269,15 +279,20 @@ func List(ctx context.Context, q Query) ([]Item, int64, int) {
 		}
 		it.Params = map[string]any{}
 		_ = sonic.UnmarshalString(params, &it.Params)
-		it.Instance = InstanceRef{Id: siID, ResourceTypeId: rtID, Owned: owner == q.TenantID}
+		it.Instance = InstanceRef{Id: siID, Owned: owner == q.TenantID}
 		if it.Instance.Owned {
 			it.Instance.Name = siName
 			it.Instance.InstanceNo = service_instance_service.InstanceNoOf(&entity.ServiceInstance{Name: siName, Identifier: zeronull.Text(ident)})
 		}
-		if rtID > 0 {
-			it.Instance.ProductLine = "rt-" + strconv.FormatInt(rtID, 10)
-		}
 		out = append(out, it)
+		rts = append(rts, rtID)
+	}
+	rows.Close()
+	if len(out) > 0 {
+		lines := productline_service.ChannelLineKeys(ctx)
+		for i := range out {
+			out[i].Instance.ProductLine = productline_service.LineKeyOf(lines, rts[i])
+		}
 	}
 	return out, total, code.Success
 }

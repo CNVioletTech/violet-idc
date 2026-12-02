@@ -9,7 +9,14 @@ import type {
   Timeframe,
 } from '#/api/instance';
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -156,6 +163,20 @@ function onTabChanged() {
 /* ---------- 登录信息 ---------- */
 const password = ref('');
 const pwdLoading = ref(false);
+/**
+ * 从开通结果页点「查看登录信息」进来（地址带 ?login=1）：滚到登录信息那一块，闪一下提示在这里。
+ * 密码不自动显示，还是要客户自己点「显示」。
+ */
+const loginBlk = ref<HTMLElement>();
+const loginHl = ref(false);
+async function focusLogin() {
+  if (route.query.login !== '1') return;
+  await nextTick();
+  if (!loginBlk.value) return;
+  loginBlk.value.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  loginHl.value = true;
+  setTimeout(() => (loginHl.value = false), 2400);
+}
 const sshCmd = computed(() => {
   const h = host.value;
   if (!h?.main_ip || /win/i.test(h.os_name || '')) return '';
@@ -397,8 +418,40 @@ async function toggleAuto() {
   }
 }
 
+/* ---------- 开通中：等它开好 ---------- */
+/**
+ * 刚付款的实例（status 0）上游还在开：每 10 秒看一次，最多看 3 分钟，开好了整页重新取一遍
+ * （IP、系统、能做的操作这时才有）。超过 3 分钟就不再自动看，客户刷新页面即可。
+ */
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingTries = 0;
+const PENDING_TRIES = 18;
+function watchPending() {
+  clearTimeout(pendingTimer);
+  if (inst.value?.status !== 0 || pendingTries >= PENDING_TRIES) return;
+  pendingTimer = setTimeout(async () => {
+    pendingTries += 1;
+    try {
+      const fresh = await requestInstanceStatus();
+      if (fresh !== null && fresh !== 0) {
+        load();
+        return;
+      }
+    } catch {
+      /* 下一轮再看 */
+    }
+    watchPending();
+  }, 10_000);
+}
+async function requestInstanceStatus() {
+  const it = await getInstance(id.value);
+  return it ? it.status : null;
+}
+
 /* ---------- 加载 ---------- */
 async function load() {
+  clearTimeout(pendingTimer);
+  pendingTries = 0;
   loading.value = true;
   missing.value = false;
   tab.value = 'overview';
@@ -421,6 +474,8 @@ async function load() {
   host.value = h.status === 'fulfilled' ? h.value : null;
   caps.value = c.status === 'fulfilled' ? c.value : { ...NO_CAPS };
   loading.value = false;
+  watchPending();
+  focusLogin();
   loadRemote();
   loadLogs();
   if (caps.value.metrics_history) {
@@ -444,6 +499,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', closeMenu);
   clearTimeout(remoteTimer);
+  clearTimeout(pendingTimer);
 });
 watch(id, (v, old) => {
   if (v && v !== old) load();
@@ -517,7 +573,7 @@ watch(id, (v, old) => {
             </button>
           </template>
           <button
-            v-if="inst.billing_type === 1"
+            v-if="inst.billing_type === 1 && inst.status !== 0"
             class="sc-btn"
             type="button"
             @click="renewOpen = true"
@@ -560,7 +616,11 @@ watch(id, (v, old) => {
                 重置密码
               </button>
               <button
-                v-if="featureOn('instance_transfer') && inst.status !== 4"
+                v-if="
+                  featureOn('instance_transfer') &&
+                  inst.status !== 4 &&
+                  inst.status !== 0
+                "
                 role="menuitem"
                 type="button"
                 @click="openTransfer"
@@ -577,7 +637,7 @@ watch(id, (v, old) => {
                 硬关机
               </button>
               <button
-                v-if="inst.status !== 4"
+                v-if="inst.status !== 4 && inst.status !== 0"
                 class="danger"
                 role="menuitem"
                 type="button"
@@ -599,7 +659,10 @@ watch(id, (v, old) => {
         @done="load"
       />
 
-      <p v-if="!usable" class="id-note">
+      <p v-if="inst.status === 0" class="id-note id-note--pending">
+        这台实例还在开通，开好以后才能开关机、远程登录。一般几分钟内开好，这个页面会自己刷新。
+      </p>
+      <p v-else-if="!usable" class="id-note">
         这台实例{{ STATE_TEXT[state] }}，续费后才能开关机和远程登录。
       </p>
 
@@ -688,7 +751,9 @@ watch(id, (v, old) => {
             <div>
               <div
                 v-if="host && (host.main_ip || host.username)"
+                ref="loginBlk"
                 class="id-blk"
+                :class="{ 'id-blk--hl': loginHl }"
               >
                 <h3>登录信息</h3>
                 <div class="id-kvs">
@@ -1116,6 +1181,17 @@ watch(id, (v, old) => {
   color: #b4540a;
   background: #fdf1e3;
   border-radius: 6px;
+}
+
+.id-blk--hl {
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 45%);
+  transition: box-shadow 0.3s;
+}
+
+.id-note--pending {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 8%);
 }
 
 /* 四个要点 */

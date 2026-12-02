@@ -21,7 +21,7 @@ import {
   groupIconUrl,
   iconUrl,
   instancePath,
-  lineGroups,
+  lineByKey,
   lineOn,
 } from '#/console/lines';
 import { clientGroups } from '#/console/menu-custom';
@@ -141,14 +141,15 @@ const TYPES = props.admin ? ADMIN_TYPES : CLIENT_TYPES;
 const FALLBACK_ICON = 'icons-feature-3';
 
 /**
- * 图标跟产品线走（管理员给产品线换了图标的话）：实例看它所在的那条线，
- * 域名、邮箱这类和固定产品线同名的类型看那条固定线。
+ * 图标跟业务线走（管理员给业务线换了图标的话）：实例看它所在的那条线，
+ * 域名、邮箱这类和固定线同名的类型看那条固定线。
  */
 function iconOf(item: SearchItem) {
   if (!props.admin) {
     const line =
       item.type === 'instance' ? str(item.extra?.product_line) : item.type;
-    const g = lineGroups.value.find((x) => x.key === line);
+    // 实例的 product_line 是业务线的 key；2.5 的后端给的是旧 key rt-<id>，lineByKey 两种都认
+    const g = lineByKey(line);
     if (g) return groupIconUrl(g);
   }
   return iconUrl(TYPES[item.type]?.icon ?? FALLBACK_ICON);

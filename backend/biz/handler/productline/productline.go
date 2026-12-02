@@ -1,11 +1,13 @@
-// Package productline 产品线的 HTTP 薄层（路由见 internal/app/console_modules.go）。
+// Package productline 业务线的 HTTP 薄层（路由见 internal/app/console_modules.go）。
 //
-// 一个客户端接口出全部产品线：资源类型线（可配置）+ 固定线（域名、企业邮箱…，
-// 由业务包往 pkg/productline 登记可用性）。业务在 biz/service/productline_service。
+// 一个客户端接口出全部业务线：内置线（云服务器、物理服务器…）+ 管理员自建的线 + 固定线
+// （域名、企业邮箱…，由业务包往 pkg/productline 登记可用性）。开通渠道（资源类型）只在管理端出现。
+// 业务在 biz/service/productline_service。
 package productline
 
 import (
 	"context"
+	"strconv"
 
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/service/productline_service"
@@ -18,7 +20,7 @@ import (
 
 // List GET /api/v1/product-lines（访客可调；登录了带本客户的实例数）
 //
-//	{"list":[{"key":"rt-12","type":"resource_type","name":"云服务器",...},
+//	{"list":[{"key":"vm","type":"builtin","kind":"vm","name":"云服务器","legacy_keys":["rt-1","rt-5"],...},
 //	         {"key":"domain","type":"fixed","title":"域名","available":true,"detail":{...},...}]}
 func List(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.Success, map[string]any{"list": productline_service.List(ctx, middleware.TenantIDFromRequest(c))})
@@ -26,8 +28,7 @@ func List(ctx context.Context, c *app.RequestContext) {
 
 // AdminList GET /api/v1/admin/product-lines
 func AdminList(ctx context.Context, c *app.RequestContext) {
-	list, _ := productline_service.AdminList(ctx)
-	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
+	utils.Ok(ctx, c, code.Success, map[string]any{"list": productline_service.AdminList(ctx)})
 }
 
 // AdminOptions GET /api/v1/admin/product-lines/options
@@ -79,4 +80,27 @@ func AdminDelete(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	utils.Ok(ctx, c, code.Success, nil)
+}
+
+// AdminAssignChannel PUT /api/v1/admin/product-lines/channels/:resource_type_id  {"line":"dedicated"}
+// 改开通渠道归到哪条业务线（"" = 恢复自动），返回改完后的整份列表。
+func AdminAssignChannel(ctx context.Context, c *app.RequestContext) {
+	id, err := strconv.ParseInt(c.Param("resource_type_id"), 10, 64)
+	if err != nil || id <= 0 {
+		utils.Error(ctx, c, code.ProductLineNotFound)
+		return
+	}
+	var req struct {
+		Line *string `json:"line"`
+	}
+	if !bind(c, &req) || req.Line == nil {
+		utils.Error(ctx, c, code.InvalidRequest)
+		return
+	}
+	list, ret := productline_service.AssignChannel(ctx, id, *req.Line)
+	if ret != code.Success {
+		utils.Error(ctx, c, ret)
+		return
+	}
+	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
 }

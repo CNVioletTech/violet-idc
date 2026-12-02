@@ -7,7 +7,7 @@ import { computed, defineComponent, h, shallowRef } from 'vue';
 import { IFrameView } from '#/layouts';
 
 import { editionHas } from './edition';
-import { firstLine, loadLines, serviceGroups } from './lines';
+import { firstLine, lineByKey, loadLines, serviceGroups } from './lines';
 import { ROLE_CUSTOMER } from './mode';
 import { featureInEdition, featureOn, loadSite, menuCustomRaw } from './site';
 
@@ -83,15 +83,59 @@ export const LEGACY_CLIENT_PATHS: Record<string, null | string> = {
 };
 
 /**
- * 旧路径对到哪条新路径。产品线来自后端、路径里带产品线的 key，
- * 所以旧的「服务实例」要现算：对到第一条云主机类产品线的实例列表，没有这种线就算对不上。
+ * 旧路径对到哪条新路径。业务线来自后端、路径里带业务线的 key，
+ * 所以旧的「服务实例」要现算：对到第一条云主机类业务线的实例列表，没有这种线就算对不上。
+ * 2.5 新控制台按开通渠道分线时的路径（/rt-<资源类型ID>/…）换到这个渠道现在所在的业务线，见 rtTarget。
  */
 function legacyTarget(path: string): null | string | undefined {
   if (path === '/resource/instances') {
     const line = firstLine('vm');
     return line ? `/${line.key}/instances` : null;
   }
+  const rt = rtTarget(path);
+  if (rt !== undefined) return rt?.path ?? null;
   return LEGACY_CLIENT_PATHS[path];
+}
+
+/**
+ * 几个开通渠道合成了一条业务线时，它们在同一个位置上的定制怎么合：
+ * 名字、角标、图标、角色、隐藏要各个渠道配得一样才带过来——一个渠道藏起来、改了名，
+ * 不能把整条业务线藏掉、改名；排序取先到的那个。只有一个渠道的线就是原样带过来。
+ */
+const SAME_ON_ALL = ['badge', 'hidden', 'icon', 'roles', 'title'] as const;
+function mergeSiblings(
+  own: MenuOverride,
+  siblings: string[],
+  all: Record<string, MenuOverride>,
+): MenuOverride {
+  const out: MenuOverride = own.sort === undefined ? {} : { sort: own.sort };
+  for (const k of SAME_ON_ALL) {
+    const first = JSON.stringify(own[k]);
+    if (own[k] === undefined) continue;
+    if (siblings.every((p) => JSON.stringify(all[p]?.[k]) === first))
+      (out as Record<string, unknown>)[k] = own[k];
+  }
+  return out;
+}
+
+/**
+ * 2.5 时按开通渠道分线的路径 /rt-<id>/… → 业务线的路径。
+ * 不是这种路径返回 undefined；是这种路径但渠道已经不在任何显示的业务线里，返回 null。
+ * siblings：同一条业务线的各个渠道上、同一个位置的旧路径（合并配置时要一起看）。
+ */
+function rtTarget(
+  path: string,
+): null | undefined | { path: string; siblings: string[] } {
+  const m = /^\/(rt-\d+)(\/.*)?$/.exec(path);
+  if (!m) return undefined;
+  const line = lineByKey(m[1]);
+  // 连的还是 2.5 的后端：rt-<id> 本身就是一条线，路径不用换（已经在菜单树上，到不了这里）
+  if (!line || line.key === m[1]) return null;
+  const rest = m[2] ?? '';
+  return {
+    path: `/${line.key}${rest}`,
+    siblings: (line.legacyKeys ?? []).map((k) => `/${k}${rest}`),
+  };
 }
 
 export interface ClientMenuNode {
@@ -131,7 +175,8 @@ const EMPTY: MenuCustomScope = { links: [], overrides: {} };
  *  - 更早的「云市场」分组（/market）上的「隐藏」不落到整个费用中心上，
  *    而是落到当初归它的订单、账单、优惠券三项上（和旧控制台的迁移做法一致），
  *    否则客户连充值入口都找不到；
- *  - 自定义链接挂的分组没有了的，改挂到顶级，不丢掉。
+ *  - 自定义链接挂的分组没有了的，改挂到顶级，不丢掉；
+ *  - 2.5 按开通渠道分线时配的（/rt-<id>/…）换到渠道现在所在的业务线，几个渠道合成一条线时见 mergeSiblings。
  */
 export function migrateClientMenuCustom(
   raw?: null | Partial<MenuCustomScope>,
@@ -159,6 +204,14 @@ export function migrateClientMenuCustom(
     const target = legacyTarget(path);
     if (!target || !known.has(target)) {
       dropped.push(`菜单项 ${path}`);
+      continue;
+    }
+    const rt = rtTarget(path);
+    if (rt) {
+      fromLegacy[target] = {
+        ...mergeSiblings(ov, rt.siblings, raw?.overrides ?? {}),
+        ...fromLegacy[target],
+      };
       continue;
     }
     const { sort: _sort, ...rest } = ov;

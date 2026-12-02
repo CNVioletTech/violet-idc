@@ -56,8 +56,10 @@ export interface ServiceInstance {
   product_id?: number;
   instance_no?: string;
   name?: string;
+  /** 这台实例现在归哪条业务线（key）。老后端不返回 */
+  product_line?: string;
   product_name?: string;
-  /** 1 运行中，其余见实例列表页 */
+  /** 0 开通中 1 运行中，其余见实例列表页 */
   status?: number;
 }
 

@@ -169,8 +169,12 @@ func TestSpecLinesAndTagline(t *testing.T) {
 			t.Errorf("第 %d 项应为 %q，得到 %q", i+1, want[i], got[i])
 		}
 	}
-	if specLines("只有一句简介") != nil || specLines("CPU：2 核") != nil {
-		t.Error("第一行永远是简介，不当规格")
+	if specLines("只有一句简介") != nil {
+		t.Error("只有一句简介时没有规格")
+	}
+	// 第一行本身就是「名称：值」：不当介绍、当规格（老财务的简介没有介绍句，全是规格行）
+	if got := specLines("CPU：2 核"); len(got) != 1 || got[0] != "CPU|2 核" || firstLine("CPU：2 核") != "" {
+		t.Errorf("第一行是规格行时应当规格、没有介绍: %v %q", got, firstLine("CPU：2 核"))
 	}
 	tag, pts := splitTagline("按月付费，几分钟开通\n分钟级开通\n\n自助重装\n支持快照\n多出来的")
 	if tag != "按月付费，几分钟开通" || len(pts) != 3 || pts[1] != "自助重装" {
@@ -193,6 +197,36 @@ func TestSplitDescribeAndBuyLink(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("reBuyLink(%q) = %q，应为 %q", in, got, want)
+		}
+	}
+}
+
+// 上游同步、魔方迁移来的简介是 HTML：先转成纯文本行再拆，卡片上不露尖括号，规格格子拆得出来。
+func TestSfProductHTMLDesc(t *testing.T) {
+	site := storefront.Site{BuyURL: "/shop?id="}
+	cases := []struct {
+		name, desc, intro string
+		specs             []string
+		region            string
+	}{
+		{"老财务每行一个 li", "<li><strong>核心：</strong>2H</li><li><strong>内存：</strong>4G</li><li><strong>带宽：</strong>500M</li>",
+			"", []string{"核心|2H", "内存|4G", "带宽|500M"}, ""},
+		{"老财务 ul 包一整段", "<ul><li>地区：美国</li><li>CPU：2核</li><li>内存：4G</li></ul>", "", []string{"CPU|2核", "内存|4G"}, "美国"},
+		{"魔方迁移 h6 / br", "<h6>湖北十堰电信<br>\n CPU：2核心E5-2699 v4<br>\n 内存：2G DDR4<br>\n 硬盘：30+50GB<br></h6>",
+			"湖北十堰电信", []string{"CPU|2核心E5-2699 v4", "内存|2G DDR4", "硬盘|30+50GB"}, ""},
+		{"实体", "<p>R&amp;D&nbsp;专线</p><p>带宽：100&nbsp;M</p>", "R&D 专线", []string{"带宽|100 M"}, ""},
+		{"脚本与事件属性", `<p>介绍<script>alert(1)</script></p><img src=x onerror="alert(2)"><li>内存：4G</li>`, "介绍", []string{"内存|4G"}, ""},
+		{"一句话 + 名称：值", "三网回国直连\nCPU：2 核\n内存: 2 GB", "三网回国直连", []string{"CPU|2 核", "内存|2 GB"}, ""},
+	}
+	for _, c := range cases {
+		p := sfProduct(site, homeProductItem{Id: 7, Name: "x", Desc: c.desc})
+		if p.Desc != c.intro || p.Region != c.region || strings.Join(p.Specs, ",") != strings.Join(c.specs, ",") {
+			t.Errorf("%s: intro=%q region=%q specs=%v", c.name, p.Desc, p.Region, p.Specs)
+		}
+		for _, v := range append([]string{p.Desc, p.Region}, p.Specs...) {
+			if strings.ContainsAny(v, "<>") {
+				t.Errorf("%s: 还有尖括号: %q", c.name, v)
+			}
 		}
 	}
 }

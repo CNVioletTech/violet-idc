@@ -1,5 +1,6 @@
 import { requestClient } from '#/api/request';
 import { loadSite, siteBlocks } from '#/console/site';
+import { htmlToLines } from '#/utils/html-lines';
 
 /**
  * 访客选购页从官网借的东西：页头页脚，和官网装修里的几块内容。
@@ -87,17 +88,17 @@ export async function getStoreBlocks(): Promise<StoreBlocks> {
 /* ---------- 商品简介里的规格行 ----------
  * 官网的约定（后端 biz/handler/sitecms/storefront.go）：商品简介第一行是一句话介绍，
  * 后面每行一个「名称：值」当规格（如「CPU：2 核」），其中「地区：香港」单独当地区。
+ * 第一行本身就是「名称：值」的没有介绍句，全部当规格。简介是 HTML 的先转成纯文本行再拆。
  * 分类的标语同理：第一行是标语，后面几行是卖点。选购页沿用同一套读法。
  */
 const SPEC_LINE = /^\s*([^:：|\s][^:：|]{0,7}?)\s*[:：|]\s*(\S.{0,19}?)\s*$/;
 const REGION_KEY = /^(?:地区|机房|区域|region)$/i;
 
-const linesOf = (s?: string) =>
-  (s || '')
-    .replaceAll('\r\n', '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
+/**
+ * 简介、标语按行拆。可能是 HTML（跟随上游建的商品抄的是上游的 HTML 描述）：
+ * 先转成干净的纯文本行（utils/html-lines.ts），页面照旧按文字显示。
+ */
+const linesOf = (s?: string) => htmlToLines(s);
 
 export interface DescParts {
   /** 第一行：一句话介绍 */
@@ -109,7 +110,11 @@ export interface DescParts {
 }
 
 export function parseDesc(desc?: string): DescParts {
-  const [intro = '', ...rest] = linesOf(desc);
+  const lines = linesOf(desc);
+  // 第一行本身就是「名称：值」时不当一句话介绍，当规格：老财务上游的简介没有介绍句，全是规格行
+  const first = lines[0] ?? '';
+  const intro = first && !SPEC_LINE.test(first) ? first : '';
+  const rest = intro ? lines.slice(1) : lines;
   const out: DescParts = { intro, region: '', specs: [] };
   for (const l of rest) {
     const m = SPEC_LINE.exec(l);

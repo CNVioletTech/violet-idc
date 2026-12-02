@@ -240,15 +240,23 @@ const routes: RouteRecordRaw[] = [
   ...centerGroups.map((group, index) =>
     groupRoute(group, CENTER_ORDER + index),
   ),
-  // 不知道实例在哪条产品线时的入口（续费管理、订单这些页面只有实例 ID）：
-  // 查出它的产品线再跳到那条线下面的详情页；不带 ID 就去第一条产品线的实例列表
+  // 不知道实例在哪条业务线时的入口（续费管理、订单这些页面只有实例 ID）：
+  // 查出它的业务线再跳到那条线下面的详情页；不带 ID 就去最近买的那台所在业务线的实例列表
   {
     component: () => import('#/views/instance/goto.vue'),
     meta: { hideInMenu: true, title: '实例' },
     name: 'InstanceGoto',
     path: String.raw`/instances/:id(\d+)?`,
   },
-  // 选购链路：目录 → 配置 → 购物车 → 收银台。都不在菜单里，从顶栏和各页的按钮进来
+  // 2.5 时的旧地址（一个开通渠道一条线，/rt-<资源类型ID>/…）：换到这个渠道现在所在的业务线。
+  // 连的还是 2.5 的后端时 /rt-12/… 本身就是一条线，那些路由是写死的路径，优先于这条
+  {
+    component: () => import('#/views/instance/legacy-line.vue'),
+    meta: { hideInMenu: true, title: '实例' },
+    name: 'LegacyLine',
+    path: String.raw`/:legacy(rt-\d+)/:rest(.*)*`,
+  },
+  // 选购链路：目录 → 配置 → 购物车 → 收银台 → 开通结果。都不在菜单里，从顶栏和各页的按钮进来
   {
     component: () => import('#/views/shop/catalog.vue'),
     meta: { hideInMenu: true, title: '选购产品' },
@@ -272,6 +280,13 @@ const routes: RouteRecordRaw[] = [
     meta: { hideInMenu: true, title: '支付订单' },
     name: 'Pay',
     path: '/pay/:orderNo',
+  },
+  // 开通结果：付款成功后看开通进度。独立的地址，刷新不丢；在线支付付完也回跳到这里
+  {
+    component: () => import('#/views/shop/pay-result.vue'),
+    meta: { hideInMenu: true, title: '开通结果' },
+    name: 'PayResult',
+    path: '/pay/:orderNo/result',
   },
 ];
 

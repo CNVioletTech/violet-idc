@@ -32,8 +32,10 @@ export interface Activity {
     name: string;
     /** 实例现在还在本客户名下。已过户转走的只留 id */
     owned: boolean;
+    /** 实例现在归哪条业务线（key）。2.5 的后端给的是 rt-<资源类型ID> */
     product_line: string;
-    resource_type_id: number;
+    /** 只有 2.5 的后端返回 */
+    resource_type_id?: number;
   };
   ip: string;
   /** 请求参数（密码类字段后端已打码） */
@@ -70,6 +72,9 @@ export interface ActivityQuery {
   /** YYYY-MM-DD；只给日期时含当天 */
   end?: string;
   group?: string;
+  /** 按业务线筛（业务线的 key），和 resource_type_id 一起由 api/instance.ts 的 lineQuery 给出 */
+  product_line?: string;
+  /** 老后端按资源类型筛 */
   resource_type_id?: number;
   service_instance_id?: number;
   start?: string;

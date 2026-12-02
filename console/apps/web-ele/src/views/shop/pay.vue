@@ -6,8 +6,7 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { ElMessage } from 'element-plus';
 
-import { getDomainOrder } from '#/api/domain';
-import { getMailOrder } from '#/api/mail';
+import { findOrderByNo } from '#/api/billing';
 import {
   getBalance,
   listPayMethods,
@@ -23,6 +22,10 @@ import VoucherBox from '#/views/billing/parts/voucher-box.vue';
  * 收银台：给一张待支付订单付款。
  * 余额够就默认用余额；不够时默认选第一个在线支付方式，由支付渠道收全款。
  * 「余额付一部分、其余在线付」后端没有这个组合，所以不提供。
+ *
+ * 付清以后去开通结果页（/pay/<订单号>/result，pay-result.vue）看进度：余额付完直接过去，
+ * 在线支付由支付渠道跳回那一页；这张订单已经付过（刷新、从订单页点回来）也送过去。
+ * 线下付款（对公转账等）要人工确认，付款指引还在这一页显示。
  */
 const route = useRoute();
 const router = useRouter();
@@ -34,16 +37,14 @@ const methods = ref<PayMethod[]>([]);
 const balance = ref(0);
 const method = ref('balance');
 const busy = ref(false);
-/** 付完之后的状态：done 已付清；manual 线下方式，等人工确认 */
-const result = ref<'' | 'done' | 'manual'>('');
+/** 付完之后的状态：manual 线下方式，等人工确认（付清的直接去开通结果页） */
+const result = ref<'' | 'manual'>('');
 const instructions = ref('');
 const paymentNo = ref('');
-/** 这张订单里有几个域名、有没有别的商品：付完之后该指去哪里看进度 */
-const domainCount = ref(0);
-/** 订单里的企业邮箱：新开通的几个（其中几个还没填域名）、续费 / 加用户 / 升级的几个 */
-const mail = ref({ changes: 0, creates: 0, noDomain: 0 });
-/** 订单里只有域名、邮箱，没有别的商品 */
-const extOnly = ref(false);
+
+/** 开通结果页的地址；via 是这次用的支付方式，结果页上写出来 */
+const resultPath = (via: string) =>
+  `/pay/${encodeURIComponent(orderNo.value)}/result?via=${encodeURIComponent(via)}`;
 
 const payable = computed(() => Number(order.value?.payable_amount ?? 0));
 const enough = computed(() => balance.value >= payable.value);
@@ -68,28 +69,16 @@ async function load() {
     enough.value || methods.value.length === 0
       ? 'balance'
       : methods.value[0]!.name;
-  loading.value = false;
-  // 订单里的域名、企业邮箱部分（没有这个功能或订单里没有时取不到，按普通订单显示）
-  if (order.value) {
-    const id = order.value.id;
-    Promise.all([getDomainOrder(id), getMailOrder(id)]).then(([d, m]) => {
-      domainCount.value = d?.items.length ?? 0;
-      const creates = (m?.items ?? []).filter((i) => i.action === 'create');
-      mail.value = {
-        changes: (m?.items.length ?? 0) - creates.length,
-        creates: creates.length,
-        noDomain: creates.filter((i) => !i.domain).length,
-      };
-      const sum = (items?: Array<{ amount: string }>) =>
-        (items ?? []).reduce((n, i) => n + (Number(i.amount) || 0), 0);
-      extOnly.value =
-        (!!d || !!m) &&
-        sum(d?.items) + sum(m?.items) >= Number(order.value?.total_amount ?? 0);
-    });
+  // 待支付里没有：可能已经付过了（刷新、在线支付回来走错了地址），付过的去开通结果页
+  if (!order.value) {
+    const o = await findOrderByNo(orderNo.value).catch(() => null);
+    if (o && (o.status === 1 || o.paid_at)) {
+      router.replace(`/pay/${encodeURIComponent(orderNo.value)}/result`);
+      return;
+    }
   }
+  loading.value = false;
 }
-
-const mailCount = computed(() => mail.value.creates + mail.value.changes);
 
 async function pay() {
   if (!order.value) return;
@@ -99,11 +88,12 @@ async function pay() {
   }
   busy.value = true;
   try {
-    const back = appUrl('/billing/orders');
+    // 在线支付付完由渠道跳回开通结果页（以前跳回订单列表，看不到开通进度）
+    const back = appUrl(resultPath(method.value));
     const r = await payOrder(order.value.id, method.value, back);
     // 线下方式（对公转账等）以付款指引为准，先判断它：这类方式也可能带一个地址
     if (r.pay_url && !r.manual && !r.instructions) {
-      // 在线支付：整页跳到支付渠道，付完由渠道跳回订单页
+      // 在线支付：整页跳到支付渠道
       window.location.href = r.pay_url;
       return;
     }
@@ -113,7 +103,7 @@ async function pay() {
       result.value = 'manual';
       return;
     }
-    result.value = 'done';
+    router.replace(resultPath(method.value));
   } catch {
     /* 失败原因已由请求层提示 */
   } finally {
@@ -129,87 +119,7 @@ onMounted(load);
     <header class="py-head"><h1>支付订单</h1></header>
 
     <div v-loading="loading" class="py-body">
-      <section v-if="result === 'done'" class="sc-card py-result">
-        <img :src="iconUrl('icons-feature-1')" alt="" />
-        <template v-if="domainCount > 0 || mailCount > 0">
-          <h2>
-            付款成功，{{
-              domainCount > 0 && mailCount > 0
-                ? '域名和企业邮箱正在处理'
-                : domainCount > 0
-                  ? '域名正在提交注册商'
-                  : mail.creates > 0 && mail.noDomain === mail.creates
-                    ? '邮箱等你绑定域名'
-                    : '企业邮箱正在处理'
-            }}
-          </h2>
-          <p v-if="domainCount > 0" class="sc-muted">
-            {{ domainCount }}
-            个域名各自提交，一般几分钟内出结果。个别没成功的只退那一个，退回余额。
-          </p>
-          <p v-if="mail.creates > mail.noDomain" class="sc-muted">
-            {{ mail.creates - mail.noDomain }}
-            个企业邮箱正在向服务商开通，一般几分钟内完成。没开通成功的自动退回余额。
-          </p>
-          <p v-if="mail.noDomain > 0" class="sc-muted">
-            {{ mail.noDomain }}
-            个企业邮箱还没填域名：到邮箱列表里绑定域名后才开通，到期时间从开通那天算。
-          </p>
-          <p v-if="mail.changes > 0" class="sc-muted">
-            企业邮箱的续费、加用户或升级正在提交服务商，没成功的自动退回余额。
-          </p>
-          <p v-if="!extOnly" class="sc-muted">
-            订单里的其他商品正在开通，开通后会出现在实例列表里。
-          </p>
-          <div class="py-row">
-            <RouterLink
-              v-if="mail.noDomain > 0"
-              class="sc-btn sc-btn--pri"
-              :to="{ path: '/mail/list', query: { status: 'pending_domain' } }"
-              >去绑定域名</RouterLink
-            >
-            <RouterLink
-              v-if="domainCount > 0"
-              class="sc-btn"
-              :class="{ 'sc-btn--pri': mail.noDomain === 0 }"
-              to="/domain/tasks"
-              >{{ mailCount > 0 ? '域名处理进度' : '看处理进度' }}</RouterLink
-            >
-            <RouterLink v-if="domainCount > 0" class="sc-btn" to="/domain/list"
-              >我的域名</RouterLink
-            >
-            <RouterLink
-              v-if="mailCount > 0"
-              class="sc-btn"
-              :class="{
-                'sc-btn--pri': mail.noDomain === 0 && domainCount === 0,
-              }"
-              to="/mail/tasks"
-              >{{ domainCount > 0 ? '邮箱处理进度' : '看处理进度' }}</RouterLink
-            >
-            <RouterLink v-if="mailCount > 0" class="sc-btn" to="/mail/list"
-              >我的邮箱</RouterLink
-            >
-            <RouterLink v-if="!extOnly" class="sc-btn" to="/instances"
-              >去实例列表</RouterLink
-            >
-          </div>
-        </template>
-        <template v-else>
-          <h2>付款成功，正在开通</h2>
-          <p class="sc-muted">
-            一般几分钟内开通完成，开通后会出现在实例列表里。
-          </p>
-          <div class="py-row">
-            <RouterLink class="sc-btn sc-btn--pri" to="/instances"
-              >去实例列表</RouterLink
-            >
-            <RouterLink class="sc-btn" to="/buy">继续选购</RouterLink>
-          </div>
-        </template>
-      </section>
-
-      <section v-else-if="result === 'manual'" class="sc-card py-result">
+      <section v-if="result === 'manual'" class="sc-card py-result">
         <img :src="iconUrl('icons-promo-2')" alt="" />
         <h2>已提交，等待确认收款</h2>
         <p class="sc-muted">这种支付方式需要人工核对到账，确认后自动开通。</p>

@@ -7,8 +7,8 @@ import type { Instance } from '#/api/instance';
 import { computed, onMounted, ref, watch } from 'vue';
 
 import { actorText, listActivities } from '#/api/activity';
-import { listLineInstances } from '#/api/instance';
-import { groupIconUrl, iconUrl, useLine } from '#/console/lines';
+import { lineQuery, listLineInstances } from '#/api/instance';
+import { groupIconUrl, iconUrl, isMachineKind, useLine } from '#/console/lines';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
 
 import OsIcon from './parts/os-icon.vue';
@@ -22,10 +22,10 @@ import {
 } from './parts/shared';
 
 /**
- * 一条产品线的总览：有多少、各是什么状态、哪些快到期、最近开通了哪些、最近做过什么操作。
- * 各条资源类型产品线共用这一页，挂在哪条线下面就看哪条线的。
+ * 一条业务线的总览：有多少、各是什么状态、哪些快到期、最近开通了哪些、最近做过什么操作。
+ * 各条实例类业务线共用这一页，挂在哪条线下面就看哪条线的（线下的各个开通渠道合在一起）。
  *
- * 数量是后端按产品线筛出来的总数；状态分布、到期、最近开通从实例列表（listLineInstances）算；
+ * 数量是后端按业务线筛出来的总数；状态分布、到期、最近开通从实例列表（listLineInstances）算；
  * 最近操作取这条线的操作记录前几条。
  */
 const { base, group: found, key: line } = useLine();
@@ -45,10 +45,8 @@ const unit = computed(() => group.value.unit ?? '台');
 const listTitle = computed(
   () => group.value.items.find((i) => i.page === 'instances')?.title,
 );
-/** 有主机的产品线才有「运行中 / 已关机」的说法 */
-const machine = computed(
-  () => group.value.kind === 'vm' || group.value.kind === 'dedicated',
-);
+/** 有主机的业务线（云主机、物理机、裸金属）才有「运行中 / 已关机」的说法 */
+const machine = computed(() => isMachineKind(group.value.kind));
 
 const loading = ref(true);
 /** 这条线下的总数（后端给的） */
@@ -76,13 +74,12 @@ async function load() {
 
 /** 最近操作：这条线的操作记录前 6 条。取不到就不显示这一块 */
 async function loadActs() {
-  const rt = group.value.resourceTypeId;
-  if (!rt) {
+  if (!line.value) {
     acts.value = [];
     return;
   }
   try {
-    const d = await listActivities(1, 6, { resource_type_id: rt }, true);
+    const d = await listActivities(1, 6, lineQuery(line.value), true);
     acts.value = d.list;
   } catch {
     acts.value = [];
@@ -91,6 +88,7 @@ async function loadActs() {
 
 /* ---------- 运行状态分布 ---------- */
 const STATES: Array<{ color: string; key: ViewState }> = [
+  { color: '#2f54eb', key: 'provisioning' },
   { color: '#2aa36b', key: 'running' },
   { color: '#9aa3b2', key: 'off' },
   { color: '#e0912f', key: 'suspended' },
@@ -108,7 +106,14 @@ const LEN = 2 * Math.PI * R;
 const states = computed(() => {
   const total = all.value.length;
   let offset = 0;
-  return STATES.filter((s) => machine.value || s.key !== 'off').map((s) => {
+  const provisioning = all.value.some((it) => it.status === 0);
+  // 「开通中」只在有刚买的机器时列出来，平时不占一行
+  const shown = STATES.filter(
+    (s) =>
+      (machine.value || s.key !== 'off') &&
+      (provisioning || s.key !== 'provisioning'),
+  );
+  return shown.map((s) => {
     const n = all.value.filter((it) => stateOf(it) === s.key).length;
     const seg = total > 0 ? (n / total) * LEN : 0;
     const row = {
@@ -135,7 +140,10 @@ const dues = computed(() =>
     .map((it) => ({ days: daysLeft(it.expire_at), it }))
     .filter(
       (x): x is { days: number; it: Instance } =>
-        x.days !== null && x.days <= WINDOW && x.it.status !== 4,
+        x.days !== null &&
+        x.days <= WINDOW &&
+        x.it.status !== 4 &&
+        x.it.status !== 0,
     )
     .toSorted((a, b) => a.days - b.days),
 );

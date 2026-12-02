@@ -36,8 +36,8 @@ type ServiceInstanceRepo interface {
 	// excludeTerminated=true 时不返回已终止(status=4)的实例；默认（false）全部返回，
 	// 退订/终止的机器仍要留在租户端列表里可追溯（2026-09-13 内测反馈）。
 	ListServiceInstance(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool) *ServiceInstanceFindListResp
-	// ListServiceInstanceInLine 用户端：同上，再按产品线（商品的资源类型）筛
-	ListServiceInstanceInLine(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeID int64) *ServiceInstanceFindListResp
+	// ListServiceInstanceInLine 用户端：同上，再按开通渠道（商品的资源类型，一条业务线对应一组）筛
+	ListServiceInstanceInLine(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeIDs []int64) *ServiceInstanceFindListResp
 
 	// GetServiceInstance 用户端：按 id 获取（带租户校验）
 	GetServiceInstance(ctx context.Context, id int64, tenantId int64) *entity.ServiceInstance
@@ -127,15 +127,19 @@ func (r *ServiceInstanceRepoImpl) ListServiceInstance(ctx context.Context, req *
 	if !excludeTerminated {
 		return r.FindList(ctx, req)
 	}
-	return r.listFiltered(ctx, req, excludeTerminated, 0)
+	return r.listFiltered(ctx, req, excludeTerminated, nil)
 }
 
-// ListServiceInstanceInLine 按产品线筛：product_id 落在该资源类型的商品里（走 idx_products_resource_type_id）。
-func (r *ServiceInstanceRepoImpl) ListServiceInstanceInLine(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeID int64) *ServiceInstanceFindListResp {
-	return r.listFiltered(ctx, req, excludeTerminated, resourceTypeID)
+// ListServiceInstanceInLine 按开通渠道筛：product_id 落在这些资源类型的商品里（走 idx_products_resource_type_id）。
+// 一条业务线对应多个渠道，所以收一组；空切片 = 一个渠道都没有，返回空列表。
+func (r *ServiceInstanceRepoImpl) ListServiceInstanceInLine(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeIDs []int64) *ServiceInstanceFindListResp {
+	if len(resourceTypeIDs) == 0 {
+		return &ServiceInstanceFindListResp{List: []entity.ServiceInstance{}, Count: 0}
+	}
+	return r.listFiltered(ctx, req, excludeTerminated, resourceTypeIDs)
 }
 
-func (r *ServiceInstanceRepoImpl) listFiltered(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeID int64) *ServiceInstanceFindListResp {
+func (r *ServiceInstanceRepoImpl) listFiltered(ctx context.Context, req *ServiceInstanceFindListReq, excludeTerminated bool, resourceTypeIDs []int64) *ServiceInstanceFindListResp {
 	sb := pgq.Select("*").From("service_instances")
 	countSb := pgq.Select("COUNT(*)").From("service_instances")
 	where := func(e pgq.SQLizer) {
@@ -146,8 +150,8 @@ func (r *ServiceInstanceRepoImpl) listFiltered(ctx context.Context, req *Service
 	if excludeTerminated {
 		where(pgq.Expr("status <> ?", ServiceInstanceStatusTerminated))
 	}
-	if resourceTypeID > 0 {
-		where(pgq.Expr("product_id IN (SELECT id FROM products WHERE resource_type_id = ?)", resourceTypeID))
+	if len(resourceTypeIDs) > 0 {
+		where(pgq.Expr("product_id IN (SELECT id FROM products WHERE resource_type_id = ANY(?))", resourceTypeIDs))
 	}
 	if req.TenantId != nil {
 		where(pgq.Expr("tenant_id = ?", *req.TenantId))

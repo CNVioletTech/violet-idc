@@ -10,11 +10,13 @@ import {
   listActivities,
   listActivityGroups,
 } from '#/api/activity';
+import { lineQuery } from '#/api/instance';
 import {
   groupIconUrl,
   iconUrl,
   instancePath,
   lineGroups,
+  lineTitleOf,
   useLine,
 } from '#/console/lines';
 import Pager from '#/views/billing/parts/pager.vue';
@@ -25,8 +27,8 @@ import { fmtDate } from './parts/shared';
 /**
  * 操作记录：实例上做过的操作（开关机、重装、快照、过户……），新的在前。
  * 两个地方用这一页：
- *  - 每条产品线下面的「操作记录」（/<产品线>/activities）：只看这条线的；
- *  - 账号中心的「操作记录」（/account/activities）：所有实例的，可以再按产品线筛。
+ *  - 每条业务线下面的「操作记录」（/<业务线>/activities）：只看这条线的（各个开通渠道合在一起）；
+ *  - 账号中心的「操作记录」（/account/activities）：所有实例的，可以再按业务线筛。
  *
  * 客户自助续费、升降配走订单，不在这里，页面上有一句说明指到订单页。
  * 地址上带 ?instance=实例ID 时只看这一台（实例详情的「查看全部」这样进来）。
@@ -34,25 +36,28 @@ import { fmtDate } from './parts/shared';
 const route = useRoute();
 const router = useRouter();
 const { group: line } = useLine();
-/** 挂在某条产品线下面的那一页：产品线已经定了，不能再选 */
-const scoped = computed(() => Boolean(line.value?.resourceTypeId));
+/** 挂在某条业务线下面的那一页：业务线已经定了，不能再选 */
+const scoped = computed(() => Boolean(line.value?.instanceLine));
 
 const groups = ref<ActivityGroup[]>([]);
 const filter = reactive({
   actor: '',
   end: '',
   group: '',
-  /** 汇总页选的产品线（资源类型 ID），0 是全部 */
-  rt: 0,
+  /** 汇总页选的业务线（key），空是全部 */
+  line: '',
   start: '',
 });
 const instanceId = computed(() => Number(route.query.instance) || 0);
 
 const lineOptions = computed(() =>
-  lineGroups.value.filter((g) => g.resourceTypeId),
+  lineGroups.value.filter((g) => g.instanceLine),
 );
-const lineTitleOf = (key: string) =>
-  lineGroups.value.find((g) => g.key === key)?.title ?? '';
+/** 按业务线筛的参数：本页挂在哪条线下就是那条，汇总页看选的 */
+const lineParams = () => {
+  const key = scoped.value ? line.value!.key : filter.line;
+  return key ? lineQuery(key) : {};
+};
 
 const { limit, load, loading, page, reset, rows, total } = usePaged<Activity>(
   (p, l) =>
@@ -60,7 +65,7 @@ const { limit, load, loading, page, reset, rows, total } = usePaged<Activity>(
       actor_type: filter.actor,
       end: filter.end,
       group: filter.group,
-      resource_type_id: scoped.value ? line.value!.resourceTypeId : filter.rt,
+      ...lineParams(),
       service_instance_id: instanceId.value,
       start: filter.start,
     }),
@@ -99,16 +104,22 @@ const dateProblem = computed(() =>
 );
 
 watch(
-  () => [filter.actor, filter.group, filter.rt, filter.start, filter.end],
+  () => [filter.actor, filter.group, filter.line, filter.start, filter.end],
   () => {
     if (!dateProblem.value) reset();
   },
 );
-// 换了产品线（组件不重建）或换了要看的实例：筛选条件清掉重新取
+// 换了业务线（组件不重建）或换了要看的实例：筛选条件清掉重新取
 watch(
   () => [line.value?.key, instanceId.value],
   () => {
-    Object.assign(filter, { actor: '', end: '', group: '', rt: 0, start: '' });
+    Object.assign(filter, {
+      actor: '',
+      end: '',
+      group: '',
+      line: '',
+      start: '',
+    });
     range.value = 0;
     reset();
   },
@@ -116,7 +127,7 @@ watch(
 
 const filtered = computed(
   () =>
-    Boolean(filter.actor || filter.group || filter.rt || filter.start) ||
+    Boolean(filter.actor || filter.group || filter.line || filter.start) ||
     Boolean(filter.end) ||
     instanceId.value > 0,
 );
@@ -192,16 +203,12 @@ onMounted(async () => {
         </label>
         <select
           v-if="!scoped && lineOptions.length > 0"
-          v-model.number="filter.rt"
-          aria-label="产品线"
+          v-model="filter.line"
+          aria-label="业务线"
           class="fm-input ac-select"
         >
-          <option :value="0">全部产品线</option>
-          <option
-            v-for="g in lineOptions"
-            :key="g.key"
-            :value="g.resourceTypeId"
-          >
+          <option value="">全部业务</option>
+          <option v-for="g in lineOptions" :key="g.key" :value="g.key">
             {{ g.title }}
           </option>
         </select>
@@ -246,7 +253,7 @@ onMounted(async () => {
             <tr>
               <th>时间</th>
               <th>实例</th>
-              <th v-if="!scoped">产品线</th>
+              <th v-if="!scoped">业务</th>
               <th>操作</th>
               <th>结果</th>
               <th>操作人</th>

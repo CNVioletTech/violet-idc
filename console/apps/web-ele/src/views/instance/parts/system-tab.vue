@@ -13,6 +13,7 @@ import {
   reinstall,
   rescue,
 } from '#/api/instance';
+import { compareVersionDesc, osFamily, OTHER_FAMILY } from '#/utils/os-family';
 
 import OsIcon from './os-icon.vue';
 
@@ -31,26 +32,26 @@ const busy = ref(false);
 const family = ref('');
 const picked = ref('');
 
-/** 系统族的显示名：接口给的是小写的族名，没给时从镜像名的第一个词取 */
-const FAMILY_TEXT: Record<string, string> = {
-  almalinux: 'AlmaLinux',
-  centos: 'CentOS',
-  debian: 'Debian',
-  fedora: 'Fedora',
-  rocky: 'Rocky Linux',
-  ubuntu: 'Ubuntu',
-  windows: 'Windows',
-};
-const familyOf = (img: OsImage) =>
-  (img.os || img.name.split(/[\s-]/)[0] || '其他').toLowerCase();
-const familyText = (f: string) =>
-  FAMILY_TEXT[f] ?? f.charAt(0).toUpperCase() + f.slice(1);
+/**
+ * 系统族：和选购页同一套认法（utils/os-family.ts）。接口给的族名（ubuntu / windows）当上游族名用，
+ * 没给时从镜像名认：Windows7、Windows10 都归 Windows，OpenEuler / openEuler 是一族。
+ */
+const nameOf = (img: OsImage) => osFamily(img.name, img.os);
+const familyOf = (img: OsImage) => nameOf(img).family;
+const versionOf = (img: OsImage) => nameOf(img).version;
 
-const families = computed(() => [
-  ...new Set(images.value.map((i) => familyOf(i))),
-]);
+const families = computed(() => {
+  const list = [...new Set(images.value.map((i) => familyOf(i)))];
+  return [
+    ...list.filter((f) => f !== OTHER_FAMILY),
+    ...list.filter((f) => f === OTHER_FAMILY),
+  ];
+});
+/** 这一族的版本，从新到旧 */
 const versions = computed(() =>
-  images.value.filter((i) => familyOf(i) === family.value),
+  images.value
+    .filter((i) => familyOf(i) === family.value)
+    .toSorted((a, b) => compareVersionDesc(versionOf(a), versionOf(b))),
 );
 
 function pickFamily(f: string) {
@@ -66,9 +67,9 @@ async function load() {
     images.value = [];
   }
   // 默认停在当前系统的那一族上
-  const cur = (props.osName ?? '').toLowerCase();
+  const cur = props.osName ? osFamily(props.osName).family : '';
   const match =
-    families.value.find((f) => cur.includes(f)) ?? families.value[0] ?? '';
+    families.value.find((f) => f === cur) ?? families.value[0] ?? '';
   if (match) pickFamily(match);
   loading.value = false;
 }
@@ -212,7 +213,7 @@ onMounted(() => {
             type="button"
             @click="pickFamily(f)"
           >
-            <OsIcon :name="familyText(f)" :size="22" />
+            <OsIcon :name="f" :size="22" />
           </button>
         </div>
         <div class="sy-versions">
@@ -223,7 +224,7 @@ onMounted(() => {
             type="button"
             @click="picked = v.id"
           >
-            {{ v.name }}
+            {{ versionOf(v) }}
           </button>
         </div>
         <p class="sy-warn">

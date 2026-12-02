@@ -4,6 +4,7 @@ import type { HostBrief, Instance } from '#/api/instance';
 export type ViewState =
   | 'expired'
   | 'off'
+  | 'provisioning'
   | 'running'
   | 'suspended'
   | 'terminated';
@@ -11,16 +12,19 @@ export type ViewState =
 export const STATE_TEXT: Record<ViewState, string> = {
   expired: '已过期',
   off: '已关机',
+  provisioning: '开通中',
   running: '运行中',
   suspended: '已暂停',
   terminated: '已终止',
 };
 
 /**
+ * status 0 = 刚付款、上游还没开好（开通中）：这时没有电源可言，开关机这些操作都不给。
  * status 1 = 服务正常，这时再看电源：明确是 stopped 才算「已关机」，
  * 取不到电源态（驱动不支持、还没同步）按运行中显示。
  */
 export function viewState(inst: Instance, power?: string): ViewState {
+  if (inst.status === 0) return 'provisioning';
   if (inst.status === 2) return 'suspended';
   if (inst.status === 3) return 'expired';
   if (inst.status === 4) return 'terminated';
@@ -45,7 +49,8 @@ export interface ExpireHint {
 /** 到期那一栏的小标签：已过期 / 自动续费 / N 天后到期（7 天内） */
 export function expireHint(inst: Instance): ExpireHint | null {
   const d = daysLeft(inst.expire_at);
-  if (d === null || inst.status === 4) return null;
+  // 开通中的到期日是下单时预算的，开好以后才算数，先不提示
+  if (d === null || inst.status === 4 || inst.status === 0) return null;
   if (d < 0) return { kind: 'expired', text: `已过期 ${-d} 天` };
   if (inst.auto_renew) return { kind: 'auto', text: '自动续费' };
   if (d === 0) return { kind: 'soon', text: '今天到期' };

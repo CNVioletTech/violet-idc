@@ -8,7 +8,7 @@ import { apiURL, requestClient } from '#/api/request';
 const ROOT = '/v1/service-instances';
 const u = (id: number, path = '') => `${ROOT}/${id}${path}`;
 
-/** 实例。status：1 运行中 2 已暂停 3 已过期 4 已终止 */
+/** 实例。status：0 开通中（刚付款、上游还没开好）1 运行中 2 已暂停 3 已过期 4 已终止 */
 export interface Instance {
   auto_renew: number;
   /** 1 包周期 2 按量 3 一次性 */
@@ -22,6 +22,8 @@ export interface Instance {
   instance_no: string;
   name: string;
   product_id: number;
+  /** 这台实例现在归哪条业务线（key）。老后端不返回 */
+  product_line?: string;
   product_name: string;
   specs: null | Record<string, unknown>;
   start_at: string;
@@ -33,7 +35,9 @@ export interface InstanceQuery {
   limit?: number;
   name?: string;
   page?: number;
-  /** 按产品线筛：产品线 rt-12 就传 12 */
+  /** 按业务线筛：业务线的 key（vm、cl-3……），见 lineQuery */
+  product_line?: string;
+  /** 老后端按资源类型筛（2.5 时的线 rt-12 就传 12），见 lineQuery */
   resource_type_id?: number;
   status?: number;
 }
@@ -72,12 +76,10 @@ export interface HostBrief {
   os_name: string;
   /** running / stopped / unknown */
   power_status: string;
-  /** 开通驱动，如 pvecloud / xinssl / manual */
-  provisioner_type?: string;
-  /** 实例所属商品的资源类型 */
-  resource_type_code?: string;
+  /** 这台实例现在归哪条业务线（key）。2.5 的后端不返回这个，返回的是 resource_type_id */
+  product_line?: string;
+  /** 只有 2.5 的后端返回；新后端不再给客户端渠道的信息 */
   resource_type_id?: number;
-  resource_type_name?: string;
   service_instance_id: number;
 }
 
@@ -90,10 +92,22 @@ export async function listHostBriefs(ids: number[]) {
   return data?.list ?? [];
 }
 
-/** 产品线的 key（rt-12）→ 资源类型 ID。固定线（domain、mail）不是资源类型，返回 0 */
+/** 2.5 时的线 key（rt-12）→ 资源类型 ID；别的 key 返回 0 */
 export function resourceTypeIdOf(line: string) {
   const m = /^rt-(\d+)$/.exec(line);
   return m ? Number(m[1]) : 0;
+}
+
+/**
+ * 按业务线筛实例、筛操作记录的查询参数：product_line=<key>。
+ * key 是 2.5 时的 rt-<id> 时（连的是还没升级的后端）再带上 resource_type_id，老后端认这个。
+ */
+export function lineQuery(line: string): {
+  product_line: string;
+  resource_type_id?: number;
+} {
+  const rt = resourceTypeIdOf(line);
+  return { product_line: line, ...(rt ? { resource_type_id: rt } : {}) };
 }
 
 /** 一条产品线最多取回来多少台：列表页的筛选和页签计数是在前端算的 */
@@ -101,17 +115,17 @@ export const LINE_MAX = 500;
 const PAGE = 100;
 
 /**
- * 某条产品线下的实例（不含已终止的），连同每台的主机简要信息。
- * 实例列表页和产品线总览页都从这里取数。
+ * 某条业务线下的实例（不含已终止的），连同每台的主机简要信息。
+ * 实例列表页和业务线总览页都从这里取数。
  *
- * 按产品线筛是后端做的：GET /v1/service-instances?resource_type_id=。
+ * 按业务线筛是后端做的：GET /v1/service-instances?product_line=（一条线下的各个开通渠道后端合在一起）。
  * count 是这条线下的总数；list 最多 LINE_MAX 台（一页 100，按页取完）。
  * 主机信息取不到时 IP、系统两栏空着，不影响列表。
  */
 export async function listLineInstances(line: string) {
-  const rt = resourceTypeIdOf(line);
-  if (!rt) return { briefs: new Map<number, HostBrief>(), count: 0, list: [] };
-  const query = { exclude_terminated: true, limit: PAGE, resource_type_id: rt };
+  if (!line)
+    return { briefs: new Map<number, HostBrief>(), count: 0, list: [] };
+  const query = { exclude_terminated: true, limit: PAGE, ...lineQuery(line) };
   const first = await listInstances({ ...query, page: 1 });
   const list = [...first.list];
   const pages = Math.ceil(Math.min(first.count, LINE_MAX) / PAGE);

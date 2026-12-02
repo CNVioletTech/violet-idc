@@ -8,6 +8,7 @@ var consoleMenus = []Menu{
 	{Title: "产品线-新增", Path: "/api/v1/admin/product-lines", Authority: "admin:product-lines:post"},
 	{Title: "产品线-修改", Path: "/api/v1/admin/product-lines/:key", Authority: "admin:product-lines::put"},
 	{Title: "产品线-删除", Path: "/api/v1/admin/product-lines/:key", Authority: "admin:product-lines::delete"},
+	{Title: "产品线-改渠道归属", Path: "/api/v1/admin/product-lines/channels/:resource_type_id", Authority: "admin:product-lines:channels::put"},
 	{Title: "工单附件-上传", Path: "/api/v1/admin/ticket-attachments", Authority: "admin:ticket-attachments:post"},
 	{Title: "工单附件-下载", Path: "/api/v1/admin/ticket-attachments/:id", Authority: "admin:ticket-attachments::get"},
 	{Title: "工单附件-下载链接", Path: "/api/v1/admin/ticket-attachments/:id/link", Authority: "admin:ticket-attachments::link:get"},

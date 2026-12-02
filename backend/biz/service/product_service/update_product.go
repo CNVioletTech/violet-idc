@@ -2,6 +2,7 @@ package product_service
 
 import (
 	"Printf/backend_template/biz/model/hertz/product"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"context"
 
@@ -36,8 +37,17 @@ func (s *ProductService) UpdateProduct(ctx context.Context, c *app.RequestContex
 		existing.CategoryId = *req.CategoryId
 	}
 	if req.ResourceTypeId != nil && *req.ResourceTypeId > 0 {
-		if s.productRepo.GetCloudResourceTypeByID(ctx, *req.ResourceTypeId) == nil {
+		to := s.productRepo.GetCloudResourceTypeByID(ctx, *req.ResourceTypeId)
+		if to == nil {
 			return &resp, code.ProductInvalidResource
+		}
+		if *req.ResourceTypeId != existing.ResourceTypeId {
+			// 已有实例的商品换到对接模块不同的资源类型，开通、续费、变配就会走错插件
+			// （魔方云的实例被当成老财务的去续费）。同模块之间换（拆渠道、合并接入点）放行。
+			from := s.productRepo.GetCloudResourceTypeByID(ctx, existing.ResourceTypeId)
+			if from != nil && from.ProvisionerType != to.ProvisionerType && productHasInstances(ctx, existing.Id) {
+				return &resp, code.ProductResourceLocked
+			}
 		}
 		existing.ResourceTypeId = *req.ResourceTypeId
 	}
@@ -69,4 +79,15 @@ func (s *ProductService) UpdateProduct(ctx context.Context, c *app.RequestContex
 	}
 
 	return &resp, code.ProductSuccess
+}
+
+// productHasInstances 商品下有没有未删除的实例（含已退订：退订的实例也可能还在等释放、对账）。
+func productHasInstances(ctx context.Context, productID int64) bool {
+	var has bool
+	if err := globals.DB.Pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM service_instances WHERE product_id = $1 AND deleted_at IS NULL)`, productID).Scan(&has); err != nil {
+		hlog.CtxWarnf(ctx, "product %d: check instances: %v", productID, err)
+		return true // 查不了就按有实例拦，宁可让管理员重试
+	}
+	return has
 }

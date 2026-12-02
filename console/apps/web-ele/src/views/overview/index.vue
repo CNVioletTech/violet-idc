@@ -31,6 +31,7 @@ import {
   groupIconUrl,
   iconUrl,
   instancePath,
+  lineByKey,
   lineGroups,
   loadLines,
 } from '#/console/lines';
@@ -59,8 +60,12 @@ const dash = reactive<TenantDashboard>({
 const alert = ref<BalanceAlert | null>(null);
 const alertOpen = ref(false);
 const instances = ref<ServiceInstance[]>([]);
-/** 实例 ID → 资源类型 ID：给「我的产品」算每条线里几台在运行。取不到就只显示数量 */
-const typeOf = ref<Map<number, number>>(new Map());
+/**
+ * 实例 ID → 业务线 key：给「我的产品」算每条线里几台在运行。
+ * 新后端的实例列表里直接有 product_line；2.5 的后端要从主机信息里取资源类型，记成旧 key rt-<id>。
+ * 存的是原样的 key，用的时候再按 lineByKey 对到菜单里的线（业务线可能比这里晚取到）。取不到就只显示数量
+ */
+const lineOf = ref<Map<number, string>>(new Map());
 const acts = ref<Activity[]>([]);
 const catalog = ref<CatalogOverview>({ categories: [], products: [] });
 const billing = ref<BillingSummary | null>(null);
@@ -108,7 +113,11 @@ const dues = computed<DuePin[]>(() => {
       const t = it.expire_at ? new Date(it.expire_at).getTime() : Number.NaN;
       return { days: Math.ceil((t - now) / DAY), it };
     })
-    .filter(({ days }) => Number.isFinite(days) && days >= 0 && days <= WINDOW)
+    // 开通中的到期日是下单时预算的，开好以后才算数，先不上时间轴
+    .filter(
+      ({ days, it }) =>
+        Number.isFinite(days) && days >= 0 && days <= WINDOW && it.status !== 0,
+    )
     .toSorted((a, b) => a.days - b.days);
   return list.map(({ days, it }, i) => {
     const auto = Boolean(it.auto_renew);
@@ -136,9 +145,14 @@ const summary = computed(() => {
       ? `有 ${dash.expiring_service_count} 项服务即将到期，其中 ${urgentCount.value} 项没开自动续费。`
       : `有 ${dash.expiring_service_count} 项服务即将到期，都已开启自动续费。`;
   }
+  // 刚付款、还在开通的（实例 status 0）：后端的「服务中」不算它们，单独说一句
+  const pending = instances.value.filter((it) => it.status === 0).length;
   if (dash.active_service_count > 0) {
-    return `${dash.active_service_count} 项服务运行中，近期没有到期的。`;
+    return pending > 0
+      ? `${dash.active_service_count} 项服务运行中，${pending} 项正在开通。`
+      : `${dash.active_service_count} 项服务运行中，近期没有到期的。`;
   }
+  if (pending > 0) return `${pending} 项服务正在开通，一般几分钟内开好。`;
   return '还没有已购的服务，先去选一款产品。';
 });
 
@@ -257,36 +271,64 @@ const steps = computed(() =>
 );
 
 /**
- * 我的产品：后端的产品线，一条一格，数量是接口给的。
+ * 我的产品：后端的业务线，一条一格，数量是接口给的。
  * 每条线里几台在运行、几台暂停是从实例列表数出来的（实例列表一次最多取 100 台，
  * 数不全的时候只显示数量，不给一个对不上的分布）。
  */
 const lines = computed<LineTile[]>(() => {
   const stat = new Map<
-    number,
-    { paused: number; rest: number; running: number; total: number }
+    string,
+    {
+      expired: number;
+      paused: number;
+      pending: number;
+      running: number;
+      total: number;
+    }
   >();
   for (const it of instances.value) {
-    const rt = typeOf.value.get(it.id);
-    if (!rt) continue;
-    const s = stat.get(rt) ?? { paused: 0, rest: 0, running: 0, total: 0 };
+    const key = lineByKey(lineOf.value.get(it.id))?.key;
+    if (!key) continue;
+    const s = stat.get(key) ?? {
+      expired: 0,
+      paused: 0,
+      pending: 0,
+      running: 0,
+      total: 0,
+    };
     s.total += 1;
-    if (it.status === 1) s.running += 1;
-    else if (it.status === 2) s.paused += 1;
-    else s.rest += 1;
-    stat.set(rt, s);
+    switch (it.status) {
+      case 0: {
+        s.pending += 1;
+        break;
+      }
+      case 1: {
+        s.running += 1;
+        break;
+      }
+      case 2: {
+        s.paused += 1;
+        break;
+      }
+      case 3: {
+        s.expired += 1;
+        break;
+      }
+    }
+    stat.set(key, s);
   }
   return lineGroups.value
     .filter((g) => g.product)
     .map((g): LineTile => {
       const count = g.count ?? 0;
       const unit = g.unit ?? '个';
-      const s = g.resourceTypeId ? stat.get(g.resourceTypeId) : undefined;
+      const s = g.instanceLine ? stat.get(g.key) : undefined;
       let hint = count > 0 ? `共 ${count} ${unit}` : `还没有${g.title}`;
       if (s && s.total === count) {
         const parts = [`${s.running} ${unit}服务中`];
+        if (s.pending > 0) parts.push(`${s.pending} ${unit}开通中`);
         if (s.paused > 0) parts.push(`${s.paused} ${unit}已暂停`);
-        if (s.rest > 0) parts.push(`${s.rest} ${unit}已过期`);
+        if (s.expired > 0) parts.push(`${s.expired} ${unit}已过期`);
         hint = parts.join('，');
       }
       return {
@@ -405,13 +447,26 @@ onMounted(async () => {
   listActivities(1, 5, {}, true)
     .then((d) => (acts.value = d.list))
     .catch(() => {});
-  listHostBriefs(instances.value.map((it) => it.id))
-    .then((list) => {
-      typeOf.value = new Map(
-        list.map((b) => [b.service_instance_id, b.resource_type_id ?? 0]),
-      );
-    })
-    .catch(() => {});
+  // 每台归哪条线：新后端的实例列表里就有；没有的（2.5 的后端）再从主机信息里找
+  const own = new Map<number, string>();
+  for (const it of instances.value)
+    if (it.product_line) own.set(it.id, it.product_line);
+  lineOf.value = own;
+  const rest = instances.value.filter((it) => !own.get(it.id));
+  if (rest.length > 0) {
+    listHostBriefs(rest.map((it) => it.id))
+      .then((list) => {
+        const next = new Map(lineOf.value);
+        for (const b of list) {
+          const key =
+            b.product_line ||
+            (b.resource_type_id ? `rt-${b.resource_type_id}` : '');
+          if (key) next.set(b.service_instance_id, key);
+        }
+        lineOf.value = next;
+      })
+      .catch(() => {});
+  }
 });
 </script>
 
@@ -689,7 +744,10 @@ onMounted(async () => {
           <li v-for="it in recent" :key="it.id">
             <time>{{ shortDate(it.created_at) }}</time>
             <span>{{ it.name || it.instance_no }}</span>
-            <span class="ov-muted">{{ it.product_name }}</span>
+            <span class="ov-muted"
+              >{{ it.status === 0 ? '开通中 · ' : ''
+              }}{{ it.product_name }}</span
+            >
           </li>
         </ul>
         <p v-else class="ov-feed-empty">

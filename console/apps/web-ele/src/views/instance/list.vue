@@ -19,7 +19,7 @@ import {
   listLineInstances,
   powerInstance,
 } from '#/api/instance';
-import { groupIconUrl, iconUrl, useLine } from '#/console/lines';
+import { groupIconUrl, iconUrl, isMachineKind, useLine } from '#/console/lines';
 import { featureOn } from '#/console/site';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
 
@@ -38,16 +38,17 @@ import TransferDialog from './parts/transfer-dialog.vue';
 /**
  * 实例列表。对应原型 reports/console-instance-2026-11.prototype.html 第一屏。
  *
- * 一次把这条产品线下进行中的实例全取回来（上限见 LINE_MAX），筛选和搜索在前端做——
+ * 一次把这条业务线下进行中的实例全取回来（上限见 LINE_MAX），筛选和搜索在前端做——
  * 页签上的数量要同时算出来，分页取就算不了。
  *
- * 各条资源类型产品线共用这一页：按产品线筛是后端做的（api/instance.ts 的 listLineInstances）。
- * 页面挂在哪条线下面，链接就回到哪条线。面板种类决定显示哪些列：
- * 云主机、物理机有 IP、系统和电源操作；证书和通用类没有主机，这几样不显示。
+ * 各条实例类业务线共用这一页：按业务线筛是后端做的（api/instance.ts 的 listLineInstances），
+ * 一条线下的各个开通渠道合在一起列。页面挂在哪条线下面，链接就回到哪条线。页面样式决定显示哪些列：
+ * 云主机、物理机、裸金属有 IP、系统和电源操作；证书和通用类没有主机，这几样不显示。
+ * 刚付款还没开好的（开通中）只能看，开关机、续费、过户都不给。
  */
 type Filter = 'all' | 'soon' | ViewState;
 
-/** 这一页挂在哪条产品线下面：地址第一段是产品线的 key（rt-12） */
+/** 这一页挂在哪条业务线下面：地址第一段是业务线的 key（vm、cl-3） */
 const { base, group, key: lineKey } = useLine();
 const lineTitle = computed(() => group.value?.title ?? '');
 const unit = computed(() => group.value?.unit ?? '台');
@@ -55,10 +56,8 @@ const unit = computed(() => group.value?.unit ?? '台');
 const pageTitle = computed(
   () => group.value?.items.find((i) => i.page === 'instances')?.title ?? '实例',
 );
-/** 有主机的产品线（云主机、物理机）才有 IP、系统、电源这些 */
-const machine = computed(
-  () => group.value?.kind === 'vm' || group.value?.kind === 'dedicated',
-);
+/** 有主机的业务线（云主机、物理机、裸金属）才有 IP、系统、电源这些 */
+const machine = computed(() => isMachineKind(group.value?.kind));
 const lineIconSrc = computed(() =>
   group.value ? groupIconUrl(group.value) : iconUrl('icons-product-1'),
 );
@@ -93,6 +92,12 @@ const FILTERS: Array<{
   text: string;
 }> = [
   { key: 'all', test: () => true, text: '全部' },
+  // 「开通中」只在有刚买的实例时出现，见模板里的 filters
+  {
+    key: 'provisioning',
+    test: (it) => stateOf(it) === 'provisioning',
+    text: '开通中',
+  },
   { key: 'running', test: (it) => stateOf(it) === 'running', text: '运行中' },
   // 「已关机」只对有主机的产品线有意义，见模板里的 filters
   { key: 'off', test: (it) => stateOf(it) === 'off', text: '已关机' },
@@ -106,7 +111,11 @@ const FILTERS: Array<{
 ];
 
 const filters = computed(() =>
-  FILTERS.filter((f) => machine.value || f.key !== 'off').map((f) =>
+  FILTERS.filter(
+    (f) =>
+      (machine.value || f.key !== 'off') &&
+      (f.key !== 'provisioning' || counts.value.provisioning! > 0),
+  ).map((f) =>
     f.key === 'running' && !machine.value ? { ...f, text: '服务中' } : f,
   ),
 );
@@ -485,7 +494,7 @@ watch(lineKey, () => {
                   </button>
                   <button
                     class="sc-link"
-                    :disabled="it.billing_type !== 1"
+                    :disabled="it.billing_type !== 1 || it.status === 0"
                     type="button"
                     @click="openRenew(it)"
                   >
@@ -511,7 +520,7 @@ watch(lineKey, () => {
                   </RouterLink>
                   <!-- 不常用的操作收进「更多」：一行摆五个链接会把名称、地域挤得换行 -->
                   <ElDropdown
-                    v-if="canTransfer"
+                    v-if="canTransfer && it.status !== 0"
                     trigger="click"
                     @command="openTransfer(it)"
                   >
@@ -551,7 +560,7 @@ watch(lineKey, () => {
       <footer class="il-foot">
         <span>共 {{ rows.length }} {{ unit }}</span>
         <span v-if="count > all.length">
-          这条产品线共 {{ count }} {{ unit }}，这里只列出前 {{ LINE_MAX }}
+          这里共 {{ count }} {{ unit }}，这里只列出前 {{ LINE_MAX }}
           {{ unit }}
         </span>
       </footer>

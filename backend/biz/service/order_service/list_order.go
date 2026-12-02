@@ -2,8 +2,10 @@ package order_service
 
 import (
 	"context"
+	"strings"
 
 	"Printf/backend_template/biz/middleware"
+	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/pkg/code"
@@ -34,6 +36,19 @@ func (s *OrderService) ListOrder(ctx context.Context, c *app.RequestContext, req
 	}
 
 	tenantID := tenant.Id
+	// 开通结果页按订单号找单（/pay/<订单号>/result 刷新后、在线支付回跳）：精确匹配、只认本租户。
+	// 参数不进 proto（2.5.0.x 维护版不重新生成 hz 代码），直接读查询串
+	if no := strings.TrimSpace(string(c.Query("order_no"))); no != "" {
+		o := s.orderRepo.FindByOrderNo(ctx, no)
+		if o == nil || o.TenantId != tenantID {
+			return resp, code.OrderSuccess
+		}
+		resp.List = utils.ArrCopyPtr[order.OrderInfo]([]entity.Order{*o})
+		enrichOrderInfos(ctx, s.orderRepo, resp.List, []entity.Order{*o})
+		enrichOrderIdentities(ctx, resp.List)
+		resp.Count = 1
+		return resp, code.OrderSuccess
+	}
 	filters := &orderListFilters{tenantId: &tenantID}
 	if req.Status != nil {
 		v := *req.Status

@@ -179,7 +179,8 @@ func ListServiceInstance(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := service_instance_service.Get().ListServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	// 每项多一个 product_line（业务线 key）；按业务线筛走查询串 product_line=，见 service 注释
+	utils.Ok(ctx, c, code, service_instance_service.WithProductLines(ctx, resp))
 }
 
 // GetServiceInstance .

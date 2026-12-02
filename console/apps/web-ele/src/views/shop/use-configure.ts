@@ -28,6 +28,14 @@ import {
   removeCartLine,
 } from '#/api/shop';
 import { isGuest, loginLocation } from '#/console/guest';
+import {
+  compareVersionDesc,
+  groupByFamily,
+  isOsSpec,
+  osFamily,
+  OTHER_FAMILY,
+  worthGrouping,
+} from '#/utils/os-family';
 import { useSpecRules } from '#/utils/use-spec-rules';
 
 /**
@@ -152,18 +160,59 @@ export function useConfigure() {
     t.options?.find((o) => String(o.value) === String(specs[t.code]))?.label ??
     '';
 
-  /** 一项规格现在的取值，写成给人看的样子（「4 核 8 GB」「50 GB」） */
-  const specText = (t: SpecTemplate) =>
-    optionLabel(t) || `${specs[t.code]}${t.unit ? ` ${t.unit}` : ''}`;
+  /**
+   * 一项规格现在的取值，写成给人看的样子（「4 核 8 GB」「50 GB」）。
+   * 操作系统类的规格去掉选项名里重复的族名（「AlmaLinux AlmaLinux-8.8-x64」→「AlmaLinux-8.8-x64」）
+   */
+  const specText = (t: SpecTemplate) => {
+    const label = optionLabel(t);
+    if (label && isOsSpec(t)) return osFamily(label).version;
+    return label || `${specs[t.code]}${t.unit ? ` ${t.unit}` : ''}`;
+  };
+
+  /* ---------- 规格里的操作系统：选项多时先选系统、再选版本 ---------- */
+  /**
+   * 老财务上游的系统不是镜像列表，而是商品的一项下拉规格，几十个选项平铺很难找。
+   * 规格名是「操作系统 / 系统 / 镜像 / OS」（或编码是 os / image_id），选项不少于 8 个、分得出 2 族时分组显示。
+   * 下单提交的值不变（还是上游的系统 id），组合规则隐藏的选项照旧不出现（用 optionsOf 过滤后再分组）。
+   */
+  const isGroupedOs = (t: SpecTemplate) =>
+    isOsSpec(t) &&
+    worthGrouping((t.options ?? []).map((o) => o.label || String(o.value)));
+  const osGroupsOf = (t: SpecTemplate) =>
+    groupByFamily(optionsOf(t), (o) => o.label || String(o.value));
+  /** 这项系统规格现在选的是哪一族 */
+  const specFamily = (t: SpecTemplate) => osFamily(optionLabel(t)).family;
+  /** 现在这一族下可选的版本（从新到旧） */
+  const specVersions = (t: SpecTemplate) =>
+    osGroupsOf(t).find((g) => g.family === specFamily(t))?.items ?? [];
+  /** 点了一族：现在选的版本就在这一族里就不动，否则选这一族最新的版本 */
+  function pickSpecFamily(t: SpecTemplate, family: string) {
+    const g = osGroupsOf(t).find((x) => x.family === family);
+    if (!g || g.items.length === 0) return;
+    if (g.items.some((i) => String(i.item.value) === String(specs[t.code])))
+      return;
+    specs[t.code] = String(g.items[0]!.item.value);
+  }
 
   /* ---------- 系统镜像：先选系统，再选版本 ---------- */
   const familyOf = (img: ProductImage) =>
-    (img.group_name || img.os_name.split(/[\s-]/)[0] || '其他').trim();
-  const families = computed(() => [
-    ...new Set(images.value.map((i) => familyOf(i))),
-  ]);
+    osFamily(img.os_name, img.group_name).family;
+  /** 版本按钮上的名字：「组 / 名」只留名，「族 族-版本」去掉重复的族名 */
+  const imageVersion = (img?: ProductImage) =>
+    img ? osFamily(img.os_name, img.group_name).version : '';
+  const families = computed(() => {
+    const list = [...new Set(images.value.map((i) => familyOf(i)))];
+    // 「其他」放最后
+    return [
+      ...list.filter((f) => f !== OTHER_FAMILY),
+      ...list.filter((f) => f === OTHER_FAMILY),
+    ];
+  });
   const versions = computed(() =>
-    images.value.filter((i) => familyOf(i) === form.osFamily),
+    images.value
+      .filter((i) => familyOf(i) === form.osFamily)
+      .toSorted((a, b) => compareVersionDesc(imageVersion(a), imageVersion(b))),
   );
   const pickedImage = computed(() =>
     images.value.find((i) => i.os_id === form.osId),
@@ -529,6 +578,12 @@ export function useConfigure() {
     cycleText,
     editingLine,
     families,
+    imageVersion,
+    isGroupedOs,
+    osGroupsOf,
+    pickSpecFamily,
+    specFamily,
+    specVersions,
     fields,
     form,
     guest,

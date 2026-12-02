@@ -191,7 +191,13 @@ onMounted(load);
               </td>
               <td>
                 <div class="pg-acts">
-                  <button class="sc-link" type="button" @click="renew(it)">
+                  <!-- 开通中的（刚付款、还没开好）先不给续费：到期日开好以后才算数 -->
+                  <button
+                    class="sc-link"
+                    :disabled="it.status === 0"
+                    type="button"
+                    @click="renew(it)"
+                  >
                     续费
                   </button>
                 </div>

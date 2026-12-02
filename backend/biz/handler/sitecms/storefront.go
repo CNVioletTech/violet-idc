@@ -23,6 +23,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/internal/storefront"
 	"Printf/backend_template/internal/webassets"
+	"Printf/backend_template/pkg/htmlsan"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -214,11 +215,28 @@ func sfProduct(site storefront.Site, p homeProductItem) storefront.Product {
 	}
 }
 
+// descLines 商品简介 → 纯文本行，和规格行从第几行开始。
+//
+// 简介先过 htmlsan.HTMLToText：上游同步、魔方迁移来的简介原样是 HTML（<li><strong>内存：</strong>4G</li>、
+// <h6>…<br>），不转的话卡片上露出尖括号、规格也拆不出来；转出来是纯文字，模板照旧转义显示，没有 XSS 面。
+// 第一行本身就是「名称：值」时不当一句话介绍、当规格（老财务的简介没有介绍句，全是规格行）。
+func descLines(desc string) (lines []string, specFrom int) {
+	text := strings.TrimSpace(htmlsan.HTMLToText(desc))
+	if text == "" {
+		return nil, 0
+	}
+	lines = strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if reSpecLine.MatchString(lines[0]) {
+		return lines, 0
+	}
+	return lines, 1
+}
+
 // regionLine 商品所在地区：简介里「地区：香港」这样的一行（也认「机房」「区域」）。
 // 商品表没有地区字段——同一个商品在不同站点可能按机房、国家或线路来分，交给运营自己写。
 func regionLine(desc string) string {
-	lines := strings.Split(strings.ReplaceAll(desc, "\r\n", "\n"), "\n")
-	for _, l := range lines[min(1, len(lines)):] {
+	lines, from := descLines(desc)
+	for _, l := range lines[min(from, len(lines)):] {
 		if m := reSpecLine.FindStringSubmatch(l); m != nil && isRegionKey(m[1]) {
 			return m[2]
 		}
@@ -241,9 +259,9 @@ var reSpecLine = regexp.MustCompile(`^\s*([^:：|\s][^:：|]{0,7}?)\s*[:：|]\s*
 // 所以由运营在商品简介里写：第一行是一句话简介，后面每行一个「名称：值」，最多取 4 行。
 // 没按这个格式写的商品，卡片上只显示简介和起价。
 func specLines(desc string) []string {
-	lines := strings.Split(strings.ReplaceAll(desc, "\r\n", "\n"), "\n")
+	lines, from := descLines(desc)
 	var out []string
-	for _, l := range lines[min(1, len(lines)):] {
+	for _, l := range lines[min(from, len(lines)):] {
 		if m := reSpecLine.FindStringSubmatch(l); m != nil && !isRegionKey(m[1]) { // 地区单独显示成角标
 			out = append(out, m[1]+"|"+m[2])
 			if len(out) == 4 {
@@ -254,12 +272,13 @@ func specLines(desc string) []string {
 	return out
 }
 
-// firstLine 商品简介可能是一大段：卡片上只放第一句，太长截断。
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
-		s = strings.TrimSpace(s[:i])
+// firstLine 卡片上的一句话介绍：简介第一行，太长截断；第一行就是规格行时没有介绍。
+func firstLine(desc string) string {
+	lines, from := descLines(desc)
+	if len(lines) == 0 || from == 0 {
+		return ""
 	}
+	s := strings.TrimSpace(lines[0])
 	if r := []rune(s); len(r) > 60 {
 		return string(r[:58]) + "…"
 	}

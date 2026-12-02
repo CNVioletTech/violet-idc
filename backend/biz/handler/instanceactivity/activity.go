@@ -13,14 +13,14 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
-// List GET /api/v1/instance-activities?resource_type_id=&service_instance_id=&group=&actor_type=&start=&end=&page=&limit=
+// List GET /api/v1/instance-activities?product_line=&service_instance_id=&group=&actor_type=&start=&end=&page=&limit=
 func List(ctx context.Context, c *app.RequestContext) {
 	page, _ := strconv.Atoi(c.Query("page"))
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	rt, _ := strconv.ParseInt(c.Query("resource_type_id"), 10, 64)
 	si, _ := strconv.ParseInt(c.Query("service_instance_id"), 10, 64)
 	list, total, ret := activity_service.List(ctx, activity_service.Query{
-		TenantID: middleware.TenantIDFromRequest(c), ResourceTypeID: rt, InstanceID: si,
+		TenantID: middleware.TenantIDFromRequest(c), ResourceTypeID: rt, ProductLine: c.Query("product_line"), InstanceID: si,
 		Group: c.Query("group"), ActorType: c.Query("actor_type"), Start: c.Query("start"), End: c.Query("end"),
 		Page: page, Limit: limit,
 	})

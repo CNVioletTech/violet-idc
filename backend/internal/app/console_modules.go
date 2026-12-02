@@ -12,6 +12,7 @@ package app
 import (
 	"Printf/backend_template/biz/handler/consolesearch"
 	"Printf/backend_template/biz/handler/instanceactivity"
+	"Printf/backend_template/biz/handler/orderresult"
 	"Printf/backend_template/biz/handler/productline"
 	"Printf/backend_template/biz/handler/ticketattach"
 	"Printf/backend_template/biz/middleware"
@@ -51,13 +52,17 @@ func registerConsolePlatform(r *server.Hertz) {
 	admin.GET("/search", consolesearch.AdminSearch)
 	admin.GET("/search/types", consolesearch.AdminTypes)
 
-	// 产品线管理端；客户端列表在上面的 platform.product-lines。
-	// 实例列表按产品线筛走 GET /api/v1/service-instances?resource_type_id=
+	// 业务线管理端；客户端列表在上面的 platform.product-lines。
+	// 实例列表按业务线筛走 GET /api/v1/service-instances?product_line=
 	admin.GET("/product-lines", productline.AdminList)
 	admin.GET("/product-lines/options", productline.AdminOptions)
 	admin.POST("/product-lines", productline.AdminCreate)
 	admin.PUT("/product-lines/:key", productline.AdminUpdate)
 	admin.DELETE("/product-lines/:key", productline.AdminDelete)
+	admin.PUT("/product-lines/channels/:resource_type_id", productline.AdminAssignChannel)
+
+	// 开通结果页：这张订单开出来的实例（按订单号查订单走 GET /api/v1/orders?order_no=）
+	user.GET("/orders/:id/instances", orderresult.Instances)
 
 	// 跨实例操作记录
 	user.GET("/instance-activities", instanceactivity.List)
