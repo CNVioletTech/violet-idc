@@ -63,6 +63,7 @@ func (s *ServiceInstanceService) ListServiceInstance(ctx context.Context, c *app
 	}
 
 	resp.List = instancesToProto(result.List)
+	hideAdminFields(resp.List...)
 	enrichInstanceIdentities(ctx, resp.List)
 	enrichInstanceProducts(ctx, resp.List)
 	resp.Count = result.Count

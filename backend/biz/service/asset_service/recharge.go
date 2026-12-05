@@ -101,6 +101,7 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 	payURL := ""
 	instructions := ""
 	manual := false
+	payMode, qrContent := "", ""
 	if pp, ok := globals.PaymentPluginFor(req.PayMethod); ok {
 		res, err := pp.CreatePayment(ctx, plugin.PaymentRequest{
 			Subject:    "账户充值 " + paymentNo,
@@ -129,6 +130,8 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 		// 财务在管理端「收款确认」后走与网关回调相同的入账链路
 		instructions = res.Instructions
 		manual = res.Manual
+		// 跳转还是画二维码由后端说清楚：微信 Native 的 pay_url 是 weixin:// 码串，跳过去付不了（需求表 #1）
+		payMode, qrContent = res.Presentation()
 	} else {
 		// 未启用/未接入的支付方式：pending payment 已创建，返回占位链接
 		payURL = fmt.Sprintf("https://gateway.placeholder/%s/%s", req.PayMethod, paymentNo)
@@ -140,6 +143,8 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 	resp.Amount = money.Format(amt)
 	resp.Instructions = instructions
 	resp.Manual = manual
+	resp.PayMode = payMode
+	resp.QrContent = qrContent
 
 	return &resp, code.RechargeSuccess
 }

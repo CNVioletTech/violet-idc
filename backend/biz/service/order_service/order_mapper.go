@@ -51,6 +51,37 @@ func fillOrderInfo(info *order.OrderInfo, row *entity.Order) {
 	}
 }
 
+// customerHiddenOrderExtraKeys orders.extra 里只给管理端看的键，客户端订单出口去掉（见 hideAdminFields）：
+//
+//   - adjustments：管理员改价留痕（AdminAdjustOrder）：每次的原因、备注、管理员编号、改前改后的应付和周期；
+//   - admin_created / admin_id / override_amount：代客下单留痕（AdminCreateOrder）：是不是代客下的、哪个管理员、管理员成交价；
+//   - raw：数据迁移时老系统订单行的原始列（migration_service/writer.go），魔方 V10 来源里带老系统的 admin_id。
+//
+// 其余键照旧给客户：api_key_id（开放接口下单用的密钥）、zjmf（魔方兼容接口下的单）、custom_fields（下单时填的自定义字段）、
+// fulfillment / fulfillment_parts（开通结果）、provisioned_at（开通时间）、source / source_id / imported / promo_code（迁移来源），
+// 以及 fillOrderInfo 借 extra 带出去的 expires_at（待支付截止时间）。
+var customerHiddenOrderExtraKeys = []string{"adjustments", "admin_created", "admin_id", "override_amount", "raw"}
+
+// hideAdminFields 客户端订单出口（GetOrder / ListOrder；开放接口 /api/open/v1/orders 复用同一组 handler）去掉管理员信息：
+// 清空管理员备注 admin_notes，并从 extra 里去掉 customerHiddenOrderExtraKeys。
+//
+// admin_notes 是给管理员的留痕（代客下单、调价、后台扣款，代客下单越过线路限制时还写「线路「X」的可见范围不包括这个客户」），
+// extra 里的调价、代客下单留痕同理；utils.Copy 会把它们原样拷进 OrderInfo，不清就随客户自己的订单详情、列表返回。
+// 只改 OrderInfo，不动库里的值。管理端出口（AdminGetOrder / AdminListOrder / adminOrderInfo）不调它，照旧返回。
+func hideAdminFields(infos ...*order.OrderInfo) {
+	for _, i := range infos {
+		if i == nil {
+			continue
+		}
+		i.AdminNotes = ""
+		if i.Extra != nil {
+			for _, k := range customerHiddenOrderExtraKeys {
+				delete(i.Extra.Fields, k)
+			}
+		}
+	}
+}
+
 // orderBillingTypeCode / orderBillingCycleCode 把 order_items 的字符串列换算成
 // proto 的数字枚举（billing_type: 1包周期 2按量 3一次性；billing_cycle: 1月 2季 3半年 4年）。
 // 取值域与 service_instance_service / pricing_service 里的同名换算保持一致；

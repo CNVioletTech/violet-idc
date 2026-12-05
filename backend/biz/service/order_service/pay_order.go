@@ -169,6 +169,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		s.afterOrderPaid(ctx, current, payMethod)
 		resp.PayStatus = "paid"
 		resp.PayUrl = ""
+		resp.PayMode = plugin.PayModePaid
 	default:
 		pp, ok := globals.PaymentPluginFor(payMethod)
 		if !ok {
@@ -227,6 +228,8 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		resp.PayUrl = res.PayURL
 		resp.Instructions = res.Instructions
 		resp.Manual = res.Manual
+		// 跳转还是画二维码由后端说清楚：微信 Native 的 pay_url 是 weixin:// 码串，跳过去付不了（需求表 #1）
+		resp.PayMode, resp.QrContent = res.Presentation()
 		resp.PaymentNo = paymentNo
 	}
 
@@ -913,6 +916,7 @@ func (s *OrderService) completeZeroPayableOrder(ctx context.Context, current *en
 		s.afterOrderPaid(ctx, current, method)
 	}
 	resp.PayStatus = "paid"
+	resp.PayMode = plugin.PayModePaid
 	resp.OrderNo = current.OrderNo
 	resp.Amount = "0.00"
 	hlog.CtxInfof(ctx, "PayOrder: order_no=%s 应付 0 元，直接置已支付", current.OrderNo)

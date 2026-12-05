@@ -35,7 +35,18 @@ func SSLOrderOf(ctx context.Context, si *entity.ServiceInstance) (*plugin.SSLOrd
 		hlog.CtxWarnf(ctx, "sslops: order si=%d: %v", si.Id, err)
 		return nil, code.SSLOpFailed
 	}
-	return o, code.Success
+	return sslOrderFor(ctx, o), code.Success
+}
+
+// sslOrderFor 客户看的证书订单不带渠道原始订单数据 raw（上游的价格、备注、内部编号……，#100 第 5 项），
+// 订单号、状态、渠道原始状态、域名、验证方式、到期照旧；管理端（WithAdminOps）照旧全给。
+func sslOrderFor(ctx context.Context, o *plugin.SSLOrder) *plugin.SSLOrder {
+	if o == nil || IsAdminOps(ctx) {
+		return o
+	}
+	out := *o
+	out.Raw = map[string]any{}
+	return &out
 }
 
 func SSLChallengeOf(ctx context.Context, si *entity.ServiceInstance) (map[string]any, int) {
@@ -63,7 +74,7 @@ func SSLVerifyInstance(ctx context.Context, si *entity.ServiceInstance) (*plugin
 		hlog.CtxWarnf(ctx, "sslops: verify si=%d: %v", si.Id, err)
 		return nil, code.SSLVerifyFailed
 	}
-	return o, code.Success
+	return sslOrderFor(ctx, o), code.Success
 }
 
 func SSLCertificateOf(ctx context.Context, si *entity.ServiceInstance) (*plugin.SSLCertificate, int) {

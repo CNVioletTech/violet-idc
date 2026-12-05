@@ -129,6 +129,13 @@ func (p epayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentRequest
 			q.Set(k, v)
 		}
 	}
+	// 回调地址落日志：付了钱不到账时，第一件事就是看易支付会往哪儿回调
+	// （按请求域名推导的地址在反代没传 Host / 协议头时会是内网地址或 http）
+	if notify == "" {
+		hlog.CtxWarnf(ctx, "epay: 建单 out_trade_no=%s 没有回调地址（插件配置和请求域名都推不出来），付款后不会自动到账", req.OutTradeNo)
+	} else {
+		hlog.CtxInfof(ctx, "epay: 建单 out_trade_no=%s money=%s notify_url=%s", req.OutTradeNo, amount, notify)
+	}
 	return fill(&plugin.PaymentResult{PayURL: base + "/submit.php?" + q.Encode()}, amount, "CNY"), nil
 }
 

@@ -38,8 +38,12 @@ func (s *ServiceInstanceService) GetServiceInstance(ctx context.Context, c *app.
 	//
 	// owner/admin 是租户的管理者，本来就该拿到开机口令；受限子账号走不解密的
 	// 那条路径，页面其余信息（规格、到期时间、状态）照常可见。
+	var info *service_instance.ServiceInstanceInfo
 	if !middleware.TenantRoleIsManager(middleware.TenantRoleFromRequest(c)) {
-		return instanceToProto(result), code.Success
+		info = instanceToProto(result)
+	} else {
+		info = instanceToProtoWithSecrets(result)
 	}
-	return instanceToProtoWithSecrets(result), code.Success
+	hideAdminFields(info)
+	return info, code.Success
 }

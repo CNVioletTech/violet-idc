@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import type { RealNameView } from '#/api/account';
+import type { ScanResult } from '#/console/pay-action';
 
 import { computed, onMounted, reactive, ref } from 'vue';
 
@@ -15,16 +16,43 @@ import {
 import { money } from '#/api/shop';
 import { iconUrl } from '#/console/lines';
 import { appUrl } from '#/utils/app-url';
+import { isMobileDevice, isWechatBrowser } from '#/utils/device';
+import ScanBox from '#/views/billing/parts/scan-box.vue';
 
 /**
- * 实名认证：填姓名和证件号 → 跳到核验页面（刷脸或扫码）→ 回来后查结果。
+ * 实名认证：填姓名和证件号 → 去核验（刷脸）→ 查结果。
  * 平台没开通在线核验时走人工审核：填个人或企业资料提交，平台在后台审核。
+ *
+ * 核验地址（支付宝身份认证）只能在支付宝应用里打开，所以分设备
+ * （约定见 reports/pay-bugs-2026-12/后端报告.md「前端要配合的」第 5 条）：
+ *  - 手机：整页跳过去，支付宝会拉起应用，刷完脸跳回这一页再查结果；
+ *  - 电脑：跳过去打不开（电脑上没有支付宝应用）。不跳，把地址画成二维码让手机支付宝扫，
+ *    每 5 秒向核验方查一次结果（只是查询，不收费），有结果了页面跟着变；
+ *  - 手机微信里：微信会拦下支付宝的页面。发起一次核验算一次（免费次数、收费都按发起算），
+ *    所以先不发起，提示换到浏览器里打开。
+ * 上面这些只对支付宝这个核验渠道（现在唯一的一家）；以后接了别的渠道，在约定出来之前照旧整页跳过去。
  */
 const loading = ref(true);
 const view = ref<null | RealNameView>(null);
 const form = reactive({ name: '', no: '', provider: '' });
 const busy = ref(false);
 const checking = ref(false);
+/** 是不是手机：手机上跳到核验页面，电脑上出二维码 */
+const mobile = isMobileDevice();
+/** 选的核验渠道是不是支付宝（没有渠道列表的老后端只有支付宝这一家） */
+const viaAlipay = computed(
+  () => form.provider === '' || /alipay/i.test(form.provider),
+);
+/** 电脑上用支付宝核验：出二维码，不跳 */
+const byScan = computed(() => !mobile && viaAlipay.value);
+/** 手机微信里用支付宝核验：核验页面会被微信拦下，打不开 */
+const blockedInWechat = computed(
+  () => mobile && isWechatBrowser() && viaAlipay.value,
+);
+const WECHAT_TIP =
+  '微信里打不开支付宝的核验页面。请点右上角「···」选择「在浏览器打开」，再来核验。';
+/** 电脑上正在扫码核验：二维码里的核验地址；空 = 还在填表单 */
+const scan = ref<null | { content: string }>(null);
 
 const status = computed(() => view.value?.real_name_status ?? 0);
 const fee = computed(() => Number(view.value?.next_fee_amount ?? 0));
@@ -52,6 +80,10 @@ async function submit() {
     ElMessage.warning(problem.value);
     return;
   }
+  if (blockedInWechat.value) {
+    ElMessage.warning(WECHAT_TIP);
+    return;
+  }
   busy.value = true;
   try {
     const back = appUrl('/account/realname');
@@ -61,13 +93,39 @@ async function submit() {
       provider: form.provider || undefined,
       return_url: back,
     });
-    if (r?.certify_url) window.location.href = r.certify_url;
-    else await load();
+    if (!r?.certify_url) await load();
+    // 电脑：不跳，出二维码让手机支付宝扫
+    else if (byScan.value) scan.value = { content: r.certify_url };
+    // 手机（以及别的核验渠道）：跳到核验页面，手机上支付宝会拉起应用
+    else window.location.href = r.certify_url;
   } catch {
     /* 已提示 */
   } finally {
     busy.value = false;
   }
+}
+
+/**
+ * 电脑上扫码核验时查一次结果：通过了、没通过，还是还没做完。
+ * 先向核验方查（回来的是这张核验单）；查不了——没有进行中的核验单（手机上刷完脸跳回手机浏览器，
+ * 那边已经把结果查出来了）或者核验方暂时不通——就看账号现在的实名状态。
+ */
+async function checkCertify(): Promise<ScanResult> {
+  try {
+    const v = await refreshRealName();
+    if (v?.status === 2) return 'done';
+    return v?.status === 3 ? 'closed' : 'pending';
+  } catch {
+    const now = await getRealName();
+    if (now.real_name_status === 1) return 'done';
+    return now.real_name_status === 3 ? 'closed' : 'pending';
+  }
+}
+
+/** 核验有结果了（通过或没通过）：收起二维码，按最新状态显示 */
+async function certified() {
+  scan.value = null;
+  await load();
 }
 
 /* ---------- 人工审核 ---------- */
@@ -197,8 +255,34 @@ onMounted(async () => {
         }}。请核对信息后重新提交。
       </p>
 
-      <section v-if="view.plugin_available" class="sc-card pg-sec">
+      <section v-if="view.plugin_available && scan" class="sc-card pg-sec">
         <h2>个人实名</h2>
+        <ScanBox
+          class="rn-scan"
+          :check="checkCertify"
+          confirm-text="我已完成认证"
+          :content="scan.content"
+          :interval="5000"
+          :lines="[
+            '打开手机支付宝，用「扫一扫」扫上面的二维码，按提示完成刷脸。',
+            '核验要在手机支付宝里做，电脑浏览器打不开核验页面。',
+          ]"
+          :max-polls="120"
+          pending-text="还没有查到核验结果。在手机上刷完脸一般几秒钟就有结果，请稍等再查。"
+          title="用手机支付宝扫码核验"
+          waiting-text="核验完成后本页会自动更新，不用手动刷新。"
+          @closed="certified"
+          @done="certified"
+        >
+          <button class="sc-btn" type="button" @click="scan = null">
+            返回修改
+          </button>
+        </ScanBox>
+      </section>
+
+      <section v-else-if="view.plugin_available" class="sc-card pg-sec">
+        <h2>个人实名</h2>
+        <p v-if="blockedInWechat" class="rn-note rn-wx">{{ WECHAT_TIP }}</p>
         <form class="pad" @submit.prevent="submit">
           <div class="fm-row">
             <label for="rn-name">姓名</label>
@@ -246,7 +330,12 @@ onMounted(async () => {
                 {{ fee > 0 ? `去核验（收费 ¥${money(fee)}）` : '去核验' }}
               </button>
               <p class="fm-hint">
-                提交后会跳到核验页面，按提示刷脸或扫码，完成后自动回到这里。
+                <template v-if="byScan">
+                  提交后这里会出一个二维码，用手机支付宝扫码、按提示刷脸，完成后本页自动更新。
+                </template>
+                <template v-else-if="!blockedInWechat">
+                  提交后会跳到核验页面，按提示刷脸或扫码，完成后自动回到这里。
+                </template>
                 <template v-if="fee > 0"
                   >免费次数已用完，这次核验从余额扣费。</template
                 >
@@ -399,5 +488,15 @@ onMounted(async () => {
 .rn-fail {
   color: #c62f2f;
   background: #fdecec;
+}
+
+.rn-wx {
+  margin: 12px 16px 0;
+  color: #b4540a;
+  background: #fdf1e3;
+}
+
+.rn-scan {
+  padding: 20px 16px 24px;
 }
 </style>

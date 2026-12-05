@@ -12,6 +12,7 @@ import (
 	"Printf/backend_template/pkg/alipay"
 	"Printf/backend_template/pkg/plugin"
 
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	alipaysdk "github.com/smartwalle/alipay/v3"
 )
 
@@ -92,6 +93,10 @@ func (p alipayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentReque
 	if err != nil {
 		return nil, fmt.Errorf("alipay trade page pay: %w", err)
 	}
+	// 电脑端打开后落到 alipay.com/x/notFound.htm 这类问题要对着日志查：用的哪个网关、哪个应用、
+	// 地址多长、回调与回跳地址是什么（不记签名）
+	hlog.CtxInfof(ctx, "alipay: page.pay 建单 out_trade_no=%s app_id=%s gateway=%s://%s%s amount=%s url_len=%d notify_url=%s return_url=%s",
+		req.OutTradeNo, cfg.AppID, u.Scheme, u.Host, u.Path, amount, len(u.String()), notifyURL, returnURL)
 	return fill(&plugin.PaymentResult{PayURL: u.String(), QRContent: u.String()}, amount, "CNY"), nil
 }
 

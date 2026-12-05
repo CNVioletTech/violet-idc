@@ -90,7 +90,7 @@ HTTP 非 2xx 也当失败。插件应是无状态的：不要把 `config` 存下
 
 | 动词 | `args` | `data` |
 |---|---|---|
-| `/payment/create` | `subject, out_trade_no, amount, currency, base_amount, notify_url, return_url` | `pay_url`（跳转链接或二维码内容）、`qr_content`、`charged_amount`、`charged_currency`（你实际向网关收的金额与币种；换过币才填）、`instructions`（付款指引，线下类填）、`manual`（true = 无自动回调，需人工确认） |
+| `/payment/create` | `subject, out_trade_no, amount, currency, base_amount, notify_url, return_url` | `pay_url`（浏览器能整页打开的 http(s) 跳转链接，主程序会校验）、`qr_content`（要让手机扫的二维码内容；只给它不给 `pay_url` 时，控制台在页面里画二维码，即 `pay_mode=qrcode`）、`charged_amount`、`charged_currency`（你实际向网关收的金额与币种；换过币才填）、`instructions`（付款指引，线下类填）、`manual`（true = 无自动回调，需人工确认） |
 | `/payment/verify-callback` | `form`（表单参数）、`header`、`body_base64`（网关回调原始 body） | `paid, out_trade_no, gateway_trade_no, total_amount, merchant_app_id, merchant_id` |
 | `/payment/refund`（能力 `refund`） | `out_trade_no, refund_no, amount, total_amount, reason` | `gateway_refund_no` |
 | `/payment/query`（能力 `query`） | `out_trade_no` | `paid, gateway_trade_no, total_amount` |

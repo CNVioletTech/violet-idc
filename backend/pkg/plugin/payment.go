@@ -1,6 +1,10 @@
 package plugin
 
-import "context"
+import (
+	"context"
+	"net/url"
+	"strings"
+)
 
 // PaymentPlugin 支付渠道插件接口。
 // 支付宝/微信等把网关封装实现该接口，核心通过 registry 分发，不再硬编码 switch。
@@ -38,6 +42,7 @@ type PaymentRequest struct {
 // PaymentResult 发起支付的结果。
 type PaymentResult struct {
 	// PayURL 支付跳转链接或二维码承载内容（前端可渲染成二维码）。
+	// 前端到底跳转还是画码看 Presentation()，不要直接拿它跳。
 	PayURL string
 	// ChargedAmount / ChargedCurrency 网关实际收多少、什么币：插件换算过币种时填，
 	// 调用方据此更新支付单的 foreign_amount/currency，回调时按这个数核对。
@@ -51,6 +56,52 @@ type PaymentResult struct {
 	// Manual 为真表示该渠道无网关自动回调，需人工/外部确认到账
 	// （对公转账、USDT 等）。前端据此提示"付款后等待确认"。
 	Manual bool
+}
+
+// 前端拿到支付结果后怎么展示（充值 / 订单支付接口的 pay_mode 字段）。
+//
+// PayURL 这个名字让人以为「拿来跳转就行」，但微信 Native 给的是 weixin://wxpay/bizpayurl
+// 这种**只能生成二维码让手机扫**的内容：前端整页跳过去，电脑上拉起微信电脑版、
+// 手机上弹「打开外部应用」，两边都付不了（2026-12 需求表 #1）。展示方式必须由后端说清楚，
+// 不能让前端去猜 URL 的协议头。
+const (
+	PayModeRedirect = "redirect" // 整页跳转 PayURL（支付宝电脑网站支付、易支付收银台、外部插件的 http 链接）
+	PayModeQRCode   = "qrcode"   // 页面内把 QRContent 画成二维码让手机扫（微信 Native、将来的支付宝当面付）
+	PayModeManual   = "manual"   // 线下 / 人工确认：展示 Instructions（USDT 时 QRContent 是收款地址）
+	PayModePaid     = "paid"     // 已付清，无需再付（订单余额支付，由订单服务直接填）
+)
+
+// Presentation 推导前端展示方式与二维码内容。
+//
+// 规则（插件不用各自声明，按结果的形状推，外部插件同样适用）：
+//   - Manual → manual，二维码内容取 QRContent（可空）；
+//   - PayURL 是 http(s) 绝对地址 → redirect（浏览器能直接打开的才叫跳转）；
+//   - 否则有 QRContent → qrcode；
+//   - 否则 PayURL 是 weixin:// 之类的非 http 内容 → qrcode，二维码内容就是它；
+//   - 什么都没有 → 空串（调用方按老逻辑处理）。
+func (r *PaymentResult) Presentation() (mode, qrContent string) {
+	if r == nil {
+		return "", ""
+	}
+	payURL := strings.TrimSpace(r.PayURL)
+	qr := strings.TrimSpace(r.QRContent)
+	switch {
+	case r.Manual:
+		return PayModeManual, qr
+	case isBrowserURL(payURL):
+		return PayModeRedirect, ""
+	case qr != "":
+		return PayModeQRCode, qr
+	case payURL != "":
+		return PayModeQRCode, payURL
+	}
+	return "", ""
+}
+
+// isBrowserURL 是否是浏览器能整页打开的 http(s) 绝对地址。
+func isBrowserURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // CallbackData 异步回调原始数据（不同网关形态不同，用通用容器承载）。

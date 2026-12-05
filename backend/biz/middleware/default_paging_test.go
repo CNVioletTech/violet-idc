@@ -31,4 +31,20 @@ func TestDefaultPaging(t *testing.T) {
 	if c.QueryArgs().Has("page") {
 		t.Fatal("非 GET 不该补分页")
 	}
+
+	// 支付网关回调的查询参数是签过名的原文，补了分页验签就过不去（需求表 #5：易支付付完不到账）
+	for _, uri := range []string{
+		"/api/v1/payments/epay/notify?pid=1001&money=1.00&sign=x",
+		"/api/v1/payments/some_ext/notify?a=1",
+	} {
+		c = run("GET", uri)
+		if c.QueryArgs().Has("page") || c.QueryArgs().Has("limit") {
+			t.Fatalf("%s：支付回调不该被补分页参数，得到 %s", uri, c.QueryArgs().String())
+		}
+	}
+	// 只放过回调本身，长得像的列表接口照常补
+	c = run("GET", "/api/v1/payments")
+	if string(c.QueryArgs().Peek("page")) != "1" {
+		t.Fatal("支付记录列表仍应补默认分页")
+	}
 }

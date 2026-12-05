@@ -672,8 +672,10 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	r.POST("/api/v1/payments/wechat/notify", payment_service.WechatPayNotify)
 	// USDT 链上监听服务回调（共享密钥鉴权）
 	r.POST("/api/v1/payments/usdt/notify", payment_service.UsdtNotify)
-	// 易支付异步回调（GET，插件内 MD5 验签 + pid 归属校验）
+	// 易支付异步回调（插件内 MD5 验签 + pid 归属校验）。彩虹易支付是 GET；
+	// 也有兼容站点用 POST 表单推——不收 POST 的话它会落到下面的 :method 通用路由，被当成未知外部插件回 404
 	r.GET("/api/v1/payments/epay/notify", payment_service.EpayNotify)
+	r.POST("/api/v1/payments/epay/notify", payment_service.EpayNotify)
 	// 进程外 / WASM 支付插件的异步回调：契约里承诺的 /api/v1/payments/<插件名>/notify。
 	// 静态路由优先，上面四条内置渠道不会落到这里；只认注册表里的外部插件。
 	r.POST("/api/v1/payments/:method/notify", payment_service.ExternalPaymentNotify)

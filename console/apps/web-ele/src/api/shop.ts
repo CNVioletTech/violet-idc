@@ -553,10 +553,17 @@ export interface PayResult {
   manual?: boolean;
   /** 支付单号，线下付款上传凭证时用 */
   payment_no?: string;
+  /**
+   * 后端定的展示方式（2026-12 起）：redirect 整页跳到 pay_url / qrcode 把 qr_content 画成二维码 /
+   * manual 线下付款指引 / paid 已用余额付清；老后端没有。怎么用见 console/pay-action.ts 的 payStep
+   */
+  pay_mode?: string;
   /** paid = 已付清；其余是等待在线支付或人工确认 */
   pay_status: string;
-  /** 在线支付的跳转地址 */
+  /** 在线支付的跳转地址；微信支付的是 weixin://…，只能画成二维码，不能跳 */
   pay_url: string;
+  /** 要画成二维码的内容（pay_mode=qrcode 时有） */
+  qr_content?: string;
 }
 
 export function payOrder(id: number, method: string, returnUrl?: string) {

@@ -345,7 +345,7 @@ func Host(ctx context.Context, c *app.RequestContext) {
 	// 超过 2 分钟没同步就现拉一次：用户点进详情看到的就是当前的 IP/电源/规格，
 	// 而不是开通那天的快照（后台还有 10 分钟一轮的定时刷新兜底）
 	service_instance_service.SyncHostIfStale(ctx, si, 2*time.Minute)
-	utils.Ok(ctx, c, code.Success, service_instance_service.HostViewOf(ctx, si))
+	utils.Ok(ctx, c, code.Success, service_instance_service.HostViewFor(ctx, si))
 }
 
 // Credentials GET /v1/service-instances/:id/credentials —— 明文登录凭据，用户自己的实例。

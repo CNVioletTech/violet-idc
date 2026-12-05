@@ -42,6 +42,7 @@ func (s *OrderService) GetOrder(ctx context.Context, c *app.RequestContext, req 
 	}
 
 	info := utils.Copy[order.OrderInfo](result)
+	hideAdminFields(info)
 	enrichOrderInfo(ctx, s.orderRepo, info, result)
 	enrichOrderIdentities(ctx, []*order.OrderInfo{info})
 	return info, code.OrderSuccess

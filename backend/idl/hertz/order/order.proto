@@ -193,6 +193,8 @@ message PayOrderResp {
   string payment_no = 5; // 支付单号（线下渠道上传凭证时用）
   string instructions = 6; // 付款指引（对公转账/USDT 等线下渠道）
   bool manual = 7; // 需人工/外部确认到账
+  string pay_mode = 8; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native 等，不要跳 pay_url）/ manual 显示付款指引 / paid 已用余额付清
+  string qr_content = 9; // 二维码内容（pay_mode=qrcode 时必有；manual 渠道如 USDT 为收款地址）
 }
 
 // ==================== 响应消息 ====================

@@ -147,6 +147,44 @@ func instanceToProto(e *entity.ServiceInstance) *service_instance.ServiceInstanc
 	}
 }
 
+// customerHiddenInstanceExtraKeys service_instances.extra 里的凭据和管理员内部信息，客户端实例出口去掉（#100 第 5 项）：
+//
+//   - upstream_token：数据迁移来的实例，老系统下单时给上游的推送令牌（凭据，migration_service/writer.go）；
+//   - raw、suspend_reason、suspend_type、module：数据迁移带来的老系统原始行、老系统暂停原因原文（可能是管理员写的）、
+//     老系统暂停类型、老系统开通模块；
+//   - endpoint_id：开通用的接入点编号（平台内部配置）；
+//   - last_renew：管理员后台手工续费的记录，原因是管理员自己填的（repo.renewExtend）；
+//   - terminate_error、reinstall_failed_reason：退订 / 重装失败时渠道的原话，可能带上游地址（失败标记和时间照旧给）；
+//   - reinstall_mark_failed、reinstall_mark_failed_at、reinstall_mark_failed_what、reinstall_mark_failed_reason：
+//     重装收尾写库失败的内部标记（reconcile_reinstall.go）。
+//
+// 其余键照旧：provisioner、external_id、access（列表不解密、详情解密）、custom_fields、pending_*、reinstalling_at、
+// reinstall_failed / reinstall_failed_at、terminate_failed / terminate_failed_at、overdue_since、hourly_spent、
+// traffic_over_*、expiry_notified_on、迁移来源 source / source_id / source_status / first_payment。
+var customerHiddenInstanceExtraKeys = []string{
+	"upstream_token", "raw", "suspend_reason", "suspend_type", "module", "endpoint_id", "last_renew",
+	"terminate_error", "reinstall_failed_reason",
+	"reinstall_mark_failed", "reinstall_mark_failed_at", "reinstall_mark_failed_what", "reinstall_mark_failed_reason",
+}
+
+// hideAdminFields 客户端实例出口（GetServiceInstance / ListServiceInstance；开放接口 /api/open/v1/instances 复用同一组 handler）
+// 去掉管理员信息：清空 remark（读的是 service_instances.admin_notes：管理端编辑弹窗的「备注」、管理员暂停时填的原因），
+// 并从 extra 里去掉 customerHiddenInstanceExtraKeys。只改出口，不动库。
+// 管理端出口（AdminGetServiceInstance / AdminListServiceInstance）不调它，照旧返回。
+func hideAdminFields(infos ...*service_instance.ServiceInstanceInfo) {
+	for _, i := range infos {
+		if i == nil {
+			continue
+		}
+		i.Remark = ""
+		if i.Extra != nil {
+			for _, k := range customerHiddenInstanceExtraKeys {
+				delete(i.Extra.Fields, k)
+			}
+		}
+	}
+}
+
 // instanceToProtoWithSecrets 同 instanceToProto，额外把 extra.access 里的
 // 初始密码解密回明文。只给用户端实例详情用。
 func instanceToProtoWithSecrets(e *entity.ServiceInstance) *service_instance.ServiceInstanceInfo {

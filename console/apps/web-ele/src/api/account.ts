@@ -330,7 +330,10 @@ export function getRealName() {
   return requestClient.get<RealNameView>('/v1/tenant/real-name/status');
 }
 
-/** 发起在线核验：返回去核验页面（刷脸 / 扫码）的地址 */
+/**
+ * 发起在线核验：返回核验页面的地址。支付宝的这个地址只能在支付宝应用里打开：
+ * 手机上跳过去会拉起支付宝，电脑上要画成二维码让手机支付宝扫（见 views/account/realname.vue）。
+ */
 export function startRealName(d: {
   cert_name: string;
   cert_no: string;
@@ -383,9 +386,14 @@ export function submitRealName(
   return requestClient.post('/v1/tenant/real-name', body);
 }
 
-/** 从核验页面回来后，向核验方查一次结果 */
+/**
+ * 向核验方查一次结果（从核验页面回来后查一次；电脑上扫码核验时隔几秒查一次）。只是查询，不收费。
+ * 回来的是这张核验单：status 1 进行中 2 通过 3 未通过。没有进行中的核验单、核验方查不通时报错（不弹提示）。
+ */
 export function refreshRealName() {
-  return requestClient.post('/v1/tenant/real-name/refresh', {}, {
-    silent: true,
-  } as any);
+  return requestClient.post<{ reason?: string; status?: number }>(
+    '/v1/tenant/real-name/refresh',
+    {},
+    { silent: true } as any,
+  );
 }

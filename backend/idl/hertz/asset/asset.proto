@@ -143,6 +143,8 @@ message RechargeResp {
   string payment_no = 4; // 支付单号（线下渠道上传凭证时用）
   string instructions = 5; // 付款指引（对公转账/USDT 等线下渠道）
   bool manual = 6; // 需人工/外部确认到账
+  string pay_mode = 7; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native 等，不要跳 pay_url）/ manual 显示付款指引
+  string qr_content = 8; // 二维码内容（pay_mode=qrcode 时必有；manual 渠道如 USDT 为收款地址）
 }
 
 // ==================== 提现 (架构 §6.10 + §5.7) ====================

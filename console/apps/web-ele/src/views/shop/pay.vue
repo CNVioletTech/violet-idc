@@ -1,12 +1,13 @@
 <script lang="ts" setup>
 import type { Order, PayMethod } from '#/api/shop';
+import type { ScanGuide, ScanResult } from '#/console/pay-action';
 
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { ElMessage } from 'element-plus';
 
-import { findOrderByNo } from '#/api/billing';
+import { findOrderByNo, getOrder } from '#/api/billing';
 import {
   getBalance,
   listPayMethods,
@@ -15,7 +16,10 @@ import {
   payOrder,
 } from '#/api/shop';
 import { iconUrl } from '#/console/lines';
+import { payStep, scanApp, scanGuide } from '#/console/pay-action';
 import { appUrl } from '#/utils/app-url';
+import { isMobileDevice, isWechatBrowser } from '#/utils/device';
+import ScanBox from '#/views/billing/parts/scan-box.vue';
 import VoucherBox from '#/views/billing/parts/voucher-box.vue';
 
 /**
@@ -26,6 +30,10 @@ import VoucherBox from '#/views/billing/parts/voucher-box.vue';
  * 付清以后去开通结果页（/pay/<订单号>/result，pay-result.vue）看进度：余额付完直接过去，
  * 在线支付由支付渠道跳回那一页；这张订单已经付过（刷新、从订单页点回来）也送过去。
  * 线下付款（对公转账等）要人工确认，付款指引还在这一页显示。
+ *
+ * 在线支付回来的不一定是能跳的网页地址：微信支付给的是 weixin://wxpay/…，只能画成二维码让微信扫
+ * （跳过去只会打开微信电脑版，付不了款）。这种就在这一页出二维码，隔几秒查一次订单，付完自己去开通结果页。
+ * 回来的东西怎么用，统一由 console/pay-action.ts 的 payStep 判断。
  */
 const route = useRoute();
 const router = useRouter();
@@ -41,6 +49,10 @@ const busy = ref(false);
 const result = ref<'' | 'manual'>('');
 const instructions = ref('');
 const paymentNo = ref('');
+/** 正在扫码付款：二维码里的内容、这笔支付单的单号，加上标题和说明；空 = 还在选支付方式 */
+const scan = ref<null | (ScanGuide & { content: string; paymentNo: string })>(
+  null,
+);
 
 /** 开通结果页的地址；via 是这次用的支付方式，结果页上写出来 */
 const resultPath = (via: string) =>
@@ -91,24 +103,59 @@ async function pay() {
     // 在线支付付完由渠道跳回开通结果页（以前跳回订单列表，看不到开通进度）
     const back = appUrl(resultPath(method.value));
     const r = await payOrder(order.value.id, method.value, back);
-    // 线下方式（对公转账等）以付款指引为准，先判断它：这类方式也可能带一个地址
-    if (r.pay_url && !r.manual && !r.instructions) {
-      // 在线支付：整页跳到支付渠道
-      window.location.href = r.pay_url;
-      return;
+    const step = payStep(r);
+    switch (step.kind) {
+      case 'manual': {
+        // 线下方式（对公转账等）：显示付款指引，等人工确认
+        instructions.value = r.instructions ?? '';
+        paymentNo.value = r.payment_no ?? '';
+        result.value = 'manual';
+        break;
+      }
+      case 'qr': {
+        // 只能扫码付的（微信）：在这一页出二维码，不跳。手机上同样不跳（手机浏览器拉不起微信付款），
+        // 说明换成「截图后用微信扫一扫，或在电脑上打开扫码」；在手机微信里打开的，先让客户长按识别
+        scan.value = {
+          content: step.content,
+          paymentNo: r.payment_no ?? '',
+          ...scanGuide(
+            scanApp(method.value, step.content),
+            isMobileDevice(),
+            isWechatBrowser(),
+          ),
+        };
+        break;
+      }
+      case 'redirect': {
+        // 在线支付：整页跳到支付渠道
+        window.location.href = step.url;
+        break;
+      }
+      default: {
+        router.replace(resultPath(method.value));
+      }
     }
-    if (r.manual || r.instructions) {
-      instructions.value = r.instructions ?? '';
-      paymentNo.value = r.payment_no ?? '';
-      result.value = 'manual';
-      return;
-    }
-    router.replace(resultPath(method.value));
   } catch {
     /* 失败原因已由请求层提示 */
   } finally {
     busy.value = false;
   }
+}
+
+/** 扫码付款时查一次这张订单：付了、还没付、还是已经关了（超时取消） */
+async function checkPaid(): Promise<ScanResult> {
+  if (!order.value) return 'pending';
+  const o = await getOrder(order.value.id, true);
+  if (o.status === 1 || o.paid_at) return 'done';
+  return o.status === 0 ? 'pending' : 'closed';
+}
+
+/** 支付方式下面那行小字：微信是在本页扫码，不是跳走 */
+function methodNote(m: PayMethod) {
+  if (m.manual) return '线下付款，人工确认后开通';
+  return scanApp(m.name, '') === 'wechat'
+    ? '用微信扫码付款，付完自动开通'
+    : '跳转到支付页面完成付款';
 }
 
 onMounted(load);
@@ -130,6 +177,40 @@ onMounted(load);
             >查看订单</RouterLink
           >
         </div>
+      </section>
+
+      <section v-else-if="order && scan" class="sc-card py-card">
+        <div class="py-amount">
+          <span class="sc-muted">应付金额</span>
+          <b>¥{{ money(order.payable_amount) }}</b>
+          <span class="sc-muted sc-small">
+            订单号 <span class="sc-mono">{{ order.order_no }}</span>
+            <template v-if="scan.paymentNo">
+              ，支付单号 <span class="sc-mono">{{ scan.paymentNo }}</span>
+            </template>
+          </span>
+        </div>
+        <ScanBox
+          class="py-scan"
+          :check="checkPaid"
+          closed-text="这张订单已经关闭（超时未付或已取消），请重新下单。"
+          :content="scan.content"
+          :lines="scan.lines"
+          :title="scan.title"
+          waiting-text="付款后本页会自动跳到开通结果，不用手动刷新。"
+          @done="router.replace(resultPath(method))"
+        >
+          <button class="sc-btn" type="button" @click="scan = null">
+            换一种支付方式
+          </button>
+          <button
+            class="sc-btn"
+            type="button"
+            @click="router.push('/billing/orders')"
+          >
+            稍后再付
+          </button>
+        </ScanBox>
       </section>
 
       <section v-else-if="order" class="sc-card py-card">
@@ -174,9 +255,7 @@ onMounted(load);
           >
             <b>{{ m.title || m.name }}</b>
             <span class="sc-small sc-muted">
-              {{
-                m.manual ? '线下付款，人工确认后开通' : '跳转到支付页面完成付款'
-              }}
+              {{ methodNote(m) }}
             </span>
           </button>
         </div>
@@ -315,6 +394,10 @@ p.py-warn {
 }
 
 .py-foot {
+  margin-top: 20px;
+}
+
+.py-scan {
   margin-top: 20px;
 }
 

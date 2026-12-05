@@ -82,9 +82,15 @@ export function listOrders(page: number, limit: number, status?: number) {
   });
 }
 
-/** 单张订单（全局搜索点进来时只看这一张） */
-export function getOrder(id: number) {
-  return requestClient.get<OrderRow>(`/v1/orders/${id}`);
+/**
+ * 单张订单（全局搜索点进来时只看这一张；收银台扫码付款时隔几秒查一次付了没有）。
+ * silent：自动发的请求，失败不弹提示。
+ */
+export function getOrder(id: number, silent = false) {
+  return requestClient.get<OrderRow>(
+    `/v1/orders/${id}`,
+    silent ? ({ silent: true } as any) : undefined,
+  );
 }
 
 /**
@@ -270,6 +276,36 @@ export async function uploadFile(file: File) {
   return new URL(d.url, window.location.origin).href;
 }
 
+/** 客户自己的支付单（GET /v1/payments 的一条，只列用得到的字段；remark 有内部文字，不用） */
+export interface MyPayment {
+  amount: string;
+  created_at: string;
+  currency: string;
+  id: number;
+  paid_at?: string;
+  pay_method: string;
+  payment_no: string;
+  /** 0 待支付 / 1 已到账 / 2 失败 / 3 已关闭 / 4 已退款 */
+  status: number;
+}
+
+/**
+ * 按支付单号找本人的一笔支付单（充值扫码付款时隔几秒查一次到账没有）。
+ * 接口没有按单号查的参数，取这个渠道最近的一页再按单号核对；刚发起的那笔一定在里面。找不到返回 null。
+ * 自动发的请求，失败不弹提示。
+ */
+export async function findPayment(
+  paymentNo: string,
+  method: string,
+): Promise<MyPayment | null> {
+  if (!paymentNo) return null;
+  const d = await requestClient.get<Paged<MyPayment>>('/v1/payments', {
+    params: { limit: 20, page: 1, pay_method: method },
+    silent: true,
+  } as any);
+  return (d?.list ?? []).find((p) => p.payment_no === paymentNo) ?? null;
+}
+
 /** 线下付款：提交付款凭证，财务在后台「待确认收款」里核对 */
 export function submitVoucher(
   paymentNo: string,
@@ -289,9 +325,14 @@ export interface RechargeResult {
   instructions?: string;
   manual?: boolean;
   order_no: string;
-  /** 支付单号，线下付款上传凭证时用 */
+  /** 支付单号，线下付款上传凭证时用；扫码付款时按它查到账没有 */
   payment_no?: string;
+  /** 后端定的展示方式（2026-12 起，老后端没有），同付订单接口，见 api/shop.ts 的 PayResult */
+  pay_mode?: string;
+  /** 在线支付的跳转地址；微信支付的是 weixin://…，只能画成二维码，不能跳 */
   pay_url: string;
+  /** 要画成二维码的内容（pay_mode=qrcode 时有） */
+  qr_content?: string;
 }
 
 export function recharge(amount: string, method: string, returnUrl: string) {

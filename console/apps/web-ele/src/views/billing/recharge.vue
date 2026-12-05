@@ -1,18 +1,31 @@
 <script lang="ts" setup>
 import type { Account, RechargeOptions } from '#/api/billing';
+import type { ScanGuide, ScanResult } from '#/console/pay-action';
 
 import { computed, onMounted, ref } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
-import { getRechargeOptions, listAccounts, recharge } from '#/api/billing';
+import {
+  findPayment,
+  getRechargeOptions,
+  listAccounts,
+  recharge,
+} from '#/api/billing';
 import { money } from '#/api/shop';
 import { iconUrl } from '#/console/lines';
+import { payStep, scanApp, scanGuide } from '#/console/pay-action';
 import { featureOn } from '#/console/site';
 import { appUrl } from '#/utils/app-url';
+import { isMobileDevice, isWechatBrowser } from '#/utils/device';
+import ScanBox from '#/views/billing/parts/scan-box.vue';
 import VoucherBox from '#/views/billing/parts/voucher-box.vue';
 
-/** 充值：选金额和支付方式，跳到支付渠道付款；线下方式给出转账说明 */
+/**
+ * 充值：选金额和支付方式，跳到支付渠道付款；线下方式给出转账说明。
+ * 只能扫码付的（微信支付回来的是 weixin://wxpay/…，不是网址）在这一页出二维码，隔几秒查一次这笔支付单，
+ * 到账了提示一声、余额跟着更新。回来的东西怎么用，统一由 console/pay-action.ts 的 payStep 判断。
+ */
 const loading = ref(true);
 const accounts = ref<Account[]>([]);
 const options = ref<RechargeOptions>({ methods: [], min: 0 });
@@ -22,6 +35,16 @@ const method = ref('');
 const busy = ref(false);
 const instructions = ref('');
 const paymentNo = ref('');
+/** 正在扫码付款：二维码里的内容、标题和说明，加上这笔支付单（查到账用）；空 = 还在填充值表单 */
+const scan = ref<
+  | null
+  | (ScanGuide & {
+      amount: string;
+      content: string;
+      method: string;
+      paymentNo: string;
+    })
+>(null);
 
 const balance = computed(() =>
   accounts.value.reduce((n, a) => n + (Number(a.balance) || 0), 0),
@@ -63,26 +86,69 @@ async function submit() {
   busy.value = true;
   try {
     const back = appUrl('/billing/recharge');
-    const r = await recharge(value.value.toFixed(2), method.value, back);
-    if (r.pay_url && !r.manual && !r.instructions) {
-      // 整页跳到支付渠道，付完由渠道跳回本页
-      window.location.href = r.pay_url;
-      return;
+    const sum = value.value.toFixed(2);
+    const r = await recharge(sum, method.value, back);
+    const step = payStep(r);
+    switch (step.kind) {
+      case 'manual': {
+        instructions.value =
+          r.instructions || '已提交，请按线下方式付款，确认到账后余额会更新。';
+        paymentNo.value = r.payment_no ?? '';
+        break;
+      }
+      case 'qr': {
+        // 只能扫码付的（微信）：在这一页出二维码，不跳；手机上的说明见 scanGuide
+        scan.value = {
+          amount: sum,
+          content: step.content,
+          method: method.value,
+          paymentNo: r.payment_no || r.order_no,
+          ...scanGuide(
+            scanApp(method.value, step.content),
+            isMobileDevice(),
+            isWechatBrowser(),
+          ),
+        };
+        break;
+      }
+      case 'redirect': {
+        // 整页跳到支付渠道，付完由渠道跳回本页
+        window.location.href = step.url;
+        break;
+      }
+      default: {
+        recharged();
+      }
     }
-    if (r.manual || r.instructions) {
-      instructions.value =
-        r.instructions || '已提交，请按线下方式付款，确认到账后余额会更新。';
-      paymentNo.value = r.payment_no ?? '';
-      return;
-    }
-    ElMessage.success('充值成功');
-    amount.value = '';
-    load();
   } catch {
     /* 已提示 */
   } finally {
     busy.value = false;
   }
+}
+
+/** 钱到账了：提示一声，回到充值表单，余额重新取 */
+function recharged() {
+  ElMessage.success('充值成功');
+  scan.value = null;
+  amount.value = '';
+  load();
+}
+
+/** 扫码付款时查一次这笔支付单：到账了、还没付、还是已经关了 */
+async function checkPaid(): Promise<ScanResult> {
+  if (!scan.value) return 'pending';
+  const p = await findPayment(scan.value.paymentNo, scan.value.method);
+  if (!p || p.status === 0) return 'pending';
+  return p.status === 1 ? 'done' : 'closed';
+}
+
+/** 支付方式下面那行小字：微信是在本页扫码，不是跳走 */
+function methodNote(m: RechargeOptions['methods'][number]) {
+  if (m.manual) return '线下付款，人工确认后到账';
+  return scanApp(m.name, '') === 'wechat'
+    ? '用微信扫码付款，付完自动到账'
+    : '跳转到支付页面，付完自动到账';
 }
 
 onMounted(load);
@@ -110,7 +176,26 @@ onMounted(load);
         </div>
       </section>
 
-      <section class="sc-card rc-form">
+      <section v-if="scan" class="sc-card rc-form rc-scan">
+        <p class="rc-sum">充值 ¥{{ money(scan.amount) }}</p>
+        <p v-if="scan.paymentNo" class="sc-muted sc-small rc-no">
+          支付单号 <span class="sc-mono">{{ scan.paymentNo }}</span>
+        </p>
+        <ScanBox
+          :check="checkPaid"
+          :content="scan.content"
+          :lines="scan.lines"
+          :title="scan.title"
+          waiting-text="付款后本页会自动更新余额，不用手动刷新。"
+          @done="recharged"
+        >
+          <button class="sc-btn" type="button" @click="scan = null">
+            返回
+          </button>
+        </ScanBox>
+      </section>
+
+      <section v-else class="sc-card rc-form">
         <template v-if="options.methods.length > 0">
           <h2>充值金额</h2>
           <div class="rc-opts">
@@ -150,13 +235,7 @@ onMounted(load);
               @click="method = m.name"
             >
               <b>{{ m.title || m.name }}</b>
-              <span class="sc-small sc-muted">
-                {{
-                  m.manual
-                    ? '线下付款，人工确认后到账'
-                    : '跳转到支付页面，付完自动到账'
-                }}
-              </span>
+              <span class="sc-small sc-muted">{{ methodNote(m) }}</span>
             </button>
           </div>
 
@@ -224,6 +303,21 @@ onMounted(load);
 
 .rc-form {
   padding: 4px 20px 20px;
+}
+
+.rc-scan {
+  padding: 20px;
+}
+
+.rc-sum {
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.rc-no {
+  margin-bottom: 14px;
+  text-align: center;
 }
 
 .rc-form h2 {

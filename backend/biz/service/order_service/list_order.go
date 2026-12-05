@@ -44,6 +44,7 @@ func (s *OrderService) ListOrder(ctx context.Context, c *app.RequestContext, req
 			return resp, code.OrderSuccess
 		}
 		resp.List = utils.ArrCopyPtr[order.OrderInfo]([]entity.Order{*o})
+		hideAdminFields(resp.List...)
 		enrichOrderInfos(ctx, s.orderRepo, resp.List, []entity.Order{*o})
 		enrichOrderIdentities(ctx, resp.List)
 		resp.Count = 1
@@ -68,6 +69,7 @@ func (s *OrderService) ListOrder(ctx context.Context, c *app.RequestContext, req
 	}
 
 	resp.List = utils.ArrCopyPtr[order.OrderInfo](result.List)
+	hideAdminFields(resp.List...)
 	// 商品/规格存于 order_items 快照，整页一次批量补齐（固定 1 条 SQL，与行数无关）
 	enrichOrderInfos(ctx, s.orderRepo, resp.List, result.List)
 	// 用户端也补：整页同属一个租户，去重后就一个 ID，多的这一次查询是常数

@@ -193,6 +193,33 @@ func HostViewOf(ctx context.Context, si *entity.ServiceInstance) *HostView {
 	return v
 }
 
+// customerHostRawKeys 主机行 raw 里给客户看的键：渠道回报的规格（经典版控制台实例详情显示 raw.specs）、CPU / 内存 / 硬盘。
+var customerHostRawKeys = []string{"specs", "cpu", "memory_mb", "disk_gb"}
+
+// HostViewFor 按调用方身份给主机视图：管理端（WithAdminOps）全给；客户（GET /api/v1/service-instances/:id/host）看不到
+// 上游原始数据和平台内部配置（#100 第 5 项）——
+//   - raw 只留 customerHostRawKeys。raw 里其余的是渠道 / 上游原样回的数据（老财务的 host_data、V10 的主机详情、魔方云的节点……），
+//     有上游价格、上游内部编号、上游备注，不该给客户；
+//   - 开通用的接入点编号和名字（endpoint_id / endpoint_title）、渠道显示名（provisioner_title）清空；
+//   - 开通失败时渠道的原话（provision_error，可能带上游地址）清空，开通状态 provision_status 照旧。
+//
+// IP、主机名、登录用户名、端口、系统、电源、面板地址、上游资源 ID、渠道插件名（开放接口实例 extra 里本来就有）照旧。
+func HostViewFor(ctx context.Context, si *entity.ServiceInstance) *HostView {
+	v := HostViewOf(ctx, si)
+	if v == nil || IsAdminOps(ctx) {
+		return v
+	}
+	raw := map[string]any{}
+	for _, k := range customerHostRawKeys {
+		if val, ok := v.Raw[k]; ok {
+			raw[k] = val
+		}
+	}
+	v.Raw = raw
+	v.EndpointId, v.EndpointTitle, v.ProvisionerTitle, v.ProvisionError = 0, "", "", ""
+	return v
+}
+
 // productProvisioner 商品 → 资源类型 → provisioner_type 与商品选的接入点。
 func productProvisioner(ctx context.Context, productID int64) (name string, provParams map[string]any, endpointID int64) {
 	product := repo.NewProductRepo().FindByID(ctx, productID)
