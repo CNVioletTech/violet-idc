@@ -53,6 +53,15 @@ const adminPart = (name: string) =>
     : null;
 const NotifyBell = adminPart('NotifyBell');
 const LicenseBanner = adminPart('LicenseBanner');
+/** 有升级权限的管理员进后台、有新版本时弹出来（什么时候弹见 admin/update/notice.ts） */
+const updateNoticeParts = import.meta.glob('../admin/update/notice-host.vue');
+const UpdateNotice = admin
+  ? defineAsyncComponent(
+      updateNoticeParts[
+        '../admin/update/notice-host.vue'
+      ] as () => Promise<any>,
+    )
+  : null;
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
@@ -175,6 +184,7 @@ watch(() => route.path, refreshCart);
       </AuthenticationLoginExpiredModal>
       <ProductSwitcher v-if="!admin" ref="switcher" />
       <component :is="LicenseBanner" v-if="admin" />
+      <component :is="UpdateNotice" v-if="admin" />
       <!-- 窄侧栏最底下的「全部」：打开九宫格。侧栏是 Vben 的组件，没有留插槽，所以单独定位上去 -->
       <button
         v-if="!admin"

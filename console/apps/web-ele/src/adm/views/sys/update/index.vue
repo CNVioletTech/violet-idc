@@ -143,14 +143,6 @@
               <div v-if="info.security" style="font-weight: 600">
                 {{ $t('这是一次安全补发，修复了安全问题，建议立即升级。') }}
               </div>
-              <div
-                v-if="info.notes"
-                class="update-notes"
-                v-html="renderNotes(info.notes)"
-              ></div>
-              <div v-if="info.published_at" style="opacity: 0.75">
-                {{ $t('发布时间') }}：{{ info.published_at }}
-              </div>
               <div v-if="communityLine" style="opacity: 0.75">
                 {{ communityLine }}
               </div>
@@ -195,21 +187,25 @@
         />
       </kit-card>
 
-      <!-- 已是最新时也把最新版本的更新日志拿出来：升级完最常问的就是
-           "这版改了什么"。支持 Markdown 与 HTML，渲染前过 DOMPurify。 -->
+      <!-- 更新说明：和「新版本发布」弹窗同一个四块样式（admin/update/release-notes.vue）。
+           有新版本时是要升的那一版的；已是最新时是通道里最新一版的——升级完最常问的就是
+           "这版改了什么"。分隔线之后的历史收在「更早版本的更新说明」里，
+           从弹窗点「查看完整更新日志」进来时直接展开。 -->
       <kit-card
-        v-if="data.latest?.notes && !info?.has_update"
-        :header="$t('更新日志') + ' ' + data.latest.version"
+        v-if="notesOf"
+        id="update-log"
+        :header="$t('更新日志') + ' ' + notesOf.version"
       >
-        <div class="update-notes" v-html="renderNotes(data.latest.notes)"></div>
-        <kit-text
-          v-if="data.latest.published_at"
-          type="placeholder"
-          size="sm"
-          style="display: block; margin-top: 10px"
-        >
-          {{ $t('发布时间') }}：{{ data.latest.published_at }}
-        </kit-text>
+        <template v-if="notesOf.published_at" #extra>
+          <kit-text type="placeholder" size="sm">
+            {{ $t('发布时间') }}：{{ notesOf.published_at }}
+          </kit-text>
+        </template>
+        <release-notes
+          :notes="notesOf.notes"
+          history
+          :history-open="logOpen"
+        />
       </kit-card>
 
       <!-- 升级完成后服务会自动重启：这里盯着版本号变化，变了就刷新页面数据，
@@ -451,12 +447,20 @@
 
 <script setup lang="ts">
   import { ElLoading } from 'element-plus';
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+  import {
+    ref,
+    computed,
+    nextTick,
+    onMounted,
+    onBeforeUnmount,
+    watch
+  } from 'vue';
   import { useRouter } from 'vue-router';
   import { art, useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { takeUpdateIntent, updateIntent } from '#/admin/update/notice';
+  import ReleaseNotes from '#/admin/update/release-notes.vue';
   import { edition, loadEdition } from '#/console/edition';
-  import { renderNotes } from '@/utils/render-notes';
   import { LICENSE_PATH } from '@/utils/license-state';
   import { Loading } from '@element-plus/icons-vue';
   import {
@@ -523,6 +527,12 @@
 
   const router = useRouter();
   const info = computed(() => data.value?.info);
+  /** 「更新日志」卡片显示哪一版的说明：有新版本时是要升的那一版，否则是通道里最新的一版 */
+  const notesOf = computed(() =>
+    info.value?.has_update ? info.value : (data.value?.latest ?? null)
+  );
+  /** 更新日志里的历史是不是展开的（从弹窗点「查看完整更新日志」进来时展开） */
+  const logOpen = ref(false);
   /** 界面上的版本号一律用后端给的 version_label（社区版「2.5.0.0 社区版」） */
   const versionLabel = computed(
     () =>
@@ -753,10 +763,43 @@
       })
       .catch((e: Error) => KitMessage.error(e.message));
 
-  onMounted(() => {
+  /** 现在能不能点「立即升级」：和上面那个按钮的判断一样 */
+  const canUpgradeNow = computed(
+    () =>
+      !!info.value?.has_update &&
+      !info.value.blocked &&
+      !checkError.value &&
+      !running.value &&
+      !restarting.value
+  );
+
+  /**
+   * 从「新版本发布」弹窗点进来（admin/update/notice-host.vue，交代的事在 updateIntent 里，取一次就清掉）：
+   *  - upgrade：检查完直接弹出下面原来的「确认升级」。升级会重启服务，确认这一步不能省；
+   *    版本过低、正在升级这些情况照页面自己的判断，不弹；
+   *  - log：把更新日志里的历史展开，滚到那里。
+   */
+  const takeIntent = async () => {
+    const intent = takeUpdateIntent();
+    if (intent === 'upgrade' && canUpgradeNow.value) upgradeVisible.value = true;
+    if (intent === 'log') {
+      logOpen.value = true;
+      await nextTick();
+      document
+        .querySelector('#update-log')
+        ?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+  };
+  // 这一页的页签开着（页面不会重新挂载）时从弹窗点进来：重新检查一次再处理
+  watch(updateIntent, (v) => {
+    if (v) load().then(takeIntent);
+  });
+
+  onMounted(async () => {
     loadEdition();
-    load();
-    loadBackups();
+    // 备份列表也等一下：确认框里「升级前自动备份」能不能勾要看它
+    await Promise.all([load(), loadBackups()]);
+    takeIntent();
   });
   onBeforeUnmount(() => {
     stopPolling();
@@ -816,38 +859,5 @@
   }
   .up-reject__ops .el-button + .el-button {
     margin-left: 0;
-  }
-  .update-notes {
-    line-height: 1.8;
-    word-break: break-word;
-  }
-  .update-notes :deep(h1),
-  .update-notes :deep(h2),
-  .update-notes :deep(h3) {
-    font-size: 15px;
-    margin: 8px 0 4px;
-  }
-  .update-notes :deep(ul),
-  .update-notes :deep(ol) {
-    padding-left: 20px;
-    margin: 4px 0;
-  }
-  .update-notes :deep(p) {
-    margin: 4px 0;
-  }
-  .update-notes :deep(code) {
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: var(--el-fill-color);
-    font-size: 12px;
-  }
-  .update-notes :deep(pre) {
-    padding: 8px 10px;
-    border-radius: 4px;
-    background: var(--el-fill-color);
-    overflow-x: auto;
-  }
-  .update-notes :deep(img) {
-    max-width: 100%;
   }
 </style>

@@ -965,6 +965,23 @@ export const enConsole: Record<string, string> = {
   // ---- 企业邮箱、访问密钥 ----
   '最多 {v1} 用户': 'Up to {v1} users',
   用户数不限: 'Any number of users',
+  // ---- 「新版本发布」升级提醒弹窗、更新说明四块（admin/update，两个版本都有） ----
+  "新版本发布": "New version released",
+  "系统已发布新版本，请及时升级。": "A new version has been released. Please update soon.",
+  "这是一次安全更新，修复了安全问题，建议尽快升级。": "This is a security update that fixes security issues. Please update as soon as possible.",
+  "安全更新": "Security update",
+  "新版本发布时间": "Released at",
+  "商业版": "Commercial Edition",
+  "更新内容": "What's new",
+  "稍后处理": "Later",
+  "查看完整更新日志": "View full changelog",
+  "新增功能": "New features",
+  "问题修复": "Fixes",
+  "优化": "Improvements",
+  "升级注意事项": "Before / after you upgrade",
+  "暂无更新说明": "No release notes",
+  "更早版本的更新说明（{n} 段）": "Notes for earlier versions ({n})",
+  "收起更早版本的更新说明": "Hide notes for earlier versions",
 };
 
 /**
