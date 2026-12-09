@@ -218,7 +218,14 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		if periods <= 0 {
 			periods = 1
 		}
-		err = DispatchProvisioner(ctx, si, VerbRenew, requestString(t, "billing_cycle"), map[string]any{"periods": periods})
+		// 拿到这台机器的续费同步锁以后重读实例再续（重试时目标和上游到期日都是此刻的，只补剩下的差）；
+		// 结果（上游原到期日、续了几期，0 = 不用续）记进任务
+		rctx, note := withRenewNote(ctx)
+		err = dispatchRenewLocked(rctx, si.Id, requestString(t, "billing_cycle"),
+			map[string]any{"periods": periods, "prev_expires_at": requestString(t, "prev_expires_at")})
+		if err == nil {
+			result = renewOutcomeResult(note.out)
+		}
 	default:
 		err = fmt.Errorf("unknown verb %q", t.Verb)
 	}
@@ -240,6 +247,10 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		finishTask(ctx, t, entity.TaskStatusSucceeded, result, "")
 	default:
 		attempts := t.Attempts + 1
+		// 插件判断要人处理的（读不到上游到期日、要续的期数超上限……）不再自动重试，直接用尽
+		if errors.Is(err, plugin.ErrNeedsManual) && attempts < t.MaxAttempts {
+			attempts = t.MaxAttempts
+		}
 		final := attempts >= t.MaxAttempts
 		next := time.Now().Add(taskBackoff(attempts))
 		if _, e := globals.DB.Pool.Exec(ctx, `
@@ -283,12 +294,37 @@ func onProvisionFinalFailure(ctx context.Context, si *entity.ServiceInstance, t 
 // syncRemoteOrRetry 续费/变配落库后同步远端：先当场试一次，失败就落任务按退避重试
 // （耗尽后 MONEY-ALERT），不再是记条日志就完事——客户付了钱，上游没动，以前没人知道。
 // 没有远端渠道（manual / 未启用 / 插件不支持该动词）时 Dispatch 直接返回 nil，不落任务。
+//
+// 续费同步（VerbRenew）另外：同一台机器一次只做一个、拿到锁以后重读实例（见 renew_sync.go）；插件判断要人处理的
+// （plugin.ErrNeedsManual）不自动重试，直接落一条用尽的任务并告警一次。
 func syncRemoteOrRetry(ctx context.Context, si *entity.ServiceInstance, verb, taskVerb string, reason string, specs map[string]any, orderID int64, request map[string]any) {
 	if si == nil {
 		return
 	}
-	err := DispatchProvisioner(ctx, si, verb, reason, specs)
+	var err error
+	if verb == VerbRenew {
+		// 当场同步也套上和任务执行器同样的上限（renewInlineTimeout = taskExecTimeout，10 分钟），和 main 的 B4 修复对齐：
+		// 上游很慢、要续几十期时，当场那次不会一直续下去；超时按普通失败落成重试任务，重试时拿锁、先读上游到期日再续。
+		// 不跟着请求取消（管理员关了页面也不会把续到一半的打断；失败时照样能落任务），只受这个上限管。
+		ctx = context.WithoutCancel(ctx)
+		ictx, cancel := context.WithTimeout(ctx, renewInlineTimeout)
+		err = dispatchRenewLocked(ictx, si.Id, reason, specs)
+		cancel()
+	} else {
+		err = DispatchProvisioner(ctx, si, verb, reason, specs)
+	}
 	if err == nil {
+		return
+	}
+	if errors.Is(err, plugin.ErrNeedsManual) {
+		id, e := recordManualRenewTask(ctx, si, taskVerb, orderID, request, err)
+		if e != nil {
+			alert.Moneyf(ctx, alert.ScenarioProvisionFailed,
+				"实例 %d (order=%d) %s 同步上游需要人工处理，且任务没能落库，请到上游核对后手工补做: %v / %v", si.Id, orderID, verb, err, e)
+			return
+		}
+		alert.Moneyf(ctx, alert.ScenarioProvisionFailed,
+			"实例 %d (order=%d) %s 同步上游需要人工处理（不自动重试），任务 %d: %v", si.Id, orderID, verb, id, err)
 		return
 	}
 	alert.Moneyf(ctx, alert.ScenarioProvisionFailed,

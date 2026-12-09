@@ -56,18 +56,12 @@ func runCommand(name string, args []string) int {
 		return cli.InitDB(*check, *dsn)
 
 	case "admin":
-		fs := flag.NewFlagSet("admin", flag.ExitOnError)
-		user := fs.String("user", "", "管理员用户名（默认 admin）")
-		_ = fs.Parse(args)
-		if fs.NArg() < 1 || fs.Arg(0) != "reset-password" {
-			// 参数顺序两种都接受：`admin reset-password --user x` 与 `admin --user x reset-password`
-			rest := fs.Args()
-			if len(rest) == 0 || rest[0] != "reset-password" {
-				fmt.Fprintln(os.Stderr, "用法: admin reset-password [--user 用户名]")
-				return 2
-			}
+		user, ok := cli.ParseAdminArgs(args)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "用法: admin reset-password [--user 用户名]")
+			return 2
 		}
-		return cli.AdminResetPassword(*user)
+		return cli.AdminResetPassword(user)
 
 	case "backup":
 		fs := flag.NewFlagSet("backup", flag.ExitOnError)

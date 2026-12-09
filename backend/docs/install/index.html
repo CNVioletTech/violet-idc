@@ -836,9 +836,18 @@ cd /www/wwwroot/smart &amp;&amp; ./smart initdb --dsn 'postgres://postgres:超�
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">docker exec smart-postgres psql -U backend -d backend_template -tAc \
   "SELECT value FROM config WHERE key='admin.entry_code' AND deleted_at IS NULL"</pre></div>
 
-<h3 id="troubleshoot-5">管理员密码丢了 / 重装后日志里没有账号密码</h3>
-<p>让另一个有权限的管理员在 <span class="ui">系统管理 › 管理员</span> 里重置。所有管理员都进不去时，单文件部署直接在服务器上重置（新密码只打印一次，入口码不变）：</p>
+<h3 id="troubleshoot-5">忘了管理员密码怎么办 / 重装后日志里没有账号密码</h3>
+<p>还有别的管理员能登录的话，让他在 <span class="ui">系统管理 › 管理员</span> 里给你重置。所有管理员都进不去时，在服务器上执行一条命令重置：</p>
+<p><b>单文件 / 宝塔部署</b>：进程序目录（装在别处就换成你的目录）执行：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart admin reset-password</pre></div>
+<p><b>Docker 一键包</b>：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">docker exec smart-backend /app/storage/bin/server admin reset-password</pre></div>
+<p>默认重置的是 <code>admin</code> 这个账号。管理员用户名不是 admin 的，在后面加 <code>--user 用户名</code>，比如 <code>./smart admin reset-password --user 张三</code>（Docker 同样加在最后）。</p>
+<ul>
+<li>新密码<b>只在终端里显示这一次</b>，记下来再关窗口；</li>
+<li>登录后马上改掉（后台首页会一直提醒「仍在使用部署时生成的初始密码」，直到你改了为止）；</li>
+<li>后台入口码<b>不变</b>，还是原来那个（忘了入口码见上一条）。</li>
+</ul>
 <p><b>重装后日志里没有账号密码</b>是同一件事：首次初始化只在<b>数据库里一个管理员都没有</b>时才做。删掉面板里的项目不会删数据库，程序启动看到库里已有管理员就跳过（日志里会有一行说明），密码还是首次安装时那一份。找不回来就用上面的命令重置；或者库里本来没数据的话，执行 <code>DELETE FROM admins;</code> 后重启项目，会重新初始化并打印新账号。</p>
 
 <h3 id="troubleshoot-6">上传文件失败、日志写不进</h3>

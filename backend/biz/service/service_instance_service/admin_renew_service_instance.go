@@ -5,6 +5,7 @@ import (
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/pkg/code"
 	"context"
+	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -34,8 +35,8 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 		reason = *req.Reason
 	}
 
-	ok := s.service_instanceRepo.AdminRenewServiceInstance(ctx, req.Id,
-		adminRenewCycle(req.BillingCycle, string(existing.BillingCycle)), periods, reason)
+	cycle := adminRenewCycle(req.BillingCycle, string(existing.BillingCycle))
+	ok := s.service_instanceRepo.AdminRenewServiceInstance(ctx, req.Id, cycle, periods, reason)
 	if !ok {
 		hlog.CtxErrorf(ctx, "admin renew ServiceInstance failed, id=%v", req.Id)
 		return &resp, code.RenewFailed
@@ -46,6 +47,10 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	if existing.Status == repo.ServiceInstanceStatusExpired {
 		DispatchProvisionerByID(ctx, req.Id, VerbUnsuspend, "renewed")
 	}
+	// 转售上游那一份也按同样的周期和期数续上（摘自 main 5fcca2fe 的做法）：不管是线下收了钱还是送时长，
+	// 上游不续，到期照样停机。先看上游到期日、够了不续；会花上游余额；不需要续费同步的渠道直接算做完；
+	// 失败落任务重试并告警。
+	SyncRenew(ctx, existing, cycle, int(periods), time.Time(existing.ExpiresAt), 0)
 
 	return &resp, code.Success
 }

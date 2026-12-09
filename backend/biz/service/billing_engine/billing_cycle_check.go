@@ -142,6 +142,10 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 				service_instance_service.DispatchProvisionerByID(ctx, e.id,
 					service_instance_service.VerbUnsuspend, "renewed")
 			}
+			// 转售上游（实现了续费同步的渠道）那一份也续一个周期（摘自 main 5fcca2fe 的做法）：以前自动续费只延本地，
+			// 上游到期照样停机 / 删机。先看上游到期日、够了不续（同一天再跑一轮也不会多续）；会花上游余额；
+			// 不需要续费同步的渠道直接算做完；失败落任务重试并告警。
+			service_instance_service.SyncRenewByID(ctx, e.id, e.cycle, 1, e.expiresAt)
 			// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）
 			service_instance_service.ApplyPendingSpecs(ctx, e.id)
 		case err == errInsufficientBalance:

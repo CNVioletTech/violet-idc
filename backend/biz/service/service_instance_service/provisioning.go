@@ -272,8 +272,10 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 	// billing_cycle_check 停机，只把 status 改回 1 而不通知远端，
 	// 用户付了续费的钱机器还停着。
 	wasExpired := false
+	var prevExpires time.Time // 续费前的到期时间：续费同步的上限按它算（见 SyncRenew）
 	if before := siRepo.FindByID(ctx, siID); before != nil {
 		wasExpired = before.Status == repo.ServiceInstanceStatusExpired
+		prevExpires = time.Time(before.ExpiresAt)
 	}
 	if !siRepo.RenewServiceInstance(ctx, siID, string(item.BillingCycle), periods) {
 		return fmt.Errorf("renew service_instance %d failed", siID)
@@ -285,12 +287,10 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 		if wasExpired && existing.Status == repo.ServiceInstanceStatusActive {
 			_ = DispatchProvisioner(ctx, existing, VerbUnsuspend, "renewed", nil)
 		}
-		// 转售上游（实现了 plugin.Renewer 的渠道）要把上游那一份也续上，
+		// 转售上游（实现了续费同步的渠道）要把上游那一份也续上，
 		// 否则客户在这边续了费，上游到期照样停机；其他渠道静默跳过。
-		// 失败落任务重试 + 告警（以前只记日志：客户付了一年，上游一个月没续，没人知道）
-		syncRemoteOrRetry(ctx, existing, VerbRenew, entity.TaskVerbRenew, string(item.BillingCycle),
-			map[string]any{"periods": periods}, ord.Id,
-			map[string]any{"billing_cycle": string(item.BillingCycle), "periods": periods})
+		// 先看上游到期日、够了不续；失败落任务重试 + 告警（以前只记日志：客户付了一年，上游一个月没续，没人知道）
+		SyncRenew(ctx, existing, string(item.BillingCycle), int(periods), prevExpires, ord.Id)
 		snapshotChange(ctx, existing, "renew", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
 		publishServiceEvent(ctx, existing, ord.Id, "renew")
 	}

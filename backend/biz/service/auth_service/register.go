@@ -61,9 +61,17 @@ func (s *AuthService) Register(ctx context.Context, c *app.RequestContext, req *
 		return nil, code.RegisterDisabled
 	}
 
+	ex := bindRegisterExtra(c)
+
 	// 人机验证。排在风控之前：验证码是最便宜的一道闸，不该让脚本先把风控计数打满。
-	if ret := captcha_service.Check(ctx, c, captcha_service.SceneRegister); ret != code.Success {
-		return nil, ret
+	// 带着手机号和短信验证码来的、并且后台开了「发验证码要人机验证」时不再要求（需求表 #9）：注册页发短信和注册共用一个
+	// 人机验证框，发完短信验证框就换了新题，客户填完短信码点注册又被要求重做一遍。发短信那一步已经过了人机验证，
+	// 短信码在后面照样核验（核不过注册不了，每个码最多试 5 次），能证明是人在操作。发码不要人机验证的站点、
+	// 不走短信的注册（只填用户名密码、邮箱验证码）照旧要人机验证。
+	if !smsCodeStandsInForCaptcha(ctx, ex) {
+		if ret := captcha_service.Check(ctx, c, captcha_service.SceneRegister); ret != code.Success {
+			return nil, ret
+		}
 	}
 
 	// 用户协议 / 隐私政策勾选（后台开关 + 存在已发布协议文章时才要求）
@@ -72,7 +80,6 @@ func (s *AuthService) Register(ctx context.Context, c *app.RequestContext, req *
 	}
 
 	// 邮箱 / 手机号：格式 → 强制绑定要求 → 风控 → 未被占用 → 验证码
-	ex := bindRegisterExtra(c)
 	var email, phone string
 	if ex.Email != "" {
 		v, ok := contact.NormalizeEmail(ex.Email)
@@ -215,4 +222,10 @@ func checkRegisterRequire(require, email, phone string) int {
 		}
 	}
 	return code.Success
+}
+
+// smsCodeStandsInForCaptcha 注册请求带的短信验证码能不能顶替人机验证：带了手机号和短信码，并且发码要人机验证
+// （那个短信码是过了人机验证才发出来的）。只看有没有带；码对不对在后面核验，核不过整个注册失败。
+func smsCodeStandsInForCaptcha(ctx context.Context, ex registerExtra) bool {
+	return ex.Phone != "" && ex.SmsCode != "" && captcha_service.Required(ctx, captcha_service.SceneSendCode)
 }

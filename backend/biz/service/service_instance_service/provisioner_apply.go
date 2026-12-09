@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
@@ -174,7 +175,7 @@ func anyToInt64(v any) int64 {
 }
 
 // DispatchProvisioner 对已真实开通的实例执行远端生命周期动词
-// （suspend/unsuspend/terminate/changeplan）。
+// （suspend/unsuspend/terminate/changeplan/renew）。续费同步不要直接调它，走 SyncRenew（带锁、重读、落任务）。
 //
 // 与 Provision 同策略：尽力而为。远端失败记 ERROR 日志并返回错误，但调用方
 // 不应据此回滚本地状态——本地计费状态机优先，远端不一致由状态对账/人工兜底。
@@ -209,8 +210,9 @@ func DispatchProvisioner(ctx context.Context, si *entity.ServiceInstance, verb, 
 			err = pp.ChangePlan(ctx, ref, newSpecs)
 		}
 	case VerbRenew:
+		_, isUntil := pp.(plugin.RenewerUntil)
 		r, ok := pp.(plugin.Renewer)
-		if !ok {
+		if !ok && !isUntil {
 			return nil
 		}
 		periods := 1
@@ -231,6 +233,24 @@ func DispatchProvisioner(ctx context.Context, si *entity.ServiceInstance, verb, 
 			if n > 0 {
 				periods = int(n)
 			}
+		}
+		// 「先看上游到期日，不够才续」（摘自 main ba173734 / d8093c63 的平台侧）：目标是本地实例此刻的到期时间
+		// （执行时重读，重试也是最新的），上游已经不早于它就不续，不够才续、只续差的期数。上游自己续过的不会再续；
+		// 续到一半失败、付款成功但回包丢了，重试时先读到上游已经延长的到期日，只补剩下的。
+		if ru, ok := pp.(plugin.RenewerUntil); ok {
+			until := time.Time(si.ExpiresAt)
+			if until.IsZero() {
+				err = fmt.Errorf("%w：本地实例没有到期时间，算不出上游要续到哪天", plugin.ErrNeedsManual)
+				break
+			}
+			var out *plugin.RenewOutcome
+			out, err = ru.RenewUntil(ctx, ref, plugin.RenewTarget{Until: until, BillingCycle: reason, Periods: periods,
+				LocalFrom: renewLocalFrom(newSpecs["prev_expires_at"], until, reason, periods),
+				Params:    provisionRequestOf(ctx, si).Extra})
+			if err == nil {
+				noteRenewOutcome(ctx, si.Id, out)
+			}
+			break
 		}
 		// 转售类插件要把本地周期翻成上游周期，得带上商品开通参数（renew_cycle / upstream_cycle_id）
 		if rp, ok := pp.(plugin.RenewerWithParams); ok {
