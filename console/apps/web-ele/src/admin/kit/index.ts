@@ -77,6 +77,11 @@ export function hasPermission(value?: null | string | string[]): boolean {
   );
 }
 
+/** 当前管理员是不是超级管理员（角色编码 super_admin，登录时和权限点一起放进了 roles） */
+export function isSuperAdmin(): boolean {
+  return (useUserStore().userInfo?.roles ?? []).includes('super_admin');
+}
+
 /** v-permission="'admin:orders:post'"：没有这个权限点就不渲染这个元素 */
 const permission: Directive<HTMLElement, string | string[] | undefined> = {
   mounted(el, binding) {

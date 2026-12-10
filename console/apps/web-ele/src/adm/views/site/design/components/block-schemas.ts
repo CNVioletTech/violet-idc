@@ -4,6 +4,10 @@
  * 与后端 biz/handler/sitecms/storefront_blocks.go 一一对应：key 是 block_key，
  * 字段名是 payload 里的键，条数与字数上限两边保持一致（后端是准绳，这里只是提前拦）。
  * 加一个栏目：后端加一个 case + 这里加一段定义，界面不用动。
+ *
+ * 这里的栏目名、位置、提示、字段名、分组名都是界面文字，编辑器显示时过一遍 $t；
+ * placeholder 不翻——它们是给官网内容举的例子，或者就是官网的出厂文字。
+ * 2.6.0.0 新加的「官网固定文案」英文词条是齐的（block-schemas.test.ts 盯着）。
  */
 
 export type FieldType =
@@ -27,6 +31,17 @@ export interface BlockField {
   help?: string;
   /** 占满一整行 */
   wide?: boolean;
+  /** 分组小标题：和上一个字段的不一样时，在这个字段前面画一行小标题（字段多的栏目用） */
+  group?: string;
+  /** textarea 的行数，不写是 3 行 */
+  rows?: number;
+  /** textarea「一行一条」的上限：最多几行、每行最多几个字（空行不算，保存前提前拦） */
+  lines?: LineLimit;
+}
+
+export interface LineLimit {
+  count: number;
+  length: number;
 }
 
 export interface BlockSchema {
@@ -38,6 +53,11 @@ export interface BlockSchema {
   max: number;
   /** 存的是单个对象而不是数组（如顶部公告条） */
   single?: boolean;
+  /**
+   * 留空不是「官网上不显示」，而是「官网按出厂的样子显示」（官网固定文案）。只对 single 的栏目有意义：
+   * 表单一直摆着，不用先点「添加」；「删除内容」换成「全部恢复出厂文字」（清空所有格子）。
+   */
+  factory?: boolean;
   sort: number;
   fields: BlockField[];
   blank?: () => Record<string, any>;
@@ -64,6 +84,43 @@ export const BUILTIN_ICONS = [
   { value: 'icons-promo-5', label: '奖杯' },
   { value: 'icons-promo-6', label: '日历' }
 ];
+
+/**
+ * 「一行一条」的多行文本超没超限。空行、行首尾空白不算（后端保存时也会去掉）。
+ * 没超返回 null；行数超了返回 { over: 'count' }；某一行太长返回 { over: 'length', line }（line 从 1 数，不数空行）。
+ * 字数按字符数，和后端一样（一个汉字、一个表情都算 1 个）。
+ */
+export function checkLines(
+  text: unknown,
+  limit: LineLimit
+): null | { over: 'count' } | { over: 'length'; line: number } {
+  const lines = String(text ?? '')
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length > limit.count) return { over: 'count' };
+  const i = lines.findIndex((l) => [...l].length > limit.length);
+  return i < 0 ? null : { over: 'length', line: i + 1 };
+}
+
+/** 官网固定文案里四个步骤的出厂文字（后端 internal/storefront/data.go 的 defaultSteps） */
+const STEP_DEFAULTS = [
+  ['注册账号', '手机号或邮箱注册，几十秒完成'],
+  ['选择配置', '选好规格和时长，价格实时计算'],
+  ['在线支付', '在线付款或用账户余额支付'],
+  ['自动开通', '系统自动开通，在控制台里管理']
+] as const;
+/** 四个步骤的字段名是固定的几句话，写全了英文词表才对得上（不用模板字符串拼） */
+const STEP_LABELS = [
+  ['第 1 步标题', '第 1 步说明'],
+  ['第 2 步标题', '第 2 步说明'],
+  ['第 3 步标题', '第 3 步说明'],
+  ['第 4 步标题', '第 4 步说明']
+] as const;
+const GROUP_PRODUCTS = '首页「热门产品」和产品列表页';
+const GROUP_CONSOLE = '首页「控制台能力」区';
+const GROUP_STEPS = '首页「上云步骤」区';
+const GROUP_ABOUT = '「关于我们」页';
 
 export const BLOCK_SCHEMAS: BlockSchema[] = [
   {
@@ -452,6 +509,131 @@ export const BLOCK_SCHEMAS: BlockSchema[] = [
         placeholder: '公司成立'
       },
       { key: 'desc', label: '说明', type: 'text', max: 60, wide: true }
+    ]
+  },
+  /*
+   * 官网固定文案（2.6.0.0，block_key = home_copy，单个对象）：官网上原来写死的几处文字。
+   * 字段、字数上限和后端 homeCopyBlock / normalizeHomeCopy 一致；placeholder 就是出厂文字
+   * （internal/storefront/data.go 的 default*），哪一格留空官网上那一处就显示它。
+   */
+  {
+    key: 'home_copy',
+    name: '官网固定文案',
+    where:
+      '首页「热门产品」标题下的一句、「控制台能力」区、「上云步骤」区，产品列表页页头的一句，「关于我们」留言框里的提示文字',
+    tip: '这几处是官网自带的文字，说的是「下单后系统自动开通」。卖托管、代办这类要人工开通的业务，可以在这里改成自己的说法，或者把整块关掉。哪一格留空，官网上那一处就用出厂文字（格子里灰色的字）；全部留空，官网和以前一模一样。',
+    max: 1,
+    single: true,
+    factory: true,
+    sort: 34,
+    fields: [
+      {
+        key: 'products_sub',
+        label: '「热门产品」标题下的一句',
+        type: 'text',
+        max: 60,
+        wide: true,
+        group: GROUP_PRODUCTS,
+        placeholder: '分类名、分类名……，下单后系统自动开通',
+        help: '留空时列出前 4 个分类的名字，后面跟一句「下单后系统自动开通」'
+      },
+      {
+        key: 'products_hero',
+        label: '产品列表页页头的一句',
+        type: 'text',
+        max: 60,
+        wide: true,
+        group: GROUP_PRODUCTS,
+        placeholder: '共 {n} 款在售，在线下单，系统自动开通。',
+        help: '可以写 {n}，代表在售商品的数量。访客点了某个分类时，这里照旧显示那个分类的说明'
+      },
+      {
+        key: 'console_hidden',
+        label: '不显示「控制台能力」区',
+        type: 'switch',
+        group: GROUP_CONSOLE,
+        help: '打开后，首页不再出现开关机、重装系统、远程控制台那一块'
+      },
+      {
+        key: 'console_title',
+        label: '标题',
+        type: 'text',
+        max: 30,
+        group: GROUP_CONSOLE,
+        placeholder: '买完之后，在控制台里全都自己来'
+      },
+      {
+        key: 'console_desc',
+        label: '说明',
+        type: 'text',
+        max: 60,
+        wide: true,
+        group: GROUP_CONSOLE,
+        placeholder: '不用发工单等人处理，常用操作在控制台点一下就完成。'
+      },
+      {
+        key: 'console_points',
+        label: '打勾的要点',
+        type: 'textarea',
+        wide: true,
+        rows: 8,
+        lines: { count: 8, length: 20 },
+        group: GROUP_CONSOLE,
+        placeholder:
+          '开机、关机、重启\n重装系统\n网页远程控制台\n修改密码\n用量监控图表\n续费、升级配置\n工单与发票\n余额与账单',
+        help: '一行一条，最多 8 条，每条最多 20 个字'
+      },
+      {
+        key: 'steps_hidden',
+        label: '不显示「上云步骤」区',
+        type: 'switch',
+        group: GROUP_STEPS,
+        help: '打开后，首页不再出现「四步上云」那一块'
+      },
+      {
+        key: 'steps_title',
+        label: '标题',
+        type: 'text',
+        max: 20,
+        group: GROUP_STEPS,
+        placeholder: '四步上云'
+      },
+      {
+        key: 'steps_desc',
+        label: '说明',
+        type: 'text',
+        max: 60,
+        wide: true,
+        group: GROUP_STEPS,
+        placeholder: '不用联系销售，也不用等人工，全程自己在线完成'
+      },
+      ...STEP_DEFAULTS.flatMap(([title, desc], i): BlockField[] => [
+        {
+          key: `step${i + 1}_title`,
+          label: STEP_LABELS[i]![0],
+          type: 'text',
+          max: 10,
+          group: GROUP_STEPS,
+          placeholder: title
+        },
+        {
+          key: `step${i + 1}_desc`,
+          label: STEP_LABELS[i]![1],
+          type: 'text',
+          max: 30,
+          group: GROUP_STEPS,
+          placeholder: desc
+        }
+      ]),
+      {
+        key: 'lead_placeholder',
+        label: '留言框里的提示文字',
+        type: 'text',
+        max: 60,
+        wide: true,
+        group: GROUP_ABOUT,
+        placeholder: '简单说说你的需求，比如产品类型、数量、配置要求和预算'
+      }
     ]
   }
 ];

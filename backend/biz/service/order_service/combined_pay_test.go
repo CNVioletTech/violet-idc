@@ -23,7 +23,6 @@ func TestCombinedPay_HoldCompleteAndRelease(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	pool := globals.DB.Pool
 	ts := time.Now().UnixNano()
@@ -77,10 +76,10 @@ func TestCombinedPay_HoldCompleteAndRelease(t *testing.T) {
 	if got.Status != 0 || money.Cmp(string(got.PaidAmount), "30") != 0 {
 		t.Fatalf("抵扣后订单应仍待支付、paid_amount=30：%+v", got)
 	}
-	if err := s.createPayment(ctx, o1.Id, tenantID, "60.00", "alipay", "PAYT1", "pending", "CNY", "60.00"); err != nil {
+	if err := s.createPayment(ctx, o1.Id, tenantID, "60.00", "alipay", "PAYT1", "pending", "CNY", "60.00", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if s.findReusablePayment(ctx, o1.Id, "alipay") != "PAYT1" {
+	if s.findReusablePayment(ctx, o1.Id, "alipay", "", "", false) != "PAYT1" {
 		t.Error("按剩余金额应能复用待支付单")
 	}
 	if err := CompleteGatewayPayment(ctx, o1.Id, "alipay", "60.00"); err != nil {
@@ -194,7 +193,6 @@ func TestCombinedPay_ConcurrentHoldDoesNotOvercharge(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newCombinedPayFixture(ctx, t, "60")
 	defer cleanup()
@@ -235,7 +233,7 @@ func TestCombinedPay_ConcurrentHoldDoesNotOvercharge(t *testing.T) {
 		t.Fatalf("paid_amount 应为 60：%s", got.PaidAmount)
 	}
 	// 一张按旧差额（90）建出来的网关单被付掉：不得置为已支付，paid_amount 不得超过应付
-	if err := s.createPayment(ctx, o.Id, f.tenantID, "90.00", "alipay", "PAYCCOLD", "pending", "CNY", "90.00"); err != nil {
+	if err := s.createPayment(ctx, o.Id, f.tenantID, "90.00", "alipay", "PAYCCOLD", "pending", "CNY", "90.00", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := CompleteGatewayPayment(ctx, o.Id, "alipay", "90.00"); err == nil {
@@ -261,7 +259,6 @@ func TestCancel_RefusedWhenGatewaySettled(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newCombinedPayFixture(ctx, t, "20")
 	defer cleanup()
@@ -271,7 +268,7 @@ func TestCancel_RefusedWhenGatewaySettled(t *testing.T) {
 	if part, _, rc := s.holdBalanceForOrder(ctx, o.Id, f.tenantID, "PAYCSB"); rc != code.OrderSuccess || part != "20.00" {
 		t.Fatalf("hold: %s %d", part, rc)
 	}
-	if err := s.createPayment(ctx, o.Id, f.tenantID, "30.00", "alipay", "PAYCS", "pending", "CNY", "30.00"); err != nil {
+	if err := s.createPayment(ctx, o.Id, f.tenantID, "30.00", "alipay", "PAYCS", "pending", "CNY", "30.00", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	// 模拟 handleGatewayPaid 已把支付单落定、还没来得及调 CompleteGatewayPayment
@@ -307,7 +304,6 @@ func TestRelease_UsesConvertedPaidAmount(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newCombinedPayFixture(ctx, t, "30")
 	defer cleanup()
@@ -338,7 +334,6 @@ func TestPayOrder_ZeroPayableCompletes(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newCombinedPayFixture(ctx, t, "0")
 	defer cleanup()

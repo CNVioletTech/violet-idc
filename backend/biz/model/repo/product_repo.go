@@ -39,6 +39,14 @@ type ProductRepo interface {
 	// ListProductUnderCategory 管理端商品列表按分类筛选，含子分类的商品（点一级分类 = 整组）。
 	// 只认管理端列表实际会传的筛选项：name / category_id / resource_type_id / status。
 	ListProductUnderCategory(ctx context.Context, req *ProductFindListReq) *ProductFindListResp
+	// ListProductAdmin 管理端商品列表：ListProductUnderCategory 的口径 + 上游来源筛选（product_in_use.go）
+	ListProductAdmin(ctx context.Context, req *ProductFindListReq, f ProductSourceFilter) *ProductFindListResp
+	// ListDeletedProducts 已删除商品列表（按删除时间倒序）
+	ListDeletedProducts(ctx context.Context, page, limit int32, name string) *ProductFindListResp
+	// FindByIDIncludingDeleted / FindByIDsIncludingDeleted 已软删的商品也取：只给实例侧（开通 / 续费 /
+	// 变配 / 重装 / 实例详情）用，新下单、公开详情仍用 FindByID。
+	FindByIDIncludingDeleted(ctx context.Context, id int64) *entity.Product
+	FindByIDsIncludingDeleted(ctx context.Context, ids []int64) map[int64]*entity.Product
 
 	// ---------- ProductCategory ----------
 
@@ -156,7 +164,29 @@ func categorySubtreeSQL(ph string, enabledOnly bool) string {
 	) SELECT id FROM sub`
 }
 
-// ListPublicProduct 用户端商品列表（仅 status=1 上架）。
+// buyerVisibleCategoriesSQL 买家看得见的分类：没删、启用，一路往上没删的各级上级也都启用；上级被删（或没有上级）
+// 的按一级算。与 product_service.BuildCategoryNav（控制台目录 / 商店的分类导航）、CategoryHidden（下单、加购、
+// 结算拦「商品不可购买」）同一口径。UNION 去重，parent_id 写成环的脏数据也不会无限递归（环上的分类到不了，算看不见）。
+const buyerVisibleCategoriesSQL = `WITH RECURSIVE vis AS (
+		SELECT c.id FROM product_categories c
+		 WHERE c.deleted_at IS NULL AND COALESCE(c.status, 1) = 1
+		   AND (COALESCE(c.parent_id, 0) = 0 OR c.parent_id = c.id
+		        OR NOT EXISTS (SELECT 1 FROM product_categories up WHERE up.id = c.parent_id AND up.deleted_at IS NULL))
+		UNION
+		SELECT c.id FROM product_categories c JOIN vis ON c.parent_id = vis.id
+		 WHERE c.deleted_at IS NULL AND COALESCE(c.status, 1) = 1
+	) SELECT id FROM vis`
+
+// BuyerVisibleProductCond 买家侧商品目录的过滤条件（2.6.0.0 跟进 #14）：商品所在分类买家看得见（没挂分类的也算）。
+// col 是商品的分类列，如 "category_id"、"p.category_id"。不带占位符，原生 SQL 和 pgq.Expr 都能直接拼。
+//
+// 买家侧的目录接口（控制台 / 访客选购和概览页推荐 /catalog/overview、公开商品列表 /products 与开放接口、
+// 官网商品投影、下游魔方的商品列表）都要加；后台商品列表（代客下单选商品）不加——代客下单不拦分类可见性。
+func BuyerVisibleProductCond(col string) string {
+	return "(COALESCE(" + col + ", 0) = 0 OR " + col + " IN (" + buyerVisibleCategoriesSQL + "))"
+}
+
+// ListPublicProduct 用户端商品列表（仅 status=1 上架，且所在分类买家看得见，见 BuyerVisibleProductCond）。
 // category_id 筛选含子分类：点一级分类看到的是整组商品（商店 / 开放 API 同一口径）。
 func (r *ProductRepoImpl) ListPublicProduct(ctx context.Context, req *ListPublicProductReq) *ProductFindListResp {
 	page, limit := postgres.ClampPage(req.Page, req.Limit)
@@ -168,6 +198,9 @@ func (r *ProductRepoImpl) ListPublicProduct(ctx context.Context, req *ListPublic
 	// 仅上架商品
 	sb = sb.Where(pgq.Expr("status = ?", 1))
 	countSb = countSb.Where(pgq.Expr("status = ?", 1))
+	// 分类被删 / 停用 / 上级停用的商品买家不能新购（下单回 60723），列表里也不列
+	sb = sb.Where(pgq.Expr(BuyerVisibleProductCond("category_id")))
+	countSb = countSb.Where(pgq.Expr(BuyerVisibleProductCond("category_id")))
 
 	if req.CategoryId != nil && *req.CategoryId > 0 {
 		in := "category_id IN (" + categorySubtreeSQL("?", true) + ")"

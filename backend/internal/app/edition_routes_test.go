@@ -46,6 +46,8 @@ func TestEditionRoutes(t *testing.T) {
 		"GET /api/v1/site/version", "GET /api/v1/product-lines", "POST /api/v1/cart/checkout",
 		"GET /api/v1/admin/icp-filings", "GET /api/v1/admin/promotions", "GET /api/v1/admin/license/status",
 		"GET /api/v1/admin/update/check", "POST /pvecloud/webhook",
+		// 2.6.0.0 实名：后台手工设置实名状态与变更记录两版都有
+		"POST /api/v1/admin/tenants/:id/real-name-status", "GET /api/v1/admin/tenants/:id/real-name-status/logs",
 	}
 	commercial := []string{
 		"GET /api/v1/admin/console-ui", "GET /api/v1/domain/availability", "GET /api/v1/mail/editions",
@@ -54,7 +56,11 @@ func TestEditionRoutes(t *testing.T) {
 		"GET /api/v1/referral/my", "GET /api/v1/admin/real-name/pending", "GET /api/v1/admin/fapiao-requests",
 		"GET /api/v1/contracts", "GET /api/v1/admin/risk/blacklists", "GET /api/v1/admin/reports/summary",
 		"GET /api/v1/admin/insight/advices", "GET /api/v1/admin/health/scores", "GET /api/v1/admin/migration/jobs",
-		"POST /api/v1/admin/products/import-upstream",
+		"POST /api/v1/admin/products/import-upstream", "POST /api/v1/admin/products/upstream-batch/preview",
+		"GET /api/v1/admin/products/upstream-batch/jobs/:id",
+		// 2.6.0.0 实名：商品「实名要求」、实名认证「全部记录」只商业版
+		"GET /api/v1/admin/products/:id/realname-policy", "PUT /api/v1/admin/products/:id/realname-policy",
+		"GET /api/v1/admin/real-name/records",
 	}
 	for _, k := range shared {
 		if !have[k] {

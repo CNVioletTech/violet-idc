@@ -416,7 +416,8 @@
         icon: RefreshLeft,
         tone: 'warning',
         sub: t('退款申请待处理'),
-        to: '/finance/refunds'
+        // 退款审批并进了审批中心：直达审批中心的退款这一类
+        to: '/finance/approvals?type=refund'
       },
       {
         label: 'MRR',

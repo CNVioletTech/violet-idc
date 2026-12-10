@@ -23,7 +23,7 @@ export const enBiz: Record<string, string> = {
   '，将调用原支付渠道退款。':
     ', the original payment channel will be called to issue the refund.',
   '，金额': ', amount ',
-  '，通过后该租户实名状态将变为「已认证」。':
+  '，通过后该租户实名状态将变为「已实名」。':
     '. Once approved, the verification status of this tenant becomes "Verified".',
   '，已上架': ', published',
   '，优惠 {cur}{off}（券作用于 {cur}{base} 的适用商品）':
@@ -2506,7 +2506,6 @@ export const enBiz: Record<string, string> = {
   '未启用自定义模板，使用内置样式':
     'No custom template enabled; using the built-in style',
   未签名: 'Unsigned',
-  未认证: 'Not verified',
   未生成: 'Not generated',
   未实名: 'Not verified',
   未探测: 'Not probed',
@@ -2849,7 +2848,7 @@ export const enBiz: Record<string, string> = {
   已复制: 'Copied',
   '已复制 {v1}': 'Copied {v1}',
   '已复制为「{v1}（副本）」，默认下架':
-    'Copied as "{v1} (copy)", unpublished by default',
+    'Copied as "{v1} (copy)", unlisted by default',
   已更新: 'Updated',
   '已挂载，重启后从光盘启动':
     'Mounted — the instance will boot from the disc after a restart',
@@ -2899,7 +2898,6 @@ export const enBiz: Record<string, string> = {
   已全部标记为已读: 'All marked as read',
   已确认到账: 'Payment confirmed',
   已确认放款: 'Payout confirmed',
-  已认证: 'Verified',
   已删除: 'Deleted',
   '已删除 {n} 条已读消息': 'Deleted {n} read messages',
   已删除的实例: 'Deleted instances',
@@ -3792,5 +3790,11 @@ export const enBiz: Record<string, string> = {
   '平台默认：不提醒。': 'Platform default: no alert.',
   '低于 {amount} 元时提醒': 'alert below {amount}',
   '（平台默认）': ' (platform default)',
-  留空则自动生成: 'Leave empty to generate automatically'
+  留空则自动生成: 'Leave empty to generate automatically',
+  // 单个导入（跟随上游）预览：要导入后到计价页手填价格的规格（后端 specs[].needs_manual_price）
+  '有 {v1} 个规格要导入后到计价页手填价格，不填就等于白送':
+    '{v1} specs need prices set manually on the pricing page after import; otherwise those options are effectively free',
+  要手填价格: 'Manual price needed',
+  '缺价的周期：{v1}': 'Cycles without a price: {v1}',
+  所有周期: 'all cycles'
 };

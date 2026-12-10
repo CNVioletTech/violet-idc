@@ -56,11 +56,23 @@ function loadEnglish(): Promise<void> {
       EN_FILES[`../../adm/i18n/lang/${name}.ts`]?.() as
         | Promise<Record<string, Record<string, string>>>
         | undefined;
-    const [biz, extra] = await Promise.all([
+    // 其余 en-*.ts 是跟着某一块功能走的词条（default 导出），按 glob 有几个合几个：只属于商业版页面的
+    // （如 en-approval-flows.ts）开源社区版导出时会和页面一起删掉；两个版本都有的功能也可以单放一个（en-realname.ts）
+    const pages = Object.keys(EN_FILES).filter(
+      (k) => !/\/en-(?:biz|console)\.ts$/.test(k),
+    );
+    const [biz, extra, ...more] = await Promise.all([
       load('en-biz'),
       load('en-console'),
+      ...pages.map(
+        (k) => EN_FILES[k]!() as Promise<{ default?: Record<string, string> }>,
+      ),
     ]);
-    addMessages('en', { ...biz?.enBiz, ...extra?.enConsole });
+    addMessages('en', {
+      ...biz?.enBiz,
+      ...extra?.enConsole,
+      ...Object.assign({}, ...more.map((m) => m?.default ?? {})),
+    });
     railNames = extra?.enRail ?? {};
   })();
   return enLoading;

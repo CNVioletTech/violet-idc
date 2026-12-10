@@ -60,7 +60,8 @@ async function setup({
   const { createPinia, setActivePinia } = await import('pinia');
   setActivePinia(createPinia());
   const { useAccessStore } = await import('@vben/stores');
-  const { customerAuthEntry, isGuestTab } = await import('./guest');
+  const { customerAuthEntry, customerReturnEntry, isGuestTab } =
+    await import('./guest');
   const access = useAccessStore();
   if (token) access.setAccessToken('cookie-session');
   access.setIsAccessChecked(checked);
@@ -74,6 +75,7 @@ async function setup({
   return {
     access,
     customerAuthEntry,
+    customerReturnEntry,
     isGuestTab,
     openSite,
     opts: { home: HOME, openSite, probe, reenter },
@@ -284,5 +286,125 @@ describe('customerAuthEntry：?back=（从官网页面过来）', () => {
     expect(openSite).not.toHaveBeenCalled();
     // 进控制台不经过官网，不在这里写
     expect(localStorage.getItem('sf-authed')).toBeNull();
+  });
+});
+
+/**
+ * 同一个浏览器先登录管理员、再打开客户的开通结果页：新开的标签页沿用「最近用过的身份」（后台），
+ * 以前按管理员生成路由，后台没有 /pay/…，看到的是 404。
+ */
+describe('customerReturnEntry（付完款跳回来的页面只属于客户端）', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  const RESULT = '/pay/ORD20261208001/result?via=alipay';
+
+  it('哪些算回跳页：付款页、开通结果页、充值页、实名认证页；别的不算', async () => {
+    const { isCustomerReturnPath } = await import('./guest');
+    for (const p of [
+      '/pay/ORD20261208001',
+      '/pay/ORD20261208001/result',
+      '/billing/recharge',
+      '/account/realname',
+    ])
+      expect(isCustomerReturnPath(p)).toBe(true);
+    for (const p of [
+      '/pay',
+      '/pay/',
+      '/pay/ORD1/result/x',
+      '/pay/ORD1/other',
+      '/payments',
+      '/finance/payments',
+      '/billing/orders',
+      '/dashboard',
+      '/buy/11',
+    ])
+      expect(isCustomerReturnPath(p)).toBe(false);
+  });
+
+  it('管理员最后登录过、客户也登录着：新标签页打开开通结果页，切成客户端，不记成访客', async () => {
+    const { access, customerReturnEntry, isGuestTab, probe } = await setup({
+      admin: true,
+      customer: true,
+    });
+    expect(await customerReturnEntry(loc(RESULT), probe)).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(1);
+    // 只改这个标签页：守卫接下来按客户生成路由，/pay/… 就在里面
+    expect(sessionStorage.getItem(MODE_KEY)).toBe('user');
+    // 最近用过的身份、共用的登录标记都不动：后台的标签页照常用
+    expect(localStorage.getItem(MODE_KEY)).toBe('admin');
+    expect(access.accessToken).toBe('cookie-session');
+    expect(isGuestTab()).toBe(false);
+  });
+
+  it('只登着管理员：切成客户端并记成访客（守卫接着送去客户登录页），共用标记不动', async () => {
+    const { access, customerReturnEntry, isGuestTab, probe } = await setup({
+      admin: true,
+    });
+    expect(await customerReturnEntry(loc(RESULT), probe)).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(MODE_KEY)).toBe('user');
+    expect(isGuestTab()).toBe(true);
+    expect(localStorage.getItem(MODE_KEY)).toBe('admin');
+    expect(access.accessToken).toBe('cookie-session');
+  });
+
+  it('谁都没登录、上次用的是后台：切成客户端（去的是客户登录页，不是后台入口），不问后端', async () => {
+    const { customerReturnEntry, isGuestTab, probe } = await setup({
+      admin: true,
+      token: false,
+    });
+    expect(await customerReturnEntry(loc(RESULT), probe)).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(MODE_KEY)).toBe('user');
+    expect(isGuestTab()).toBe(false);
+  });
+
+  it('付款页、充值页、实名认证页同样处理', async () => {
+    for (const path of [
+      '/pay/ORD20261208001',
+      '/billing/recharge',
+      '/account/realname',
+    ]) {
+      sessionStorage.clear();
+      const { customerReturnEntry, probe } = await setup({
+        admin: true,
+        customer: true,
+      });
+      expect(await customerReturnEntry(loc(path), probe)).toBe(true);
+      expect(sessionStorage.getItem(MODE_KEY)).toBe('user');
+    }
+  });
+
+  it('这个标签页本来就是客户端：什么都不做', async () => {
+    const { customerReturnEntry, isGuestTab, probe } = await setup({
+      customer: true,
+    });
+    expect(await customerReturnEntry(loc(RESULT), probe)).toBe(false);
+    expect(probe).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(MODE_KEY)).toBeNull();
+    expect(isGuestTab()).toBe(false);
+  });
+
+  it('不是回跳页（后台自己的页面）：不动身份', async () => {
+    const { customerReturnEntry, probe } = await setup({ admin: true });
+    expect(await customerReturnEntry(loc('/finance/payments'), probe)).toBe(
+      false,
+    );
+    expect(probe).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(MODE_KEY)).toBeNull();
+  });
+
+  it('已经按管理员生成了路由的标签页里页面内跳转：不管', async () => {
+    const { customerReturnEntry, probe } = await setup({
+      admin: true,
+      checked: true,
+      tabMode: 'admin',
+    });
+    expect(await customerReturnEntry(loc(RESULT), probe)).toBe(false);
+    expect(probe).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(MODE_KEY)).toBe('admin');
   });
 });

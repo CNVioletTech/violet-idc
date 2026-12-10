@@ -1,0 +1,1754 @@
+/*
+ * 管理后台的经典版样式（草稿）。全部挂在 html.adm-shell 下面，只在管理后台生效（见 look.ts）。
+ * 照着原来经典版后台的样子自己写的：尺寸、颜色是在经典版页面上量出来的数
+ * （reports/admin-layout-2026-11-30/tools/measure.json），没有用经典版组件库的样式文件。
+ *
+ * Vben 的组件大多是 Tailwind 工具类加组件内样式，选择器前面都带 html.adm-shell，靠多一层类盖过去。
+ */
+
+/* ---------- 底色 ---------- */
+html.adm-shell:not(.dark) {
+  /* 页面底色 #f0f2f5 */
+  --background-deep: 216 20% 95%;
+}
+
+/* ---------- 顶栏 ---------- */
+html.adm-shell header.bg-header {
+  padding-left: 0;
+  border-bottom: 0;
+  box-shadow: inset 0 -1px 0 hsl(var(--border) / 70%);
+}
+
+html.adm-shell .as-hl,
+html.adm-shell .as-hr,
+html.adm-shell .as-he {
+  display: flex;
+  align-items: center;
+}
+
+html.adm-shell .as-hl {
+  padding-left: 8px;
+}
+
+html.adm-shell .as-tool {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: hsl(var(--foreground) / 80%);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell .as-tool:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--accent));
+}
+
+/* 搜索框：经典版顶栏没有搜索，新版的全局搜索保留，收窄放在右边 */
+html.adm-shell header .hd-search {
+  width: auto;
+  margin-right: 6px;
+  margin-left: 0;
+}
+
+html.adm-shell header .hd-search .gs-box {
+  width: 200px;
+  height: 32px;
+}
+
+html.adm-shell header .hd-search kbd {
+  display: none;
+}
+
+/* 顶部菜单、混合菜单：顶栏要放菜单，搜索收成一个放大镜，点开再输 */
+html.adm-shell:is(.adm-layout-top, .adm-layout-mix)
+  header
+  .hd-search:not(.open) {
+  width: auto;
+  min-width: 0;
+}
+
+html.adm-shell:is(.adm-layout-top, .adm-layout-mix)
+  header
+  .hd-search:not(.open)
+  .gs-box {
+  display: none;
+}
+
+html.adm-shell:is(.adm-layout-top, .adm-layout-mix)
+  header
+  .hd-search:not(.open)
+  .gs-fab {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell:is(.adm-layout-top, .adm-layout-mix)
+  header
+  .hd-search:not(.open)
+  .gs-fab
+  svg {
+  width: 16px;
+  height: 16px;
+}
+
+html.adm-shell:is(.adm-layout-top, .adm-layout-mix)
+  header
+  .hd-search.open
+  .gs-box {
+  width: 260px;
+}
+
+/* 顶栏上的菜单（顶部菜单、混合菜单）：横排，项之间留小一点 */
+html.adm-shell .vben-menu.is-horizontal {
+  --menu-item-margin-x: 2px;
+  --menu-item-padding-x: 14px;
+  --menu-item-height: 40px;
+}
+
+/* 头像后面的名字 */
+html.adm-shell .hd-user {
+  margin-right: 4px;
+  margin-left: -4px;
+  color: hsl(var(--foreground) / 88%);
+}
+
+/* 暗色开关：小号滑块，左边太阳、右边月亮 */
+html.adm-shell .as-dark {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  margin: 0 6px;
+  cursor: pointer;
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  border-radius: 11px;
+  transition: background 0.2s;
+}
+
+html.adm-shell .as-dark i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: hsl(var(--foreground) / 70%);
+  background: hsl(var(--background));
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  transition: left 0.2s;
+}
+
+html.adm-shell .as-dark.on {
+  background: hsl(var(--primary) / 25%);
+}
+
+html.adm-shell .as-dark.on i {
+  left: 20px;
+}
+
+html.adm-shell .as-more {
+  margin-right: 6px;
+}
+
+/* 主色顶栏 */
+html.adm-shell.adm-header-primary header.bg-header {
+  color: #fff;
+  background: hsl(var(--primary));
+  box-shadow: none;
+}
+
+html.adm-shell.adm-header-primary header.bg-header .as-tool,
+html.adm-shell.adm-header-primary header.bg-header .hd-user,
+html.adm-shell.adm-header-primary header.bg-header .vben-breadcrumb ol,
+html.adm-shell.adm-header-primary header.bg-header .vben-breadcrumb span,
+html.adm-shell.adm-header-primary header.bg-header button {
+  color: #fff;
+}
+
+html.adm-shell.adm-header-primary header.bg-header .as-tool:hover {
+  background: rgb(255 255 255 / 15%);
+}
+
+/* ---------- 面包屑：⌂ / 交易与账务 / 订单管理 ---------- */
+html.adm-shell .vben-breadcrumb {
+  margin-left: 4px;
+}
+
+html.adm-shell .vben-breadcrumb ol {
+  gap: 0;
+  font-size: 14px;
+  color: hsl(var(--foreground) / 55%);
+}
+
+html.adm-shell .vben-breadcrumb li > span {
+  color: hsl(var(--foreground) / 88%);
+}
+
+/* 分隔符：箭头换成斜杠 */
+html.adm-shell .vben-breadcrumb li > li:has(> svg) {
+  margin: 0 8px;
+}
+
+html.adm-shell .vben-breadcrumb li > li > svg {
+  display: none;
+}
+
+html.adm-shell .vben-breadcrumb li > li:has(> svg)::before {
+  color: hsl(var(--foreground) / 35%);
+  content: '/';
+}
+
+/* 只有第一项（首页）留图标，文字藏起来；其余各项只要文字 */
+html.adm-shell
+  .vben-breadcrumb
+  li:not(:first-child)
+  a
+  svg:not(.lucide-chevron-right),
+html.adm-shell .vben-breadcrumb li:not(:first-child) > span svg {
+  display: none;
+}
+
+html.adm-shell .vben-breadcrumb li:first-child a .flex-center {
+  font-size: 0;
+}
+
+html.adm-shell .vben-breadcrumb ol > li:first-child:not(:last-child)::after {
+  margin: 0 8px;
+  color: hsl(var(--foreground) / 35%);
+  content: '/';
+}
+
+html.adm-shell .vben-breadcrumb li:first-child a svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---------- 侧栏 ---------- */
+html.adm-shell aside > .bg-sidebar {
+  border-right: 0;
+  box-shadow: 1px 0 3px rgb(0 21 41 / 8%);
+}
+
+/*
+ * 顶上的 logo 和站名。混合菜单时 logo 在顶栏上，侧栏第一个子元素就是菜单的滚动区，
+ * 要排除掉，不然菜单项也被当成 logo 加粗、改内边距
+ */
+html.adm-shell aside > div > div:first-child:not(.vben-scrollbar) a {
+  gap: 6px;
+  padding: 0 4px 0 8px;
+}
+
+html.adm-shell aside > div > div:first-child:not(.vben-scrollbar) a img {
+  width: 30px;
+  height: 30px;
+}
+
+html.adm-shell aside > div > div:first-child:not(.vben-scrollbar) a span {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+  white-space: nowrap;
+}
+
+/* 菜单项：40px 高、14px 字、左右各留 6px、圆角 6px（改 Vben 菜单自己的变量） */
+html.adm-shell .vben-menu,
+html.adm-shell .vben-menu__popup-container {
+  --menu-font-size: 14px;
+  --menu-item-height: 40px;
+  --menu-item-padding-y: 0px;
+  --menu-item-popup-padding-y: 0px;
+  --menu-item-margin-x: 6px;
+  --menu-item-margin-y: 4px;
+  --menu-item-radius: 6px;
+  --menu-item-icon-size: 15px;
+}
+
+html.adm-shell .vben-menu.is-vertical {
+  padding: 4px 0;
+}
+
+html.adm-shell .vben-menu .vben-menu-item,
+html.adm-shell .vben-menu .vben-sub-menu-content {
+  border-radius: 6px;
+}
+
+/* 选中的页面：浅主色底 + 主色字 */
+html.adm-shell:not(.adm-sidebar-dark) .vben-menu .vben-menu-item.is-active {
+  font-weight: 400;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 10%);
+}
+
+/* 选中页面所在的组：组名也变主色 */
+html.adm-shell:not(.adm-sidebar-dark)
+  .vben-menu
+  .vben-sub-menu.is-active
+  > .vben-sub-menu-content {
+  color: hsl(var(--primary));
+  background: transparent;
+}
+
+/* 暗色侧栏：选中项是整块主色 */
+html.adm-shell.adm-sidebar-dark .vben-menu .vben-menu-item.is-active {
+  color: #fff;
+  background: hsl(var(--primary));
+}
+
+/* ---------- 多页签 ---------- */
+html.adm-shell section:has([data-tab-item]) {
+  border-bottom: 0;
+  box-shadow: 0 1px 4px rgb(0 21 41 / 8%);
+}
+
+html.adm-shell [data-tab-item] {
+  border: 0 !important;
+}
+
+html.adm-shell [data-tab-item] span {
+  font-size: 14px;
+}
+
+html.adm-shell [data-tab-item].is-active span {
+  font-weight: 600;
+}
+
+/* 首页页签（工作台）：只放一个房子图标，不能关 */
+html.adm-shell [data-tab-item].affix-tab .lucide-pin {
+  display: none;
+}
+
+html.adm-shell [data-tab-item].affix-tab span,
+html.adm-shell [data-tab-item].affix-tab .vben-icon,
+html.adm-shell [data-tab-item].affix-tab svg {
+  display: none;
+}
+
+html.adm-shell [data-tab-item].affix-tab {
+  width: 48px;
+}
+
+html.adm-shell [data-tab-item].affix-tab .mx-3 {
+  width: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+html.adm-shell [data-tab-item].affix-tab .mx-3::before {
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  content: '';
+  background: currentcolor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'/%3E%3Cpath d='M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* 默认、圆点：当前页签浅主色底，顶上两个圆角，贴着下沿 */
+html.adm-shell:is(.adm-tab-default, .adm-tab-dot) [data-tab-item] {
+  margin-top: 4px;
+  border-radius: 10px 10px 0 0;
+}
+
+html.adm-shell:is(.adm-tab-default, .adm-tab-dot) [data-tab-item].is-active {
+  background: hsl(var(--primary) / 10%);
+}
+
+html.adm-shell.adm-tab-dot [data-tab-item].is-active span::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 2px;
+  content: '';
+  background: hsl(var(--primary));
+  border-radius: 50%;
+}
+
+/* 标签：一个个圆角小块 */
+html.adm-shell.adm-tab-tag [data-tab-item] {
+  height: 30px;
+  margin: 5px 2px 0 4px;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-tab-tag [data-tab-item].is-active {
+  background: hsl(var(--primary) / 10%);
+}
+
+/* 卡片：页签栏是页面底色，页签是白色卡片 */
+html.adm-shell.adm-tab-card section:has([data-tab-item]) {
+  background: hsl(var(--background-deep));
+  box-shadow: none;
+}
+
+html.adm-shell.adm-tab-card [data-tab-item] {
+  height: 30px;
+  margin: 5px 2px 0 6px;
+  background: hsl(var(--background));
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-tab-card [data-tab-item].is-active {
+  background: hsl(var(--background));
+}
+
+/* ---------- 页脚：一行链接 + 一行版权（admin-footer.vue） ---------- */
+html.adm-shell footer {
+  background: transparent;
+}
+
+html.adm-shell .as-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 14px;
+  color: hsl(var(--foreground) / 40%);
+}
+
+html.adm-shell .as-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  justify-content: center;
+}
+
+html.adm-shell .as-footer a {
+  color: hsl(var(--foreground) / 45%);
+}
+
+html.adm-shell .as-footer a:hover {
+  color: hsl(var(--primary));
+}
+
+/* ---------- logo ---------- */
+
+/* 「只显示 logo」：logo 图里已经带了站名（顶栏、侧栏的菜单项不算） */
+html.adm-shell.adm-logo-only
+  aside
+  > div
+  > div:first-child:not(.vben-scrollbar)
+  a
+  span,
+html.adm-shell.adm-logo-only header a:not(.vben-menu-item) span {
+  display: none;
+}
+
+/* ---------- 侧栏彩色图标：一级菜单的图标各自一种颜色 ---------- */
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li
+  > :is(a, div)
+  .vben-menu__icon {
+  box-sizing: content-box;
+  padding: 4px;
+  margin-left: -4px;
+  color: #fff;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n + 1)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #3b82f6;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n + 2)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #10b981;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n + 3)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #f59e0b;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n + 4)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #8b5cf6;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n + 5)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #ef4444;
+}
+
+html.adm-shell.adm-colorful
+  .vben-menu.is-vertical
+  > li:nth-child(6n)
+  > :is(a, div)
+  .vben-menu__icon {
+  background: #06b6d4;
+}
+
+/* ---------- 路由切换动画：放大渐变、缩小渐变（另外几种 Vben 自带） ---------- */
+.zoom-in-enter-active,
+.zoom-in-leave-active,
+.zoom-out-enter-active,
+.zoom-out-leave-active {
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
+}
+
+.zoom-in-enter-from,
+.zoom-out-leave-to {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.zoom-in-leave-to,
+.zoom-out-enter-from {
+  opacity: 0;
+  transform: scale(1.04);
+}
+
+/* ---------- 皮肤：几套自己配的颜色（不用图片） ---------- */
+
+/* 清新主题：页面底色带一点青绿的渐变，侧栏顶栏半透明白 */
+html.adm-shell.adm-skin-fresh:not(.dark) main {
+  background: linear-gradient(160deg, #eef7f6 0%, #f3f6fb 45%, #f6f3fb 100%);
+}
+
+html.adm-shell.adm-skin-fresh:not(.dark)
+  :is(aside > .bg-sidebar, header.bg-header, section:has([data-tab-item])) {
+  background: rgb(255 255 255 / 82%);
+  backdrop-filter: blur(6px);
+}
+
+/* 现代主题：侧栏是主色，菜单白字 */
+html.adm-shell.adm-skin-modern:not(.dark) aside > .bg-sidebar,
+html.adm-shell.adm-skin-modern:not(.dark) aside .vben-menu {
+  --menu-background-color: transparent;
+
+  color: #fff;
+  background: hsl(var(--primary));
+}
+
+html.adm-shell.adm-skin-modern:not(.dark)
+  aside
+  :is(.vben-menu-item, .vben-sub-menu-content, a span) {
+  color: rgb(255 255 255 / 88%);
+}
+
+html.adm-shell.adm-skin-modern:not(.dark)
+  aside
+  .vben-menu
+  .vben-menu-item.is-active,
+html.adm-shell.adm-skin-modern:not(.dark)
+  aside
+  .vben-menu
+  .vben-menu-item.is-active
+  span {
+  color: hsl(var(--primary));
+  background: #fff;
+}
+
+html.adm-shell.adm-skin-modern:not(.dark)
+  aside
+  .vben-menu
+  .vben-sub-menu.is-active
+  > .vben-sub-menu-content {
+  color: #fff;
+}
+
+html.adm-shell.adm-skin-modern:not(.dark)
+  aside
+  :is(.vben-menu-item, .vben-sub-menu-content):hover {
+  background: rgb(255 255 255 / 14%);
+}
+
+/* 极光渐变：顶栏和侧栏是一道紫蓝粉的渐变，页面底色很淡的同色调 */
+html.adm-shell.adm-skin-aurora:not(.dark) header.bg-header {
+  color: #fff;
+  background: linear-gradient(90deg, #6d5dfc 0%, #3b82f6 55%, #ec4899 100%);
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-aurora:not(.dark)
+  header.bg-header
+  :is(.as-tool, .hd-user, .vben-breadcrumb ol, .vben-breadcrumb span, button) {
+  color: #fff;
+}
+
+html.adm-shell.adm-skin-aurora:not(.dark) aside > .bg-sidebar {
+  background: linear-gradient(180deg, #f4f1ff 0%, #eef5ff 60%, #fdf1f7 100%);
+}
+
+html.adm-shell.adm-skin-aurora:not(.dark) aside .vben-menu {
+  --menu-background-color: transparent;
+
+  background: transparent;
+}
+
+html.adm-shell.adm-skin-aurora:not(.dark) main {
+  background: linear-gradient(160deg, #f5f3ff 0%, #f1f6ff 50%, #fdf4f9 100%);
+}
+
+/* 深蓝科技：侧栏和顶栏是深蓝，选中项亮蓝 */
+html.adm-shell.adm-skin-tech:not(.dark) aside > .bg-sidebar,
+html.adm-shell.adm-skin-tech:not(.dark) aside .vben-menu,
+html.adm-shell.adm-skin-tech:not(.dark) header.bg-header {
+  --menu-background-color: transparent;
+
+  color: #dbe7ff;
+  background: #0d1b36;
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-tech:not(.dark)
+  :is(
+    aside :is(.vben-menu-item, .vben-sub-menu-content, a span),
+    header.bg-header
+      :is(
+        .as-tool,
+        .hd-user,
+        .vben-breadcrumb ol,
+        .vben-breadcrumb span,
+        button
+      )
+  ) {
+  color: rgb(219 231 255 / 88%);
+}
+
+html.adm-shell.adm-skin-tech:not(.dark)
+  aside
+  .vben-menu
+  .vben-menu-item.is-active,
+html.adm-shell.adm-skin-tech:not(.dark)
+  aside
+  .vben-menu
+  .vben-menu-item.is-active
+  span {
+  color: #fff;
+  background: hsl(var(--primary));
+}
+
+html.adm-shell.adm-skin-tech:not(.dark)
+  aside
+  :is(.vben-menu-item, .vben-sub-menu-content):hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+html.adm-shell.adm-skin-tech:not(.dark)
+  aside
+  .vben-menu
+  .vben-sub-menu.is-active
+  > .vben-sub-menu-content {
+  color: #fff;
+}
+
+/* ---------- 列表页：卡片、工具栏、表格、分页 ---------- */
+
+/* 卡片不描边，四周留 20px，表格不贴边（经典版的列表卡片） */
+html.adm-shell .kit-card {
+  border-color: transparent;
+}
+
+html.adm-shell .kit-card__body > .kit-pro-table {
+  padding: 8px 20px 16px;
+}
+
+html.adm-shell .kit-card__body > .kit-pro-table > .kit-pro-table__bar {
+  padding: 8px 0;
+}
+
+html.adm-shell
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__bar
+  + .el-table,
+html.adm-shell
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__tabs
+  + .el-table {
+  border-top: 0;
+}
+
+html.adm-shell .kit-card__body > .kit-pro-table > .kit-pro-table__pager {
+  justify-content: center;
+  padding: 12px 0 0;
+  border-top: 0;
+}
+
+html.adm-shell
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__pager
+  .el-pagination {
+  flex: none;
+}
+
+html.adm-shell .kit-card__body > .kit-pro-table > .el-table:first-child,
+html.adm-shell .kit-card__body > .kit-pro-table > .el-table:last-child {
+  border-radius: 0;
+}
+
+/* 状态页签（全部 / 待支付…）：紧凑一点 */
+html.adm-shell .kit-pro-table__tabs {
+  padding: 0 !important;
+}
+
+/* 筛选栏：筛选条件、状态下拉框、查询 / 重置、页面的按钮（新建…）排成一行，顺序和经典版一样 */
+html.adm-shell .kit-pro-table__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+html.adm-shell .kit-pro-table__filters > .el-space {
+  display: contents;
+}
+
+html.adm-shell .kit-pro-table__filters > .el-space > .el-space__item {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+html.adm-shell
+  .kit-pro-table__filters
+  > .el-space
+  > .el-space__item:has(> .el-button) {
+  order: 3;
+}
+
+html.adm-shell .kit-pro-table__filters > .kit-status-select {
+  order: 2;
+}
+
+html.adm-shell .kit-pro-table__filters > :not(.el-space, .kit-status-select) {
+  order: 4;
+}
+
+/* 工具栏右边的小工具：不描边的图标 */
+html.adm-shell .kit-pro-table__tool {
+  width: 24px;
+  height: 24px;
+  color: hsl(var(--foreground) / 70%);
+  background: none;
+  border: 0;
+}
+
+/* 表格密度（工具栏的「密度」） */
+html.adm-shell.adm-ui
+  .kit-pro-table.is-density-small
+  .el-table__body
+  .el-table__cell {
+  padding: 3px 0;
+}
+
+html.adm-shell.adm-ui
+  .kit-pro-table.is-density-large
+  .el-table__body
+  .el-table__cell {
+  padding: 14px 0;
+}
+
+/* 工具栏的「全屏」：表格铺满整个窗口 */
+html.adm-shell .kit-pro-table.is-maximized {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  padding: 16px 20px !important;
+  overflow: auto;
+  background: hsl(var(--background));
+}
+
+.kit-col-set {
+  display: flex;
+  flex-direction: column;
+}
+
+.kit-col-set .el-checkbox {
+  height: 28px;
+  margin-right: 0;
+}
+
+/* 表头：14px 粗体、深灰字、浅灰底，41px 高 */
+html.adm-shell.adm-ui .el-table thead th.el-table__cell,
+html.adm-shell.adm-ui .el-table thead th.el-table__cell.is-leaf {
+  padding: 8px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgb(0 0 0 / 60%);
+  background: #f7f7f7;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+html.adm-shell.adm-ui .el-table thead .el-table__cell .cell {
+  line-height: 24px;
+  color: rgb(0 0 0 / 60%);
+  background: #f7f7f7;
+}
+
+html.adm-shell.dark.adm-ui .el-table thead th.el-table__cell,
+html.adm-shell.dark.adm-ui .el-table thead th.el-table__cell.is-leaf,
+html.adm-shell.dark.adm-ui .el-table thead .el-table__cell .cell {
+  color: hsl(var(--foreground) / 70%);
+  background: hsl(var(--accent));
+  border-color: hsl(var(--border));
+}
+
+/* 表格行：41px 高 */
+html.adm-shell.adm-ui .el-table .el-table__cell {
+  padding: 8px 0;
+}
+
+html.adm-shell.adm-ui .el-table .cell {
+  line-height: 24px;
+}
+
+html.adm-shell.adm-ui .el-table {
+  --el-table-border-color: #f0f0f0;
+}
+
+html.adm-shell.dark.adm-ui .el-table {
+  --el-table-border-color: hsl(var(--border));
+  --el-table-row-hover-bg-color: hsl(var(--accent));
+}
+
+/* 标签：小号、方角、描边、透明底，没有圆点 */
+html.adm-shell.adm-ui .el-table .el-tag {
+  --el-tag-border-radius: 4px;
+
+  min-height: 20px;
+  padding: 0 6px;
+  line-height: 18px;
+  background: transparent;
+  border: 1px solid currentcolor;
+}
+
+html.adm-shell.adm-ui .el-table .el-tag::before {
+  display: none !important;
+}
+
+/* ---------- 弹窗 ---------- */
+html.adm-shell.adm-ui {
+  --el-overlay-color-lighter: rgb(0 0 0 / 45%);
+}
+
+html.adm-shell.adm-ui .el-dialog {
+  --el-dialog-box-shadow: 0 2px 10px 2px rgb(0 0 0 / 10%);
+}
+
+html.adm-shell.adm-ui .el-dialog__header {
+  padding: 16px 48px 8px 20px;
+  border-bottom: 0;
+}
+
+html.adm-shell.adm-ui .el-dialog__body {
+  padding: 16px 20px;
+}
+
+html.adm-shell.adm-ui .el-dialog__footer {
+  padding: 8px 20px 16px;
+  border-top: 0;
+}
+
+html.adm-shell.adm-ui .el-form-item__label {
+  font-size: 14px;
+  color: hsl(var(--foreground) / 88%);
+}
+
+/* 单选按钮：选中是整块主色 */
+html.adm-shell.adm-ui .el-radio-button {
+  --el-radio-button-checked-bg-color: var(--el-color-primary);
+  --el-radio-button-checked-text-color: #fff;
+  --el-radio-button-checked-border-color: var(--el-color-primary);
+}
+
+html.adm-shell.adm-ui .el-radio-button.is-active .el-radio-button__inner {
+  font-weight: 500;
+}
+
+/* ---------- 主题风格设置面板 ---------- */
+.as-set .el-drawer__header {
+  padding: 14px 16px;
+  margin-bottom: 0;
+  font-size: 15px;
+  font-weight: 600;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.as-set .el-drawer__body {
+  padding: 12px 16px 20px;
+}
+
+.as-seg {
+  display: flex;
+  padding: 3px;
+  margin-bottom: 14px;
+  background: hsl(var(--muted));
+  border-radius: 6px;
+}
+
+.as-seg button {
+  flex: 1;
+  height: 28px;
+  font-size: 13px;
+  color: hsl(var(--foreground) / 70%);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.as-seg button.on {
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.as-thumbs {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.as-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  padding: 0;
+  font-size: 12px;
+  color: hsl(var(--foreground) / 80%);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+/* 缩略图：浅灰底的小窗口，左边一条是侧栏、上边一条是顶栏 */
+.as-thumb {
+  position: relative;
+  display: block;
+  width: 52px;
+  height: 38px;
+  overflow: hidden;
+  background: #f0f2f5;
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.as-thumb .s {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 14px;
+  background: #fff;
+}
+
+.as-thumb .h {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 14px;
+  height: 9px;
+  background: #fff;
+}
+
+.as-thumb .t {
+  display: none;
+}
+
+.as-thumb.dark .s {
+  background: #001529;
+}
+
+.as-thumb.head .s {
+  background: #fff;
+}
+
+.as-thumb.head.dark .h,
+.as-thumb.head.dark .s {
+  background: #001529;
+}
+
+.as-thumb.head.dark .s {
+  top: 9px;
+}
+
+.as-thumb.head.dark .h {
+  left: 0;
+}
+
+.as-thumb.head.primary .h {
+  left: 0;
+  background: hsl(var(--primary));
+}
+
+.as-thumb.head.primary .s {
+  top: 9px;
+}
+
+.as-thumb.top .s {
+  display: none;
+}
+
+.as-thumb.top .h {
+  left: 0;
+  background: #001529;
+}
+
+.as-thumb.mix .h {
+  left: 0;
+  background: #001529;
+}
+
+.as-thumb.mix .s {
+  top: 9px;
+}
+
+.as-thumb.double .s {
+  width: 8px;
+  background: #fff;
+  box-shadow: 8px 0 0 #fafafa;
+}
+
+.as-thumb.double.dark .s {
+  background: #001529;
+  box-shadow: 8px 0 0 #fff;
+}
+
+.as-thumb.double .h {
+  left: 16px;
+}
+
+.as-thumb.primary .h {
+  background: hsl(var(--primary));
+}
+
+.as-thumb.narrow::after {
+  position: absolute;
+  inset: 13px 8px 4px 22px;
+  content: '';
+  background: #fff;
+  border-radius: 2px;
+}
+
+.as-thumb.cards .t {
+  position: absolute;
+  top: 11px;
+  left: 18px;
+  display: block;
+  width: 10px;
+  height: 4px;
+  background: #fff;
+  border-radius: 1px;
+  box-shadow: 13px 0 0 #fff;
+}
+
+.as-thumb .ok {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  color: hsl(var(--primary));
+}
+
+.as-thumb.big {
+  width: 100%;
+  height: 56px;
+}
+
+.as-thumb.big .s {
+  width: 20px;
+}
+
+.as-thumb.big .h {
+  left: 20px;
+  height: 12px;
+}
+
+.as-thumb.big.head .h,
+.as-thumb.big.top .h,
+.as-thumb.big.mix .h {
+  left: 0;
+}
+
+.as-thumb.big.mix .s,
+.as-thumb.big.primary .s {
+  top: 12px;
+}
+
+.as-thumb.big.primary .h {
+  left: 0;
+}
+
+.as-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.as-colors > button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+  border: 0;
+  border-radius: 4px;
+}
+
+.as-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  font-size: 14px;
+  color: hsl(var(--foreground) / 88%);
+}
+
+.as-group {
+  padding-top: 12px;
+  margin-top: 8px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: hsl(var(--foreground) / 45%);
+  border-top: 1px solid hsl(var(--border));
+}
+
+.as-reset {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.as-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 14px;
+}
+
+.as-presets .as-pick.on {
+  color: hsl(var(--primary));
+}
+
+.as-presets .as-pick.on .as-thumb {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 1px;
+}
+
+/* 手机宽度：侧栏是抽屉，Vben 自己在顶栏放了打开抽屉的按钮，我们的收起按钮不重复放 */
+@media (max-width: 767px) {
+  html.adm-shell .as-hl .as-tool:first-child {
+    display: none;
+  }
+}
+
+/* 紧凑侧栏、彩色图标的缩略图 */
+.as-thumb.slim .s {
+  width: 8px;
+}
+
+.as-thumb.slim .h {
+  left: 8px;
+}
+
+.as-thumb.colorful .t {
+  position: absolute;
+  top: 16px;
+  left: 4px;
+  display: block;
+  width: 10px;
+  height: 4px;
+  background: #3b82f6;
+  border-radius: 1px;
+  box-shadow:
+    0 7px 0 #10b981,
+    0 14px 0 #f59e0b,
+    0 21px 0 #8b5cf6;
+}
+
+/* 皮肤的缩略图 */
+.as-skin {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 64px;
+  overflow: hidden;
+  background: #f0f2f5;
+  border-radius: 6px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+}
+
+.as-skin .s {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 22px;
+  background: #fff;
+}
+
+.as-skin .h {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 22px;
+  height: 12px;
+  background: #fff;
+}
+
+.as-skin .c {
+  position: absolute;
+  inset: 18px 8px 8px 30px;
+  background: #fff;
+  border-radius: 3px;
+}
+
+.as-skin .ok {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  color: hsl(var(--primary));
+}
+
+.as-skin--fresh {
+  background: linear-gradient(160deg, #e3f4f1, #eef1fb 55%, #f3edfb);
+}
+
+.as-skin--fresh :is(.s, .h) {
+  background: rgb(255 255 255 / 75%);
+}
+
+.as-skin--modern .s {
+  background: hsl(var(--primary));
+}
+
+.as-skin--aurora {
+  background: linear-gradient(160deg, #f1eeff, #eaf2ff 55%, #fceef6);
+}
+
+.as-skin--aurora .h {
+  left: 0;
+  background: linear-gradient(90deg, #6d5dfc, #3b82f6 55%, #ec4899);
+}
+
+.as-skin--aurora .s {
+  top: 12px;
+  background: #f3f0ff;
+}
+
+.as-skin--tech :is(.s, .h) {
+  background: #0d1b36;
+}
+
+.as-presets .as-pick.on .as-skin {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 1px;
+}
+
+/* ---------- 列表页铺满一屏：卡片撑到页脚上面，翻页条贴底（经典版的列表页） ---------- */
+html.adm-shell .kit-page.is-flex-table {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 54px - 40px - 76px);
+}
+
+html.adm-shell.adm-no-tabs .kit-page.is-flex-table {
+  min-height: calc(100vh - 54px - 76px);
+}
+
+html.adm-shell .kit-page.is-flex-table > .kit-card.is-flex-table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+html.adm-shell
+  .kit-page.is-flex-table
+  > .kit-card.is-flex-table
+  > .kit-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+html.adm-shell .kit-card.is-flex-table > .kit-card__body > .kit-pro-table {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+html.adm-shell
+  .kit-card.is-flex-table
+  > .kit-card__body
+  > .kit-pro-table
+  > .el-table {
+  flex: 1;
+}
+
+/* ---------- 空状态：灰色的小图，不用彩色的 3D 图标 ---------- */
+html.adm-shell.adm-ui .el-empty__image:not(:has(img)) {
+  width: 72px;
+  height: auto;
+  background: none;
+}
+
+html.adm-shell.adm-ui .el-empty__image:not(:has(img)) svg {
+  display: block;
+}
+
+html.adm-shell.adm-ui .el-empty__image img {
+  opacity: 0.32;
+  filter: grayscale(1);
+}
+
+html.adm-shell .kit-empty img,
+html.adm-shell .el-table__empty-block img {
+  width: 64px;
+  height: auto;
+  opacity: 0.32;
+  filter: grayscale(1);
+}
+
+/* ---------- 统计卡（StatGrid）：左上名称、下面大数字，右上一个浅色底的小图标 ---------- */
+html.adm-shell .sg-card {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+}
+
+/* 直接放在页面灰底上的统计卡不描边；放在白色卡片里的（详情页）留着边 */
+html.adm-shell .kit-page > .sg > .sg-card {
+  border-color: transparent;
+}
+
+html.adm-shell .sg-card .sg-main {
+  display: flex;
+  flex-direction: column;
+}
+
+html.adm-shell .sg-card .sg-label {
+  order: -1;
+  margin-bottom: 6px;
+  font-size: 14px;
+  color: hsl(var(--foreground) / 60%);
+}
+
+html.adm-shell .sg-card .sg-art {
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  background: hsl(var(--primary) / 8%);
+  border-radius: 6px;
+}
+
+html.adm-shell .sg-card .sg-medal {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+/* ---------- 详情页最上面那张卡：白底，不画渐变和大图标 ---------- */
+html.adm-shell .kit-hero {
+  background: hsl(var(--card));
+  border-color: transparent;
+}
+
+html.adm-shell .kit-hero > img {
+  display: none;
+}
+
+html.adm-shell .kit-fact,
+html.adm-shell .kit-stat {
+  border-color: transparent;
+}
+
+/* 插件管理的分类按钮 */
+html.adm-shell .kit-status-chips {
+  margin: 12px 12px 0;
+}
+
+/* ---------- 按钮颜色：经典版里「新建」「快速新建」这类是绿色，不并到主色 ---------- */
+html.adm-shell.adm-ui .el-button--success:not(.is-plain, .is-link, .is-text) {
+  --el-button-bg-color: #52c41a;
+  --el-button-border-color: #52c41a;
+  --el-button-hover-bg-color: #73d13d;
+  --el-button-hover-border-color: #73d13d;
+  --el-button-active-bg-color: #389e0d;
+  --el-button-active-border-color: #389e0d;
+  --el-button-disabled-bg-color: #b7eb8f;
+  --el-button-disabled-border-color: #b7eb8f;
+}
+
+/* 浅色按钮（plain）按经典版带一圈同色描边 */
+html.adm-shell.adm-ui .el-button.is-plain:not(.is-disabled) {
+  --el-button-border-color: var(--el-button-hover-border-color);
+}
+
+/* ---------- 详情页顶上：「← 租户管理」返回列表，不画「租户管理 / smoke_u3」 ---------- */
+html.adm-shell .kit-crumb > :not(a:first-child) {
+  display: none;
+}
+
+html.adm-shell .kit-crumb > a:first-child::before {
+  margin-right: 4px;
+  content: '←';
+}
+
+html.adm-shell .kit-crumb > a:first-child {
+  font-size: 14px;
+  font-weight: 500;
+  color: hsl(var(--foreground) / 85%);
+}
+
+/* ---------- 统计卡：一行能放几张就放几张（详情页摘要一行六张，和经典版一样） ---------- */
+html.adm-shell .sg {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) !important;
+}
+
+/* ---------- 暗黑模式 ----------
+ * 后台的组件样式（admin/kit/theme.css）为了浅色写死了一批颜色：浅色底的状态色、表头底色、边线、
+ * Element Plus 的浅色梯度。暗黑模式下换成深色底上看得清的一套：状态色调亮一点，浅色底改成半透明的同色，
+ * 梯度用和卡片底色混出来的颜色（color-mix）。 */
+html.adm-shell.dark.adm-ui {
+  --k-ink-2: hsl(var(--foreground) / 82%);
+  --k-ink-3: hsl(var(--foreground) / 60%);
+  --k-line-2: hsl(var(--border) / 70%);
+  --k-head: hsl(var(--accent));
+  --k-ok: #3fb27f;
+  --k-ok-soft: rgb(63 178 127 / 16%);
+  --k-warn: #e5a15c;
+  --k-warn-soft: rgb(229 161 92 / 16%);
+  --k-bad: #f07070;
+  --k-bad-soft: rgb(240 112 112 / 16%);
+  --k-plain: hsl(var(--foreground) / 75%);
+  --k-plain-soft: hsl(var(--accent));
+  --el-text-color-placeholder: hsl(var(--foreground) / 40%);
+  --el-text-color-disabled: hsl(var(--foreground) / 35%);
+  --el-border-color-hover: hsl(var(--foreground) / 30%);
+  --el-fill-color-light: hsl(var(--accent));
+  --el-fill-color: hsl(var(--accent));
+  --el-fill-color-blank: hsl(var(--card));
+  --el-disabled-bg-color: hsl(var(--accent));
+  --el-bg-color: hsl(var(--card));
+  --el-bg-color-overlay: hsl(var(--popover));
+  --el-mask-color: rgb(0 0 0 / 60%);
+  --el-box-shadow-light: 0 8px 24px rgb(0 0 0 / 40%);
+  --el-overlay-color-lighter: rgb(0 0 0 / 55%);
+
+  /* 状态色的浅色梯度：和卡片底色混，越往后越接近底色 */
+  --as-mix: hsl(var(--card));
+  --el-color-primary-light-3: color-mix(
+    in srgb,
+    var(--el-color-primary) 75%,
+    var(--as-mix)
+  );
+  --el-color-primary-light-5: color-mix(
+    in srgb,
+    var(--el-color-primary) 55%,
+    var(--as-mix)
+  );
+  --el-color-primary-light-7: color-mix(
+    in srgb,
+    var(--el-color-primary) 35%,
+    var(--as-mix)
+  );
+  --el-color-primary-light-8: color-mix(
+    in srgb,
+    var(--el-color-primary) 25%,
+    var(--as-mix)
+  );
+  --el-color-primary-light-9: color-mix(
+    in srgb,
+    var(--el-color-primary) 15%,
+    var(--as-mix)
+  );
+  --el-color-success-dark-2: #57c493;
+  --el-color-success-light-3: color-mix(
+    in srgb,
+    var(--k-ok) 75%,
+    var(--as-mix)
+  );
+  --el-color-success-light-5: color-mix(
+    in srgb,
+    var(--k-ok) 55%,
+    var(--as-mix)
+  );
+  --el-color-success-light-7: color-mix(
+    in srgb,
+    var(--k-ok) 35%,
+    var(--as-mix)
+  );
+  --el-color-success-light-8: color-mix(
+    in srgb,
+    var(--k-ok) 25%,
+    var(--as-mix)
+  );
+  --el-color-warning-dark-2: #f0b97f;
+  --el-color-warning-light-3: color-mix(
+    in srgb,
+    var(--k-warn) 75%,
+    var(--as-mix)
+  );
+  --el-color-warning-light-5: color-mix(
+    in srgb,
+    var(--k-warn) 55%,
+    var(--as-mix)
+  );
+  --el-color-warning-light-7: color-mix(
+    in srgb,
+    var(--k-warn) 35%,
+    var(--as-mix)
+  );
+  --el-color-warning-light-8: color-mix(
+    in srgb,
+    var(--k-warn) 25%,
+    var(--as-mix)
+  );
+  --el-color-danger-dark-2: #f59595;
+  --el-color-danger-light-3: color-mix(
+    in srgb,
+    var(--k-bad) 75%,
+    var(--as-mix)
+  );
+  --el-color-danger-light-5: color-mix(
+    in srgb,
+    var(--k-bad) 55%,
+    var(--as-mix)
+  );
+  --el-color-danger-light-7: color-mix(
+    in srgb,
+    var(--k-bad) 35%,
+    var(--as-mix)
+  );
+  --el-color-danger-light-8: color-mix(
+    in srgb,
+    var(--k-bad) 25%,
+    var(--as-mix)
+  );
+  --el-color-error-dark-2: #f59595;
+  --el-color-error-light-3: color-mix(in srgb, var(--k-bad) 75%, var(--as-mix));
+  --el-color-error-light-5: color-mix(in srgb, var(--k-bad) 55%, var(--as-mix));
+  --el-color-error-light-7: color-mix(in srgb, var(--k-bad) 35%, var(--as-mix));
+  --el-color-error-light-8: color-mix(in srgb, var(--k-bad) 25%, var(--as-mix));
+  --el-color-info-dark-2: hsl(var(--foreground) / 90%);
+  --el-color-info-light-3: hsl(var(--foreground) / 55%);
+  --el-color-info-light-5: hsl(var(--foreground) / 40%);
+  --el-color-info-light-7: hsl(var(--foreground) / 25%);
+  --el-color-info-light-8: hsl(var(--foreground) / 18%);
+}
+
+/* 浅色写死的几处：进度条底槽、圆环底槽、上传框、文档正文 */
+html.adm-shell.dark.adm-ui .el-progress-bar__outer {
+  background: hsl(var(--accent));
+}
+
+html.adm-shell.dark.adm-ui .el-progress-circle__track {
+  stroke: hsl(var(--accent));
+}
+
+html.adm-shell.dark.adm-ui
+  :is(.el-upload, .el-upload-dragger, .el-upload--picture-card) {
+  background: hsl(var(--accent));
+}
+
+html.adm-shell.dark .wb-hero {
+  background: linear-gradient(
+    100deg,
+    hsl(var(--card)) 0%,
+    hsl(var(--primary) / 14%) 100%
+  );
+}
+
+/* 开发文档、插件市场里的 Markdown 正文：用的是浅色版的 GitHub 样式，暗黑模式下换底色和字色 */
+html.adm-shell.dark .markdown-body {
+  color: hsl(var(--foreground) / 88%);
+  background: transparent;
+}
+
+html.adm-shell.dark .markdown-body :is(h1, h2, h3, h4, h5, h6, strong, b) {
+  color: hsl(var(--foreground));
+  border-color: hsl(var(--border));
+}
+
+html.adm-shell.dark .markdown-body :is(pre, code, tt, .highlight pre, kbd) {
+  color: hsl(var(--foreground) / 90%);
+  background: hsl(var(--accent));
+}
+
+html.adm-shell.dark .markdown-body table :is(th, td) {
+  border-color: hsl(var(--border));
+}
+
+html.adm-shell.dark .markdown-body table tr {
+  background: transparent;
+  border-color: hsl(var(--border));
+}
+
+html.adm-shell.dark .markdown-body table tr:nth-child(2n) {
+  background: hsl(var(--accent) / 50%);
+}
+
+html.adm-shell.dark .markdown-body :is(hr, blockquote) {
+  color: hsl(var(--foreground) / 60%);
+  background-color: transparent;
+  border-color: hsl(var(--border));
+}
+
+html.adm-shell.dark .markdown-body a {
+  color: hsl(var(--primary));
+}
+
+/* ---------- 2026-12 导航：顶栏 9 个入口 + 侧栏按小组分段（admin/menu.ts） ---------- */
+
+/* 侧栏小组标题：菜单里的一项（地址是 /<入口>/_<小组>，见 router/routes/modules/admin.ts），画成一行灰字，点不了 */
+html.adm-shell .vben-menu.is-vertical a.vben-menu-item[href*='/_'] {
+  height: auto;
+  min-height: 0;
+  padding-top: 14px;
+  padding-bottom: 4px;
+  margin-bottom: 0;
+  font-size: 12px !important;
+  color: hsl(var(--foreground) / 45%);
+  pointer-events: none;
+  cursor: default;
+  background: transparent !important;
+}
+
+html.adm-shell .vben-menu.is-vertical a.vben-menu-item[href*='/_'] span {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* 第一组的标题紧贴侧栏顶上 */
+html.adm-shell
+  .vben-menu.is-vertical
+  > a.vben-menu-item[href*='/_']:first-child {
+  padding-top: 6px;
+}
+
+/* 暗色侧栏上的小组标题 */
+html.adm-shell.adm-sidebar-dark
+  .vben-menu.is-vertical
+  a.vben-menu-item[href*='/_'] {
+  color: rgb(255 255 255 / 45%);
+}
+
+/* 侧栏收起成一列图标时不放小组标题 */
+html.adm-shell .vben-menu.is-collapse a.vben-menu-item[href*='/_'] {
+  display: none;
+}
+
+/* 顶栏上的入口只放字，不放图标（图标留给左侧菜单布局） */
+html.adm-shell header .vben-menu.is-horizontal .vben-menu__icon {
+  display: none;
+}
+
+/*
+ * 顶栏入口两两一组：工作台｜客户 财务｜商品 交付｜服务 营销｜站点 系统。
+ * 在每组最后一个入口后面画一条竖线（入口的地址见 admin/menu.ts）
+ */
+html.adm-shell
+  header
+  .vben-menu.is-horizontal
+  :is(
+    a.vben-menu-item[href$='/dashboard'],
+    a.vben-menu-item[href$='/fin'],
+    a.vben-menu-item[href$='/deliver'],
+    a.vben-menu-item[href$='/mkt']
+  ) {
+  margin-right: 14px;
+  overflow: visible;
+}
+
+html.adm-shell
+  header
+  .vben-menu.is-horizontal
+  :is(
+    a.vben-menu-item[href$='/dashboard'],
+    a.vben-menu-item[href$='/fin'],
+    a.vben-menu-item[href$='/deliver'],
+    a.vben-menu-item[href$='/mkt']
+  )::after {
+  position: absolute;
+  top: 50%;
+  right: -8px;
+  width: 1px;
+  height: 14px;
+  content: '';
+  background: hsl(var(--foreground) / 18%);
+  transform: translateY(-50%);
+}
+
+html.adm-shell.adm-header-primary
+  header
+  .vben-menu.is-horizontal
+  a.vben-menu-item::after {
+  background: rgb(255 255 255 / 35%);
+}
+
+/*
+ * 菜单项的「字标」（admin/text-icon.ts）：没有图标的页面拿名字的第一个字当图标，
+ * 只在侧栏收起成一列时显示，其余地方（展开的侧栏、页签、面包屑）都不显示
+ */
+html.adm-shell .adm-text-icon {
+  display: none;
+}
+
+html.adm-shell .vben-menu.is-collapse .adm-text-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  color: hsl(var(--foreground) / 75%);
+  background: hsl(var(--foreground) / 6%);
+  border-radius: 6px;
+}
+
+html.adm-shell .vben-menu.is-collapse .is-active .adm-text-icon,
+html.adm-shell .vben-menu.is-collapse .vben-menu-item.is-active .adm-text-icon {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 12%);
+}
+
+html.adm-shell.adm-sidebar-dark .vben-menu.is-collapse .adm-text-icon {
+  color: rgb(255 255 255 / 85%);
+  background: rgb(255 255 255 / 12%);
+}

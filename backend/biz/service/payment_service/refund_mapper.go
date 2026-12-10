@@ -46,6 +46,33 @@ func enrichRefundInfo(info *payment.RefundInfo, row *entity.Refund) {
 	if info.RejectReason == "" && row.Status == refundStatusRejected {
 		info.RejectReason = string(row.Remark)
 	}
+	// 退款方式（original 原路退回 / balance 退到余额）：申请时另存在 extra.refund_method，
+	// 审批 / 驳回不会动它。这个字段上线之前的老退款单只在 remark 里有，而且审批或驳回后就被
+	// 备注覆盖了：还没处理的老单从 remark 取，已处理的老单取不到、留空（不回填）。
+	if info.RefundMethod == "" {
+		info.RefundMethod = refundMethodFromRow(row)
+	}
+}
+
+// refunds.status 0 待审核 / 1 已批准 / 2 处理中：还没被审批备注覆盖
+const (
+	refundStatusPendingValue    int16 = 0
+	refundStatusProcessingValue int16 = 2
+)
+
+func refundMethodFromRow(row *entity.Refund) string {
+	if m, ok := row.Extra.(map[string]any); ok {
+		if s, ok := m["refund_method"].(string); ok && s != "" {
+			return s
+		}
+	}
+	if row.Status >= refundStatusPendingValue && row.Status <= refundStatusProcessingValue {
+		switch r := string(row.Remark); r {
+		case "original", "balance":
+			return r
+		}
+	}
+	return ""
 }
 
 // fillPaymentRelatedOne 把 related_type/related_id 这一对「多态外键」摊平成

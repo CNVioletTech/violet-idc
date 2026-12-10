@@ -2,7 +2,7 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button @click="$router.push('/customer/open-api')">{{
+      <el-button type="primary" @click="$router.push('/customer/open-api')">{{
         $t('管理 API Key')
       }}</el-button>
     </template>

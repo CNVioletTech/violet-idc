@@ -1,6 +1,8 @@
 import { initPreferences } from '@vben/preferences';
 import { unmountGlobalLoading } from '@vben/utils';
 
+import { adminPreferences, startAdminLook } from './admin/shell/look';
+import { isAdminMode } from './console/mode';
 import { overridesPreferences } from './preferences';
 
 /**
@@ -13,11 +15,14 @@ async function initApplication() {
   const appVersion = import.meta.env.VITE_APP_VERSION;
   const namespace = `${import.meta.env.VITE_APP_NAMESPACE}-${appVersion}-${env}`;
 
-  // app偏好设置初始化
+  // app偏好设置初始化。这个标签页是管理后台的话，用经典版样式的那套（admin/shell/look.ts），
+  // 免得先按客户端的样子画出来再变
+  const admin = isAdminMode();
   await initPreferences({
     namespace,
-    overrides: overridesPreferences,
+    overrides: admin ? adminPreferences() : overridesPreferences,
   });
+  if (admin) startAdminLook();
 
   // 启动应用并挂载
   // vue应用主要逻辑及视图

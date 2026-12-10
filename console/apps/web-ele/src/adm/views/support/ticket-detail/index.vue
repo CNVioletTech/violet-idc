@@ -436,7 +436,7 @@
     line-height: 1.7;
     overflow-wrap: break-word;
     white-space: pre-wrap;
-    background: #fafbfc;
+    background: var(--k-head, #fafbfc);
     border: 1px solid #eef0f4;
     border-radius: 6px;
   }

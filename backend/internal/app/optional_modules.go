@@ -16,6 +16,8 @@ import (
 //	domain_module.go       商业版：域名
 //	mail_module.go         商业版：企业邮箱（另有 mail_domain_bridge.go、westcn_plugin.go，见各自文件头）
 //	console_modules.go     新控制台配套：全局搜索、产品线、跨实例操作记录、工单附件（社区版也有，不剔除）
+//	delivery_module.go     交付：接入点测试与探测、地域与可用区、镜像、开通任务（社区版也有，按 edition.DeliveryHas 决定每个接口）
+//	finance_module.go      财务：审批中心、对账（社区版也有，按 edition.FinanceHas 决定每个接口）
 //
 // 核心文件里只有三处接入：BuiltinHTTPModules / FullMigrationEntities 各 append 一下，
 // New() 里调一次 startOptionalJobs。剔除清单见各注册文件的文件头注释。

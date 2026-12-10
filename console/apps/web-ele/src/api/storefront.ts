@@ -56,6 +56,11 @@ export interface StoreBlocks {
   features: StoreFeature[];
   /** 页脚上方的服务保障（如「自动开通」「7×24 工单」），只取标题 */
   guarantees: string[];
+  /**
+   * 「官网商品」里给各分类写的完整说明：分类 id → 原样的多行文字（第一行一句话说明，后面每行一条要点）。
+   * 目录接口 /v1/catalog/overview 2.6.0.0 起只回第一行，要点得从这里读（parseTagline 拆）。
+   */
+  taglines: Record<number, string>;
 }
 
 const text = (v: unknown) => String(v ?? '').trim();
@@ -64,7 +69,7 @@ const safeAsset = (v: unknown) =>
   /^(?:https?:\/\/|\/)/.test(text(v)) ? text(v) : '';
 const listOf = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
-/** 官网装修里能用在选购页上的三块内容 */
+/** 官网装修里能用在选购页上的几块内容 */
 export async function getStoreBlocks(): Promise<StoreBlocks> {
   await loadSite();
   const b = siteBlocks.value;
@@ -82,6 +87,11 @@ export async function getStoreBlocks(): Promise<StoreBlocks> {
     guarantees: listOf(b.guarantees?.payload)
       .map((g) => text(g?.title))
       .filter(Boolean),
+    taglines: Object.fromEntries(
+      listOf((b.home_products?.payload as any)?.categories)
+        .filter((c) => Number(c?.id) > 0 && typeof c.tagline === 'string')
+        .map((c) => [Number(c.id), c.tagline as string]),
+    ),
   };
 }
 

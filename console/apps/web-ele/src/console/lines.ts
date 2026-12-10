@@ -5,6 +5,8 @@ import type { ProductLine } from '#/api/product-line';
 import { computed, defineComponent, h, shallowRef } from 'vue';
 import { useRoute } from 'vue-router';
 
+import { useUserStore } from '@vben/stores';
+
 import { listProductLines } from '#/api/product-line';
 import { requestClient } from '#/api/request';
 
@@ -424,6 +426,17 @@ export function loadLines(force = false): Promise<ProductLine[]> {
 let adminPending: Promise<void> | undefined;
 
 /**
+ * 后台那份产品线要「产品线-查看」权限（admin:product-lines:get）。没有这个权限的管理员不去请求
+ * （请求了也是 403，控制台里白白多一条报错），直接用公开的那份，和原来请求失败后的退路一样。
+ */
+function canReadAdminLines() {
+  const roles = useUserStore().userInfo?.roles ?? [];
+  return (
+    roles.includes('super_admin') || roles.includes('admin:product-lines:get')
+  );
+}
+
+/**
  * 管理后台用：取后台那份完整的产品线（含隐藏的、还没有客户买的、不可用的固定线）。
  * 两个地方要：后台的菜单按「后端有没有这条固定线」决定域名那一组显不显示（lineInstalled）——
  * 管理员把域名设成对客户隐藏时，公开的那个接口就不返回它了，后台不能跟着没了入口；
@@ -434,6 +447,10 @@ let adminPending: Promise<void> | undefined;
  */
 export function loadLinesForAdmin(force = false): Promise<void> {
   if (force) adminPending = undefined;
+  if (!canReadAdminLines()) {
+    adminPending ??= loadLines(true).then(() => {});
+    return adminPending;
+  }
   adminPending ??= requestClient
     .get<{ list: ProductLine[] }>('/v1/admin/product-lines', {
       silent: true,

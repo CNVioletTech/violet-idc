@@ -20,7 +20,7 @@ export interface Me {
   has_password: boolean;
   nickname: string;
   phone: string;
-  /** 0 未认证 1 已认证 2 审核中 3 认证失败 */
+  /** 0 未实名 1 已实名 2 审核中 3 认证失败 */
   real_name_status: number;
   user_id: number;
   username: string;
@@ -322,7 +322,7 @@ export interface RealNameView {
   /** 平台有没有开通在线核验 */
   plugin_available: boolean;
   providers?: Array<{ name: string; title: string }>;
-  /** 0 未认证 1 已认证 2 审核中 3 认证失败 */
+  /** 0 未实名 1 已实名 2 审核中 3 认证失败 */
   real_name_status: number;
 }
 

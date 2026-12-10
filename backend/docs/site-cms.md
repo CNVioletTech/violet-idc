@@ -30,6 +30,27 @@
 `notice`、`features`、`nodes`、`testimonials`、`certs`、`os_images`、`guarantees`、`help_cards`、`faqs`、
 `footer_columns`、`friend_links`、`qrcodes`、`about_values`、`about_timeline`。
 后台界面是「首页装修 → 更多栏目」，前端按 `block-schemas.ts` 的字段定义生成表单——加一个栏目 = 后端加一个 case + 前端加一段定义。
+
+**2.6 新增 `home_copy`**（单个对象，官网几处原来写死的固定文字）：首页「热门产品」副标题 `products_sub`、
+产品列表页头 `products_hero`（可写 `{n}` 代表在售数）、控制台能力区 `console_hidden` / `console_title` / `console_desc` /
+`console_points`（一行一条，最多 8 行）、上云步骤区 `steps_hidden` / `steps_title` / `steps_desc` / `step1_title`…`step4_desc`、
+关于我们留言框占位 `lead_placeholder`。**字段留空 = 出厂文字，没配这一块官网一个字都不变**（关于我们留言框的出厂占位
+改成了中性的「简单说说你的需求……」，不再写「10 台香港云服务器」）。人工开通的业务（托管、代办）用它关掉
+「控制台能力」、把「系统自动开通」改成自己的说法。字数上限和出厂文字见 `storefront_blocks.go` 的 `homeCopyBlock`
+与 `internal/storefront/data.go` 的 `Copy`。
+
+**商品卡起价**：官网卡片、分类「¥xx 起」、首屏价格和控制台目录、独立商店卡片同一口径（`pricing_service.EntryPrices`）：
+各启用、带周期的方案里取「基础价 + 每个计价项最便宜一档 + 必选的随周期附加项」最小的那个，和选购页默认合计对得上；
+没有带周期方案的商品退回最低基础价。
+
+**分类说明多行**：「首页装修 → 官网商品」里分类的说明第一行是一句话说明，第二行起每行一条要点（最多 3 条，官网分类介绍卡上显示）；
+控制台目录接口 `/api/v1/catalog/overview` 的 `tagline` 只给第一行。
+
+**分类看不见的商品不上目录**（2.6.0.0 跟进 #14）：分类被删、停用或上级分类停用后，它下面的商品不再出现在买家侧的商品目录里——
+控制台目录 `/api/v1/catalog/overview`（控制台 / 访客选购、概览页推荐、经典版选购）、公开商品列表 `/api/v1/products`（独立商店）、
+官网商品投影（热门推荐、核心产品、分类区、最新产品、活动页 `/api/v1/site/products?ids=`，运营按编号勾的也一样；
+白名单里的分类自己启用但上级停用的整组不展示）。口径同下单拦截（`product_service.CategoryHidden`），上级被删的按一级算，
+SQL 条件是 `repo.BuyerVisibleProductCond`。后台商品列表（代客下单选商品）不受影响；`GET /api/v1/products/:id` 商品详情照常返回（升降配要读）。
 `activities` 的 payload 多了 `ends_at`（倒计时）；`site_solutions` 多了 `advantages`、`product_ids` 两列
 （读取用 `to_jsonb(s)->'列名'`，库没迁移时得到空值而不是报错）。
 

@@ -37,6 +37,11 @@ func (s *ServiceInstanceService) AdminUpdateServiceInstance(ctx context.Context,
 		hlog.CtxErrorf(ctx, "update ServiceInstance failed, id=%v", req.Id)
 		return &resp, code.ServiceInstanceUpdateFailed
 	}
+	// 通用编辑也能直接改状态（后台界面不用，接口能调）：改成已暂停算管理员暂停，客户看到通用文案；改成别的状态清掉暂停原因
+	// （#100，见 pkg/suspendreason）。0 = 没改状态（patch 里 0 不落库）。
+	if req.Status != nil && *req.Status != 0 {
+		setSuspensionAfterStatusEdit(ctx, req.Id, existing.Status, int16(*req.Status))
+	}
 
 	// auto_renew 单独走 SetAutoRenew：entity 里它是普通 bool，塞进 patch 后
 	// false 与「没传」不可区分，AdminUpdateServiceInstance 因此只能开、关不掉。

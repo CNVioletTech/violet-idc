@@ -87,7 +87,8 @@ func allowedSpecCodes(ctx context.Context, productID int64, plan *entity.Pricing
 // customerParamFields 商品的开通插件声明的客户级参数（下单时由客户填写，如 SSL 的证书域名）。
 // driven 表示商品挂了开通驱动（非手动开通）；插件没注册时 fields 为空但 driven 仍为真。
 func customerParamFields(ctx context.Context, productID int64) (fields []plugin.ConfigField, driven bool) {
-	product := repo.NewProductRepo().FindByID(ctx, productID)
+	// 含已删除的商品：变配校验给已有实例用，商品删了也要认得镜像（os）和客户参数，否则正常的变配被当成非法规格拒掉
+	product := repo.NewProductRepo().FindByIDIncludingDeleted(ctx, productID)
 	if product == nil || product.ResourceTypeId <= 0 {
 		return nil, false
 	}

@@ -23,6 +23,8 @@ export const COMMUNITY_BUILD = BUILD_EDITION === 'community';
 export const COMMERCIAL_FEATURES = [
   'access_key',
   'analytics',
+  // 审批中心的多步审核配置（后台改造批次 C）：社区版每类固定 1 步、不限角色
+  'approval_flow',
   'channel',
   'classic_console',
   'contract',

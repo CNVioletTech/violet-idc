@@ -53,7 +53,8 @@ export const FAPIAO_STATUS: Record<number, { text: string; type: string }> = {
 async function post(url: string, b: Record<string, unknown> = {}) {
   const r = await request.post<ApiResult<any>>(url, b);
   if (r.data.code === 0) return r.data.data ?? r.data.message;
-  return Promise.reject(new Error(r.data.message));
+  // 带上业务码：多步审核时开票 / 驳回会回 73004–73006，页面要据此给去审批中心的入口
+  return Promise.reject(Object.assign(new Error(r.data.message), { code: r.data.code }));
 }
 async function put(url: string, b: Record<string, unknown>) {
   const r = await request.put<ApiResult<any>>(url, b);

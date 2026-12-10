@@ -40,7 +40,7 @@
 {{/* ---------- 热门产品 ---------- */}}
 {{if $h.Categories}}
 <section class="sec products" id="products"><div class="sf-in">
-  <div class="sec-head"><div class="eyebrow">PRODUCTS</div><h2>热门产品</h2><p>{{range $i, $c := $h.Categories}}{{if lt $i 4}}{{if $i}}、{{end}}{{$c.Name}}{{end}}{{end}}，下单后系统自动开通</p></div>
+  <div class="sec-head"><div class="eyebrow">PRODUCTS</div><h2>热门产品</h2><p>{{$.Copy.ProductsSubText $h.Categories}}</p></div>
   {{if gt (len $h.Categories) 1}}<div class="ptabs" role="tablist">{{range $i, $c := $h.Categories}}<button role="tab" data-ptab="{{$i}}" aria-selected="{{if eq $i 0}}true{{else}}false{{end}}"><img src="{{img $c.Icon (pick $i "icons-product-1" "icons-product-2" "icons-product-3" "icons-product-4" "icons-product-5" "icons-product-6")}}" alt="">{{$c.Name}}</button>{{end}}</div>{{end}}
   {{range $i, $c := $h.Categories}}
   <div class="pwrap{{if eq $i 0}} on{{end}}{{if le (len $c.Products) 3}} few{{end}}" data-ppanel="{{$i}}">
@@ -71,25 +71,31 @@
 {{end}}
 
 {{/* ---------- 为什么选择 + 控制台 + 上云步骤 ---------- */}}
+{{- $cp := $.Copy}}
+{{if or $h.Features (not $cp.ConsoleHidden) (not $cp.StepsHidden)}}
 <section class="sec" id="why"><div class="sf-in">
   {{if $h.Features}}
   <div class="sec-head"><div class="eyebrow">WHY US</div><h2>为什么选择{{$.Site.Name}}</h2><p>从下单、开通到日常运维，每一步都替你省心</p></div>
   <div class="fgrid">{{range $i, $f := $h.Features}}<div class="fcard"><img src="{{img $f.Icon (pick $i "icons-feature-1" "icons-feature-2" "icons-feature-3" "icons-feature-4" "icons-feature-5" "icons-feature-6")}}" alt="" loading="lazy"><h4>{{$f.Title}}</h4><p>{{$f.Desc}}</p>{{if $f.Tags}}<div class="tags">{{range $f.Tags}}<span class="chip">{{.}}</span>{{end}}</div>{{end}}</div>{{end}}</div>
   {{end}}
-  {{/* 控制台能力和下单流程是系统本身的功能，不是演示内容，出厂就显示 */}}
+  {{/* 控制台能力和下单流程出厂就显示（说的是系统本身的功能）；人工开通的业务可以在后台「官网固定文案」里关掉或改字 */}}
+  {{if not $cp.ConsoleHidden}}
   <div class="console"{{if not $h.Features}} style="margin-top:0"{{end}}><img src="{{asset "img/dashboard.webp"}}" alt="" loading="lazy"><div>
     <div class="eyebrow2">CONSOLE</div>
-    <h3>买完之后，在控制台里全都自己来</h3><p>不用发工单等人处理，常用操作在控制台点一下就完成。</p>
-    <ul>{{range lines "开机、关机、重启\n重装系统\n网页远程控制台\n修改密码\n用量监控图表\n续费、升级配置\n工单与发票\n余额与账单"}}<li><span class="tick">✓</span>{{.}}</li>{{end}}</ul>
+    <h3>{{$cp.ConsoleTitleText}}</h3><p>{{$cp.ConsoleDescText}}</p>
+    <ul>{{range $cp.ConsoleItems}}<li><span class="tick">✓</span>{{.}}</li>{{end}}</ul>
     <a class="btn btn-primary" href="/console/register" data-auth="register">免费注册体验</a><a class="btn btn-primary" href="/console/" data-authed>进入控制台</a></div></div>
-  <div class="steps"><div class="sec-head"><div class="eyebrow">GET STARTED</div><h2>四步上云</h2><p>不用联系销售，也不用等人工，全程自己在线完成</p></div>
+  {{end}}
+  {{if not $cp.StepsHidden}}
+  <div class="steps"{{if and (not $h.Features) $cp.ConsoleHidden}} style="margin-top:0"{{end}}><div class="sec-head"><div class="eyebrow">GET STARTED</div><h2>{{$cp.StepsTitleText}}</h2><p>{{$cp.StepsDescText}}</p></div>
     <div class="row">
-      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-6.webp"}}" alt="" loading="lazy"><em>1</em></div><b>注册账号</b><span>手机号或邮箱注册，几十秒完成</span></div>
-      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-2.webp"}}" alt="" loading="lazy"><em>2</em></div><b>选择配置</b><span>选好规格和时长，价格实时计算</span></div>
-      <div class="step"><div class="ic"><img src="{{asset "img/icons-promo-3.webp"}}" alt="" loading="lazy"><em>3</em></div><b>在线支付</b><span>在线付款或用账户余额支付</span></div>
-      <div class="step"><div class="ic"><img src="{{asset "img/icons-feature-1.webp"}}" alt="" loading="lazy"><em>4</em></div><b>自动开通</b><span>系统自动开通，在控制台里管理</span></div>
+      {{- range $cp.StepItems}}
+      <div class="step"><div class="ic"><img src="{{asset (printf "img/%s.webp" .Icon)}}" alt="" loading="lazy"><em>{{.N}}</em></div><b>{{.Title}}</b><span>{{.Desc}}</span></div>
+      {{- end}}
     </div></div>
+  {{end}}
 </div></section>
+{{end}}
 
 {{/* ---------- 全球基础设施 ---------- */}}
 {{if $h.Nodes}}

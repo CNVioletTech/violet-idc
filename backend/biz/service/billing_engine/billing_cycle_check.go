@@ -7,10 +7,12 @@ import (
 
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/renewal_policy"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/jackc/pgx/v5"
@@ -58,11 +60,29 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 	}
 	rows.Close()
 
+	// 实例所在线路关了「续费」（第三步一期）：自动续费一起停，按没开自动续费处理——到期置过期并停机。
+	// 到期提醒里已经写明了（见 reminders.go）。管理员仍可在后台手工续费。
+	ids := make([]int64, 0, len(list))
 	for _, e := range list {
-		if !e.autoRenew {
+		if e.autoRenew {
+			ids = append(ids, e.id)
+		}
+	}
+	renewClosed := route_policy.RenewBlockedSet(ctx, ids)
+
+	for _, e := range list {
+		if e.autoRenew && renewClosed[e.id] != "" {
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 开着自动续费，但所在线路「%s」已停止续费，不扣费，按到期处理",
+				e.id, renewClosed[e.id])
+		}
+		if !e.autoRenew || renewClosed[e.id] != "" {
+			// 暂停中的实例到期也变成已过期（客户看到「已过期」），给客户看的暂停原因（#100）跟着清掉
 			tag, err := globals.DB.Pool.Exec(ctx, `
-				UPDATE service_instances SET status = 3, updated_at = NOW()
-				WHERE id = $1 AND deleted_at IS NULL AND status <> 3`, e.id)
+				UPDATE service_instances
+				SET status = 3,
+				    extra = CASE WHEN status = 2 THEN COALESCE(extra, '{}'::jsonb) - $2::text ELSE extra END,
+				    updated_at = NOW()
+				WHERE id = $1 AND deleted_at IS NULL AND status <> 3`, e.id, suspendreason.ExtraKey)
 			switch {
 			case err != nil:
 				hlog.CtxErrorf(ctx, "billing_cycle_check: expire si=%d failed: %v", e.id, err)
@@ -71,8 +91,8 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 				// 只改本地 status=3 而不停远端，机器就永久免费跑：全仓没有任何一处
 				// 查询读 status=3，过期实例既不出账也不停机。到期即停机，
 				// 用户续费后由 renewExtend 置回 1 并在下面的恢复支路解封。
-				service_instance_service.DispatchProvisionerByID(ctx, e.id,
-					service_instance_service.VerbSuspend, "expired")
+				service_instance_service.SyncRemoteByID(ctx, e.id, service_instance_service.SyncRequest{
+					Verb: service_instance_service.VerbSuspend, Trigger: service_instance_service.TriggerExpired, Reason: "expired"})
 			}
 			continue
 		}
@@ -119,6 +139,7 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 			// status 不能无条件置 1：管理员因违规/风控手动暂停(status=2 且
 			// billing_status 仍是 normal)的实例，会被下一次自动续费静默解封。
 			// 只解除"因欠费而停"和"因过期而停"这两种由计费自己造成的停机。
+			// 从暂停改回运行中的，给客户看的暂停原因（#100）同一句清掉；管理员暂停的照旧留着。
 			_, err := tx.Exec(ctx, `
 				UPDATE service_instances
 				SET expires_at = $2, next_billing_at = $2,
@@ -127,9 +148,11 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 				                    OR status = 3 THEN 1 ELSE status END,
 				    billing_status = 'normal',
 				    suspended_at = NULL,
-				    extra = COALESCE(extra, '{}'::jsonb) - 'overdue_since',
+				    extra = COALESCE(extra, '{}'::jsonb) -
+				            CASE WHEN status = 2 AND billing_status IN ('overdue', 'grace_period')
+				                 THEN ARRAY['overdue_since', $4::text] ELSE ARRAY['overdue_since'] END,
 				    updated_at = NOW()
-				WHERE id = $1 AND deleted_at IS NULL`, e.id, newExpire, base)
+				WHERE id = $1 AND deleted_at IS NULL`, e.id, newExpire, base, suspendreason.ExtraKey)
 			return err
 		})
 		switch {
@@ -139,13 +162,15 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 			// 上面的 CASE 把它从"计费原因停机"恢复成运行中时，远端也必须解封，
 			// 否则本地显示运行中、机器还停着（收了钱不给货）。
 			if resumedFromBillingSuspend(e.status, e.billingSt) {
-				service_instance_service.DispatchProvisionerByID(ctx, e.id,
-					service_instance_service.VerbUnsuspend, "renewed")
+				service_instance_service.SyncRemoteByID(ctx, e.id, service_instance_service.SyncRequest{
+					Verb: service_instance_service.VerbUnsuspend, Trigger: service_instance_service.TriggerAutoRenew})
 			}
-			// 转售上游（实现了续费同步的渠道）那一份也续一个周期（摘自 main 5fcca2fe 的做法）：以前自动续费只延本地，
-			// 上游到期照样停机 / 删机。先看上游到期日、够了不续（同一天再跑一轮也不会多续）；会花上游余额；
-			// 不需要续费同步的渠道直接算做完；失败落任务重试并告警。
-			service_instance_service.SyncRenewByID(ctx, e.id, e.cycle, 1, e.expiresAt)
+			// 转售上游（实现了续费同步的渠道）那一份也续一个周期：以前自动续费只延本地，
+			// 上游到期照样停机 / 删机。会花上游余额；不需要续费同步的渠道直接算做完。
+			// 失败（含渠道用不了）落任务重试、第一次失败就告警，告警里带续费前的到期日。
+			service_instance_service.SyncRemoteByID(ctx, e.id, service_instance_service.SyncRequest{
+				Verb: service_instance_service.VerbRenew, Trigger: service_instance_service.TriggerAutoRenew,
+				BillingCycle: e.cycle, Periods: 1, PrevExpires: e.expiresAt})
 			// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）
 			service_instance_service.ApplyPendingSpecs(ctx, e.id)
 		case err == errInsufficientBalance:
@@ -172,6 +197,39 @@ func resumedFromBillingSuspend(status int16, billingStatus string) bool {
 		billingStatus == "overdue" || billingStatus == "grace_period"
 }
 
+// queryReapExpired 过期回收的那条 UPDATE。线路上设了保留天数的实例按线路的天数算（第三步一期），
+// 其余按全站：COALESCE(线路保留天数, 全站)。终止原因写实际用了几天。
+// 线路的表还没建（关了自动迁移的环境升级后没跑迁移）、或本构建不带保留天数覆盖时，执行改造前的原句。
+func queryReapExpired(ctx context.Context, now, cutoff time.Time, globalDays int) (pgx.Rows, error) {
+	if route_policy.RetainDaysEnabled() {
+		rows, err := globals.DB.Pool.Query(ctx, `
+			UPDATE service_instances si
+			SET status = 4, terminated_at = NOW(),
+			    termination_reason = '过期终止 (到期超过 ' || d.days || ' 天未续费)',
+			    billing_status = 'cancelled', updated_at = NOW()
+			FROM (SELECT s.id, COALESCE(r.retain_days, $2::int) AS days
+			        FROM service_instances s
+			        LEFT JOIN service_instance_routes sir ON sir.service_instance_id = s.id
+			        LEFT JOIN routes r ON r.id = sir.route_id AND r.deleted_at IS NULL
+			       WHERE s.deleted_at IS NULL AND s.status = 3 AND s.expires_at IS NOT NULL) d
+			WHERE si.id = d.id AND si.deleted_at IS NULL AND si.status = 3
+			  AND si.expires_at IS NOT NULL AND si.expires_at < $1::timestamptz - make_interval(hours => d.days * 24)
+			RETURNING si.id`, now, globalDays)
+		if err == nil || !route_policy.IsUndefinedTable(err) {
+			return rows, err
+		}
+	}
+	return globals.DB.Pool.Query(ctx, `
+		UPDATE service_instances
+		SET status = 4, terminated_at = NOW(),
+		    termination_reason = $2,
+		    billing_status = 'cancelled', updated_at = NOW()
+		WHERE deleted_at IS NULL AND status = 3
+		  AND expires_at IS NOT NULL AND expires_at < $1
+		RETURNING id`,
+		cutoff, fmt.Sprintf("过期终止 (到期超过 %d 天未续费)", globalDays))
+}
+
 // reapExpiredInstances 过期实例的保留期回收。
 //
 // 到期置 status=3 之后，全仓没有任何一条查询会再读这批实例：不出账、不催收、
@@ -184,15 +242,7 @@ func reapExpiredInstances(ctx context.Context, cfg *config.BillingConfig, now ti
 	ds := loadDunningSettings(ctx, cfg)
 	cutoff := now.Add(-time.Duration(ds.RetainDays) * 24 * time.Hour)
 
-	rows, err := globals.DB.Pool.Query(ctx, `
-		UPDATE service_instances
-		SET status = 4, terminated_at = NOW(),
-		    termination_reason = $2,
-		    billing_status = 'cancelled', updated_at = NOW()
-		WHERE deleted_at IS NULL AND status = 3
-		  AND expires_at IS NOT NULL AND expires_at < $1
-		RETURNING id`,
-		cutoff, fmt.Sprintf("过期终止 (到期超过 %d 天未续费)", ds.RetainDays))
+	rows, err := queryReapExpired(ctx, now, cutoff, ds.RetainDays)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "billing_cycle_check: reap expired instances failed: %v", err)
 		return
@@ -210,9 +260,9 @@ func reapExpiredInstances(ctx context.Context, cfg *config.BillingConfig, now ti
 	}
 	hlog.CtxWarnf(ctx, "billing_cycle_check: terminated %d expired instances (retain %dd exceeded)",
 		len(terminated), ds.RetainDays)
-	// 远端释放资源（尽力而为）：不删远端 = 已终止实例永久占用宿主机
+	// 上游释放资源：不删上游 = 已终止实例永久占用宿主机。失败（以前直接丢掉）落退订任务重试，用尽告警
 	for _, siID := range terminated {
-		service_instance_service.DispatchProvisionerByID(ctx, siID,
-			service_instance_service.VerbTerminate, "expired")
+		service_instance_service.SyncRemoteByID(ctx, siID, service_instance_service.SyncRequest{
+			Verb: service_instance_service.VerbTerminate, Trigger: service_instance_service.TriggerExpired, Reason: "expired"})
 	}
 }

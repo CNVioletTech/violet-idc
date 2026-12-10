@@ -66,7 +66,7 @@ var actionLabels = map[string]string{
 	"console.read": "打开远程控制台", "panel-url.read": "打开面板",
 	"ssl.verify": "提交证书验证", "ssl.download.read": "下载证书",
 	"change-specs": "变配", "billing.update": "调整到期 / 计费", "transfer": "转移归属",
-	"provision": "重试开通", "activate": "手工激活", "sync": "同步信息", "host.update": "修改主机信息",
+	"provision": "重试开通", "activate": "手工激活", "sync": "同步信息", "host.update": "修改主机信息", "suspend-reason.update": "修改暂停说明",
 	"transfer.create": "发起过户", "transfer.cancel": "撤回过户", "transfer.rejected": "过户被拒绝",
 	"transfer.expired": "过户超时失效", "transfer.admin_cancel": "过户被平台取消",
 	"transfer.out": "过户转出", "transfer.in": "过户转入",

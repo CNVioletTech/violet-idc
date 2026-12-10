@@ -3,13 +3,16 @@ package pricing_service
 import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/hertz/pricing"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
 	"context"
 	"time"
 
+	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/shopspring/decimal"
 )
@@ -31,14 +34,28 @@ func (s *PricingService) UpgradePreview(ctx context.Context, c *app.RequestConte
 	var billingCycle string
 	var cycleEnd time.Time
 	var cycleStart time.Time
+	var curSpecs string
 	row := globals.DB.Pool.QueryRow(ctx,
 		`SELECT product_id, current_price::numeric::text, COALESCE(billing_cycle, 'monthly'),
 		 COALESCE(current_cycle_start, purchased_at, created_at),
-		 COALESCE(current_cycle_end, expires_at)
+		 COALESCE(current_cycle_end, expires_at), COALESCE(specs, '{}'::jsonb)::text
 		 FROM service_instances WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
 		req.ServiceInstanceId, tid)
-	if err := row.Scan(&productID, &oldPriceStr, &billingCycle, &cycleStart, &cycleEnd); err != nil {
+	if err := row.Scan(&productID, &oldPriceStr, &billingCycle, &cycleStart, &cycleEnd, &curSpecs); err != nil {
 		return resp, code.ServiceInstanceNotFound
+	}
+	// 线路（第三步一期）：与升级下单同一个判定（route_policy.ChangeGate）——实例所在线路关了「升级」拦下；
+	// 由线路决定的规格不许改；没归线路的老实例改这些规格 = 换线路，按新购口径判定目标线路。降级不走这个接口。
+	gate := route_policy.ChangeInput{InstanceID: req.ServiceInstanceId, ProductID: productID, TenantID: tid, Upgrade: true}
+	_ = sonic.UnmarshalString(curSpecs, &gate.Current)
+	if req.NewSpecs != nil {
+		gate.Want = req.NewSpecs.AsMap()
+	}
+	if f := route_policy.ChangeGate(ctx, gate); f != nil {
+		if f.Detail != "" {
+			errdetail.Set(ctx, f.Detail)
+		}
+		return resp, f.Code
 	}
 	oldPrice := money.Parse(oldPriceStr)
 

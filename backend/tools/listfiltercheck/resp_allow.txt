@@ -36,13 +36,10 @@ coupon.CouponInfo.Currency <- entity.Coupon | 库里无此列：coupons 表没�
 coupon.CouponInfo.UpdatedAt <- entity.Coupon | 库里无此列：coupons 只有 created_at 与 used_at，没有 updated_at
 order.OrderInfo.CompletedAt <- entity.Order | 库里无此列：orders 只有 paid_at / cancelled_at / expires_at，没有完成时间；不拿 paid_at 冒充
 order.OrderInfo.CouponCode <- entity.Order | TODO: 真缺口，orders.coupon_id 有值，券码在 coupons.code；coupon_id 已返回，前端订单页当前只用 coupon_id
-order.OrderInfo.DomainId <- entity.Order | 库里无此列：orders 表没有域名列；域名挂在 service_instances.domain_id 上，是实例属性不是订单属性
-order.OrderInfo.DomainName <- entity.Order | 库里无此列：同 DomainId；前端 domain_name 的用法都在资源池/实例页，订单页不读
 payment.PaymentInfo.InvoiceNo <- entity.Payment | TODO: 真缺口，related_type='invoice' 时 related_id 指向 invoices，单号要联表；invoice_id 已由 fillPaymentRelatedOne 摊平出来
 payment.RefundInfo.Currency <- entity.Refund | 库里无此列：refunds 表没有币种列（同上），系统事实上单币种，前端退款页不读
 payment.RefundInfo.OrderNo <- entity.Refund | TODO: 真缺口，refunds.order_id 有值，单号在 orders.order_no。前端「我的退款」的「关联订单」列恒显示 '-'
 payment.RefundInfo.PaymentNo <- entity.Refund | TODO: 真缺口，refunds.payment_id 有值，单号在 payments.payment_no；退款详情看不到原支付单号
-payment.RefundInfo.RefundMethod <- entity.Refund | 库里无此列：refunds 没有退款方式列，退款按原路返回、方式跟随原支付单 payments.payment_method；前端退款页不读该字段
 payment.TransactionRecordInfo.BalanceAfter <- entity.TransactionRecord | 库里无此列：transaction_records 不存余额快照（存快照的是 asset_transactions，那是另一个 DTO 且已正确），两张表没有行级对应关系，取不到
 payment.TransactionRecordInfo.BalanceBefore <- entity.TransactionRecord | 库里无此列：同 BalanceAfter，transaction_records 没有余额快照列
 payment.TransactionRecordInfo.Currency <- entity.TransactionRecord | 库里无此列：transaction_records 表没有币种列（同上），系统事实上单币种

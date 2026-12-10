@@ -1,7 +1,6 @@
 package service_instance_service
 
 import (
-	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/pkg/code"
 	"context"
@@ -34,14 +33,9 @@ func (s *ServiceInstanceService) AdminTerminateServiceInstance(ctx context.Conte
 		return &resp, code.TerminateFailed
 	}
 
-	// 远端释放资源（尽力而为；失败记 ERROR，由人工/对账兜底，避免远端资源泄漏）
-	// 远端释放失败同样打标交对账重试（与用户端退订同一口径），成功则复位主机行
-	if err := DispatchProvisioner(ctx, existing, VerbTerminate, reason, nil); err != nil {
-		hlog.CtxErrorf(ctx, "[ALERT] service_instance %d 管理端终止后远端释放失败，已打标待重试: %v", req.Id, err)
-		markTerminateFailed(ctx, req.Id, err)
-	} else {
-		setHostProvision(ctx, req.Id, entity.ProvisionStatusNone, "")
-	}
+	// 上游释放资源：成功复位主机行；失败（含渠道用不了）落退订任务重试约 24 小时，主机行标 terminate_failed，
+	// 用尽转待人工并告警；响应带 notice（见 SyncRemote）
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerAdmin, Reason: reason, Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
 }

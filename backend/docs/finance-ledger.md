@@ -32,8 +32,11 @@ proto 注释、库列注释冲突时**以本文 + 代码常量为准**（下有�
 - 很多事件**两张都要写**（充值、余额支付、退款回余额、佣金结算/冲回、调账）：
   余额动了 → 写 asset_transactions；平台现金视角有收付 → 写 transaction_records。
 - 只写一张的例外：
-  - **网关/线下收款**（`alipay_notify`）只写 `transaction_records`；余额的入账在
-    随后的 `Recharge()` 里另写 `asset_transactions`（两步、两事务，见 §4 注意）。
+  - **订单的网关/线下收款**（`alipay_notify.go` `handleGatewayPaid`）只写 `transaction_records`：
+    钱直接付给订单，客户余额没动，不写 `asset_transactions`。
+  - **充值的网关/线下收款**两张都写，而且在**同一个事务**里：`handleGatewayPaid` 先写
+    `transaction_records(recharge)`，再调 `repo.RechargeInTx` 加余额并写 `asset_transactions(credit)`，
+    一起提交；入账失败整体回滚、支付单保持待支付，网关重推或人工同步可以安全重放。
 
   历史上按量扣费只写 AT、提现只写 TR，账单支付两张都不写 —— 这三处已在
   「补三处资金流水缺口」一轮补齐，现在都是同一事务内两张都写（见 §5）。
@@ -47,9 +50,9 @@ proto 注释、库列注释冲突时**以本文 + 代码常量为准**（下有�
 
 | 事件 | 代码位置 | 写 TR？ | TR.type / 符号 | 写 AT？ | AT.type / amount |
 |---|---|---|---|---|---|
-| 租户充值入账 | `asset_aggregate_repo.go` `Recharge()` (~L425) | 否(见↓) | — | 是 | `credit` / **正** |
-| 网关·线下收款(订单) | `alipay_notify.go` (~L107) | 是 | `payment` / **正** | 否 | — |
-| 网关·线下收款(充值) | `alipay_notify.go` (~L107) | 是 | `recharge` / **正** | (随后 Recharge 写) | `credit` / 正 |
+| 租户充值入账 | `asset_aggregate_repo.go` `RechargeInTx()`（由下一行的收款事务调用；`Recharge()` 是它的独立事务包装，目前没有调用方） | 否（TR 由同一事务里的收款写） | — | 是 | `credit` / **正** |
+| 网关·线下收款(订单) | `alipay_notify.go` `handleGatewayPaid` (~L186) | 是 | `payment` / **正** | 否 | — |
+| 网关·线下收款(充值) | `alipay_notify.go` `handleGatewayPaid` (~L186/196) | 是 | `recharge` / **正** | 是（同一事务内 `RechargeInTx` 写） | `credit` / 正 |
 | 余额支付订单 | `order_service/pay_order.go` (~L202/231) | 是 | `payment` / **正** | 是 | `debit` / **正**(扣减额) |
 | 账单支付(PayInvoice) | `billing_aggregate_repo.go` (~L517) | 是 | `payment` / **正** | 是 | `debit` / **正**(扣减额) |
 | 按量计费扣费 | `billing_engine/deduct.go` (~L103) | 是 | `deduct` / **正** | 是 | `debit` / **正**(扣减额) |
@@ -66,9 +69,9 @@ proto 注释、库列注释冲突时**以本文 + 代码常量为准**（下有�
 
 标为不一致 / 需注意的（详见 §5）：
 
-- **充值(Recharge)**：TR 由 `alipay_notify` 在收款事务里写(type=`recharge`)，
-  AT 由收款事务提交后另调 `Recharge()` 写 —— **两张表分属两个事务**，中间崩溃会
-  只落一张。这是当前唯一的跨事务资金写入。
+- ~~**充值(Recharge) 的 TR 与 AT 分属两个事务**~~ —— **已改**：`handleGatewayPaid` 在收款事务里写
+  TR(type=`recharge`)，并在同一事务里调 `repo.RechargeInTx` 加余额、写 AT(credit)，一起提交或一起回滚，
+  不会再只落一张。
 - **账单支付**：已按产品决策 #9 方案 A 补齐 payments + TR（§6）。
 - **提现**：AT 记 `debit` 而不是 `freeze` —— 这一步 `balance` 真的减少了
   （同时 `frozen_amount` 增加），记 `freeze` 会直接违反对账检查3 的
@@ -184,8 +187,9 @@ HTTP `transaction_type` 数值 ↔ 字符串映射的**唯一定义**在
    在扣款事务末尾写**一条**汇总 `deduct`（正数，`related_type` 为
    `usage`/`renewal`）。跨多个资产账户的扣费对平台是一次资金事件，
    逐账户明细仍由 AT 承载，`asset_account_id` 记第一个被扣的账户。
-3. **充值 TR 与 AT 跨两个事务** —— 收款事务写 TR，提交后另起事务 `Recharge()`
-   写 AT，中间失败会只落一张。**仍未处理**。
+3. ~~**充值 TR 与 AT 跨两个事务**~~ —— **已补**。网关 / 线下收款的充值单在同一个收款事务里
+   写 TR、加余额并写 AT（`alipay_notify.go` `handleGatewayPaid` → `repo.RechargeInTx`），
+   入账失败整体回滚、支付单保持待支付。
 
 ---
 
@@ -236,6 +240,10 @@ payments 缺失 = 这张账单永远退不了款，属资金记账缺口，不�
 覆盖「充值 → 支付 → 退款」链：充值(检查2/3/4)、余额支付(检查1/3/4)、退款回余额
 (检查1/3) 都被这几项贯穿校验。检查3、检查5 恒 0 表示本轮统一的符号口径成立；
 检查1/2/4 的当前命中见 §5 基线。
+
+后台「对账」页（`POST /api/v1/admin/reconcile/runs`，见 `docs/finance-frontend-api.md` §5）跑的是同样这 5 项：
+违规行数用的就是本脚本里的原句（`biz/service/reconcile_service/checks.go`），`checks_test.go` 逐条比对，
+**改脚本要同步改 checks.go**，否则测试变红。页面另外把违规行存成差异明细（每项最多 500 行），同样只读。
 
 ## 8. 上线前去重检查 SQL（唯一索引必须真的建上）
 

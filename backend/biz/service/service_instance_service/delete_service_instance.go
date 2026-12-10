@@ -3,6 +3,7 @@ package service_instance_service
 import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"context"
@@ -62,15 +63,10 @@ func (s *ServiceInstanceService) DeleteServiceInstance(ctx context.Context, c *a
 		return &resp, code.Success
 	}
 
-	// 远端释放资源。失败时**打标 + 告警**，交给 billing_engine 的开通对账任务
-	// （runTerminateReconcile）重试：本地状态已经翻成终止，没有这个标记就没有任何
-	// 任务能找到这条记录去重试，机器会一直跑在上游而客户已经不付费了。
-	if err := DispatchProvisioner(ctx, existing, VerbTerminate, reason, nil); err != nil {
-		hlog.CtxErrorf(ctx, "[ALERT] service_instance %d 退订后远端终止失败，已打标待重试: %v", req.Id, err)
-		markTerminateFailed(ctx, req.Id, err)
-	} else {
-		setHostProvision(ctx, req.Id, entity.ProvisionStatusNone, "")
-	}
+	// 上游释放资源：本地已经翻成终止，上游失败（含渠道用不了）不能悄悄落下——机器会一直跑在上游
+	// 而客户已经不付费了。失败落退订任务重试约 24 小时，主机行标 terminate_failed，用尽转待人工并告警。
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerCustomer, Reason: reason,
+		Actor: TaskActor{Type: entity.ActorUser, ID: utils.CurrentUserID(c)}})
 
 	return &resp, code.Success
 }

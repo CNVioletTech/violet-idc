@@ -1,4 +1,15 @@
+import type { PayMethod } from '#/api/shop';
+import type { OfflineRejected } from '#/console/offline-rejected';
+import type { PayClient } from '#/console/pay-client';
+import type { PayScene } from '#/utils/device';
+
 import { requestClient } from '#/api/request';
+import {
+  ROUTE_CHANGE_BLOCK_CODES,
+  ROUTE_RENEW_OFF,
+  ROUTE_SPEC_LOCKED,
+  ROUTE_UPGRADE_OFF,
+} from '#/console/route-text';
 
 /**
  * 费用中心的接口：订单、续费、充值、收支明细、账单。
@@ -24,8 +35,13 @@ export interface OrderRow {
   billing_cycle: number;
   created_at: string;
   discount_amount: string;
+  /** 下单时选的可用区、地域、线路（第三步一期；续费、变配单取所属实例的；没有为空） */
+  domain_name?: string;
   id: number;
   order_no: string;
+  region_name?: string;
+  route_id?: number;
+  route_name?: string;
   /** 1 新购 2 续费 3 升配 4 降配；有的接口给的是 new / renew 这样的字符串 */
   order_type: number | string;
   paid_amount: string;
@@ -43,6 +59,12 @@ export interface OrderRow {
   paid_at?: string;
   /** 订单第一条明细关联的实例（新购付款后才有）。一次买多台时只有第一台，全部的见 listOrderInstances */
   service_instance_id?: number;
+  /**
+   * 最近一张支付单是被驳回关闭的线下付款单（对公转账 / USDT）时非空，否则是 null。
+   * 订单列表（listOrders）每一项和订单详情（getOrder）都带，同一个含义；2.6.0.0 以前的后端没有这个字段。
+   * 给客户看的话用 offlineRejectedText()（console/offline-rejected.ts）
+   */
+  offline_payment_rejected?: null | OfflineRejected;
 }
 
 /** 开通结果的标签，标在「已支付」旁边。done 和空串不标 */
@@ -114,11 +136,15 @@ export interface OrderInstance {
   /** 1 月 2 季 3 半年 4 年 */
   billing_cycle?: number;
   created_at?: string;
-  /** 地域名 */
+  /** 可用区名（老数据里可能是地域名） */
   domain_name?: string;
   expire_at?: string;
   id: number;
   instance_no?: string;
+  /** 地域名、线路（第三步一期；老后端没有） */
+  region_name?: string;
+  route_id?: number;
+  route_name?: string;
   main_ip?: string;
   name?: string;
   os_name?: string;
@@ -211,6 +237,24 @@ export function previewRenew(instanceId: number, cycles: number) {
   );
 }
 
+/**
+ * 续费被实例所在线路的开关拦下的业务码（73140 / 73141 / 73142）：弹窗把后端那句话写在弹窗里，
+ * 请求层只对这几个码不弹提示。其余失败（余额不足、没有权限、网络错误、登录过期……）照旧由请求层处理，和改造前一样。
+ */
+const ROUTE_BLOCKED = {
+  silentCodes: [ROUTE_RENEW_OFF, ROUTE_UPGRADE_OFF, ROUTE_SPEC_LOCKED],
+} as any;
+
+/**
+ * 升级、降级提交被线路拦下的业务码（console/route-text.ts 的 ROUTE_CHANGE_BLOCK_CODES）：后端 971cc1aa 起
+ * 没归线路的老实例改由线路决定的规格 = 换线路，会回下单那一组码（73131 / 73132 / 73133 / 73135 / 73137；
+ * 看不到的线路 740f5973 之前回的是 73134）和 73141、73142。升降配弹窗把原因写在弹窗里（changeBlockOf 认的就是这同一份码），请求层只对它们不弹；
+ * 其余失败照旧由请求层提示一次。
+ */
+const ROUTE_CHANGE_BLOCKED = {
+  silentCodes: [...ROUTE_CHANGE_BLOCK_CODES],
+} as any;
+
 /** 续费：生成一张待支付订单 */
 export function renewInstance(
   instanceId: number,
@@ -221,10 +265,11 @@ export function renewInstance(
     order_id: number;
     order_no: string;
     payable_amount: string;
-  }>(`/v1/service-instances/${instanceId}/renew`, {
-    billing_cycle: billingCycle,
-    periods,
-  });
+  }>(
+    `/v1/service-instances/${instanceId}/renew`,
+    { billing_cycle: billingCycle, periods },
+    ROUTE_BLOCKED,
+  );
 }
 
 /* ---------- 账户与充值 ---------- */
@@ -246,16 +291,23 @@ export async function listAccounts() {
 }
 
 export interface RechargeOptions {
-  methods: Array<{ manual: boolean; name: string; title: string }>;
+  /** 每一项在这台设备上用哪种支付产品、能不能用，见 api/shop.ts 的 PayMethod */
+  methods: PayMethod[];
   /** 最低充值金额，0 表示不限 */
   min: number;
 }
 
-export async function getRechargeOptions(): Promise<RechargeOptions> {
+/**
+ * 充值能用的支付方式和最低充值金额。带上设备场景（utils/device.ts 的 payScene），
+ * 后端按它标出每个渠道在这台设备上能不能用；不带时后端按浏览器型号认设备。
+ */
+export async function getRechargeOptions(
+  scene?: PayScene,
+): Promise<RechargeOptions> {
   const d = await requestClient.get<{
     list?: RechargeOptions['methods'];
     recharge_min_amount?: string;
-  }>('/v1/payment-methods');
+  }>('/v1/payment-methods', scene ? { params: { scene } } : undefined);
   return {
     // 余额不能用来给余额充值
     methods: (d?.list ?? []).filter((m) => m.name !== 'balance'),
@@ -276,17 +328,45 @@ export async function uploadFile(file: File) {
   return new URL(d.url, window.location.origin).href;
 }
 
+/* ---------- 线下付款记录（充值页下面那一块） ---------- */
+
 /** 客户自己的支付单（GET /v1/payments 的一条，只列用得到的字段；remark 有内部文字，不用） */
 export interface MyPayment {
   amount: string;
   created_at: string;
   currency: string;
   id: number;
+  invoice_no?: string;
+  order_no?: string;
   paid_at?: string;
   pay_method: string;
   payment_no: string;
-  /** 0 待支付 / 1 已到账 / 2 失败 / 3 已关闭 / 4 已退款 */
+  /** 被驳回关闭的线下支付单：管理员填的驳回原因本身；其它支付单为空串 */
+  reject_reason?: string;
+  /** 0 待确认 / 1 已到账 / 2 失败 / 3 已关闭（reject_reason 不为空时是被驳回） / 4 已退款 */
   status: number;
+}
+
+/** 线下付款的渠道：对公转账、USDT */
+export const OFFLINE_METHODS = ['offline', 'usdt'] as const;
+
+/**
+ * 客户的线下付款记录（对公转账、USDT，充值的和付订单的都有），按时间倒序取最近 limit 条。
+ * 接口一次只能按一个渠道筛，两个渠道各取一次再合起来。
+ */
+export async function listOfflinePayments(limit = 20): Promise<MyPayment[]> {
+  const parts = await Promise.all(
+    OFFLINE_METHODS.map((m) =>
+      paged<MyPayment>('/v1/payments', { limit, page: 1, pay_method: m }),
+    ),
+  );
+  return parts
+    .flatMap((p) => p.list)
+    .toSorted(
+      (a, b) =>
+        String(b.created_at).localeCompare(String(a.created_at)) || b.id - a.id,
+    )
+    .slice(0, limit);
 }
 
 /**
@@ -323,24 +403,44 @@ export function submitVoucher(
 
 export interface RechargeResult {
   instructions?: string;
+  /** pay_mode=jsapi 时调起微信收银台的参数，原样交给微信（utils/wechat-bridge.ts） */
+  jsapi_params?: Record<string, string>;
   manual?: boolean;
   order_no: string;
-  /** 支付单号，线下付款上传凭证时用；扫码付款时按它查到账没有 */
+  /** 支付单号，线下付款上传凭证时用；扫码付款时按它查到账没有。pay_mode=oauth 时没有建支付单，是空的 */
   payment_no?: string;
   /** 后端定的展示方式（2026-12 起，老后端没有），同付订单接口，见 api/shop.ts 的 PayResult */
   pay_mode?: string;
+  /** 实际用的支付产品：page / wap / precreate / native / h5 / jsapi；不分产品的渠道为空 */
+  pay_product?: string;
   /** 在线支付的跳转地址；微信支付的是 weixin://…，只能画成二维码，不能跳 */
   pay_url: string;
   /** 要画成二维码的内容（pay_mode=qrcode 时有） */
   qr_content?: string;
 }
 
-export function recharge(amount: string, method: string, returnUrl: string) {
-  return requestClient.post<RechargeResult>('/v1/asset-accounts/recharge', {
-    amount,
-    pay_method: method,
-    return_url: returnUrl,
-  });
+/**
+ * 发起充值。client 是设备场景和发起页（console/pay-client.ts 的 payClient）：
+ * 后端按它在后台勾选的支付产品里挑；不带时后端按浏览器型号认设备。
+ * 带着授权码的那一次（微信网页授权回来接着付）失败了不在这里弹提示，由页面按业务码提示：
+ * 60815 是授权失效，提示「微信授权已失效，请重新点击支付」；别的照后端的原话（console/pay-client.ts 的 oauthFailText）。
+ */
+export function recharge(
+  amount: string,
+  method: string,
+  returnUrl: string,
+  client?: PayClient,
+) {
+  return requestClient.post<RechargeResult>(
+    '/v1/asset-accounts/recharge',
+    {
+      amount,
+      pay_method: method,
+      return_url: returnUrl,
+      ...client,
+    },
+    client?.oauth_code ? ({ silent: true } as any) : undefined,
+  );
 }
 
 /* ---------- 收支明细 ---------- */
@@ -602,6 +702,7 @@ export function upgradeInstance(
   return requestClient.post<{ order_no?: string; payable_amount?: string }>(
     `/v1/service-instances/${instanceId}/upgrade`,
     { specs },
+    ROUTE_CHANGE_BLOCKED,
   );
 }
 
@@ -610,7 +711,9 @@ export function downgradeInstance(
   instanceId: number,
   specs: Record<string, unknown>,
 ) {
-  return requestClient.post(`/v1/service-instances/${instanceId}/downgrade`, {
-    specs,
-  });
+  return requestClient.post(
+    `/v1/service-instances/${instanceId}/downgrade`,
+    { specs },
+    ROUTE_CHANGE_BLOCKED,
+  );
 }

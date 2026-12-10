@@ -23,12 +23,16 @@ import (
 	"Printf/backend_template/biz/service/coupon_policy"
 	"Printf/backend_template/biz/service/order_service"
 	"Printf/backend_template/biz/service/pricing_service"
+	"Printf/backend_template/biz/service/product_service"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/service_instance_service"
+	"Printf/backend_template/biz/service/zone_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/postgres/types"
+	"Printf/backend_template/pkg/speckeys"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -96,9 +100,17 @@ type CartLine struct {
 	ExchangeRate     string `json:"exchange_rate"`
 	ForeignUnitPrice string `json:"foreign_unit_price"`
 
-	// Unavailable 该条目当前无法结算（所选周期已停售 / 计价失败）。
+	// 线路（第三步一期）：商品勾了可售线路时由线路推出可用区。没有为 0 / 空串。
+	RouteId    int64  `json:"route_id"`
+	RouteName  string `json:"route_name"`
+	DomainId   int64  `json:"domain_id"`
+	DomainName string `json:"domain_name"`
+
+	// Unavailable 该条目当前无法结算（所选周期已停售 / 计价失败 / 线路停售）。
 	// 前端据此标灰并提示改周期或删除；金额字段此时全为 0，且不计入合计。
 	Unavailable bool `json:"unavailable,omitempty"`
+	// UnavailableCode 不可结算的原因码（线路停售等，与结算时回的错误码一致）；计价类原因为 0
+	UnavailableCode int `json:"unavailable_code,omitempty"`
 
 	// 计价方案定的计费方式（不是用户在购物车里填的那两个整型）。
 	// 结算时 order_item 落的是这两个值，见 Checkout。
@@ -185,6 +197,13 @@ func (s *CartService) pricedLine(ctx context.Context, c *app.RequestContext, ite
 	line.planBillingType = resolved.BillingType
 	line.planBillingCycle = resolved.BillingCycle
 	line.plan = resolved.Plan
+
+	// 线路（第三步一期）：与直购 createOrderCore 同一个判定入口（route_policy.ResolvePurchase），
+	// 放在规格白名单之前，注入的上游参数（魔方 V10 的 line_id）和客户选的规格一起过校验、计价。
+	// 车行上的线路 / 可用区记在 specs 的 _route_id / _domain_id 里（加购时服务端写的）。
+	if f := s.resolveLineRoute(ctx, c, item, line); f != nil {
+		return nil, f
+	}
 
 	// specs 白名单：紧跟在方案定死之后、计价之前，与直购 create_order 同序
 	// （见 create_order.go 的「3b. specs 白名单」——那里也是先 ResolvePlan 再校验再计价）。
@@ -288,6 +307,14 @@ func (s *CartService) pricedLine(ctx context.Context, c *app.RequestContext, ite
 
 // unpricedLine 计价不可用时的占位明细：只回条目本身的信息，金额全 0。
 func (s *CartService) unpricedLine(item *entity.CartItem, cat *cartCatalog) CartLine {
+	l := s.unpricedLineBase(item, cat)
+	m := anyToMap(item.Specs)
+	l.RouteId = route_policy.Int64Of(m[route_policy.SpecKeyRoute])
+	l.DomainId = route_policy.Int64Of(m[route_policy.SpecKeyDomain])
+	return l
+}
+
+func (s *CartService) unpricedLineBase(item *entity.CartItem, cat *cartCatalog) CartLine {
 	name := ""
 	if p := cat.products[item.ProductId]; p != nil {
 		name = p.Name
@@ -341,12 +368,27 @@ func (s *CartService) List(ctx context.Context, c *app.RequestContext) (map[stri
 			// 金额留 0 且不计入合计 —— 展示归展示，绝不能按 0 元结算（Checkout 会拒）。
 			var le *lineError
 			if errors.As(err, &le) {
-				lines = append(lines, s.unpricedLine(&res.List[i], cat))
+				ul := s.unpricedLine(&res.List[i], cat)
+				if (le.code >= code.RouteInvalidRequest && le.code <= code.RouteToolNothingToDo) || le.code == code.InvalidDomainId {
+					ul.UnavailableCode = le.code
+				}
+				lines = append(lines, ul)
 			}
 			continue
 		}
 		total = total.Add(money.Parse(line.Amount))
 		lines = append(lines, *line)
+	}
+	// 不能结算的车行也带上线路名、可用区名
+	fillLinePlacementNames(ctx, lines)
+	// 返回的规格去掉 _route_id / _domain_id 等内部键（线路和可用区另有字段）；库里的车行不动。
+	// 与订单、实例同一个出口函数（保留 _addons；车行的增值服务本来在 addons 字段里，规格里没有它）
+	for i := range lines {
+		if pub := speckeys.Response(lines[i].Specs); pub != nil {
+			lines[i].Specs = pub
+		} else {
+			lines[i].Specs = map[string]any{}
+		}
 	}
 	// total 是整车应付（商品 + 非商品行），product_total / ext_total 分开给前端展示
 	return map[string]any{"list": lines, "ext_list": extLines, "total": money.Format(total.Add(extTotal)),
@@ -362,6 +404,23 @@ type AddReq struct {
 	BillingType  int32          `json:"billing_type"`
 	BillingCycle int32          `json:"billing_cycle"`
 	AddonIds     []int64        `json:"addon_ids"`
+	// RouteId 线路（商品勾了可售线路时必选；没带时按规格里的上游线路唯一推断）。修改时不传 = 不改
+	RouteId *int64 `json:"route_id"`
+	// DomainId 可用区（可选）。勾了线路的商品由线路推出，传了而对不上就拒；没勾线路的商品照直购口径记下。修改时不传 = 不改
+	DomainId *int64 `json:"domain_id"`
+}
+
+// categoryGate 商品所在分类买家看不见（被删 / 停用 / 上级停用）时拦下新购，口径见 product_service.CategoryHidden。
+func categoryGate(ctx context.Context, p *entity.Product) int {
+	hidden, err := product_service.CategoryHidden(ctx, p.CategoryId)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "cart: 查询商品分类可见性失败 product_id=%d: %v", p.Id, err)
+		return code.SystemError
+	}
+	if hidden {
+		return code.ProductNotAvailable
+	}
+	return code.CartSuccess
 }
 
 // Add 加入购物车。
@@ -370,8 +429,16 @@ func (s *CartService) Add(ctx context.Context, c *app.RequestContext, req *AddRe
 	if tid <= 0 {
 		return code.CartUserIdentityMissing
 	}
-	if req.ProductId <= 0 || s.productRepo.FindByID(ctx, req.ProductId) == nil {
+	if req.ProductId <= 0 {
 		return code.CartProductNotFound
+	}
+	p := s.productRepo.FindByID(ctx, req.ProductId)
+	if p == nil {
+		return code.CartProductNotFound
+	}
+	// 分类被删 / 停用的商品目录里看不到，也不让新加进购物车（结算时同样会拦）
+	if ret := categoryGate(ctx, p); ret != code.CartSuccess {
+		return ret
 	}
 	if req.Quantity <= 0 {
 		req.Quantity = 1
@@ -394,6 +461,9 @@ func (s *CartService) Add(ctx context.Context, c *app.RequestContext, req *AddRe
 	}
 	if len(req.AddonIds) > 0 {
 		ent.AddonIds = req.AddonIds
+	}
+	if ret := s.placeCartItem(ctx, tid, ent, deref64(req.RouteId), deref64(req.DomainId)); ret != code.CartSuccess {
+		return ret
 	}
 	if !s.cartRepo.Create(ctx, ent) {
 		return code.CartAddFailed
@@ -419,6 +489,23 @@ func (s *CartService) Update(ctx context.Context, c *app.RequestContext, id int6
 	}
 	if req.AddonIds != nil {
 		ent.AddonIds = req.AddonIds
+	}
+	if req.RouteId != nil || req.DomainId != nil {
+		m := anyToMap(ent.Specs)
+		routeID := route_policy.Int64Of(m[route_policy.SpecKeyRoute])
+		domainID := route_policy.Int64Of(m[route_policy.SpecKeyDomain])
+		if req.RouteId != nil {
+			routeID = *req.RouteId
+			if req.DomainId == nil {
+				domainID = 0 // 换线路：可用区跟着线路重新推
+			}
+		}
+		if req.DomainId != nil {
+			domainID = *req.DomainId
+		}
+		if ret := s.placeCartItem(ctx, tid, ent, routeID, domainID); ret != code.CartSuccess {
+			return ret
+		}
 	}
 	if !s.cartRepo.Update(ctx, ent) {
 		return code.CartUpdateFailed
@@ -469,6 +556,35 @@ type CheckoutReq struct {
 	ExtSettings map[string]any `json:"ext_settings"`
 }
 
+// cartRealNameGate 没带可用区（也没带线路）的商品车行：按「商品 → 全站开关」拦（与直购下单没选可用区时
+// 同一条规则，见 zone_policy.RealNameBlockFor；社区版不生效）。商品设了「必须实名」回 72934，
+// 商品跟随而全站「下单必须实名」打开回 72933，商品设了「不需要」的行不拦。
+// 域名、邮箱这类非商品行有各自的实名流程，不在这里拦。购物车不带可用区，所以以前全站开关对购物车结算不起作用（复查 S5）。
+func cartRealNameGate(ctx context.Context, tid int64, productIDs []int64) int {
+	if len(productIDs) == 0 {
+		return code.CartSuccess
+	}
+	t := repo.NewTenantRepo().FindByID(ctx, tid)
+	if t == nil {
+		return code.CartSuccess
+	}
+	site := false
+	for _, pid := range productIDs {
+		switch zone_policy.RealNameBlockFor(ctx, pid, 0, t.RealNameStatus) {
+		case zone_policy.RealNameBlockProduct:
+			hlog.CtxInfof(ctx, "cart checkout: 商品 %d 要求实名，租户 %d 未实名（status=%d），拦下", pid, tid, t.RealNameStatus)
+			return code.ProductRealNameRequired
+		case zone_policy.RealNameBlockSite:
+			site = true
+		}
+	}
+	if site {
+		hlog.CtxInfof(ctx, "cart checkout: 本站要求实名，租户 %d 未实名（status=%d），拦下", tid, t.RealNameStatus)
+		return code.SiteRealNameRequired
+	}
+	return code.CartSuccess
+}
+
 // Checkout 结算：把购物车全部条目合并为一张多条目订单，成功后清空购物车。
 //
 // 用券语义（coupon_policy.EvaluateCart 保证与单品路径同源）：
@@ -497,6 +613,10 @@ func (s *CartService) Checkout(ctx context.Context, c *app.RequestContext, req *
 	if res == nil {
 		res = &repo.CartItemFindListResp{}
 	}
+	// 全站实名开关只管没带可用区的车行（老车行就是全部，与改造前一致）；带了可用区 / 线路的车行在下面逐行按可用区查
+	if ret := cartRealNameGate(ctx, tid, unplacedProducts(res.List)); ret != code.CartSuccess {
+		return nil, ret
+	}
 
 	items := make([]*entity.OrderItem, 0, len(res.List))
 	couponLines := make([]coupon_policy.CartLine, 0, len(res.List))
@@ -508,9 +628,16 @@ func (s *CartService) Checkout(ctx context.Context, c *app.RequestContext, req *
 		ci := &res.List[i]
 		// 商品上架状态校验（1上架 2下架 3维护），与直购 create_order 一致：
 		// 下架/维护商品不允许经购物车结算。
-		if p := cat.products[ci.ProductId]; p == nil || p.Status != 1 {
+		p := cat.products[ci.ProductId]
+		if p == nil || p.Status != 1 {
 			return nil, code.ProductNotAvailable
 		}
+		// 分类被删 / 停用（含上级停用）：和下架一样不让结算
+		if ret := categoryGate(ctx, p); ret != code.CartSuccess {
+			return nil, ret
+		}
+		// 计价前先记下车行是不是带着线路 / 可用区：计价时会把失效的 _route_id 从规格里去掉
+		placed := placedBySpecs(ci)
 		line, err := s.pricedLine(ctx, c, ci, cat, true)
 		if err != nil {
 			// 汇率缺失要如实报出来：一律回 CartProductNotFound 的话，
@@ -525,6 +652,17 @@ func (s *CartService) Checkout(ctx context.Context, c *app.RequestContext, req *
 				return nil, le.code
 			}
 			return nil, code.CartProductNotFound
+		}
+		if line.DomainId > 0 {
+			if ret := cartZoneRealNameGate(ctx, tid, ci.ProductId, line.DomainId); ret != code.CartSuccess {
+				return nil, ret
+			}
+		} else if placed {
+			// 车行记着线路、结算时却没落到可用区上（加购之后商品的线路被全部取消、车行只记了 _route_id）：
+			// 上面按「没带可用区」的车行做的检查没包含它，这里按没选可用区补一道（商品 → 全站），免得绕过去
+			if ret := cartRealNameGate(ctx, tid, []int64{ci.ProductId}); ret != code.CartSuccess {
+				return nil, ret
+			}
 		}
 		checkedOutIDs = append(checkedOutIDs, ci.Id)
 		lineCurrencies = append(lineCurrencies, [2]string{line.Currency, line.ExchangeRate})
@@ -545,6 +683,13 @@ func (s *CartService) Checkout(ctx context.Context, c *app.RequestContext, req *
 		if len(line.Addons) > 0 {
 			// 增值服务随规格快照留痕，便于开通与对账
 			specsSnap["_addons"] = line.Addons
+		}
+		// 可用区、线路：和直购同一套内部键，开通时写进实例（domain_id 列、service_instance_routes）
+		if line.DomainId > 0 {
+			specsSnap[route_policy.SpecKeyDomain] = line.DomainId
+		}
+		if line.RouteId > 0 {
+			specsSnap[route_policy.SpecKeyRoute] = line.RouteId
 		}
 		items = append(items, &entity.OrderItem{
 			ProductId:     ci.ProductId,

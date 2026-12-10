@@ -7,8 +7,10 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/service/productline_service"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/speckeys"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -27,7 +29,10 @@ type OrderInstance struct {
 	Specs        map[string]any `json:"specs"`        // 下单时的规格快照，密码类字段已去掉
 	BillingType  int32          `json:"billing_type"`
 	BillingCycle int32          `json:"billing_cycle"`
-	DomainName   string         `json:"domain_name"` // 地域（资源域）名
+	DomainName   string         `json:"domain_name"` // 地域（资源域）名；按可用区下单的是可用区名
+	RouteId      int64          `json:"route_id"`    // 线路（第三步一期；没有为 0）
+	RouteName    string         `json:"route_name"`  // 线路名
+	RegionName   string         `json:"region_name"` // 可用区所在的地域名（老数据选的就是地域、没有上级时为空）
 	MainIp       string         `json:"main_ip"`
 	OsName       string         `json:"os_name"`
 	CreatedAt    string         `json:"created_at"`
@@ -49,12 +54,13 @@ func OrderInstances(ctx context.Context, tenantID, orderID int64) ([]OrderInstan
 		SELECT si.id, si.name, COALESCE(si.identifier, ''), si.status, si.product_id,
 		       COALESCE(NULLIF(oi.product_name, ''), p.name, ''), COALESCE(p.resource_type_id, 0),
 		       COALESCE(oi.specs_snapshot, '{}'::jsonb)::text, si.billing_type, COALESCE(si.billing_cycle, ''),
-		       COALESCE(d.name, ''), COALESCE(h.main_ip, ''), COALESCE(h.os_name, ''),
+		       COALESCE(d.name, ''), COALESCE(pd.name, ''), COALESCE(h.main_ip, ''), COALESCE(h.os_name, ''),
 		       si.created_at, si.expires_at
 		  FROM order_items oi
 		  JOIN service_instances si ON si.id = oi.service_instance_id
 		  LEFT JOIN products p ON p.id = si.product_id
 		  LEFT JOIN resource_domains d ON d.id = si.domain_id
+		  LEFT JOIN resource_domains pd ON pd.id = d.parent_id
 		  LEFT JOIN service_instance_hosts h ON h.service_instance_id = si.id
 		 WHERE oi.order_id = $1 AND si.tenant_id = $2 AND si.deleted_at IS NULL
 		 ORDER BY oi.id`, orderID, tenantID)
@@ -75,7 +81,7 @@ func OrderInstances(ctx context.Context, tenantID, orderID int64) ([]OrderInstan
 			expires             zeronull.Timestamptz
 		)
 		if err := rows.Scan(&it.Id, &it.Name, &ident, &it.Status, &it.ProductId, &it.ProductName, &rt,
-			&specs, &billingType, &cycle, &it.DomainName, &it.MainIp, &it.OsName, &created, &expires); err != nil {
+			&specs, &billingType, &cycle, &it.DomainName, &it.RegionName, &it.MainIp, &it.OsName, &created, &expires); err != nil {
 			hlog.CtxWarnf(ctx, "order instances: scan: %v", err)
 			continue
 		}
@@ -91,6 +97,8 @@ func OrderInstances(ctx context.Context, tenantID, orderID int64) ([]OrderInstan
 		it.Specs = map[string]any{}
 		_ = sonic.UnmarshalString(specs, &it.Specs)
 		dropSecrets(it.Specs, 0)
+		// 去掉 _route_id / _domain_id 等内部键（线路、可用区另有字段）；_addons 是对外文档里的字段，保留
+		it.Specs = speckeys.Response(it.Specs)
 		out = append(out, it)
 		rts = append(rts, rt)
 	}
@@ -100,8 +108,39 @@ func OrderInstances(ctx context.Context, tenantID, orderID int64) ([]OrderInstan
 		for i := range out {
 			out[i].ProductLine = productline_service.LineKeyOf(lines, rts[i])
 		}
+		fillOrderInstanceRoutes(ctx, out)
 	}
 	return out, code.Success
+}
+
+// RedactSecrets 返回去掉了密码类键的副本（明文和 <键>_enc 密文都去掉），给接口回显用（任务详情的
+// request / result 等）。map、数组都往下找；超过深度上限的子树整个丢掉。安全检查第 1 条的双保险：
+// 落库时已经保护过，回显前再去一次，库里万一有修之前落下的明文也不会回到界面上。
+func RedactSecrets(v any) any { return redactAny(v, 0) }
+
+func redactAny(v any, depth int) any {
+	if depth > maxAccessDepth {
+		return nil
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			if isPasswordKey(k) {
+				continue
+			}
+			out[k] = redactAny(x, depth+1)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(t))
+		for _, x := range t {
+			out = append(out, redactAny(x, depth+1))
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // dropSecrets 递归删掉密码类键（root_password、密码…）：结果页只显示配置，不回显下单时填的密码。
@@ -116,6 +155,28 @@ func dropSecrets(m map[string]any, depth int) {
 		}
 		if nested, ok := v.(map[string]any); ok {
 			dropSecrets(nested, depth+1)
+		}
+	}
+}
+
+// fillOrderInstanceRoutes 开通结果页补线路名与地域名（第三步一期）。
+func fillOrderInstanceRoutes(ctx context.Context, out []OrderInstance) {
+	ids := make([]int64, len(out))
+	for i := range out {
+		ids[i] = out[i].Id
+	}
+	routeOf := route_policy.InstanceRouteIDs(ctx, ids)
+	rids := make([]int64, 0, len(routeOf))
+	for _, r := range routeOf {
+		rids = append(rids, r)
+	}
+	routes := route_policy.LoadMany(ctx, rids)
+	for i := range out {
+		if r := routes[routeOf[out[i].Id]]; r != nil {
+			out[i].RouteId, out[i].RouteName = r.ID, r.Name
+			if out[i].DomainName == "" {
+				out[i].DomainName, out[i].RegionName = r.ZoneName, r.RegionName
+			}
 		}
 	}
 }

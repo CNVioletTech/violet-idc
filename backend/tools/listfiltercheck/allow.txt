@@ -24,6 +24,5 @@ payment.AdminListTransactionRecordReq.PayMethod | TODO: 存量缺口，transacti
 payment.ListTransactionRecordReq.TransactionType | TODO: 存量缺口，改法同管理端（transactionTypeName 转成字符串后挂 repo 的 Type）；用户端 /v1/transaction-records 前端没有任何调用方，故未随管理端一起修
 pricing.ListPricingPlanReq.BillingType | TODO: 存量缺口，HTTP 是 int32 而 pricing_plans.billing_type 是字符串，需转换后挂 PricingPlanFindListReq.BillingType；前端 catalog/pricing 无筛选，暂无 UI 调用方
 product.ListProductReq.BillingType | TODO: 存量缺口，products 存的是 billing_types(jsonb 数组) 且 HTTP 是 int32，需转换 + jsonb 包含查询；前端 catalog/products 只筛名称与状态，暂无 UI 调用方
-service_instance.AdminListServiceInstanceReq.BillingType | TODO: 存量缺口，HTTP 是 int32 而 service_instances.billing_type 是字符串，需转换后挂 ServiceInstanceFindListReq.BillingType；前端 admin-tenant/instances 只筛状态，暂无 UI 调用方
 tenant.AdminListTenantReq.Code | TODO: 存量缺口，tenants 表没有 code 列，接不上；需要先决定改表还是下线该参数
 usage.AdminCreateUsageRecordReq.Extra | TODO: 存量缺口，字段在本函数内既没有被显式读取，也没有同名的仓储字段可供泛型拷贝搬运

@@ -95,3 +95,28 @@ export {
   UserRoundPen,
   X,
 } from 'lucide-vue-next';
+
+/**
+ * 管理后台（经典版样式）用的线性图标：侧栏菜单组、顶栏工具、设置面板。
+ * 都是打包进来的组件，不在运行时联网取。
+ */
+export {
+  Earth,
+  EllipsisVertical,
+  FileText,
+  Gauge,
+  Globe,
+  ListIndentDecrease,
+  ListIndentIncrease,
+  Mail,
+  MessageSquare,
+  Moon,
+  MoveVertical,
+  Network,
+  Presentation,
+  Server,
+  ShoppingBag,
+  ShoppingCart,
+  UnfoldVertical,
+  User,
+} from 'lucide-vue-next';

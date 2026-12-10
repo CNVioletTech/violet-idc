@@ -31,6 +31,8 @@ import {
   specDetail,
   specSummary,
   STATE_TEXT,
+  suspendReason,
+  syncPending,
   viewState,
 } from './parts/shared';
 import TransferDialog from './parts/transfer-dialog.vue';
@@ -139,6 +141,11 @@ const rows = computed(() => {
       .includes(q);
   });
 });
+
+/** 列出来的行里有没有写着暂停原因的：有的话表格放宽，见样式里的 .il-table.has-why */
+const hasWhy = computed(() =>
+  rows.value.some((it) => suspendReason(it) !== ''),
+);
 
 const allChecked = computed(
   () =>
@@ -388,7 +395,10 @@ watch(lineKey, () => {
       </div>
 
       <div v-if="rows.length > 0" class="il-scroll">
-        <table class="sc-table il-table" :class="{ 'is-plain': !machine }">
+        <table
+          class="sc-table il-table"
+          :class="{ 'is-plain': !machine, 'has-why': hasWhy }"
+        >
           <thead>
             <tr>
               <th v-if="machine" class="il-check">
@@ -436,9 +446,30 @@ watch(lineKey, () => {
                 </div>
               </td>
               <td>
-                <span class="sc-tag" :class="`sc-tag--${stateOf(it)}`">
+                <span
+                  class="sc-tag"
+                  :class="`sc-tag--${stateOf(it)}`"
+                  :title="suspendReason(it) || undefined"
+                >
                   {{ stateText(it) }}
                 </span>
+                <!-- 已暂停的写明原因（#100）：小字，最多两行，再长的截断，鼠标停上去或点进详情看全文 -->
+                <div
+                  v-if="suspendReason(it)"
+                  class="sc-muted sc-small il-why"
+                  :title="suspendReason(it)"
+                >
+                  {{ suspendReason(it) }}
+                </div>
+                <!-- 本地已恢复 / 已变配、上游还没同步好（2.6.0.0）：另起一行标「同步中」，鼠标停上去看说明，详情页写全 -->
+                <div v-if="syncPending(it)" class="il-sync">
+                  <span
+                    class="sc-tag sc-tag--syncing"
+                    :title="syncPending(it)!.tip"
+                  >
+                    {{ syncPending(it)!.text }}
+                  </span>
+                </div>
               </td>
               <td>
                 {{ specSummary(it.specs) || it.product_name }}
@@ -469,7 +500,13 @@ watch(lineKey, () => {
                   >未知</span
                 >
               </td>
-              <td v-if="machine">{{ it.domain_name || '默认' }}</td>
+              <td v-if="machine">
+                {{ it.domain_name || '默认' }}
+                <!-- 买的是哪条线路（第三步一期）；没归线路的和原来一样 -->
+                <div v-if="it.route_name" class="sc-muted sc-small">
+                  {{ it.route_name }}
+                </div>
+              </td>
               <td>
                 {{ fmtDate(it.expire_at) || '长期' }}
                 <div v-if="expireHint(it)">
@@ -664,6 +701,18 @@ watch(lineKey, () => {
   min-width: 720px;
 }
 
+/*
+ * 列出来的行里有暂停原因时，「状态」一列要多占 100 多像素（见 .il-why）。表格的最小宽度是按没有它算的，
+ * 内容区比最小宽度窄时（常见的 1280、1366 宽的屏幕就是）不放宽的话，原因只剩六七个字宽、别的列也被挤窄。
+ */
+.il-table.has-why {
+  min-width: 1150px;
+}
+
+.il-table.is-plain.has-why {
+  min-width: 830px;
+}
+
 .il-check {
   width: 36px;
 }
@@ -681,6 +730,20 @@ watch(lineKey, () => {
 
 .il-name:hover {
   color: hsl(var(--primary));
+}
+
+/* 暂停原因：固定 14 个字宽、最多两行（后端的几句固定说明都放得下），再长的截断 */
+.il-why {
+  display: -webkit-box;
+  width: 14em;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.il-sync {
+  margin-top: 4px;
 }
 
 .il-copy {

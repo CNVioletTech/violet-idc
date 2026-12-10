@@ -19,6 +19,29 @@
         </template>
         <template #toolbar>
           <el-space wrap>
+            <!-- 按商品筛（2.6.0.0）：商品列表的「在用」数字带 ?product_id= 链过来；条件摆在这里，点 × 清掉 -->
+            <el-tag
+              v-if="where.product_id"
+              class="inst-product-filter"
+              closable
+              size="large"
+              :title="$t('只显示这个商品的实例，点 × 取消')"
+              @close="clearProduct"
+              >{{ productFilterLabel(where.product_id, productName) }}</el-tag
+            >
+            <!-- 按用户 ID 查（需求 #11）：就是「租户」列名字下面的那个 ID -->
+            <el-input
+              v-model="where.user_id"
+              class="inst-user-id"
+              :placeholder="$t('用户 ID')"
+              clearable
+              maxlength="18"
+              :formatter="digitsOnly"
+              :parser="digitsOnly"
+              style="width: 120px"
+              @keyup.enter="reload"
+              @clear="reload"
+            />
             <el-input
               v-model="where.ip"
               :placeholder="$t('IP')"
@@ -33,6 +56,23 @@
               style="width: 160px"
               @keyup.enter="reload"
             />
+            <!-- 第三步一期：按客户买的线路筛（线路页「实例数」点进来带 ?route_id=） -->
+            <el-select
+              v-if="canRoutes || where.route_id"
+              v-model="where.route_id"
+              :placeholder="$t('线路')"
+              clearable
+              filterable
+              style="width: 180px"
+              @change="onRouteFilter"
+            >
+              <el-option
+                v-for="r in routeOptions"
+                :key="r.id"
+                :label="`${r.zone_name} · ${r.name}`"
+                :value="r.id"
+              />
+            </el-select>
             <el-select
               v-model="where.provision_status"
               :placeholder="$t('开通状态')"
@@ -46,10 +86,25 @@
                 :value="k"
               />
             </el-select>
+            <!-- 只看上游先到期的（需求 #10）：本地到期比上游晚，客户以为没到期、上游可能先停机 -->
+            <el-checkbox
+              v-model="where.upstream_first"
+              class="inst-upstream-first"
+              @change="reload"
+              >{{ $t('只看上游先到期') }}</el-checkbox
+            >
             <el-button type="primary" @click="reload">{{
               $t('查询')
             }}</el-button>
           </el-space>
+        </template>
+        <!-- 租户：名字点了去用户详情，下面小字「ID n」（需求 #11） -->
+        <template #tenant="{ row }">
+          <TenantCell
+            :name="row.tenant_name"
+            :tenant-id="row.tenant_id"
+            :user-id="row.user_id"
+          />
         </template>
         <template #host="{ row }">
           <div v-if="row._host" class="inst-host">
@@ -93,6 +148,18 @@
             >{{ row.name }}</el-link
           >
         </template>
+        <!-- 客户买的地域 / 可用区 / 线路（第三步一期）：待开通的手工交付实例照这个去开机 -->
+        <template #place="{ row }">
+          <template v-if="row.route_name || row.domain_name">
+            <div v-if="row.route_name" class="inst-route">
+              {{ row.route_name }}
+            </div>
+            <div class="inst-zone">
+              {{ zoneText(row) }}
+            </div>
+          </template>
+          <span v-else>-</span>
+        </template>
         <template #status="{ row }">
           <el-tag
             size="small"
@@ -111,23 +178,60 @@
               {{ expireHint(row)?.text }}
             </el-tag>
           </div>
+          <!--
+            上游先到期（需求 #10，后端给的 upstream_first）：本地这个到期时间比上游晚，客户以为没到期、上游可能先停机。
+            标签放在本地到期时间下面，不放在右边的「上游到期」列里：这张表列多，1920 宽的屏上展开着左边菜单时，
+            「上游到期」列大半被固定在右边的操作列挡着，要横向滚动才看得到；提醒放在这一列，不用滚动就看得到。
+            鼠标放上去看上游哪天到期、早多少、该怎么办（一整句话，限宽折行，不然是横贯半个屏幕的一长条）。
+          -->
+          <div v-if="upstreamExpiry(row)?.first" class="inst-expire-up">
+            <el-tooltip
+              placement="top"
+              :content="upstreamFirstTip(row, fmtTime)"
+              :popper-style="{ maxWidth: '360px' }"
+            >
+              <el-tag size="small" type="danger">{{
+                $t('上游先到期')
+              }}</el-tag>
+            </el-tooltip>
+          </div>
+        </template>
+        <!--
+          上游到期（需求 #10）：最近一次读到的上游到期时间，下面小字「读取于 …」。
+          上游先到期（后端给的 upstream_first）的时间标红，「上游先到期」标签在左边「到期时间」那一格里（原因见那边）；
+          鼠标放到红色的时间上也能看到为什么。没有上游、还没读到过的空着。
+        -->
+        <template #upstream="{ row }">
+          <template v-if="upstreamExpiry(row)">
+            <div
+              class="inst-up"
+              :class="{ 'is-first': upstreamExpiry(row)!.first }"
+              :title="
+                upstreamExpiry(row)!.first
+                  ? upstreamFirstTip(row, fmtTime)
+                  : undefined
+              "
+            >
+              <span v-if="upstreamExpiry(row)!.noExpiry">{{
+                $t('上游不限期')
+              }}</span>
+              <span v-else>{{ fmtTime(row.upstream_expire_at) }}</span>
+            </div>
+            <div v-if="upstreamExpiry(row)!.readAt" class="inst-up-read">
+              {{ $t('读取于') }} {{ fmtTime(row.upstream_expire_read_at) }}
+            </div>
+          </template>
         </template>
         <template #action="{ row }">
-          <template v-if="row.status === 1">
-            <el-popconfirm
-              :title="$t('确认暂停该实例？')"
-              @confirm="doSuspend(row)"
-            >
-              <template #reference
-                ><el-link
-                  v-permission="'admin:service-instances::suspend:post'"
-                  type="warning"
-                  :underline="false"
-                  >{{ $t('暂停') }}</el-link
-                ></template
-              >
-            </el-popconfirm>
-          </template>
+          <!-- 暂停走弹窗（#100）：内部备注和给客户看的说明分开填，都可以不填 -->
+          <el-link
+            v-if="row.status === 1"
+            v-permission="'admin:service-instances::suspend:post'"
+            type="warning"
+            :underline="false"
+            @click="openSuspend(row)"
+            >{{ $t('暂停') }}</el-link
+          >
           <el-link
             v-else-if="row.status === 2"
             v-permission="'admin:service-instances::unsuspend:post'"
@@ -142,6 +246,16 @@
               v-if="row.status === 1 || row.status === 2"
               direction="vertical"
             />
+            <!-- 已暂停的可以单独改给客户看的说明（#100）：只改说明，不操作机器；权限点和「暂停」是同一个 -->
+            <template v-if="row.status === 2 && canSuspend">
+              <el-link
+                type="primary"
+                :underline="false"
+                @click="openReason(row)"
+                >{{ $t('修改说明') }}</el-link
+              >
+              <el-divider direction="vertical" />
+            </template>
             <el-link
               type="primary"
               :underline="false"
@@ -207,6 +321,14 @@
       </template>
     </kit-modal>
 
+    <!-- 暂停：内部备注（客户看不到）和给客户看的说明分开；已暂停的行用同一个弹窗只改给客户看的说明 -->
+    <SuspendDialog
+      v-model="suspendVisible"
+      :mode="suspendMode"
+      :instance="suspendRow"
+      @done="onSuspendDone"
+    />
+
     <!-- 管理端续费（直接延长周期，不走订单） -->
     <kit-modal
       v-model="renewVisible"
@@ -247,18 +369,29 @@
   </kit-page>
 </template>
 <script setup lang="ts">
-  import { ref, reactive, computed } from 'vue';
+  import { ref, reactive, computed, onMounted, watch } from 'vue';
   import { useLive } from '@/utils/live';
-  import { useI18n } from '#/admin/kit';
-  import { useRouter } from 'vue-router';
+  import { hasPermission, useI18n } from '#/admin/kit';
+  import { useRoute, useRouter } from 'vue-router';
+  import { listRoutes, type Route } from '#/api/admin-routes';
   import { KitMessage } from '#/admin/kit';
+  import { showSyncResult } from '#/admin/sync-notice';
+  import { placeText } from '#/console/route-text';
   import type {
     Columns,
     DatasourceFunction
   } from '#/admin/kit';
+  import SuspendDialog from '@/components/smart/instance/SuspendDialog.vue';
+  import TenantCell from '@/components/smart/TenantCell.vue';
+  import {
+    digitsOnly,
+    positiveId,
+    productFilterLabel,
+    upstreamExpiry,
+    upstreamFirstTip
+  } from '#/admin/instance-list';
   import {
     adminListInstances,
-    adminSuspendInstance,
     adminUnsuspendInstance,
     adminTerminateInstance,
     adminRenewInstance,
@@ -277,26 +410,105 @@
   const { t } = useI18n();
   const router = useRouter();
   const tableRef = ref<any>(null);
+  const currentRoute = useRoute();
   const where = reactive<{
     status?: number;
     ip?: string;
     external_id?: string;
     provision_status?: string;
-  }>({});
+    route_id?: number;
+    /** 按商品筛：只从地址上的 ?product_id= 来（商品列表「在用」数字链过来），页面上是一个能点掉的标签 */
+    product_id?: number;
+    /** 按用户 ID 查：输入框里只留数字，所以是字符串 */
+    user_id?: string;
+    /** 只看上游先到期的 */
+    upstream_first?: boolean;
+  }>({
+    route_id: Number(currentRoute.query.route_id) || undefined,
+    product_id: positiveId(currentRoute.query.product_id)
+  });
+
+  /* 按线路筛（第三步一期）：下拉的选项要线路的查看权限 */
+  const canRoutes = hasPermission('admin:routes:get');
+  /** 地域 › 可用区：老数据里可用区直接选成了地域的，两个名字一样，只写一次 */
+  const zoneText = (row: any) =>
+    placeText({ domain_name: row?.domain_name, region_name: row?.region_name });
+  const routeOptions = ref<Route[]>([]);
+  onMounted(async () => {
+    if (!canRoutes) return;
+    try {
+      routeOptions.value = (await listRoutes({ limit: 500, page: 1 })).list;
+    } catch {
+      /* 取不到就只能按地址带的线路筛 */
+    }
+  });
+  const onRouteFilter = () => {
+    router.replace({
+      query: {
+        ...currentRoute.query,
+        route_id: where.route_id ? String(where.route_id) : undefined
+      }
+    });
+    reload();
+  };
+  // 页签是 keep-alive 的：从线路页再点进来时地址上的 route_id 变了，跟着筛
+  watch(
+    () => currentRoute.query.route_id,
+    (v) => {
+      if (currentRoute.path !== '/res/instances') return;
+      const id = Number(v) || undefined;
+      if (id !== where.route_id) {
+        where.route_id = id;
+        reload();
+      }
+    }
+  );
+  /* 按商品筛：名字后端随列表一起回（filter_product_name，商品删了也有名字）；没回就写「商品 #id」 */
+  const productName = ref('');
+  const clearProduct = () => {
+    where.product_id = undefined;
+    productName.value = '';
+    router.replace({
+      query: { ...currentRoute.query, product_id: undefined }
+    });
+    reload();
+  };
+  // 页签是 keep-alive 的：从商品列表再点另一个商品进来时地址上的 product_id 变了，跟着筛
+  // （和上面的 route_id 一个做法：人在这一页时以地址为准，地址上没有了就不筛）
+  watch(
+    () => currentRoute.query.product_id,
+    (v) => {
+      if (currentRoute.path !== '/res/instances') return;
+      const id = positiveId(v);
+      if (id !== where.product_id) {
+        where.product_id = id;
+        productName.value = '';
+        reload();
+      }
+    }
+  );
   const columns = computed<Columns>(() => [
     { prop: 'id', label: 'ID', width: 70, align: 'center' },
     { columnKey: 'name', label: t('实例名称'), minWidth: 200, slot: 'name' },
     {
-      prop: 'tenant_name',
+      columnKey: 'tenant',
       label: t('租户'),
-      width: 120,
-      formatter: (r: any) => r.tenant_name || `#${r.tenant_id}`
+      width: 130,
+      slot: 'tenant',
+      // 这一格是两行（名字 + ID），名字自己截断并带 title，不用表格的溢出提示
+      showOverflowTooltip: false
     },
     {
       prop: 'product_name',
       label: t('商品'),
       width: 120,
       formatter: (r: any) => r.product_name || '-'
+    },
+    {
+      columnKey: 'place',
+      label: t('线路 / 可用区'),
+      slot: 'place',
+      width: 160
     },
     {
       columnKey: 'status',
@@ -313,17 +525,32 @@
       width: 150,
       slot: 'provision'
     },
-    // 光看时间戳挑不出谁快到期了，与用户端实例列表同款倒计时标记
+    // 光看时间戳挑不出谁快到期了，与用户端实例列表同款倒计时标记；
+    // 上游先到期的下面多一行「上游先到期」标签（自己带提示，不用表格的溢出提示）
     {
       columnKey: 'expire_at',
       label: t('到期时间'),
       width: 235,
-      slot: 'expire'
+      slot: 'expire',
+      showOverflowTooltip: false
+    },
+    // 上游到期 + 读取时间；上游先到期的时间标红（不用表格的溢出提示）。
+    // 列宽只留够「读取于 …」那一行（英文 Read at 2026/12/19 20:57:51 最长，约 165）：这张表列多，
+    // 1920 宽的屏上原来刚好放满，这一列每多占一点都要多滚一点才看得到。现在所有列加起来 1781：
+    // 1920 宽的屏收起左边菜单后（表格宽 1792）不用横向滚动；展开菜单时这一列要滚一下，
+    // 所以「上游先到期」标签放在左边「到期时间」那一格，不滚动也看得到
+    {
+      columnKey: 'upstream_expire_at',
+      label: t('上游到期'),
+      width: 196,
+      slot: 'upstream',
+      showOverflowTooltip: false
     },
     {
       columnKey: 'action',
       label: t('操作'),
-      width: 210,
+      // 已暂停的行多一个「修改说明」：恢复 | 修改说明 | 续费 | 编辑 | 终止
+      width: 260,
       align: 'center',
       slot: 'action',
       fixed: 'right',
@@ -332,7 +559,18 @@
   ]);
   const datasource: DatasourceFunction = async ({ page, limit }) => {
     try {
-      const res = await adminListInstances({ page, limit, ...where });
+      const asked = where.product_id;
+      const res = await adminListInstances({
+        page,
+        limit,
+        ...where,
+        // 不勾就不带这个参数（后端：不传 / false 都不筛）
+        upstream_first: where.upstream_first ? true : undefined
+      });
+      // 筛选标签上的商品名；回来时筛选已经换了（清掉、换了商品）就不认这次的名字
+      if (asked && asked === where.product_id) {
+        productName.value = res.filter_product_name || '';
+      }
       const ids = (res.list || []).map((r: any) => r.id).filter(Boolean);
       if (ids.length) {
         try {
@@ -352,13 +590,26 @@
   };
   const reload = () => tableRef.value?.reload?.({ page: 1 });
   useLive(['instances', 'orders'], () => tableRef.value?.reload?.());
-  const doSuspend = (r: any) =>
-    adminSuspendInstance(r.id, '管理员操作')
-      .then(() => {
-        KitMessage.success(t('已暂停'));
-        reload();
-      })
-      .catch((e: Error) => KitMessage.error(e.message));
+  // 暂停：打开弹窗填内部备注 / 给客户看的说明（都选填）。以前这里固定传「管理员操作」当原因，
+  // 后端把它写进管理员备注，每暂停一次就把这台实例原来的备注冲掉；现在不填就不传。
+  const suspendVisible = ref(false);
+  const suspendMode = ref<'suspend' | 'reason'>('suspend');
+  const suspendRow = ref<any>(null);
+  const openSuspend = (r: any) => {
+    suspendRow.value = r;
+    suspendMode.value = 'suspend';
+    suspendVisible.value = true;
+  };
+  // 已暂停的实例只改给客户看的说明：同一个弹窗（mode = reason），权限点和「暂停」是同一个
+  const canSuspend = hasPermission('admin:service-instances::suspend:post');
+  const openReason = (r: any) => {
+    suspendRow.value = r;
+    suspendMode.value = 'reason';
+    suspendVisible.value = true;
+  };
+  /** 弹窗做完了：暂停后回到第一页重新取（和原来一样）；只改了说明的留在当前这一页重新取 */
+  const onSuspendDone = () =>
+    suspendMode.value === 'reason' ? tableRef.value?.reload?.() : reload();
   const instEditVisible = ref(false);
   const instSaving = ref(false);
   const instEditRow = ref<any>(null);
@@ -402,9 +653,9 @@
       periods: renewForm.periods,
       reason: renewForm.reason || undefined
     })
-      .then(() => {
+      .then((notice) => {
         renewVisible.value = false;
-        KitMessage.success(t('已续费'));
+        showSyncResult(notice, t('已续费'));
         reload();
       })
       .catch((e: Error) => KitMessage.error(e.message || t('续费失败')))
@@ -413,21 +664,30 @@
 
   const doUnsuspend = (r: any) =>
     adminUnsuspendInstance(r.id)
-      .then(() => {
-        KitMessage.success(t('已恢复'));
+      .then((notice) => {
+        showSyncResult(notice, t('已恢复'));
         reload();
       })
       .catch((e: Error) => KitMessage.error(e.message));
   const doTerminate = (r: any) =>
     adminTerminateInstance(r.id, '管理员终止')
-      .then(() => {
-        KitMessage.success(t('已终止'));
+      .then((notice) => {
+        showSyncResult(notice, t('已终止'));
         reload();
       })
       .catch((e: Error) => KitMessage.error(e.message));
 </script>
 
 <style lang="scss" scoped>
+  .inst-route {
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .inst-zone {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-text-color-secondary);
+  }
   .inst-host,
   .inst-prov {
     display: flex;
@@ -444,5 +704,36 @@
     gap: 6px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+  }
+  /* 上游先到期的标签：在本地到期时间下面单独一行 */
+  .inst-expire-up {
+    margin-top: 2px;
+    line-height: 1;
+  }
+  .inst-up {
+    line-height: 1.4;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    /* 上游先到期：时间标红，鼠标放上去有说明 */
+    &.is-first {
+      font-weight: 600;
+      color: var(--el-color-danger);
+      cursor: help;
+    }
+  }
+  .inst-up-read {
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--el-text-color-secondary);
+  }
+  .inst-product-filter {
+    max-width: 320px;
+    :deep(.el-tag__content) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 </style>

@@ -182,7 +182,7 @@ async function submitManual() {
     );
     ElMessage.success('已提交，等待审核');
   } catch {
-    /* 已认证、审核中等情况请求层会提示，下面刷新成最新状态 */
+    /* 已实名、审核中等情况请求层会提示，下面刷新成最新状态 */
   } finally {
     busy.value = false;
   }

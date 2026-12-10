@@ -139,7 +139,6 @@
 <script setup lang="ts">
   import { ref, reactive, computed, onMounted } from 'vue';
   import { useI18n } from '#/admin/kit';
-  import { editionHas } from '#/console/edition';
   import { useRoute, useRouter } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
   import type {
@@ -196,7 +195,8 @@
     }
   });
 
-  const allColumns = (): Columns => [
+  // 「实名」一列两个版本都显示：后台能手工设实名状态（需求表 #12），社区版里也有意义了
+  const columns = computed<Columns>(() => [
     { prop: 'id', label: 'ID', width: 70, align: 'center' },
     { columnKey: 'name', label: t('租户名称'), minWidth: 140, slot: 'name' },
     {
@@ -241,13 +241,7 @@
       align: 'center',
       slot: 'action'
     }
-  ];
-  // 实名只进商业版：社区版里每个租户都是「未实名」，这一列没意义
-  const columns = computed<Columns>(() =>
-    allColumns().filter(
-      (c) => c.columnKey !== 'realname' || editionHas('realname')
-    )
-  );
+  ]);
 
   const datasource: DatasourceFunction = async ({ page, limit }) => {
     try {

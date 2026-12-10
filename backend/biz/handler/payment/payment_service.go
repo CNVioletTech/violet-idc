@@ -164,7 +164,7 @@ func AdminListTransactionRecord(ctx context.Context, c *app.RequestContext) {
 // @Tags payment
 // @Produce json
 // @Param req query payment.ListPaymentReq true "查询参数"
-// @Success 200 {object} utils.ApiResult{data=payment.ListPaymentResp} "成功返回分页列表"
+// @Success 200 {object} utils.ApiResult{data=payment_service.ClientPaymentList} "成功返回分页列表（只含客户该看到的字段）"
 // @Failure 400 {object} utils.ApiResult "请求参数错误"
 func ListPayment(ctx context.Context, c *app.RequestContext) {
 	var req payment.ListPaymentReq

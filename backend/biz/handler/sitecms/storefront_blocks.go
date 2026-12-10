@@ -37,6 +37,8 @@ const (
 	blockQRCodes       = "qrcodes"
 	blockAboutValues   = "about_values"
 	blockAboutTimeline = "about_timeline"
+	// blockHomeCopy 官网几处固定文字（2.6.0.0）：单个对象，见 homeCopyBlock
+	blockHomeCopy = "home_copy"
 )
 
 type (
@@ -119,7 +121,88 @@ type (
 		Title string `json:"title"`
 		Desc  string `json:"desc"`
 	}
+	// homeCopyBlock 官网上原来写死的几处文字（首页「热门产品」副标题、控制台能力区、上云步骤区，
+	// 产品列表页头，关于我们留言框占位）。全部可选，**留空 = 出厂文字**，两个 hidden 打开才隐藏。
+	// 字段是平铺的，后台「首页装修」的单对象栏目编辑器直接能画（和 notice 一样）。
+	homeCopyBlock struct {
+		ProductsSub   string `json:"products_sub"`
+		ProductsHero  string `json:"products_hero"`
+		ConsoleHidden bool   `json:"console_hidden"`
+		ConsoleTitle  string `json:"console_title"`
+		ConsoleDesc   string `json:"console_desc"`
+		// ConsolePoints 一行一条
+		ConsolePoints   string `json:"console_points"`
+		StepsHidden     bool   `json:"steps_hidden"`
+		StepsTitle      string `json:"steps_title"`
+		StepsDesc       string `json:"steps_desc"`
+		Step1Title      string `json:"step1_title"`
+		Step1Desc       string `json:"step1_desc"`
+		Step2Title      string `json:"step2_title"`
+		Step2Desc       string `json:"step2_desc"`
+		Step3Title      string `json:"step3_title"`
+		Step3Desc       string `json:"step3_desc"`
+		Step4Title      string `json:"step4_title"`
+		Step4Desc       string `json:"step4_desc"`
+		LeadPlaceholder string `json:"lead_placeholder"`
+	}
 )
+
+const (
+	homeCopyPointsMax   = 8
+	homeCopyPointMaxLen = 20
+)
+
+// splitPoints 多行文本 → 去空行的要点列表（每行截到 n 字）。
+func splitPoints(s string, n int) []string {
+	out := []string{}
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		if l = clip(l, n); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// normalizeHomeCopy 规整 home_copy：去首尾空白、按字数截断，要点去空行、最多 8 行。
+func normalizeHomeCopy(b homeCopyBlock) (homeCopyBlock, error) {
+	b.ProductsSub, b.ProductsHero = clip(b.ProductsSub, 60), clip(b.ProductsHero, 60)
+	b.ConsoleTitle, b.ConsoleDesc = clip(b.ConsoleTitle, 30), clip(b.ConsoleDesc, 60)
+	pts := splitPoints(b.ConsolePoints, homeCopyPointMaxLen)
+	if len(pts) > homeCopyPointsMax {
+		return b, fmt.Errorf("控制台能力要点最多 %d 行", homeCopyPointsMax)
+	}
+	b.ConsolePoints = strings.Join(pts, "\n")
+	b.StepsTitle, b.StepsDesc = clip(b.StepsTitle, 20), clip(b.StepsDesc, 60)
+	for _, f := range []*string{&b.Step1Title, &b.Step2Title, &b.Step3Title, &b.Step4Title} {
+		*f = clip(*f, 10)
+	}
+	for _, f := range []*string{&b.Step1Desc, &b.Step2Desc, &b.Step3Desc, &b.Step4Desc} {
+		*f = clip(*f, 30)
+	}
+	b.LeadPlaceholder = clip(b.LeadPlaceholder, 60)
+	return b, nil
+}
+
+// sfCopy 内容块 → 视图模型。留空的字段在视图模型里也是空，由 storefront.Copy 的方法补出厂文字。
+func sfCopy(b homeCopyBlock) storefront.Copy {
+	c := storefront.Copy{
+		ProductsSub: b.ProductsSub, ProductsHero: b.ProductsHero,
+		ConsoleHidden: b.ConsoleHidden, ConsoleTitle: b.ConsoleTitle, ConsoleDesc: b.ConsoleDesc,
+		StepsHidden: b.StepsHidden, StepsTitle: b.StepsTitle, StepsDesc: b.StepsDesc,
+		Steps: [4]storefront.Point{
+			{Title: b.Step1Title, Desc: b.Step1Desc}, {Title: b.Step2Title, Desc: b.Step2Desc},
+			{Title: b.Step3Title, Desc: b.Step3Desc}, {Title: b.Step4Title, Desc: b.Step4Desc},
+		},
+		LeadPlaceholder: b.LeadPlaceholder,
+	}
+	if pts := splitPoints(b.ConsolePoints, homeCopyPointMaxLen); len(pts) > 0 {
+		if len(pts) > homeCopyPointsMax {
+			pts = pts[:homeCopyPointsMax]
+		}
+		c.ConsolePoints = pts
+	}
+	return c
+}
 
 var (
 	reHexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -183,6 +266,16 @@ func recode(in any, out any) error {
 // normalizeStorefrontBlock 规整 2.5.0.0 新增内容块。handled=false 表示这个键不归这里管。
 func normalizeStorefrontBlock(key string, payload any) (out any, handled bool, err error) {
 	switch key {
+	case blockHomeCopy:
+		var b homeCopyBlock
+		if err = recode(payload, &b); err != nil {
+			return nil, true, err
+		}
+		if b, err = normalizeHomeCopy(b); err != nil {
+			return nil, true, err
+		}
+		return b, true, nil
+
 	case blockNotice:
 		var b noticeBlock
 		if err = recode(payload, &b); err != nil {
@@ -623,6 +716,12 @@ func sfExtras(ctx context.Context, blocks map[string]blockRaw, shell *storefront
 		for _, q := range qrs {
 			shell.QRs = append(shell.QRs, storefront.Link{Title: q.Title, URL: q.Image})
 		}
+	}
+
+	// 没配 / 停用 = 零值 = 出厂样子
+	var hc homeCopyBlock
+	if decodeBlock(ctx, blocks, blockHomeCopy, &hc) {
+		shell.Copy = sfCopy(hc)
 	}
 	return allFAQs
 }

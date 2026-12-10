@@ -10,6 +10,11 @@
   biz/handler/sitecms/storefront_blocks.go，这里的条数上限、字数上限只是提前拦一下。
 
   「没配就不显示」：一条都没有时保存的是空数组，官网对应栏目整块隐藏。
+  例外是 schema.factory 的栏目（官网固定文案，2.6.0.0）：留空 = 官网按出厂文字显示，
+  所以表单一直摆着，「删除内容」换成「全部恢复出厂文字」。
+
+  栏目名、提示、字段名这些来自字段定义的文字，显示时过 $t（英文词表里有就显示英文）；
+  placeholder 是内容示例 / 出厂文字，不翻。
 -->
 <template>
   <div class="ble">
@@ -20,143 +25,158 @@
       show-icon
       class="ble-tip"
     >
-      {{ schema.tip }}
+      {{ $t(schema.tip) }}
     </el-alert>
 
     <div v-if="!rows.length" class="ble-empty">
-      还没有内容，官网上这个栏目不会显示。
+      {{ $t('还没有内容，官网上这个栏目不会显示。') }}
     </div>
 
     <div v-for="(row, i) in rows" :key="row.__k" class="ble-row">
       <div class="ble-row-head">
-        <b>{{ schema.single ? schema.name : `第 ${i + 1} 条` }}</b>
+        <b>{{
+          schema.single ? $t(schema.name) : $t('第 {v1} 条', { v1: i + 1 })
+        }}</b>
         <span v-if="!schema.single" class="ble-row-ops">
-          <el-button link :disabled="i === 0" @click="move(i, -1)"
-            >上移</el-button
+          <el-button link :disabled="i === 0" @click="move(i, -1)">{{
+            $t('上移')
+          }}</el-button>
+          <el-button
+            link
+            :disabled="i === rows.length - 1"
+            @click="move(i, 1)"
+            >{{ $t('下移') }}</el-button
           >
-          <el-button link :disabled="i === rows.length - 1" @click="move(i, 1)"
-            >下移</el-button
-          >
-          <el-button link type="danger" @click="rows.splice(i, 1)"
-            >删除</el-button
-          >
+          <el-button link type="danger" @click="rows.splice(i, 1)">{{
+            $t('删除')
+          }}</el-button>
         </span>
-        <el-button v-else link type="danger" @click="rows.splice(i, 1)"
-          >删除内容</el-button
-        >
+        <!-- 留空 = 出厂文字的栏目：没有「删除」，只有把格子全清空 -->
+        <el-button v-else-if="schema.factory" link @click="resetFactory">{{
+          $t('全部恢复出厂文字')
+        }}</el-button>
+        <el-button v-else link type="danger" @click="rows.splice(i, 1)">{{
+          $t('删除内容')
+        }}</el-button>
       </div>
       <div class="ble-grid">
-        <div
-          v-for="f in schema.fields"
-          :key="f.key"
-          class="ble-field"
-          :class="{ wide: f.wide || f.type === 'map' || f.type === 'links' }"
-        >
-          <label>
-            {{ f.label }}
-            <span v-if="f.required" class="ble-req">*</span>
-          </label>
-
-          <el-input
-            v-if="f.type === 'text'"
-            v-model="row[f.key]"
-            :maxlength="f.max"
-            :placeholder="f.placeholder"
-            :show-word-limit="!!f.max && f.max >= 20"
-          />
-          <el-input
-            v-else-if="f.type === 'textarea'"
-            v-model="row[f.key]"
-            type="textarea"
-            :rows="3"
-            :maxlength="f.max"
-            :placeholder="f.placeholder"
-            show-word-limit
-          />
-          <el-switch v-else-if="f.type === 'switch'" v-model="row[f.key]" />
-          <el-color-picker
-            v-else-if="f.type === 'color'"
-            v-model="row[f.key]"
-            color-format="hex"
-          />
-          <el-input
-            v-else-if="f.type === 'tags'"
-            v-model="row[f.key]"
-            :placeholder="f.placeholder || '用逗号分隔，最多 3 个'"
-          />
-          <el-select
-            v-else-if="f.type === 'icon'"
-            v-model="row[f.key]"
-            filterable
-            allow-create
-            clearable
-            default-first-option
-            placeholder="选内置图标，或粘贴图片地址；不选用默认图标"
+        <template v-for="(f, fi) in schema.fields" :key="f.key">
+          <div
+            v-if="f.group && f.group !== schema.fields[fi - 1]?.group"
+            class="ble-group"
           >
-            <el-option
-              v-for="o in BUILTIN_ICONS"
-              :key="o.value"
-              :label="o.label"
-              :value="o.value"
-            >
-              <span class="ble-icon-opt">
-                <img :src="`/_sf/img/${o.value}.webp`" alt="" />{{ o.label }}
-              </span>
-            </el-option>
-          </el-select>
-          <ImageField
-            v-else-if="f.type === 'image'"
-            v-model="row[f.key]"
-            :height="96"
-            :placeholder="f.placeholder || '上传图片'"
-          />
-          <el-input
-            v-else-if="f.type === 'links'"
-            v-model="row[f.key]"
-            type="textarea"
-            :rows="4"
-            placeholder="每行一个链接：名称 | 地址，例如&#10;云服务器 | /products.html&#10;帮助中心 | /help/"
-          />
-          <!-- 机房在世界地图上的位置：点一下地图就定位，也可以直接填数字 -->
-          <div v-else-if="f.type === 'map'" class="ble-map-wrap">
-            <div class="ble-map" @click="(e) => pickPos(e, row)">
-              <img :src="MAP_IMG" alt="" draggable="false" />
-              <i
-                v-for="(o, k) in rows"
-                :key="k"
-                class="ble-pin"
-                :class="{ on: o === row }"
-                :style="{ left: (o.x || 0) + '%', top: (o.y || 0) + '%' }"
-              ></i>
-            </div>
-            <div class="ble-map-side">
-              <span>横向 %</span>
-              <el-input-number
-                v-model="row.x"
-                :min="0"
-                :max="100"
-                :step="0.5"
-                :precision="1"
-                size="small"
-                controls-position="right"
-              />
-              <span>纵向 %</span>
-              <el-input-number
-                v-model="row.y"
-                :min="0"
-                :max="100"
-                :step="0.5"
-                :precision="1"
-                size="small"
-                controls-position="right"
-              />
-              <small
-                >在左边地图上点一下就能定位；蓝点是这一条，灰点是其它机房。</small
-              >
-            </div>
+            {{ $t(f.group) }}
           </div>
-          <small v-if="f.help" class="ble-help">{{ f.help }}</small>
-        </div>
+          <div
+            class="ble-field"
+            :class="{ wide: f.wide || f.type === 'map' || f.type === 'links' }"
+          >
+            <label>
+              {{ $t(f.label) }}
+              <span v-if="f.required" class="ble-req">*</span>
+            </label>
+
+            <el-input
+              v-if="f.type === 'text'"
+              v-model="row[f.key]"
+              :maxlength="f.max"
+              :placeholder="f.placeholder"
+              :show-word-limit="!!f.max && f.max >= 20"
+            />
+            <el-input
+              v-else-if="f.type === 'textarea'"
+              v-model="row[f.key]"
+              type="textarea"
+              :rows="f.rows ?? 3"
+              :maxlength="f.max"
+              :placeholder="f.placeholder"
+              show-word-limit
+            />
+            <el-switch v-else-if="f.type === 'switch'" v-model="row[f.key]" />
+            <el-color-picker
+              v-else-if="f.type === 'color'"
+              v-model="row[f.key]"
+              color-format="hex"
+            />
+            <el-input
+              v-else-if="f.type === 'tags'"
+              v-model="row[f.key]"
+              :placeholder="f.placeholder || $t('用逗号分隔，最多 3 个')"
+            />
+            <el-select
+              v-else-if="f.type === 'icon'"
+              v-model="row[f.key]"
+              filterable
+              allow-create
+              clearable
+              default-first-option
+              :placeholder="$t('选内置图标，或粘贴图片地址；不选用默认图标')"
+            >
+              <el-option
+                v-for="o in BUILTIN_ICONS"
+                :key="o.value"
+                :label="o.label"
+                :value="o.value"
+              >
+                <span class="ble-icon-opt">
+                  <img :src="`/_sf/img/${o.value}.webp`" alt="" />{{ o.label }}
+                </span>
+              </el-option>
+            </el-select>
+            <ImageField
+              v-else-if="f.type === 'image'"
+              v-model="row[f.key]"
+              :height="96"
+              :placeholder="f.placeholder || $t('上传图片')"
+            />
+            <el-input
+              v-else-if="f.type === 'links'"
+              v-model="row[f.key]"
+              type="textarea"
+              :rows="4"
+              placeholder="每行一个链接：名称 | 地址，例如&#10;云服务器 | /products.html&#10;帮助中心 | /help/"
+            />
+            <!-- 机房在世界地图上的位置：点一下地图就定位，也可以直接填数字 -->
+            <div v-else-if="f.type === 'map'" class="ble-map-wrap">
+              <div class="ble-map" @click="(e) => pickPos(e, row)">
+                <img :src="MAP_IMG" alt="" draggable="false" />
+                <i
+                  v-for="(o, k) in rows"
+                  :key="k"
+                  class="ble-pin"
+                  :class="{ on: o === row }"
+                  :style="{ left: (o.x || 0) + '%', top: (o.y || 0) + '%' }"
+                ></i>
+              </div>
+              <div class="ble-map-side">
+                <span>{{ $t('横向 %') }}</span>
+                <el-input-number
+                  v-model="row.x"
+                  :min="0"
+                  :max="100"
+                  :step="0.5"
+                  :precision="1"
+                  size="small"
+                  controls-position="right"
+                />
+                <span>{{ $t('纵向 %') }}</span>
+                <el-input-number
+                  v-model="row.y"
+                  :min="0"
+                  :max="100"
+                  :step="0.5"
+                  :precision="1"
+                  size="small"
+                  controls-position="right"
+                />
+                <small>{{
+                  $t('在左边地图上点一下就能定位；蓝点是这一条，灰点是其它机房。')
+                }}</small>
+              </div>
+            </div>
+            <small v-if="f.help" class="ble-help">{{ $t(f.help) }}</small>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -167,12 +187,17 @@
         :disabled="rows.length >= schema.max"
         @click="add"
       >
-        添加一条（最多 {{ schema.max }} 条）
+        {{ $t('添加一条（最多 {v1} 条）', { v1: schema.max }) }}
       </el-button>
-      <el-button v-if="schema.single && !rows.length" :icon="Plus" @click="add"
-        >添加</el-button
+      <el-button
+        v-if="schema.single && !rows.length"
+        :icon="Plus"
+        @click="add"
+        >{{ $t('添加') }}</el-button
       >
-      <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      <el-button type="primary" :loading="saving" @click="save">{{
+        $t('保存')
+      }}</el-button>
     </div>
   </div>
 </template>
@@ -180,10 +205,14 @@
 <script lang="ts" setup>
   import { ref, watch } from 'vue';
   import { Plus } from '@element-plus/icons-vue';
-  import { KitMessage } from '#/admin/kit';
+  import { KitMessage, useI18n } from '#/admin/kit';
   import { saveBlock, type SiteBlock } from '@/api/smart/site-cms';
   import ImageField from './image-field.vue';
-  import { BUILTIN_ICONS, type BlockSchema } from './block-schemas';
+  import {
+    BUILTIN_ICONS,
+    checkLines,
+    type BlockSchema
+  } from './block-schemas';
 
   const props = defineProps<{
     schema: BlockSchema;
@@ -191,6 +220,7 @@
     block?: SiteBlock;
   }>();
   const emit = defineEmits<{ (e: 'saved'): void }>();
+  const { t } = useI18n();
 
   type Row = Record<string, any>;
   // 官网内置的世界地图（后端 /_sf/ 提供）。写成变量而不是模板里的静态 src：
@@ -259,7 +289,9 @@
         const has = p && typeof p === 'object' && !Array.isArray(p);
         // 单个对象：关键字段为空就当没配
         const key = props.schema.fields.find((f) => f.required)?.key;
-        rows.value = has && (!key || p[key]) ? [toRow(p)] : [];
+        // 留空 = 出厂文字的栏目：没配过也把表单摆出来（格子全空，灰字就是出厂文字）
+        if (props.schema.factory) rows.value = [toRow(has ? p : {})];
+        else rows.value = has && (!key || p[key]) ? [toRow(p)] : [];
       } else {
         rows.value = Array.isArray(p) ? p.map(toRow) : [];
       }
@@ -270,6 +302,12 @@
   function add() {
     if (rows.value.length >= props.schema.max) return;
     rows.value.push(toRow(props.schema.blank ? props.schema.blank() : {}));
+  }
+
+  /** 留空 = 出厂文字的栏目：把格子全清空、开关全关上（还要点「保存」才生效） */
+  function resetFactory() {
+    rows.value = [toRow({})];
+    KitMessage.info(t('格子已全部清空，点「保存」后官网恢复出厂文字'));
   }
 
   function move(i: number, d: number) {
@@ -292,8 +330,22 @@
         if (f.required && !String(rows.value[i][f.key] ?? '').trim()) {
           KitMessage.error(
             props.schema.single
-              ? `请填写「${f.label}」`
-              : `第 ${i + 1} 条的「${f.label}」还没填`
+              ? t('请填写「{v1}」', { v1: t(f.label) })
+              : t('第 {v1} 条的「{v2}」还没填', { v1: i + 1, v2: t(f.label) })
+          );
+          return;
+        }
+        // 「一行一条」的格子：行数、每行字数超了先说，不等后端报错或悄悄截断
+        const over = f.lines && checkLines(rows.value[i][f.key], f.lines);
+        if (over) {
+          KitMessage.error(
+            over.over === 'count'
+              ? t('「{v1}」最多 {v2} 行', { v1: t(f.label), v2: f.lines!.count })
+              : t('「{v1}」第 {v2} 行超过 {v3} 个字', {
+                  v1: t(f.label),
+                  v2: over.line,
+                  v3: f.lines!.length
+                })
           );
           return;
         }
@@ -312,10 +364,10 @@
         sort: props.schema.sort,
         status: 1
       });
-      KitMessage.success('已保存，官网刷新即生效');
+      KitMessage.success(t('已保存，官网刷新即生效'));
       emit('saved');
     } catch (e: any) {
-      KitMessage.error(e.message || '保存失败');
+      KitMessage.error(e.message || t('保存失败'));
     } finally {
       saving.value = false;
     }
@@ -360,6 +412,19 @@
   }
   .ble-field.wide {
     grid-column: 1 / -1;
+  }
+  .ble-group {
+    grid-column: 1 / -1;
+    margin: 6px 0 8px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--el-border-color-light);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+  .ble-group:first-child {
+    padding-top: 0;
+    border-top: 0;
   }
   .ble-field label {
     font-size: 13px;

@@ -24,6 +24,7 @@ import (
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
@@ -83,16 +84,23 @@ func handleTrafficOver(ctx context.Context, siID, tenantID int64, name, action, 
 	case "suspend":
 		// 本地暂停 + 远端停机（复用欠费停机路径；billing_status 留 normal，
 		// 与欠费停机区分，月初 reset 自动恢复）
+		// 给客户看的暂停原因（#100，extra.suspension）和状态同一句写，月初恢复时清
 		if _, err := globals.DB.Pool.Exec(ctx, `
 			UPDATE service_instances
-			SET status = 2, suspended_at = NOW(), updated_at = NOW()
-			WHERE id = $1 AND status = 1`, siID); err == nil {
-			service_instance_service.DispatchProvisionerByID(ctx, siID, service_instance_service.VerbSuspend, "traffic_over")
+			SET status = 2, suspended_at = NOW(),
+			    extra = jsonb_set(COALESCE(extra, '{}'::jsonb), ARRAY[$2::text], $3::jsonb),
+			    updated_at = NOW()
+			WHERE id = $1 AND status = 1`, siID, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeTraffic, "")); err == nil {
+			service_instance_service.SyncRemoteByID(ctx, siID, service_instance_service.SyncRequest{
+				Verb: service_instance_service.VerbSuspend, Trigger: service_instance_service.TriggerTrafficOver, Reason: "traffic_over"})
 			actionDone = "suspend"
 		}
 	case "limit":
 		// 远端限速：经 ChangePlan 下发 net_rate_mbps（proxmox 设网卡 rate；
-		// httpdriver 原样转发；不支持的渠道会记 ERROR，动作降级为告警）
+		// httpdriver 原样转发；不支持的渠道会记 ERROR，动作降级为告警）。
+		// 一次性动作、不落任务重试：限速要是排队后才生效，客户收到的是「已发送提醒」、标记也是 alert，
+		// 月初就不会去解除，机器会被一直限着。渠道用不了时 Dispatch 现在返回错误，如实降级成提醒
+		// （以前返回 nil，客户收到「已限速」而上游并没有限）。
 		if si := findInstanceByID(ctx, siID); si != nil {
 			if err := service_instance_service.DispatchProvisioner(ctx, si,
 				service_instance_service.VerbChangePlan, "traffic_over",
@@ -157,16 +165,17 @@ func trafficQuotaReset(ctx context.Context, month string) {
 			// 只恢复"因流量停机"的（billing_status 仍 normal）；欠费停机不动
 			if tag, err := globals.DB.Pool.Exec(ctx, `
 				UPDATE service_instances
-				SET status = 1, suspended_at = NULL, updated_at = NOW()
-				WHERE id = $1 AND status = 2 AND billing_status = 'normal'`, r.id); err == nil && tag.RowsAffected() > 0 {
-				service_instance_service.DispatchProvisionerByID(ctx, r.id, service_instance_service.VerbUnsuspend, "traffic_reset")
+				SET status = 1, suspended_at = NULL, extra = COALESCE(extra, '{}'::jsonb) - $2::text, updated_at = NOW()
+				WHERE id = $1 AND status = 2 AND billing_status = 'normal'`, r.id, suspendreason.ExtraKey); err == nil && tag.RowsAffected() > 0 {
+				service_instance_service.SyncRemoteByID(ctx, r.id, service_instance_service.SyncRequest{
+					Verb: service_instance_service.VerbUnsuspend, Trigger: service_instance_service.TriggerTrafficReset})
 			}
 		case "limit":
 			if si := findInstanceByID(ctx, r.id); si != nil {
-				// 解除限速：net_rate_mbps=0 表示不限
-				_ = service_instance_service.DispatchProvisioner(ctx, si,
-					service_instance_service.VerbChangePlan, "traffic_reset",
-					map[string]any{"net_rate_mbps": "0"})
+				// 解除限速：net_rate_mbps=0 表示不限。要落任务重试——限速是真下发过的，解除不了客户就一直被限
+				service_instance_service.SyncRemote(ctx, si, service_instance_service.SyncRequest{
+					Verb: service_instance_service.VerbChangePlan, Trigger: service_instance_service.TriggerTrafficReset,
+					Reason: "traffic_reset", Specs: map[string]any{"net_rate_mbps": "0"}})
 			}
 		}
 		_, _ = globals.DB.Pool.Exec(ctx, `

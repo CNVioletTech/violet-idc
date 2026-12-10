@@ -37,6 +37,7 @@ import {
   terminateInstance,
 } from '#/api/instance';
 import { groupIconUrl, iconUrl, useLine } from '#/console/lines';
+import { placeText } from '#/console/route-text';
 import { featureOn } from '#/console/site';
 import ChangeDialog from '#/views/billing/parts/change-dialog.vue';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
@@ -54,6 +55,8 @@ import {
   specDetail,
   specSummary,
   STATE_TEXT,
+  suspendReason,
+  syncPending,
   viewState,
 } from './parts/shared';
 import SnapTab from './parts/snap-tab.vue';
@@ -114,6 +117,10 @@ const state = computed(() =>
   inst.value ? viewState(inst.value, power.value) : 'running',
 );
 const usable = computed(() => inst.value?.status === 1);
+/** 已暂停时后端给的原因（写给客户看的话）；没有就是空串，见 suspendReason */
+const whySuspended = computed(() => suspendReason(inst.value));
+/** 本地已恢复 / 已变配、上游还没同步好时的「同步中」；没有是 null，见 syncPending */
+const syncing = computed(() => syncPending(inst.value));
 const hint = computed(() => (inst.value ? expireHint(inst.value) : null));
 const spec = computed(() => specSummary(inst.value?.specs ?? null));
 const specMore = computed(() => specDetail(inst.value?.specs ?? null));
@@ -528,11 +535,21 @@ watch(id, (v, old) => {
             <span class="sc-tag" :class="`sc-tag--${state}`">{{
               STATE_TEXT[state]
             }}</span>
+            <!-- 上游还没同步好（2.6.0.0）：状态旁边标「同步中」，下面的提示条写全 -->
+            <span
+              v-if="syncing"
+              class="sc-tag sc-tag--syncing"
+              :title="syncing.tip"
+            >
+              {{ syncing.text }}
+            </span>
           </h1>
           <div class="id-meta">
             <span class="sc-mono">{{ inst.instance_no }}</span>
             <OsIcon :name="host?.os_name" />
-            <span v-if="inst.domain_name">{{ inst.domain_name }}</span>
+            <!-- 买的是哪条线路（第三步一期）：地域 › 可用区 › 线路；没归线路的和原来一样只写地域 -->
+            <span v-if="inst.route_name">{{ placeText(inst) }}</span>
+            <span v-else-if="inst.domain_name">{{ inst.domain_name }}</span>
           </div>
         </div>
         <span class="id-sp"></span>
@@ -662,8 +679,20 @@ watch(id, (v, old) => {
       <p v-if="inst.status === 0" class="id-note id-note--pending">
         这台实例还在开通，开好以后才能开关机、远程登录。一般几分钟内开好，这个页面会自己刷新。
       </p>
+      <!-- 已暂停且后端给了原因（#100）：写明原因。管理员暂停、流量超额的续费也恢复不了，所以不再说「续费后才能…」 -->
+      <p v-else-if="whySuspended" class="id-note">
+        <b>已暂停：</b><span class="id-note__reason">{{ whySuspended }}</span>
+        <span class="id-note__more">暂停期间不能开关机和远程登录。</span>
+      </p>
       <p v-else-if="!usable" class="id-note">
         这台实例{{ STATE_TEXT[state] }}，续费后才能开关机和远程登录。
+      </p>
+      <!-- 同步中：本地已经恢复 / 已按新配置计费，上游还在同步。和上面几条不互斥（变配可能发生在任何状态） -->
+      <p v-if="syncing" class="id-note id-note--pending id-note--sync">
+        {{ syncing.tip }}。
+        <span v-if="syncing.since" class="id-note__since">
+          （{{ syncing.since }} 开始同步）
+        </span>
       </p>
 
       <section class="id-facts">
@@ -826,6 +855,20 @@ watch(id, (v, old) => {
                       }}
                     </span>
                   </div>
+                  <template v-if="inst.route_name">
+                    <div class="id-kv">
+                      <span>地域</span>
+                      <span>{{
+                        placeText({
+                          domain_name: inst.domain_name,
+                          region_name: inst.region_name,
+                        }) || '—'
+                      }}</span>
+                    </div>
+                    <div class="id-kv">
+                      <span>线路</span><span>{{ inst.route_name }}</span>
+                    </div>
+                  </template>
                   <div class="id-kv">
                     <span>规格</span><span>{{ spec || '见商品' }}</span>
                   </div>
@@ -1183,6 +1226,17 @@ watch(id, (v, old) => {
   border-radius: 6px;
 }
 
+/* 暂停原因：管理员填的说明可能分了行，照原样分行 */
+.id-note__reason {
+  white-space: pre-line;
+}
+
+.id-note__more {
+  display: block;
+  margin-top: 2px;
+  opacity: 0.85;
+}
+
 .id-blk--hl {
   border-radius: 8px;
   box-shadow: 0 0 0 2px hsl(var(--primary) / 45%);
@@ -1192,6 +1246,10 @@ watch(id, (v, old) => {
 .id-note--pending {
   color: hsl(var(--primary));
   background: hsl(var(--primary) / 8%);
+}
+
+.id-note__since {
+  opacity: 0.8;
 }
 
 /* 四个要点 */

@@ -47,6 +47,7 @@
     type LicenseState
   } from '@/api/smart/license';
   import { LICENSE_PATH } from '@/utils/license-state';
+  import { hasPermission } from '#/admin/kit';
 
   defineOptions({ name: 'LicenseBanner' });
 
@@ -69,6 +70,8 @@
   };
 
   const load = () => {
+    // 没有「系统授权-查看」权限的管理员不去请求（请求了也是 403），横幅不显示——和原来请求失败时一样
+    if (!hasPermission('admin:license:get')) return;
     getLicenseInfo()
       .then((d) => {
         if (!d.enabled || !d.status) {

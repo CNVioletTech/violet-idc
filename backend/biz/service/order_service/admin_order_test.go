@@ -94,7 +94,6 @@ func TestAdminCreateOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()
@@ -155,7 +154,6 @@ func TestAdminAdjustOrder_PayableAndGuards(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()
@@ -211,7 +209,6 @@ func TestAdminAdjustOrder_ChangeCycle(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()
@@ -271,7 +268,6 @@ func TestAdminPayOrderByBalance(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()

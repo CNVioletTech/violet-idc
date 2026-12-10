@@ -221,6 +221,7 @@
     rawMenusOf,
     loadClientMenuSource,
     migrateMenuCustom,
+    scopeKey,
     type MenuCustom,
     type MenuCustomScope,
     type MenuLink
@@ -256,17 +257,30 @@
   /** 两端的定制都在一份 JSON 里；切页签只重画当前端 */
   const custom = reactive<MenuCustom>({});
   const roleOptions = ref<{ code: string; name: string }[]>([]);
-  /** 当前端的分组（可挂链接的父级） */
+  /**
+   * 当前端的分组（可挂链接的父级）。后台菜单还有一层侧栏小组：
+   * 挂在小组下的链接排在那一组里，挂在顶栏入口上的排在所有小组后面
+   */
   const groups = computed(() =>
     tree.value
       .filter((n) => n.children?.length && !n.link)
-      .map((n) => ({ path: n.path, title: n.title || n.defaultTitle }))
+      .flatMap((n) => [
+        { path: n.path, title: n.title || n.defaultTitle },
+        ...(n.children ?? [])
+          .filter((c) => c.children?.length && !c.link)
+          .map((c) => ({
+            path: c.path,
+            title: `${n.title || n.defaultTitle} › ${c.title || c.defaultTitle}`
+          }))
+      ])
   );
 
+  /** 两端各存在哪一份：后台菜单存 adminNav（经典版控制台用的 admin 那份不动），用户端存 user */
   const curOf = (s: 'admin' | 'user'): MenuCustomScope => {
-    if (!custom[s]) custom[s] = { overrides: {}, links: [] };
+    const k = scopeKey(s);
+    if (!custom[k]) custom[k] = { overrides: {}, links: [] };
     // 老数据可能只存了一半（没有 links 或 overrides），补齐免得后面 push 报错
-    const cfg = custom[s]!;
+    const cfg = custom[k]!;
     if (!cfg.links) cfg.links = [];
     if (!cfg.overrides) cfg.overrides = {};
     return cfg;
@@ -507,9 +521,9 @@
     saving.value = true;
     try {
       const stored = await loadStored();
-      stored[s] = { overrides: {}, links: [] };
+      stored[scopeKey(s)] = { overrides: {}, links: [] };
       await persist(stored);
-      custom[s] = { overrides: {}, links: [] };
+      custom[scopeKey(s)] = { overrides: {}, links: [] };
       build();
       KitMessage.success(t('已恢复默认菜单'));
     } catch (e: any) {

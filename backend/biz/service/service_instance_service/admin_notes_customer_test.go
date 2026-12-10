@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"Printf/backend_template/biz/model/hertz/service_instance"
-	"Printf/backend_template/biz/service/custfix"
+	"Printf/backend_template/biz/service/route_policy/routefix"
 	"Printf/backend_template/pkg/code"
 
 	"github.com/bytedance/sonic"
@@ -19,7 +19,7 @@ import (
 const secretInstanceNotes = "管理员暂停：欠费三次、内部备注-NOTE-SECRET"
 
 func TestInstanceAdminNotesHiddenFromCustomer(t *testing.T) {
-	f := custfix.New(t)
+	f := routefix.New(t)
 	uid, tid := f.Tenant("sfinstnotes")
 	p := f.Product("manual", nil, "8.00")
 	si := instanceOn(f, tid, p, 0, 0, `{}`)

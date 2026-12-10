@@ -44,16 +44,26 @@ func jobRegistry() map[string]func(ctx context.Context, cfg *config.BillingConfi
 		// 和卡住的重装清一遍，而不是等下一个调度点。
 		"order_timeout":       runOrderTimeout,
 		"reinstall_reconcile": runReinstallReconcile,
+		// 管理员修好渠道后可以立刻补跑，不必等下一个 10 分钟
+		"provision_task_requeue": runProvisionTaskRequeue,
 	}
 }
 
-// runOrderTimeout 取消超时未支付订单，并关闭它们名下待支付的支付单。
-func runOrderTimeout(ctx context.Context, _ *config.BillingConfig) {
-	if n := order_service.CancelExpiredOrders(ctx); n > 0 {
-		hlog.CtxInfof(ctx, "order_timeout: cancelled %d expired orders", n)
+// runProvisionTaskRequeue 渠道恢复后自动重排待人工的任务（续费同步除外）。
+func runProvisionTaskRequeue(ctx context.Context, _ *config.BillingConfig) {
+	if n := service_instance_service.RequeueRecoveredChannelTasks(ctx); n > 0 {
+		hlog.CtxInfof(ctx, "provision_task_requeue: requeued %d tasks", n)
 	}
-	if n := order_service.ClosePendingPayments(ctx); n > 0 {
-		hlog.CtxInfof(ctx, "order_timeout: closed %d expired pending payments", n)
+}
+
+// runOrderTimeout 取消超时未支付订单（连同名下待支付的支付单），再关闭超时没付的充值单；和定时任务同一个函数。
+func runOrderTimeout(ctx context.Context, _ *config.BillingConfig) {
+	cancelled, closed := order_service.RunOrderTimeout(ctx)
+	if cancelled > 0 {
+		hlog.CtxInfof(ctx, "order_timeout: cancelled %d expired orders", cancelled)
+	}
+	if closed > 0 {
+		hlog.CtxInfof(ctx, "order_timeout: closed %d expired pending payments", closed)
 	}
 }
 

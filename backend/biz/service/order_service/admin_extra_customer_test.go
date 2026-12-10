@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"Printf/backend_template/biz/model/hertz/order"
-	"Printf/backend_template/biz/service/custfix"
+	"Printf/backend_template/biz/service/route_policy/routefix"
 	"Printf/backend_template/pkg/code"
 
 	"github.com/bytedance/sonic"
@@ -20,7 +20,7 @@ import (
 )
 
 func TestOrderAdminExtraHiddenFromCustomer(t *testing.T) {
-	f := custfix.New(t)
+	f := routefix.New(t)
 	uid, tid := f.Tenant("sfadjust")
 	p := f.Product("manual", nil, "8.00")
 

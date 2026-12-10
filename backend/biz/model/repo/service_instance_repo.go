@@ -12,6 +12,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/postgres"
 	"Printf/backend_template/pkg/postgres/types"
+	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/bytedance/sonic"
 	"github.com/henvic/pgq"
@@ -65,8 +66,9 @@ type ServiceInstanceRepo interface {
 	// AdminGetServiceInstance 管理端：详情查询
 	AdminGetServiceInstance(ctx context.Context, id int64) *entity.ServiceInstance
 
-	// AdminSuspendServiceInstance 管理端：暂停服务（status=suspended）
-	AdminSuspendServiceInstance(ctx context.Context, id int64, reason string) bool
+	// AdminSuspendServiceInstance 管理端：暂停服务（status=suspended）。reason 是管理员内部备注（admin_notes），
+	// suspension 是给客户看的暂停原因（JSON，写进 extra.suspension，见 pkg/suspendreason）
+	AdminSuspendServiceInstance(ctx context.Context, id int64, reason, suspension string) bool
 
 	// AdminUnsuspendServiceInstance 管理端：恢复服务（status=active）
 	AdminUnsuspendServiceInstance(ctx context.Context, id int64) bool
@@ -371,8 +373,9 @@ func (r *ServiceInstanceRepoImpl) AdminGetServiceInstance(ctx context.Context, i
 	return r.FindByID(ctx, id)
 }
 
-// AdminSuspendServiceInstance 管理端暂停
-func (r *ServiceInstanceRepoImpl) AdminSuspendServiceInstance(ctx context.Context, id int64, reason string) bool {
+// AdminSuspendServiceInstance 管理端暂停。给客户看的暂停原因和状态在同一句里写（extra.suspension），
+// 管理员内部备注照旧进 admin_notes。
+func (r *ServiceInstanceRepoImpl) AdminSuspendServiceInstance(ctx context.Context, id int64, reason, suspension string) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	now := time.Now()
 	ub := pgq.Update("service_instances").
@@ -384,15 +387,19 @@ func (r *ServiceInstanceRepoImpl) AdminSuspendServiceInstance(ctx context.Contex
 	if reason != "" {
 		ub = ub.Set("admin_notes", reason)
 	}
+	if suspension != "" {
+		ub = ub.Set("extra", pgq.Expr("jsonb_set(COALESCE(extra, '{}'::jsonb), '{"+suspendreason.ExtraKey+"}', ?::jsonb)", suspension))
+	}
 	return postgres.Update(globals.DB.Pool, ctx, ub)
 }
 
-// AdminUnsuspendServiceInstance 管理端恢复
+// AdminUnsuspendServiceInstance 管理端恢复（给客户看的暂停原因一起清掉）
 func (r *ServiceInstanceRepoImpl) AdminUnsuspendServiceInstance(ctx context.Context, id int64) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	ub := pgq.Update("service_instances").
 		Set("status", ServiceInstanceStatusActive).
 		Set("suspended_at", types.ZeroNullJsonTime(time.Time{})).
+		Set("extra", pgq.Expr("COALESCE(extra, '{}'::jsonb) - ?::text", suspendreason.ExtraKey)).
 		Set("updated_at", pgq.Expr("NOW()")).
 		Where(pgq.Expr("id = ?", id)).
 		Where(pgq.Expr("deleted_at IS NULL"))

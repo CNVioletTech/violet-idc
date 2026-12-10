@@ -19,10 +19,7 @@ func TestCancelExpiredOrders_ClosesPendingPayments(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	// 用 t.Cleanup 而不是 defer：清理数据的那几个 Cleanup 注册在后面，
-	// 按 LIFO 会先跑，globals.Close 最后关连接。写成 defer 的话连接先关，
-	// 清理时 globals.DB 已是 nil，当场空指针。
-	t.Cleanup(globals.Close)
+	// 不在测试结束时 globals.Close：见 globals_test.go。
 	ctx := context.Background()
 
 	stamp := time.Now().UnixNano()

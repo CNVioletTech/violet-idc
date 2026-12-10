@@ -5,7 +5,7 @@ import type { AdminLang } from './kit/i18n';
 
 import { loadLocaleMessages } from '@vben/locales';
 
-import { railName, savedAdminLang, setLocale, t } from './kit/i18n';
+import { savedAdminLang, setLocale, t } from './kit/i18n';
 
 /**
  * 管理后台才需要的全局准备：把 Element Plus 的组件和后台基础组件注册成全局组件
@@ -78,7 +78,7 @@ export async function syncAdminLang(adminSide: boolean) {
 
 /**
  * 管理后台的菜单标题换成当前语言。菜单是登录后生成一次的，所以在生成前调。
- * 窄侧栏上的菜单组用短名（英文全称放不下）。运营在「菜单定制」里自己起的名字词表里没有，原样显示。
+ * 运营在「菜单定制」里自己起的名字词表里没有，原样显示。
  */
 export function localizeAdminRoutes(
   routes: RouteRecordRaw[],
@@ -89,14 +89,10 @@ export function localizeAdminRoutes(
       // 客户端的路由不归这里管
       if (top && !name.startsWith('admin')) return route;
       const title = String(route.meta?.title ?? '');
-      const key = name.startsWith('admin-group:')
-        ? name.slice('admin-group:'.length)
-        : name === 'admin:dashboard'
-          ? 'dashboard'
-          : '';
+      // 侧栏是经典版样式的一列宽菜单（admin/shell），菜单组用全称，英文也放得下
       const next = {
         ...route,
-        meta: { ...route.meta, title: key ? railName(key, title) : t(title) },
+        meta: { ...route.meta, title: t(title) },
       } as RouteRecordRaw;
       if (route.children?.length) next.children = walk(route.children, false);
       return next;

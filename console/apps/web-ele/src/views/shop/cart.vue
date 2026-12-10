@@ -16,6 +16,7 @@ import {
   CYCLES,
   getBalance,
   getCart,
+  getPlacements,
   getProduct,
   money,
   removeCartLine,
@@ -31,6 +32,13 @@ import {
   guestLineCount,
 } from '#/console/guest-cart';
 import { iconUrl, lineOn, loadFixedLines } from '#/console/lines';
+import {
+  canSwitchRoute,
+  CART_ZONE_GONE,
+  cartLineWhy,
+  isRouteBlock,
+  placeText,
+} from '#/console/route-text';
 import {
   CONTACT_TYPE,
   contactBlock,
@@ -53,6 +61,16 @@ import '#/views/domain/parts/domain.css';
  *
  * 访客（没登录）也能看这一页：车里是存在浏览器本地的那一份，价格是加车时的访客价；
  * 结算要先登录，登录后本地的会并进账号的购物车，再回到这里。
+ *
+ * 勾了线路的商品（第三步一期）：车行上写所选的「地域 › 可用区 › 线路」；线路后来停了新购等，
+ * 这一行标「不能购买」并写原因，可以「换线路」（回配置页重选）或删掉；结算被线路拦下时在页面上说清楚。
+ *
+ * 后端 971cc1aa 起（对接说明 3.5）：
+ *  - 勾了线路的车行，规格里带着线路注入的键（魔方 V10 的 line_id 等）：照选购页接口的 hidden_specs 不显示，
+ *    线路已经单独写了一行，不再当成客户选的规格列一遍；
+ *  - 线路被挪了可用区，车行照常能结算、可用区跟着变；商品回到老模式后车行的 route_id 变成 0。
+ *    这些都按接口每次返回的显示，页面不自己记；
+ *  - 车行记的可用区不存在了（unavailable_code = 60724）：标「不能购买」，提示删掉重加。
  */
 const router = useRouter();
 const guest = isGuest();
@@ -66,6 +84,20 @@ const coupon = ref('');
 const agree = ref(false);
 const busy = ref(false);
 const pending = ref<Set<number>>(new Set());
+/** 结算被线路拦下时的说明（哪一行、为什么、怎么办） */
+const routeError = ref('');
+/** 车行不能买的原因（线路停了新购等、记下的可用区不存在了）；别的原因返回空串 */
+const whyOf = (l: CartLine) =>
+  l.unavailable ? cartLineWhy(l.unavailable_code) : '';
+/**
+ * 车行上的「地域 › 可用区 › 线路」：只有勾了线路的商品写（没勾的和原来一样不写）。
+ * 后端 6524a75 起不能结算的车行也带 route_name / domain_name（线路停用、关了前台显示、甚至删了都给），
+ * 直接用；名字确实为空时才写兜底的那句。
+ */
+const placeOf = (l: CartLine) => {
+  if (!l.route_id) return '';
+  return l.route_name ? placeText(l) : '所选线路已不在选购页上';
+};
 
 const blocked = computed(() => [
   ...lines.value.filter((l) => l.unavailable),
@@ -106,6 +138,33 @@ async function loadTemplates(list: CartLine[]) {
 }
 
 /**
+ * 商品 id → 由线路决定、车行上不列的规格 code（选购页接口的 hidden_specs，魔方 V10 的 line_id 等）。
+ * 后端 971cc1aa 起加购时把线路注入的规格值一并存进车行（为了回滚到旧版本后车行里仍带着 line_id），
+ * 所以列表返回的 specs 里有它们。只为车里有线路的商品取；取不到就先不藏（多列一项，不影响结算），
+ * 下次重新取购物车时再试。没勾线路的商品不发这个请求，和原来一样。
+ */
+const hiddenSpecs = ref<Map<number, Set<string>>>(new Map());
+
+async function loadHiddenSpecs(list: CartLine[]) {
+  const ids = [
+    ...new Set(list.filter((l) => l.route_id).map((l) => l.product_id)),
+  ].filter((id) => !hiddenSpecs.value.has(id));
+  if (ids.length === 0) return;
+  const got = await Promise.allSettled(ids.map((id) => getPlacements(id)));
+  const next = new Map(hiddenSpecs.value);
+  got.forEach((r, i) => {
+    if (r.status === 'fulfilled')
+      next.set(ids[i]!, new Set(r.value.hidden_specs));
+  });
+  hiddenSpecs.value = next;
+}
+
+/** 这一行不列的规格：只有记着线路的车行才有（商品回到老模式后 route_id 是 0，这些规格又是客户自己选的了） */
+const hiddenOf = (l: CartLine) =>
+  (l.route_id ? hiddenSpecs.value.get(l.product_id) : undefined) ??
+  new Set<string>();
+
+/**
  * 商品 id → 商品名。访客购物车是存在本机的，早先的版本加车时没存下商品名，
  * 那些行从商品详情里补上；补不上的写「商品 #id」，不留空。
  */
@@ -116,15 +175,19 @@ const nameOf = (l: CartLine) =>
 /**
  * 规格快照拼成一行。按规格模板显示成「CPU 4 核」；模板里没有的键
  * （系统镜像、主机名这类下单时填的内容）不在这里列，内部键和密码更不显示。
+ * 车行的规格里不带下划线开头的内部键（线路、可用区用 route_name / domain_name；增值服务在 addons 字段里），
+ * 过滤照旧留着。记着线路的车行，由线路决定的规格（hiddenOf）也不列。
  */
 function specText(l: CartLine) {
   const tpls = templates.value.get(l.product_id);
   const specs = l.specs ?? {};
+  const hidden = hiddenOf(l);
   if (!tpls || tpls.length === 0) {
     return Object.entries(specs)
       .filter(
         ([k, v]) =>
           !k.startsWith('_') &&
+          !hidden.has(k) &&
           !/pass/i.test(k) &&
           v !== '' &&
           v !== null &&
@@ -134,7 +197,12 @@ function specText(l: CartLine) {
       .join('，');
   }
   return tpls
-    .filter((t) => specs[t.code] !== undefined && specs[t.code] !== '')
+    .filter(
+      (t) =>
+        !hidden.has(t.code) &&
+        specs[t.code] !== undefined &&
+        specs[t.code] !== '',
+    )
     .map((t) => {
       const v = specs[t.code];
       const label = t.options?.find(
@@ -155,6 +223,7 @@ async function load() {
     ext.value = d.ext;
     total.value = d.total;
     loadTemplates(d.list);
+    loadHiddenSpecs(d.list);
   } catch {
     lines.value = [];
     ext.value = [];
@@ -427,6 +496,7 @@ async function submit() {
   }
   if (!domainReady()) return;
   mailError.value = '';
+  routeError.value = '';
   busy.value = true;
   try {
     const r = await checkout(
@@ -446,7 +516,16 @@ async function submit() {
   } catch (error) {
     // 失败原因已由请求层提示。和域名有关的再处理一下：
     const code = error instanceof ApiError ? error.code : 0;
-    if ([72_020, 72_021, 72_022, 72_028, 72_040].includes(code)) {
+    if (isRouteBlock(code)) {
+      // 某一行的线路后来不能买了（停了新购、停用……）：重新取购物车，那一行会标出来
+      routeError.value = `${(error as ApiError).message}。下面标出了是哪一行：删掉它，或者点「换线路」重新选一条后再结算。`;
+      load();
+    } else if (code === CART_ZONE_GONE) {
+      // 某一行记下的可用区已经不存在了（旧版本留下的车行）：重新取购物车，那一行会标出来
+      routeError.value =
+        '车里有一行记下的可用区已经不存在了，这次没有提交。下面标出了是哪一行：把它移出购物车，重新选购后再结算。';
+      load();
+    } else if ([72_020, 72_021, 72_022, 72_028, 72_040].includes(code)) {
       // 模板或 DNS 的问题：在「域名设置」里标出来，模板状态可能变了，重新取
       showDomainError((error as ApiError).message);
       if (code !== 72_040) loadContacts();
@@ -513,6 +592,13 @@ onMounted(() => {
 
     <div v-loading="loading" class="ca-body">
       <div class="ca-main">
+        <p
+          v-if="routeError && blocked.length > 0"
+          class="ca-route-err"
+          role="alert"
+        >
+          {{ routeError }}
+        </p>
         <section class="sc-card">
           <template v-if="!empty">
             <div class="ca-cols ca-th">
@@ -539,14 +625,25 @@ onMounted(() => {
                   </span>
                 </h3>
                 <div class="sc-muted sc-small">{{ specText(l) }}</div>
+                <div v-if="placeOf(l)" class="sc-small ca-place">
+                  线路：{{ placeOf(l) }}
+                </div>
                 <div v-if="l.addons?.length" class="sc-muted sc-small">
                   增值服务：{{ l.addons.map((a) => a.name).join('、') }}
+                </div>
+                <div v-if="whyOf(l)" class="sc-small ca-why">
+                  {{ whyOf(l) }}
                 </div>
                 <div class="ca-act">
                   <RouterLink
                     v-if="!l.unavailable"
                     :to="`/buy/${l.product_id}?cart=${l.id}`"
                     >修改配置</RouterLink
+                  >
+                  <RouterLink
+                    v-else-if="canSwitchRoute(l.unavailable_code)"
+                    :to="`/buy/${l.product_id}?cart=${l.id}`"
+                    >换线路</RouterLink
                   >
                 </div>
               </div>
@@ -1189,6 +1286,30 @@ onMounted(() => {
 .ca-act {
   margin-top: 4px;
   font-size: 12px;
+}
+
+.ca-place {
+  color: hsl(var(--foreground));
+}
+
+.ca-why {
+  margin-top: 2px;
+  color: #b4540a;
+}
+
+/* 不能买的行整体变淡，原因和「换线路」要看得清 */
+.ca-line.off .ca-why,
+.ca-line.off .ca-act {
+  opacity: 1;
+}
+
+.ca-route-err {
+  padding: 10px 14px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #b4540a;
+  background: #fdf0e1;
+  border-radius: 6px;
 }
 
 .ca-act a {

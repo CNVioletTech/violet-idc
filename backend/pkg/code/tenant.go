@@ -52,6 +52,14 @@ const (
 	// TenantRealNameFullCertFailed 查看完整证件信息失败（兜底）。
 	TenantRealNameFullCertFailed = 60052
 
+	// 实名认证 —— 后台手工设置实名状态（两版都有，见 tenant_service/real_name_status.go）
+	TenantRealNameStatusInvalid      = 60053 // 只能设为已实名（1）或未实名（0）
+	TenantRealNameReasonRequired     = 60054 // 请填写设置原因
+	TenantRealNameStatusUnchanged    = 60055 // 实名状态没有变化
+	TenantRealNameStatusUseDedicated = 60056 // 通用更新接口不能改实名状态，要走「设置实名状态」
+	TenantRealNameStatusSetFailed    = 60057 // 设置实名状态失败
+	TenantRealNameReasonTooLong      = 60058 // 原因太长
+
 	// 用户身份
 	TenantUserIdentityMissing = 60050 // 用户身份缺失
 )

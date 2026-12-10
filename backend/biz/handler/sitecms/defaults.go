@@ -61,6 +61,12 @@ var defaultConfigs = []struct {
 	// 功能开关：关掉的功能用户端不显示入口、不弹提示（后台入口照旧，历史数据不动）。
 	// 值是 "true"/"false" 字符串——site_configs 一律存文本，前端按 value_type=bool 画成开关。
 	{"features.realname", "实名认证", "bool", "features", 10, "true"},
+	// 合规的全站默认（交付模块，biz/service/zone_policy）：可用区可以单独设置开 / 关，没设置的跟随这里。
+	// 与上面的 features.realname 无关——那个只管实名入口显示不显示。出厂一律关：老站点升级后下单行为不变。
+	// 这一步只有「强制实名」会拦客户自助下单（商业版）；备案、IP 白名单只在选购页提示。
+	{"compliance.realname_required", "强制实名（全站默认，可在可用区覆盖）", "bool", "features", 12, "false"},
+	{"compliance.icp_required", "需要备案（全站默认，可在可用区覆盖）", "bool", "features", 32, "false"},
+	{"compliance.ip_whitelist", "IP 白名单（全站默认，可在可用区覆盖）", "bool", "features", 34, "false"},
 	{"features.invoice", "发票管理", "bool", "features", 20, "true"},
 	{"features.icp", "备案申请", "bool", "features", 30, "true"},
 	// 打开后官网上的选购入口（「全部产品」、商品卡片、解决方案里的「立即购买」）改走 /shop：

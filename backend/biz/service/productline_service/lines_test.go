@@ -48,7 +48,7 @@ func TestAutoKindAndIcons(t *testing.T) {
 	}
 }
 
-// plFixture 念冬云式的结构：三个「云主机」渠道（两个魔方云接入点 + 一个老财务上游）、一个手动开通，
+// plFixture 典型站点的结构：三个「云主机」渠道（两个魔方云接入点 + 一个老财务上游）、一个手动开通，
 // 各挂在售商品，测试客户各有一台实例；另有一个配过图标的证书渠道（2.5 兼容）和一个 2.5 里隐藏过的裸金属渠道。
 type plFixture struct {
 	tenant, other               int64

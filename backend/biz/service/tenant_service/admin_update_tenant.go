@@ -33,8 +33,13 @@ func (s *TenantService) AdminUpdateTenant(ctx context.Context, c *app.RequestCon
 	if req.ContactEmail != nil {
 		existing.ContactEmail = zeronull.Text(*req.ContactEmail)
 	}
-	if req.RealNameStatus != nil {
-		existing.RealNameStatus = int16(*req.RealNameStatus)
+	// 实名状态不再走通用更新接口改（2.6.0.0）：以前这里不校验、不留痕，谁有「租户-更新」谁就能改。
+	// 现在要用专门的「设置实名状态」（必须填原因、记日志、单独的权限点，见 real_name_status.go）。
+	// 字段仍然接受：值和当前一样就忽略（兼容整份表单原样提交的老写法）；不一样整个请求拒绝，什么都不保存。
+	if req.RealNameStatus != nil && int16(*req.RealNameStatus) != existing.RealNameStatus {
+		hlog.CtxWarnf(ctx, "AdminUpdateTenant: 通用接口想把租户 %d 的实名状态从 %d 改成 %d，拒绝（要用设置实名状态接口）",
+			req.Id, existing.RealNameStatus, *req.RealNameStatus)
+		return &resp, code.TenantRealNameStatusUseDedicated
 	}
 	if req.Remark != nil {
 		existing.Remark = zeronull.Text(*req.Remark)

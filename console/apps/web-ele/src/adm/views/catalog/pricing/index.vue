@@ -10,7 +10,7 @@
       <b>{{ $t('计价方案') }}</b>
     </template>
     <template #actions>
-      <el-button type="primary" @click="openEdit()">{{
+      <el-button type="success" @click="openEdit()">{{
         $t('新建计价方案')
       }}</el-button>
     </template>

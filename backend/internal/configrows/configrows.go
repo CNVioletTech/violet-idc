@@ -22,12 +22,15 @@ var Rows = []Row{
 	{"billing.late_fee_mode", "none", "滞纳金模式", "none=不收 fixed=固定金额 percent=按账单百分比", "计费催收"},
 	{"billing.late_fee_value", "", "滞纳金值", "fixed 填元(如 5.00)；percent 填百分比(如 5 表示 5%)", "计费催收"},
 	{"billing.order_expire_minutes", "120", "未支付订单超时(分钟)", "下单后超过这么久没付款自动取消并关闭支付单；留空用环境变量默认(2 小时)", "计费催收"},
-	{"billing.payment_expire_minutes", "", "未完成支付单超时(分钟)", "充值等不挂订单的在线支付单超过这么久未付则关闭；留空同订单超时。线下转账不受影响", "计费催收"},
+	{"billing.payment_expire_minutes", "", "未完成支付单超时(分钟)", "充值等不挂订单的在线支付单超过这么久未付则关闭；留空同订单超时。线下充值见下一项", "计费催收"},
+	{"billing.offline_recharge_expire_days", "7", "线下充值单超时(天)", "对公转账/USDT 充值单超过这么多天没传付款凭证、也没开始审核就关闭；0=不关", "计费催收"},
 	{"risk.max_reg_per_ip_day", "10", "同IP注册上限/日", "同一 IP 24 小时内允许的注册数，0=不限制", "风控"},
 	{"login_audit.retention_days", "90", "登录记录保留(天)", "用户/管理员登录记录超过天数自动清理，最少 7 天", "日志保留"},
 	{"operation_audit.retention_days", "180", "操作日志保留(天)", "后台操作日志超过天数自动清理，最少 30 天", "日志保留"},
 	{"notify.retention_days", "90", "通知发送记录保留(天)", "通知日志（邮件/短信/企微等发送结果）超过天数自动清理，最少 7 天", "日志保留"},
 	{"notify.ops_events", "order.created,order.paid,health.high_risk", "运营渠道推送的事件", "钉钉/企微/Webhook 只推这些事件（逗号分隔，键见通知模板页）；余额不足等客户提醒默认不推", "通知"},
+	{"delivery.endpoint_probe_minutes", "5", "接入点探测间隔(分钟)", "每隔多久对已启用的接入点做一次只读探测；0=关闭定时探测，最大 1440", "交付"},
+	{"delivery.endpoint_probe_login", "0", "定时探测要登录的接入点", "1=定时探测也对每次都得重新登录上游的接入点跑；默认0只手动测，免得频繁登录", "交付"},
 }
 
 // Ensure 补齐缺失的行（被软删过的恢复可见，值保留）；失败只记日志，不影响启动。

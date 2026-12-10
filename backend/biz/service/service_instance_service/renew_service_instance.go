@@ -5,7 +5,9 @@ import (
 
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/biz/service/renewal_policy"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -28,6 +30,13 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 	}
 	if tid, ok := requireTenant(c); !ok || tid != existing.TenantId {
 		return resp, code.ServiceInstanceNotFound
+	}
+	// 实例所在线路关了「续费」（第三步一期）：客户手动续费拦下（V10 兼容层下游续费也走这里）；
+	// 管理员后台续费走 AdminRenewServiceInstance，不经过这里，不拦。
+	if r := route_policy.RenewBlocked(ctx, existing.Id); r != nil {
+		hlog.CtxInfof(ctx, "renew rejected: si=%d 所在线路 %d「%s」已停止续费", existing.Id, r.ID, r.Name)
+		errdetail.Set(ctx, "线路「"+r.Name+"」")
+		return resp, code.RouteRenewDisabled
 	}
 	// 按量付费没有「续几个周期」这回事：postpaid 由 invoice_generation 事后出账、
 	// hourly 由 billing_engine/hourly_billing 逐小时扣款，expires_at 不是"服务买到哪天"

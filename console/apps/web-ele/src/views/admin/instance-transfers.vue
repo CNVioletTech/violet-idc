@@ -495,7 +495,7 @@ onMounted(async () => {
   margin-bottom: 12px;
   font-size: 13px;
   color: #b4540a;
-  background: #fdf1e3;
+  background: var(--k-warn-soft, #fdf1e3);
   border-radius: 8px;
 }
 
@@ -526,7 +526,7 @@ onMounted(async () => {
   align-items: center;
   padding: 12px 14px;
   margin-bottom: 6px;
-  background: #f4f5f7;
+  background: var(--el-fill-color-light, #f4f5f7);
   border-radius: 8px;
 }
 

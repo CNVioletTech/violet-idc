@@ -9,13 +9,8 @@ import { useAccessStore, useUserStore } from '@vben/stores';
 
 import { User } from '@element-plus/icons-vue';
 
-import {
-  ADMIN_LANGS,
-  locale as adminLocale,
-  switchAdminLang,
-  t,
-} from '#/admin/kit/i18n';
-import { adminGroups } from '#/admin/menu';
+import { t } from '#/admin/kit/i18n';
+import { adminNav } from '#/admin/menu';
 import { getCartCount } from '#/api/console';
 import { ADMIN_HOME, ADMIN_PROFILE, isAdminMode } from '#/console/mode';
 import { loadSite, site, siteInitial } from '#/console/site';
@@ -39,29 +34,29 @@ const admin = isAdminMode();
 const home = admin ? ADMIN_HOME : '/overview';
 
 /**
- * 管理后台顶栏的通知铃铛、页面底部的授权提示条。
+ * 管理后台顶栏的通知铃铛、页面底部的授权提示条、进后台时的「新版本发布」弹窗。
  * 它们是管理后台的组件，只在管理后台加载；用 glob 取是为了不让客户端的打包带上它们。
  */
-const adminParts = import.meta.glob(
+const adminParts = import.meta.glob([
   '../adm/components/{NotifyBell,LicenseBanner}/index.vue',
-);
-const adminPart = (name: string) =>
-  admin
-    ? defineAsyncComponent(
-        adminParts[`../adm/components/${name}/index.vue`] as () => Promise<any>,
-      )
-    : null;
-const NotifyBell = adminPart('NotifyBell');
-const LicenseBanner = adminPart('LicenseBanner');
+  '../admin/shell/{header-left,header-right,header-end,setting-drawer,admin-footer}.vue',
+  '../admin/update/notice-host.vue',
+]);
+const adminPart = (file: string) =>
+  admin ? defineAsyncComponent(adminParts[file] as () => Promise<any>) : null;
+const NotifyBell = adminPart('../adm/components/NotifyBell/index.vue');
+const LicenseBanner = adminPart('../adm/components/LicenseBanner/index.vue');
 /** 有升级权限的管理员进后台、有新版本时弹出来（什么时候弹见 admin/update/notice.ts） */
-const updateNoticeParts = import.meta.glob('../admin/update/notice-host.vue');
-const UpdateNotice = admin
-  ? defineAsyncComponent(
-      updateNoticeParts[
-        '../admin/update/notice-host.vue'
-      ] as () => Promise<any>,
-    )
-  : null;
+const UpdateNotice = adminPart('../admin/update/notice-host.vue');
+/**
+ * 管理后台是经典版样式的外壳（src/admin/shell）：侧栏顶上是 logo 和站名，
+ * 顶栏左边是收起 / 刷新 / 面包屑，右边是搜索、全屏、语言、通知、头像、暗色开关和设置面板。
+ */
+const ShellLeft = adminPart('../admin/shell/header-left.vue');
+const ShellRight = adminPart('../admin/shell/header-right.vue');
+const ShellEnd = adminPart('../admin/shell/header-end.vue');
+const ShellSettings = adminPart('../admin/shell/setting-drawer.vue');
+const ShellFooter = adminPart('../admin/shell/admin-footer.vue');
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
@@ -75,8 +70,8 @@ const brandName = computed(() => site.name || preferences.app.name);
 /** 当前在哪条产品线：取一级菜单的标题，总览页显示「控制台」 */
 const section = computed(() => {
   if (admin) {
-    // 页面挂在哪一组看路由（「资金流水」的地址是 /analytics/… 但挂在交易与账务下），
-    // 不在任何组里的（工作台、个人中心）再看地址的第一段
+    // 页面挂在顶栏哪个入口下看路由（「资源池」的地址是 /res/… 但挂在交付下），
+    // 不在任何入口里的（工作台、个人中心）再看地址的第一段
     const group = route.matched.find((r) =>
       String(r.name ?? '').startsWith('admin-group:'),
     );
@@ -85,7 +80,7 @@ const section = computed(() => {
       : route.path.split('/')[1];
     // 管理后台可以切成英文，标题过一遍词表
     return t(
-      adminGroups.find((g) => g.key === key)?.title ??
+      adminNav.find((g) => g.key === key)?.title ??
         (key === 'dashboard' ? '工作台' : ''),
     );
   }
@@ -101,11 +96,6 @@ const menus = computed(() => [
     text: admin ? t('个人中心') : '个人中心',
   },
 ]);
-
-/** 顶栏的语言按钮：显示的是点了之后会换成的那种语言 */
-const nextLang = computed(
-  () => ADMIN_LANGS.find((l) => l.key !== adminLocale.value) ?? ADMIN_LANGS[0]!,
-);
 
 const avatar = computed(
   () => userStore.userInfo?.avatar || preferences.app.defaultAvatar,
@@ -132,28 +122,24 @@ watch(() => route.path, refreshCart);
 
 <template>
   <BasicLayout @clear-preferences-and-logout="handleLogout">
-    <template #header-left-1>
+    <template v-if="admin" #header-left-1>
+      <component :is="ShellLeft" />
+    </template>
+    <template v-else #header-left-1>
       <RouterLink class="hd-brand" :to="home">
         <img v-if="site.logo" :src="site.logo" alt="" />
         <i v-else aria-hidden="true">{{ siteInitial(brandName) }}</i>
         {{ brandName }}
       </RouterLink>
       <span v-if="section" class="hd-section">{{ section }}</span>
-      <span v-if="admin" class="hd-admin">{{ t('管理后台') }}</span>
-      <!-- 全局搜索：位置照原型，紧跟在当前位置后面。管理后台搜的是客户、实例、订单、工单 -->
-      <GlobalSearch :admin @switcher="switcher?.show()" />
+      <!-- 全局搜索：位置照原型，紧跟在当前位置后面 -->
+      <GlobalSearch @switcher="switcher?.show()" />
     </template>
     <template #header-right-60>
       <template v-if="admin">
-        <!-- 语言：管理后台可以用英文，客户端只出中文。点了会刷新页面 -->
-        <button
-          class="hd-lang"
-          :title="nextLang.text"
-          type="button"
-          @click="switchAdminLang(nextLang.key)"
-        >
-          {{ nextLang.key === 'en' ? 'EN' : '中' }}
-        </button>
+        <!-- 管理后台的全局搜索（客户、实例、订单、工单）放在右边，经典版那一排按钮前面 -->
+        <GlobalSearch admin class="hd-search" />
+        <component :is="ShellRight" />
         <component :is="NotifyBell" />
       </template>
       <template v-else>
@@ -173,7 +159,17 @@ watch(() => route.path, refreshCart);
         @logout="handleLogout"
         @clear-preferences-and-logout="handleLogout"
       />
-      <span class="hd-user">{{ userStore.userInfo?.username }}</span>
+      <span class="hd-user">{{
+        admin
+          ? userStore.userInfo?.realName || userStore.userInfo?.username
+          : userStore.userInfo?.username
+      }}</span>
+    </template>
+    <template v-if="admin" #footer>
+      <component :is="ShellFooter" />
+    </template>
+    <template v-if="admin" #header-right-1001>
+      <component :is="ShellEnd" />
     </template>
     <template #extra>
       <AuthenticationLoginExpiredModal
@@ -185,6 +181,7 @@ watch(() => route.path, refreshCart);
       <ProductSwitcher v-if="!admin" ref="switcher" />
       <component :is="LicenseBanner" v-if="admin" />
       <component :is="UpdateNotice" v-if="admin" />
+      <component :is="ShellSettings" v-if="admin" />
       <!-- 窄侧栏最底下的「全部」：打开九宫格。侧栏是 Vben 的组件，没有留插槽，所以单独定位上去 -->
       <button
         v-if="!admin"
@@ -252,24 +249,6 @@ watch(() => route.path, refreshCart);
   white-space: nowrap;
   background: hsl(var(--primary) / 10%);
   border-radius: 4px;
-}
-
-.hd-lang {
-  width: 30px;
-  height: 30px;
-  margin-right: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: hsl(var(--muted-foreground));
-  cursor: pointer;
-  background: none;
-  border: 0;
-  border-radius: 6px;
-}
-
-.hd-lang:hover {
-  color: hsl(var(--foreground));
-  background: hsl(var(--muted));
 }
 
 .hd-link {

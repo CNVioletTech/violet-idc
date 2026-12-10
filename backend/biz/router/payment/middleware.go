@@ -4,6 +4,8 @@ package payment
 
 import (
 	"Printf/backend_template/biz/middleware"
+	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/service/approval_service"
 
 	"github.com/cloudwego/hertz/pkg/app"
 )
@@ -85,13 +87,13 @@ func _admingetrefundMw() []app.HandlerFunc {
 }
 
 func _adminapproverefundMw() []app.HandlerFunc {
-	// your code...
-	return nil
+	// 审批中心配成多步时：前面的步骤没审完不放行；成功后写审批记录（出厂 1 步时与改造前一致）
+	return []app.HandlerFunc{approval_service.LegacyGuard(approval_service.TypeRefund, entity.ApprovalActionApprove)}
 }
 
 func _adminrejectrefundMw() []app.HandlerFunc {
-	// your code...
-	return nil
+	// 任何一步都能驳回，检查当前步的角色；成功后写审批记录
+	return []app.HandlerFunc{approval_service.LegacyGuard(approval_service.TypeRefund, entity.ApprovalActionReject)}
 }
 
 func _adminlisttransactionrecordMw() []app.HandlerFunc {

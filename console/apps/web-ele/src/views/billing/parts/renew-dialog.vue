@@ -9,6 +9,7 @@ import { ElDialog } from 'element-plus';
 
 import { previewRenew, renewInstance } from '#/api/billing';
 import { money } from '#/api/shop';
+import { routeBlockOf } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 /**
@@ -16,6 +17,9 @@ import { fmtDate } from '#/views/instance/parts/shared';
  * 实例列表、实例详情、续费管理三处共用。
  *
  * 续费按实例自己的计费周期算：月付的可以续 1、3、6、12 个月，年付的续 1、2、3 年。
+ *
+ * 实例所在的线路关了续费（第三步一期，73140）：试算就被拦，弹窗里用后端那句话说明
+ * （「该实例所在的线路已停止续费：线路「CN2 GIA」」）再加一句能做什么，不当成系统错误。
  */
 const props = defineProps<{ instance: Instance | null }>();
 const open = defineModel<boolean>({ default: false });
@@ -50,6 +54,8 @@ const cycles = ref(1);
 const preview = ref<null | RenewPreview>(null);
 const loading = ref(false);
 const error = ref('');
+/** 被线路的续费开关拦下：后端的话 + 说明 */
+const blockedBy = ref<null | { hint: string; message: string }>(null);
 const busy = ref(false);
 let seq = 0;
 
@@ -58,6 +64,7 @@ async function load() {
   const mine = ++seq;
   loading.value = true;
   error.value = '';
+  blockedBy.value = null;
   try {
     const d = await previewRenew(props.instance.id, cycles.value);
     if (mine !== seq) return;
@@ -65,7 +72,9 @@ async function load() {
   } catch (error_: any) {
     if (mine !== seq) return;
     preview.value = null;
-    error.value = error_?.message || '暂时算不出续费价格，请稍后再试';
+    blockedBy.value = routeBlockOf(error_);
+    if (!blockedBy.value)
+      error.value = error_?.message || '暂时算不出续费价格，请稍后再试';
   } finally {
     if (mine === seq) loading.value = false;
   }
@@ -90,8 +99,11 @@ async function submit() {
     );
     open.value = false;
     router.push(`/pay/${r.order_no}`);
-  } catch {
-    /* 失败原因已由请求层提示 */
+  } catch (error_: any) {
+    // 试算后线路才关了续费（73140）：请求层对这个码不弹，同样写在弹窗里。
+    // 其余失败原因已由请求层提示，和改造前一样，这里不再弹
+    blockedBy.value = routeBlockOf(error_);
+    if (blockedBy.value) preview.value = null;
   } finally {
     busy.value = false;
   }
@@ -142,6 +154,10 @@ async function submit() {
             <span>应付</span><b>¥{{ money(preview.total) }}</b>
           </div>
         </template>
+        <div v-else-if="blockedBy" class="rn-block" role="alert">
+          <b>{{ blockedBy.message }}</b>
+          <p>{{ blockedBy.hint }}</p>
+        </div>
         <p v-else-if="error" class="rn-err">{{ error }}</p>
       </div>
 
@@ -239,6 +255,23 @@ async function submit() {
   font-size: 22px;
   font-weight: 600;
   color: #c62f2f;
+}
+
+.rn-block {
+  padding: 24px 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rn-block b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rn-block p {
+  color: hsl(var(--muted-foreground));
 }
 
 .rn-err {

@@ -164,18 +164,13 @@ func clearInstanceOverdue(ctx context.Context, tenantID, serviceInstanceID int64
 		tenantID).Scan(&remaining); err != nil || remaining > 0 {
 		return
 	}
-	_, err := globals.DB.Pool.Exec(ctx, `
-		UPDATE service_instances
-		SET billing_status = 'normal',
-		    status = CASE WHEN status = 2 THEN 1 ELSE status END,
-		    suspended_at = NULL,
-		    extra = COALESCE(extra, '{}'::jsonb) - 'overdue_since',
-		    updated_at = NOW()
-		WHERE id = $1 AND deleted_at IS NULL
-		  AND billing_status IN ('overdue', 'grace_period')`, serviceInstanceID)
+	resumed, err := restoreOverdueInstances(ctx, `si.id = $1`, serviceInstanceID)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "billing engine: clear overdue si=%d failed: %v", serviceInstanceID, err)
+		return
 	}
+	// 从欠费暂停拉回运行中的，上游也要解除暂停（与 RestoreTenantInstances 同一口径）
+	unsuspendResumed(ctx, resumed)
 }
 
 // markInstanceOverdue 实例进入欠费状态；首次记录 overdue_since 供状态机推进

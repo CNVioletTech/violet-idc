@@ -3,7 +3,6 @@ package provisioner
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/httpx"
+	"Printf/backend_template/pkg/netguard"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/bytedance/sonic"
@@ -63,10 +63,10 @@ func (*proxmoxPlugin) Manifest() plugin.Manifest {
 		},
 		// 商品级参数全部动态下拉：节点 → 该节点上的模板/存储/网桥
 		ProductParamSchema: []plugin.ConfigField{
-			{Key: "node", Label: "节点", Type: plugin.FieldSelect, Remote: true},
+			{Key: "node", Label: "节点", Type: plugin.FieldSelect, Remote: true, Placement: plugin.PlacementZone},
 			{Key: "template", Label: "系统模板", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"node"}, Help: "该节点上 template=1 的 VM；克隆它开通"},
-			{Key: "storage", Label: "目标存储", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"node"}, Help: "留空则跟随模板所在存储"},
-			{Key: "bridge", Label: "网桥", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"node"}, Help: "留空则跟随模板网卡配置"},
+			{Key: "storage", Label: "目标存储", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"node"}, Placement: plugin.PlacementZone, Help: "留空则跟随模板所在存储"},
+			{Key: "bridge", Label: "网桥", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"node"}, Placement: plugin.PlacementRoute, Help: "留空则跟随模板网卡配置"},
 		},
 	}
 }
@@ -90,7 +90,8 @@ func (p *proxmoxPlugin) cfg() map[string]string {
 var (
 	// 不跟随重定向：请求带着 PVEAPIToken，302 会把它送到重定向目标；
 	// PVE 地址是后台可填的自由文本，跟随重定向等于把令牌交给填地址的人。
-	pveClientSecure = &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpx.NoRedirect}
+	// 传输层在拨号阶段拦内网地址（netguard.PluginTransport，自建内网 PVE 设 APP_PLUGIN_ALLOW_PRIVATE_URL=true）
+	pveClientSecure = &http.Client{Timeout: 30 * time.Second, CheckRedirect: httpx.NoRedirect, Transport: netguard.PluginTransport()}
 	pveClientOnce   sync.Once
 	pveClientSkip   *http.Client
 )
@@ -103,8 +104,8 @@ func (p *proxmoxPlugin) client() *http.Client {
 		pveClientSkip = &http.Client{
 			Timeout:       30 * time.Second,
 			CheckRedirect: httpx.NoRedirect,
-			//nolint:gosec // 自签证书环境显式开启
-			Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
+			// 自签证书环境显式开启：跳过证书校验，拨号阶段照样拦内网地址
+			Transport: netguard.PluginTransportInsecure(),
 		}
 	})
 	return pveClientSkip
@@ -188,6 +189,31 @@ func (p *proxmoxPlugin) findByName(ctx context.Context, name string) (node, vmid
 		}
 	}
 	return "", "", false
+}
+
+// pveVM 集群资源里的一台虚拟机。
+type pveVM struct {
+	node, name string
+	template   bool
+}
+
+// locateVM 在整个集群里按 VMID 找虚拟机（含迁移到别的节点的情况）。找不到返回 found=false。
+func (p *proxmoxPlugin) locateVM(ctx context.Context, vmid string) (vm pveVM, found bool, err error) {
+	data, err := p.pveDo(ctx, http.MethodGet, "cluster/resources?type=vm", nil)
+	if err != nil {
+		return pveVM{}, false, err
+	}
+	var list []map[string]any
+	if err := sonic.Unmarshal(data, &list); err != nil {
+		return pveVM{}, false, fmt.Errorf("proxmox: cluster/resources 解析失败: %w", err)
+	}
+	for _, it := range list {
+		if anyToStr(it["vmid"]) != vmid {
+			continue
+		}
+		return pveVM{node: anyToStr(it["node"]), name: anyToStr(it["name"]), template: anyToStr(it["template"]) == "1"}, true, nil
+	}
+	return pveVM{}, false, nil
 }
 
 // waitTask 轮询任务直到结束；克隆大模板可能较慢，上限 120s。
@@ -407,6 +433,26 @@ func (p *proxmoxPlugin) Terminate(ctx context.Context, ref plugin.ResourceRef, r
 	node, vmid, err := splitRef(ref)
 	if err != nil {
 		return err
+	}
+	// 删除前核对这台虚拟机确实是这个实例的：PVE 的 cluster/nextid 总是给最小的空闲号，
+	// 删掉的 VMID 会被之后开通的新机器复用。管理员在 PVE 里手工删过机器之后，这条退订任务
+	// 再按 node/vmid 直接删，删掉的就是另一个客户的机器（purge，盘一起删，不可恢复）。
+	// 开通时按 InstanceNo 命名（Provision 的 clone name），名字对不上就报错不删、交给人核对；
+	// 整个集群都找不到这个 VMID 视为已经删掉，按成功处理（删除幂等）。按集群查而不是按原节点查，
+	// 是因为机器迁移到别的节点后原节点上会报「不存在」，那样会被误当成已删除。
+	cur, found, err := p.locateVM(ctx, vmid)
+	if err != nil {
+		return fmt.Errorf("proxmox terminate: 删除前核对虚拟机 %s 失败: %w", vmid, err)
+	}
+	if !found {
+		return nil
+	}
+	if cur.template || ref.InstanceNo == "" || cur.name != ref.InstanceNo {
+		return fmt.Errorf("proxmox terminate: 虚拟机 %s 现在的名字是「%s」，不是本实例（%s），可能已被别的机器复用或被人改过名，拒绝删除；请到 PVE 核对后处理",
+			vmid, cur.name, ref.InstanceNo)
+	}
+	if cur.node != "" {
+		node = cur.node
 	}
 	// 先停机再删除。stop 是异步任务：不等它结束就 DELETE，PVE 会因
 	// "VM is running - destroy failed" 拒绝（真机烟测踩到）。

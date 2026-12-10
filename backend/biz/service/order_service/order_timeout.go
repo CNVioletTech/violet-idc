@@ -2,14 +2,28 @@ package order_service
 
 import (
 	"context"
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	"Printf/backend_template/internal/configrows"
 	"Printf/backend_template/internal/globals"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/jackc/pgx/v5"
 )
+
+// RunOrderTimeout 定时任务 order_timeout（每 10 分钟，internal/app/billing_events.go）和后台「补跑」做的同一件事：
+// 先取消超时未付的订单（连同它们名下的待支付单），再关闭超时没付的充值待支付单——在线渠道按「充值单超时(分钟)」，
+// 对公转账 / USDT 按「线下充值单超时(天)」（ClosePendingPayments）。返回取消的订单数、关闭的支付单数。
+//
+// 以前定时任务只做了前一半，后一半只写进了后台手动补跑（billing_engine.runOrderTimeout）：e54ac3a5 的
+// 「order_timeout 顺带关闭超时未支付的充值单」、v26-polish 的「线下充值单 7 天自动关」都从来没有按时跑过，
+// 只在管理员手动补跑 order_timeout 时才关。两处现在都调这一个函数，不会再一处有、一处没有。
+func RunOrderTimeout(ctx context.Context) (cancelled, closed int64) {
+	return CancelExpiredOrders(ctx), ClosePendingPayments(ctx)
+}
 
 // CancelExpiredOrders 批量取消超时未支付的订单 (status=0 且已过 expires_at)。
 // 对应 architecture.md 附录 B 的 order_timeout 定时任务；返回本次取消的订单数。
@@ -105,19 +119,103 @@ func ClosePendingPayments(ctx context.Context) int64 {
 	if minutes <= 0 {
 		return 0
 	}
-	tag, err := globals.DB.Pool.Exec(ctx,
-		`UPDATE payments
-		 SET status = $1, updated_at = NOW()
-		 WHERE status = $2
-		   AND COALESCE(related_type, '') <> 'order'
+	n, err := closePendingPayments(ctx,
+		`COALESCE(related_type, '') <> 'order'
 		   AND payment_method NOT IN ('offline', 'manual', 'usdt')
-		   AND created_at < NOW() - ($3 || ' minutes')::interval`,
-		paymentStatusClosed, paymentStatusPending, strconv.FormatInt(minutes, 10))
+		   AND created_at < NOW() - ($5 || ' minutes')::interval`,
+		"", "", strconv.FormatInt(minutes, 10))
 	if err != nil {
 		hlog.CtxErrorf(ctx, "ClosePendingPayments failed: %v", err)
 		return 0
 	}
-	return tag.RowsAffected()
+	return n + closeStaleOfflineRecharges(ctx)
+}
+
+// offlineRechargeExpireKey 线下充值单超时（天）的系统配置键（internal/configrows 出厂 7；0 = 不自动关）。
+const offlineRechargeExpireKey = "billing.offline_recharge_expire_days"
+
+// offlineRechargeExpireDefaultDays 配置读不到（表里没有这一行）时的默认值，与出厂值一致。
+const offlineRechargeExpireDefaultDays = 7
+
+// OfflineRechargeExpireDays 对公转账 / USDT 充值待支付单多少天没动静就自动关闭；0 = 不自动关（2.6.0.0 之前的行为）。
+func OfflineRechargeExpireDays(ctx context.Context) int {
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return 0
+	}
+	v := strings.TrimSpace(configrows.Get(ctx, globals.DB.Pool, offlineRechargeExpireKey))
+	if v == "" {
+		return offlineRechargeExpireDefaultDays
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		hlog.CtxWarnf(ctx, "系统配置 %s=%q 不是非负整数，按出厂 %d 天", offlineRechargeExpireKey, v, offlineRechargeExpireDefaultDays)
+		return offlineRechargeExpireDefaultDays
+	}
+	return n
+}
+
+// closeStaleOfflineRecharges 关闭放了太久、没人会再处理的线下充值待支付单（v26-polish B3）。
+//
+// 线下转账 / USDT 的待支付单原来一律不自动关（上面 ClosePendingPayments 的条件）：等财务确认几天都正常。
+// 但客户点了「对公转账充值」又不转账、不传凭证，这张单就永远挂在支付记录和审批中心里。订单的付款单随订单超时取消一起关
+// （CancelExpiredOrders），只有充值单没人收尾。现在只关同时满足下面几条的：
+//   - 充值单（type=recharge，不挂订单），渠道是对公转账或 USDT（审批中心「线下入款」那两种）；
+//   - 客户没上传付款凭证（callback_data.voucher_url 为空）——传了凭证的等财务通过或驳回，不替财务做决定；
+//   - 审批中心没开始审（没有审批进度）；
+//   - 创建超过 OfflineRechargeExpireDays 天。
+//
+// 关闭和超时关闭同一句（closePendingPayments），钱没到账，余额、流水都不动；不写 reject_reason（不是驳回）。
+// 关掉以后 USDT 链上监听真到账了照常入账（handleGatewayPaid：已关闭的充值单当待支付处理）；对公转账客户事后才转账的，
+// 要客户重新发起或财务调账（与驳回后又转账一样）。
+func closeStaleOfflineRecharges(ctx context.Context) int64 {
+	days := OfflineRechargeExpireDays(ctx)
+	if days <= 0 {
+		return 0
+	}
+	n, err := closePendingPayments(ctx,
+		`type = 'recharge' AND COALESCE(related_type, '') <> 'order'
+		   AND payment_method IN ('offline', 'usdt')
+		   AND COALESCE(callback_data->>'voucher_url', '') = ''
+		   AND NOT EXISTS (SELECT 1 FROM approval_progress ap WHERE ap.biz_type = 'offline_payment' AND ap.biz_id = payments.id)
+		   AND created_at < NOW() - ($5 || ' days')::interval`,
+		fmt.Sprintf("[%d 天内没有上传付款凭证，自动关闭]", days), "", strconv.Itoa(days))
+	if err != nil {
+		hlog.CtxErrorf(ctx, "close stale offline recharges failed: %v", err)
+		return 0
+	}
+	return n
+}
+
+// ClosePendingPayment 关闭指定的一张待支付单（审批中心驳回「线下入款」用）。
+//
+// 与超时关闭（ClosePendingPayments）走同一句状态变更：只动 status=0 的行、幂等，
+// 已支付 / 已退款的绝不碰。只关支付单、不动订单：挂订单的支付单关掉后订单仍是待支付，
+// 客户可以重新发起付款，到期由 CancelExpiredOrders 取消——与网关支付单关闭后的表现一致。
+// remark 非空时追加到支付单备注末尾（内部用，可以带操作人）；rejectReason 非空时写进
+// extra.reject_reason（给客户看的驳回原因本身，客户端支付记录接口的 reject_reason 字段读它）。
+// 返回是否真的关掉了这一张（已经不是待支付时为 false）。
+func ClosePendingPayment(ctx context.Context, paymentID int64, remark, rejectReason string) (bool, error) {
+	n, err := closePendingPayments(ctx, `id = $5`, remark, rejectReason, paymentID)
+	return n == 1, err
+}
+
+// closePendingPayments 待支付(0) → 已关闭(3) 的那一句 UPDATE。cond 里的参数从 $5 起
+// （$1 已关闭、$2 待支付、$3 备注后缀、$4 驳回原因；两者为空时分别不动 remark / extra）。
+func closePendingPayments(ctx context.Context, cond, remark, rejectReason string, args ...any) (int64, error) {
+	tag, err := globals.DB.Pool.Exec(ctx,
+		`UPDATE payments
+		 SET status = $1,
+		     remark = CASE WHEN $3::text = '' THEN remark ELSE COALESCE(NULLIF(remark, ''), '') || $3::text END,
+		     extra = CASE WHEN $4::text = '' THEN extra
+		                  ELSE COALESCE(extra, '{}'::jsonb) || jsonb_build_object('reject_reason', $4::text) END,
+		     updated_at = NOW()
+		 WHERE status = $2
+		   AND `+cond,
+		append([]any{paymentStatusClosed, paymentStatusPending, remark, rejectReason}, args...)...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // collectInts 把一个只有一列 bigint 的结果集读成切片（rows 为 nil 或出错时原样返回错误）。

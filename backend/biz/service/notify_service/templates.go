@@ -135,16 +135,30 @@ func resolveOutbound(ctx context.Context, channel string, n *Notice, settings ma
 			out.Subject = Render(s, vars)
 		}
 		if c := strings.TrimSpace(t.Content); c != "" {
-			out.Content = Render(c, htmlVars(vars))
+			out.Content = appendRenewNotice(c, Render(c, htmlVars(vars)), vars, true)
 		}
 	case ChannelSMS:
 		// 阿里云按模板码在云端渲染，这里的 content 只是给日志/后台看的参考文案
 		out.TemplateCode = strings.TrimSpace(t.TemplateCode)
 		if c := strings.TrimSpace(t.Content); c != "" {
-			out.Content = Render(c, vars)
+			out.Content = appendRenewNotice(c, Render(c, vars), vars, false)
 		}
 	}
 	return out, false
+}
+
+// appendRenewNotice 到期提醒里「该线路已停止续费」那句话（第三步一期）：模板里写了 {renew_notice} 的按模板，
+// 没写的接在正文末尾。只在这句话有内容时才补（线路确实关了续费），平时不多出空段落。
+// 短信按云端模板码发，补在这里的只是给日志 / 后台看的参考文案，到不了客户手机上。
+func appendRenewNotice(tpl, rendered string, vars map[string]string, isHTML bool) string {
+	rn := strings.TrimSpace(vars["renew_notice"])
+	if rn == "" || strings.Contains(tpl, "{renew_notice}") {
+		return rendered
+	}
+	if isHTML {
+		return rendered + "<p>" + strings.ReplaceAll(html.EscapeString(rn), "\n", "<br>") + "</p>"
+	}
+	return rendered + rn
 }
 
 // Render 用 {key} 占位符渲染文案（与 pkg/i18n/locales 的 notice.* 文案同一套语法）。

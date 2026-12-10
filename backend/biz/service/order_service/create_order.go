@@ -18,6 +18,8 @@ import (
 	"Printf/backend_template/biz/service/addon_policy"
 	"Printf/backend_template/biz/service/coupon_policy"
 	"Printf/backend_template/biz/service/pricing_service"
+	"Printf/backend_template/biz/service/product_service"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -134,9 +136,19 @@ func (s *OrderService) CreateOrder(ctx context.Context, c *app.RequestContext, r
 	if ret := riskCheckOrder(ctx, tenant.Id, c.ClientIP()); ret != code.Success {
 		return &resp, ret
 	}
+	// 所选可用区要求实名而客户还没通过：拦下（规则见 zone_realname.go；社区版不生效）。
+	// 勾了可售线路的商品，可用区由线路推出来，这道检查挪到建单内核里线路判定之后做（opts.realNameGate）；
+	// 没勾线路的商品照旧在这里按请求的 domain_id 查，与改造前同一位置、同一顺序。
+	routed := productHasRoutes(ctx, req.GetProductId())
+	if !routed {
+		if ret := zoneRealNameGate(ctx, tenant, req.GetProductId(), req.GetDomainId()); ret != code.Success {
+			return &resp, ret
+		}
+	}
 
 	ord, ret := s.createOrderCore(ctx, tenant, createOrderInput{
 		ProductID:      req.GetProductId(),
+		RouteID:        req.GetRouteId(),
 		DomainID:       req.GetDomainId(),
 		Specs:          req.GetSpecs(),
 		BillingType:    req.GetBillingType(),
@@ -145,7 +157,7 @@ func (s *OrderService) CreateOrder(ctx context.Context, c *app.RequestContext, r
 		CouponCode:     req.GetCouponCode(),
 		AddonIDs:       req.GetAddonIds(),
 		SettleCurrency: requestedCurrency(c),
-	}, createOrderOptions{reqCtx: c, pricingCtx: c})
+	}, createOrderOptions{reqCtx: c, pricingCtx: c, realNameGate: routed})
 	if ret != code.OrderSuccess {
 		return &resp, ret
 	}
@@ -165,7 +177,9 @@ func (s *OrderService) CreateOrder(ctx context.Context, c *app.RequestContext, r
 // createOrderInput 建单内核的业务入参：与用户端 CreateOrderReq 逐字段对应，
 // 管理端代客下单把 AdminCreateOrderReq 映射成同一份。
 type createOrderInput struct {
-	ProductID    int64
+	ProductID int64
+	// RouteID 所选线路（商品勾了可售线路时必选；没带时按规格里的上游线路唯一推断，见 route_policy.ResolvePurchase）
+	RouteID      int64
 	DomainID     int64
 	Specs        *structpb.Struct
 	BillingType  int32
@@ -193,6 +207,12 @@ type createOrderOptions struct {
 	adminID    int64
 	adminNotes string
 	extra      map[string]any
+	// admin 管理员代客下单：线路的新购开关、停用、可见范围、可用区售罄不拦，记进 placement.Notices
+	admin bool
+	// realNameGate 客户自助下单、商品勾了线路：线路推出可用区之后再做可用区实名检查
+	realNameGate bool
+	// placement 建单内核把线路判定结果写回这里（调用方要拿可用区 / 线路提示时传一个非 nil 指针）
+	placement *route_policy.PurchaseResult
 }
 
 // createOrderCore 建单内核：从商品校验到落库发事件的整条链路，不碰任何身份解析。
@@ -214,6 +234,18 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 	// 商品状态: 1上架 2下架 3维护
 	if product.Status != 1 {
 		return nil, code.ProductNotAvailable
+	}
+	// 分类被删 / 停用（含上级停用）：目录和官网都看不到这个商品，客户自助新购和下架一样拦下。
+	// 管理员代客下单不拦（同线路可见范围，后台照旧能下）
+	if !opts.admin {
+		hidden, err := product_service.CategoryHidden(ctx, product.CategoryId)
+		if err != nil {
+			hlog.CtxErrorf(ctx, "CreateOrder: 查询商品分类可见性失败 product_id=%d: %v", product.Id, err)
+			return nil, code.SystemError
+		}
+		if hidden {
+			return nil, code.ProductNotAvailable
+		}
 	}
 
 	// ---- 3. 计价方案 ----
@@ -239,6 +271,50 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 	// specs 原样进 order_items.specs_snapshot，开通时又原样进 service_instances.specs。
 	// 在计价之前校验，非法规格不必先算一遍价。
 	specsSnap := structToMap(in.Specs)
+
+	// ---- 3a. 线路（第三步一期）----
+	// 商品勾了可售线路时：线路属于这个商品 → 可见范围（看不到的按不属于这个商品回）→ 启用 → 新购 → 可用区在售 → 仍满足一期的开通位置限制，
+	// 可用区由线路推出来（客户传的 domain_id 对不上就拒），线路的上游参数注入同名规格（魔方 V10 的 line_id）。
+	// 放在规格白名单之前：注入的是商品自己的规格，要和客户选的一起过校验、计价。
+	// 没勾线路的商品 ResolvePurchase 什么都不做，specs 原样往下走。
+	routeSpecs := specsSnap
+	if routeSpecs == nil {
+		routeSpecs = map[string]any{}
+	}
+	placement, rf := route_policy.ResolvePurchase(ctx, route_policy.PurchaseInput{
+		ProductID: product.Id, RouteID: in.RouteID, DomainID: in.DomainID, Specs: routeSpecs,
+		Viewer: route_policy.Viewer{TenantID: tenant.Id, LoggedIn: true}, Admin: opts.admin,
+	})
+	if rf != nil {
+		hlog.CtxInfof(ctx, "CreateOrder: 线路判定不通过 tenant=%d product=%d route=%d domain=%d code=%d",
+			tenant.Id, product.Id, in.RouteID, in.DomainID, rf.Code)
+		return nil, rf.Code
+	}
+	if opts.placement != nil {
+		*opts.placement = *placement
+	}
+	if placement.Route != nil {
+		specsSnap = routeSpecs
+		in.DomainID = placement.ZoneID
+		if len(placement.Injected) > 0 {
+			if st, err := structpb.NewStruct(specsSnap); err == nil {
+				in.Specs = st
+			} else {
+				hlog.CtxErrorf(ctx, "CreateOrder: 注入线路规格后重建 specs 失败: %v", err)
+				return nil, code.InvalidSpecs
+			}
+		}
+	}
+	// 客户自助下单：可用区由线路推出来之后再做可用区实名检查（社区版不生效）。
+	// 不放在上面 placement.Route != nil 的分支里：CreateOrder 是先看「商品勾没勾线路」再决定把这道检查挪到这里的，
+	// 如果在那之后、线路判定之前商品的线路被全部取消，placement.Route 为 nil，放在分支里这一单两处实名检查就都不做了。
+	// 这时按请求带的可用区查（没带 = 0，看全站开关），与没勾线路的商品在 CreateOrder 里查的完全一样。
+	if opts.realNameGate {
+		if ret := zoneRealNameGate(ctx, tenant, product.Id, in.DomainID); ret != code.Success {
+			return nil, ret
+		}
+	}
+
 	// 白名单取自**已经定死的那张方案**（resolved.Plan），不是"商品 priority 最高的方案"：
 	// pricing_items 挂在方案上，两者不是同一张时会出现"按别的方案校验规格"。
 	if vc := service_instance_service.ValidatePurchaseSpecs(ctx, product.Id, plan, specsSnap); vc != code.Success {
@@ -417,6 +493,11 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 			specsSnap = map[string]any{}
 		}
 		specsSnap["_domain_id"] = did
+	}
+	// 线路：和 _domain_id 一样记在规格快照里（orders 没有这一列，开通按订单项逐条进行），
+	// 开通时写进 service_instance_routes。客户传的同名键已在 3b 被剔除。
+	if placement.Route != nil {
+		specsSnap[route_policy.SpecKeyRoute] = placement.Route.ID
 	}
 	pricingSnap := pricingPlanSnapshot(plan)
 	itemEntity := &entity.OrderItem{

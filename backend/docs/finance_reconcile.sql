@@ -11,6 +11,9 @@
 --
 -- 说明: 这是"发现问题"的诊断，不是"修数据"。命中即代表存在一笔账实不符，
 -- 需人工核对。已知会命中的存量原因见 docs/finance-ledger.md「已知不一致」。
+--
+-- 后台「对账」页用的是这里的原句（biz/service/reconcile_service/checks.go），
+-- 改这里要同步改那边：checks_test.go 会逐条比对，对不上就变红。
 
 \pset footer off
 \echo '==== 财务三表对账扫描 ===='

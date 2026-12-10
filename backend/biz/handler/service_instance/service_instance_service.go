@@ -92,8 +92,9 @@ func AdminSuspendServiceInstance(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	ctx, slot := service_instance_service.WithSyncNotice(ctx)
 	resp, code := service_instance_service.Get().AdminSuspendServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	okWithSyncNotice(ctx, c, code, resp, slot)
 }
 
 // AdminUnsuspendServiceInstance .
@@ -114,8 +115,9 @@ func AdminUnsuspendServiceInstance(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	ctx, slot := service_instance_service.WithSyncNotice(ctx)
 	resp, code := service_instance_service.Get().AdminUnsuspendServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	okWithSyncNotice(ctx, c, code, resp, slot)
 }
 
 // AdminTerminateServiceInstance .
@@ -136,8 +138,9 @@ func AdminTerminateServiceInstance(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	ctx, slot := service_instance_service.WithSyncNotice(ctx)
 	resp, code := service_instance_service.Get().AdminTerminateServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	okWithSyncNotice(ctx, c, code, resp, slot)
 }
 
 // AdminRenewServiceInstance .
@@ -158,8 +161,9 @@ func AdminRenewServiceInstance(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
+	ctx, slot := service_instance_service.WithSyncNotice(ctx)
 	resp, code := service_instance_service.Get().AdminRenewServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	okWithSyncNotice(ctx, c, code, resp, slot)
 }
 
 // ListServiceInstance .
@@ -201,7 +205,7 @@ func GetServiceInstance(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := service_instance_service.Get().GetServiceInstance(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	okWithSyncPending(ctx, c, code, resp)
 }
 
 // RenewServiceInstance .

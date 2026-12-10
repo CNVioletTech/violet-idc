@@ -17,6 +17,7 @@
       <!-- 按类型筛；下面一行是搜索和一句说明 -->
       <kit-status-tabs
         v-model="typeFilter"
+        chips
         empty-value=""
         :numeric="false"
         :options="{
@@ -823,15 +824,24 @@
           <el-form-item
             v-for="f in current?.config_schema || []"
             :key="f.key"
-            :label="f.label"
+            :label="besideSwitch(f) ? '' : f.label"
             :required="f.required"
           >
-            <el-switch
-              v-if="f.type === 'switch'"
-              v-model="configForm[f.key]"
-              active-value="1"
-              inactive-value="0"
-            />
+            <template v-if="f.type === 'switch'">
+              <el-switch
+                v-model="configForm[f.key]"
+                active-value="1"
+                inactive-value="0"
+                :aria-label="f.label"
+              />
+              <!-- 文案太长、标签栏放不下的开关：字写在开关旁边，点字也能开关 -->
+              <span
+                v-if="besideSwitch(f)"
+                class="pc-switch-label"
+                @click="flipSwitch(f)"
+                >{{ f.label }}</span
+              >
+            </template>
             <el-select
               v-else-if="f.type === 'select'"
               v-model="configForm[f.key]"
@@ -1235,7 +1245,16 @@
   ];
 
   const loading = ref(false);
-  const typeFilter = ref('');
+  /**
+   * 一进来就只看某一类：设置中心的「管理支付插件」之类带 ?type=payment；
+   * 路由 meta.pluginType 也认（批次 A 的临时「接入点」入口用过，现在接入点有了独立页）
+   */
+  const initialType = (() => {
+    const r = useRoute();
+    const v = String(r.meta.pluginType ?? r.query.type ?? '');
+    return TYPE_ORDER.includes(v) ? v : '';
+  })();
+  const typeFilter = ref(initialType);
   /** 插件卡片上的配图：按类型取 3D 图标（src/assets/line） */
   const TYPE_ART: Record<string, string> = {
     payment: 'icons-promo-3',
@@ -1415,6 +1434,26 @@
   const hasSecret = computed(() =>
     (current.value?.config_schema || []).some(isSecret)
   );
+  /**
+   * 开关的文案在左边的标签栏里放不放得下。标签栏宽 150px（el-form 的 label-width），右边留 12px 的空，
+   * 字是 14px：全角字一个按 14px 算，半角字按 8px 估。
+   * 支付宝、微信的「已签约：xxx」开关（需求表 #4，后台按渠道勾选已签约的支付产品）文案很长，
+   * 「已签约：JSAPI 支付（微信里打开的网页）」在标签栏里会折成三行、行距又是 32px，和右边的说明对不上。
+   * 放不下的就把标签栏空着，字写在开关旁边；短的（放得下的）照旧在标签栏里。
+   */
+  const LABEL_ROOM = 150 - 12;
+  const labelWidth = (label: string) =>
+    [...label].reduce(
+      (w, ch) => w + ((ch.codePointAt(0) ?? 0) > 0xff ? 14 : 8),
+      0
+    );
+  const besideSwitch = (f: PluginConfigField) =>
+    f.type === 'switch' && labelWidth(f.label || '') > LABEL_ROOM;
+  /** 点开关旁边的文案：和点开关一样（开关存 "1" / "0"） */
+  const flipSwitch = (f: PluginConfigField) => {
+    configForm[f.key] = configForm[f.key] === '1' ? '0' : '1';
+  };
+
   // 只有确实已配置（回显 ******）时才说"保持原样"，否则空字段提示会自相矛盾
   const placeholderOf = (f: PluginConfigField) =>
     isSecret(f) && isMasked(f)
@@ -2103,6 +2142,17 @@
 
   .ext-desc {
     margin-bottom: 4px;
+  }
+
+  // 写在开关旁边的文案（标签栏放不下的那种）：占满这一行剩下的地方，再长就在这里面折行
+  .pc-switch-label {
+    flex: 1;
+    min-width: 0;
+    margin-left: 10px;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--el-text-color-regular);
+    cursor: pointer;
   }
 
   .pc-hint {

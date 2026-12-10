@@ -95,7 +95,7 @@
     type SetupStatus,
     type SetupStep
   } from '@/api/smart/admin-ops';
-  import { KitMessage } from '#/admin/kit';
+  import { hasPermission, KitMessage } from '#/admin/kit';
 
   defineOptions({ name: 'SetupGuide' });
 
@@ -157,6 +157,11 @@
   };
 
   onMounted(async () => {
+    // 没有「初始化向导-状态」权限的管理员不去请求（请求了也是 403），引导条不显示——和原来请求失败时一样
+    if (!hasPermission('admin:setup:status:get')) {
+      loaded.value = true;
+      return;
+    }
     try {
       status.value = await getSetupStatus();
     } catch {

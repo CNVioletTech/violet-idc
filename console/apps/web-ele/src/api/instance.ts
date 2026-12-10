@@ -8,6 +8,19 @@ import { apiURL, requestClient } from '#/api/request';
 const ROOT = '/v1/service-instances';
 const u = (id: number, path = '') => `${ROOT}/${id}${path}`;
 
+/**
+ * 「同步中」标记（后端 2.6.0.0 起，对接说明 delivery-frontend-api.md 4.7）：本地已经生效、上游还没同步好。
+ * 只有两种会给客户看：解除暂停（unsuspend，本地已是运行中）和变配（changeplan）；暂停、退订、续费同步不给。
+ */
+export interface SyncPending {
+  /** 这件事从什么时候开始等上游的（RFC3339） */
+  since: string;
+  /** unsuspend / changeplan */
+  verb: string;
+  /** 后端给的中文名：解除暂停 / 变配 */
+  verb_label: string;
+}
+
 /** 实例。status：0 开通中（刚付款、上游还没开好）1 运行中 2 已暂停 3 已过期 4 已终止 */
 export interface Instance {
   auto_renew: number;
@@ -16,18 +29,34 @@ export interface Instance {
   /** 1 月 2 季 3 半年 4 年 */
   billing_cycle: number;
   created_at: string;
+  /** 可用区名（第三步一期起按下单时选的填；老数据可能是地域名或空） */
   domain_name: string;
   expire_at: string;
   id: number;
   instance_no: string;
   name: string;
   product_id: number;
+  /** 地域名（第三步一期；老后端没有） */
+  region_name?: string;
+  /** 买的是哪条线路（第三步一期；没归线路为 0 / 空串） */
+  route_id?: number;
+  route_name?: string;
   /** 这台实例现在归哪条业务线（key）。老后端不返回 */
   product_line?: string;
   product_name: string;
   specs: null | Record<string, unknown>;
   start_at: string;
   status: number;
+  /**
+   * 暂停原因，写给客户和代理商看的话（后端 48330ceb 起，对接说明 delivery-frontend-api.md 4.8）。
+   * 只有已暂停（status = 2）时有值，其余状态是空串；老后端不返回。显示时用 suspendReason()（views/instance/parts/shared.ts）。
+   */
+  suspend_reason?: string;
+  /**
+   * 「同步中」标记，没有时是 null。详情接口一直带；列表接口 2.6.0.0 起每一项也带，老后端的列表不返回这个字段。
+   * 显示时用 syncPending()（views/instance/parts/shared.ts）。
+   */
+  sync_pending?: null | SyncPending;
 }
 
 export interface InstanceQuery {

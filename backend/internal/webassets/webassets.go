@@ -102,6 +102,15 @@ var notFound app.HandlerFunc
 // SetNotFound 设置兜底的「页面不存在」处理器。
 func SetNotFound(h app.HandlerFunc) { notFound = h }
 
+// rootFile 站点根目录下的小文本文件（微信公众号「网页授权域名」的校验文件 MP_verify_xxx.txt 这类），
+// 由应用装配时设置：name 是根目录下的文件名，ok=false 表示没有这个文件。
+// 交付物只有一个可执行文件，站长没有「网站根目录」可以往里放文件，让他为此去改 nginx 就又回到了
+// 「装完还要再折腾」（需求表 #4 微信 JSAPI）。
+var rootFile func(ctx context.Context, name string) (body string, ok bool)
+
+// SetRootFile 设置根目录小文件的提供者。
+func SetRootFile(fn func(ctx context.Context, name string) (string, bool)) { rootFile = fn }
+
 // entry 一个已加载进内存的文件。embed.FS 每次 ReadFile 都会拷贝一份，
 // 几 MB 的 chunk 每个请求拷一次不划算；整个产物不到一百 MB，常驻内存即可。
 type entry struct {
@@ -210,6 +219,16 @@ func Handler() app.HandlerFunc {
 				}
 				classicSPA.serve(c, rel)
 				return
+			}
+		}
+		if rootFile != nil {
+			if name := strings.TrimPrefix(p, "/"); name != "" && !strings.Contains(name, "/") {
+				if body, ok := rootFile(ctx, name); ok {
+					c.Response.Header.SetContentType("text/plain; charset=utf-8")
+					c.Response.Header.Set("Cache-Control", "no-cache")
+					c.SetBodyString(body)
+					return
+				}
 			}
 		}
 		// 官网页面都是具体路由（见 sitecms.RegisterStorefrontRoutes），落到这里的就是不存在的地址

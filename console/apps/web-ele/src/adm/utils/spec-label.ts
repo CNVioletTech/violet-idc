@@ -94,6 +94,7 @@ export function specItem(code: string, value: unknown): string {
 export function specsText(specs: unknown, sep = ' / '): string {
   if (!specs || typeof specs !== 'object') return '';
   return Object.entries(specs as Record<string, unknown>)
+    .filter(([k]) => !isInternalSpecKey(k))
     .map(([k, v]) => specItem(k, v))
     .join(sep);
 }
@@ -103,11 +104,13 @@ export function specEntries(
   specs: unknown
 ): { key: string; label: string; value: string }[] {
   if (!specs || typeof specs !== 'object') return [];
-  return Object.entries(specs as Record<string, unknown>).map(([k, v]) => {
-    const unit = specUnit(k);
-    const val = v == null ? '' : String(v);
-    return { key: k, label: specName(k), value: unit ? `${val} ${unit}` : val };
-  });
+  return Object.entries(specs as Record<string, unknown>)
+    .filter(([k]) => !isInternalSpecKey(k))
+    .map(([k, v]) => {
+      const unit = specUnit(k);
+      const val = v == null ? '' : String(v);
+      return { key: k, label: specName(k), value: unit ? `${val} ${unit}` : val };
+    });
 }
 
 /** 计量项名称；未知编码原样返回 */
@@ -216,6 +219,17 @@ function resolveOne(
   return { label: specName(code), value: unit ? `${raw} ${unit}` : raw };
 }
 
+/**
+ * 规格里后端自己用的内部键（下划线开头：`_route_id`、`_domain_id`、`_addons`…），显示规格时一律不列。
+ * **这个过滤必须留着**：后端 971cc1aa 起订单、实例、开通结果页返回的规格里又有 `_addons` 了
+ * （增值服务明细，一个 {id, name, price} 的数组；它是已发布的开发者文档里的字段，40cf487 去掉过、这次恢复），
+ * 不过滤的话规格里会多出一项「_addons [object Object]」。`_route_id` / `_domain_id` 后端照旧不返回
+ * （线路、可用区用单独的 route_id / domain_id 等字段），老后端、原样搬表的数据还会带，一并过滤。
+ * 前端不从规格里读这些键；增值服务目前只在购物车（车行的 addons 字段）和选购页显示，
+ * 订单 / 实例详情没有单独的一栏。单测 spec-label.test.ts（放在这个目录是因为这里的代码不过主工程的严格类型检查）。
+ */
+export const isInternalSpecKey = (k: string) => k.startsWith('_');
+
 /** 整组（带模板）：「CPU 2 核 / 线路 CN2」，列表页用 */
 export function specsTextWith(
   specs: unknown,
@@ -224,6 +238,7 @@ export function specsTextWith(
 ): string {
   if (!specs || typeof specs !== 'object') return '';
   return Object.entries(specs as Record<string, unknown>)
+    .filter(([k]) => !isInternalSpecKey(k))
     .map(([k, v]) => {
       const r = resolveOne(k, v, map);
       return `${r.label} ${r.value}`;
@@ -237,8 +252,10 @@ export function specEntriesWith(
   map?: SpecLabelMap | null
 ): { key: string; label: string; value: string }[] {
   if (!specs || typeof specs !== 'object') return [];
-  return Object.entries(specs as Record<string, unknown>).map(([k, v]) => ({
-    key: k,
-    ...resolveOne(k, v, map)
-  }));
+  return Object.entries(specs as Record<string, unknown>)
+    .filter(([k]) => !isInternalSpecKey(k))
+    .map(([k, v]) => ({
+      key: k,
+      ...resolveOne(k, v, map)
+    }));
 }

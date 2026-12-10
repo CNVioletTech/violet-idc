@@ -37,6 +37,14 @@ type PaymentRequest struct {
 	BaseAmount string
 	NotifyURL  string // 调用方按当前请求推导的异步回调地址，**兜底**用：插件配置里显式填写的 notify_url 优先
 	ReturnURL  string // 同步跳转地址
+
+	// 以下几项给分产品的渠道（支付宝、微信，见 payproduct.go）挑产品、下单用；其它渠道忽略。
+	Scene     string // 设备场景 pc / mobile / wechat / alipay（调用方已按 User-Agent 兜底，不会是空）
+	ClientIP  string // 付款人 IP（微信 H5 下单必填 scene_info.payer_client_ip）
+	PageURL   string // 发起付款的页面：网页授权完回跳这里；手机网站支付「中途退出」回这里。调用方已校验是本站地址
+	OAuthCode string // 网页授权回跳带回来的 code（微信 code / 支付宝 auth_code），JSAPI 用它换付款人标识
+	// Plan 调用方先用 PlanFor 拿到的计划；为 nil 时插件自己按上面几项现挑（plugincheck 之类的直接调用）。
+	Plan *PaymentPlan
 }
 
 // PaymentResult 发起支付的结果。
@@ -56,6 +64,16 @@ type PaymentResult struct {
 	// Manual 为真表示该渠道无网关自动回调，需人工/外部确认到账
 	// （对公转账、USDT 等）。前端据此提示"付款后等待确认"。
 	Manual bool
+
+	// Mode 插件明确指定的展示方式（jsapi / oauth，或者当面付在支付宝里要的 qrcode）；
+	// 空 = 按结果形状推（老插件、外部插件都不用填），见 Presentation。
+	Mode string
+	// Product 实际用的支付产品（分产品的渠道才有），原样回给前端的 pay_product。
+	Product string
+	// JSAPIParams pay_mode=jsapi 时前端调起收银台的参数：
+	//   微信：appId / timeStamp / nonceStr / package / signType / paySign，原样交给 WeixinJSBridge getBrandWCPayRequest；
+	//   支付宝：tradeNO，交给 AlipayJSBridge tradePay。
+	JSAPIParams map[string]string
 }
 
 // 前端拿到支付结果后怎么展示（充值 / 订单支付接口的 pay_mode 字段）。
@@ -66,14 +84,23 @@ type PaymentResult struct {
 // 不能让前端去猜 URL 的协议头。
 const (
 	PayModeRedirect = "redirect" // 整页跳转 PayURL（支付宝电脑网站支付、易支付收银台、外部插件的 http 链接）
-	PayModeQRCode   = "qrcode"   // 页面内把 QRContent 画成二维码让手机扫（微信 Native、将来的支付宝当面付）
+	PayModeQRCode   = "qrcode"   // 页面内把 QRContent 画成二维码让手机扫（微信 Native、支付宝当面付）
 	PayModeManual   = "manual"   // 线下 / 人工确认：展示 Instructions（USDT 时 QRContent 是收款地址）
 	PayModePaid     = "paid"     // 已付清，无需再付（订单余额支付，由订单服务直接填）
+	// PayModeJSAPI 在微信 / 支付宝 App 里直接调起收银台：参数在 jsapi_params（需求表 #4）
+	PayModeJSAPI = "jsapi"
+	// PayModeOAuth 还要先做网页授权（JSAPI 拿付款人标识）：整页跳 pay_url，授权完回到发起页，
+	// 带着回跳地址里的 code / auth_code 再调一次付款接口。这一步没有建支付单（payment_no 为空）。
+	PayModeOAuth = "oauth"
+	// PayModeOpenInBrowser 这个场景里付不了、要换到系统浏览器：微信里拿到的是支付宝的跳转类产品
+	// （电脑网站 / 手机网站支付），微信会把支付宝页面拦下来。不建支付单，提示在 instructions，
+	// 前端显示「点右上角在浏览器打开」，客户在浏览器里重新点付款（需求表 #4）。
+	PayModeOpenInBrowser = "open_in_browser"
 )
 
 // Presentation 推导前端展示方式与二维码内容。
 //
-// 规则（插件不用各自声明，按结果的形状推，外部插件同样适用）：
+// 插件填了 Mode 就以它为准（二维码内容仍取 QRContent）。否则按结果的形状推（插件不用各自声明，外部插件同样适用）：
 //   - Manual → manual，二维码内容取 QRContent（可空）；
 //   - PayURL 是 http(s) 绝对地址 → redirect（浏览器能直接打开的才叫跳转）；
 //   - 否则有 QRContent → qrcode；
@@ -85,6 +112,15 @@ func (r *PaymentResult) Presentation() (mode, qrContent string) {
 	}
 	payURL := strings.TrimSpace(r.PayURL)
 	qr := strings.TrimSpace(r.QRContent)
+	if m := strings.TrimSpace(r.Mode); m != "" {
+		if m == PayModeQRCode && qr == "" {
+			qr = payURL
+		}
+		if m != PayModeQRCode && m != PayModeManual {
+			qr = ""
+		}
+		return m, qr
+	}
 	switch {
 	case r.Manual:
 		return PayModeManual, qr

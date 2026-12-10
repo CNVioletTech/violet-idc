@@ -211,6 +211,16 @@ func refundToBalance(payType, payMethod, refundMethod string) bool {
 	return payMethod == payMethodBalance || payMethod == payMethodInternal
 }
 
+// refundMethodOf 这张退款单客户选的退款方式：先读 extra.refund_method（申请时另存的，审批 / 驳回不会动它），
+// 没有（这个字段上线之前的老退款单）再退回读 remark——老单在审批之前 remark 里存的就是退款方式。
+// 判断规则不变，只是换了个不会被覆盖的地方读。
+func refundMethodOf(extraMethod, remark string) string {
+	if m := strings.TrimSpace(extraMethod); m != "" {
+		return m
+	}
+	return remark
+}
+
 // 支付状态枚举（payments.status）
 //
 //	0 待支付 / 1 成功 / 2 失败 / 3 已关闭 / 4 已退款（全额退完）
@@ -469,6 +479,15 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 		); err != nil {
 			return fmt.Errorf("insert refund: %w", err)
 		}
+		// 退款方式另存一份在 extra.refund_method：remark 会在审批 / 驳回时被管理员的备注覆盖，
+		// 覆盖之后就查不到客户当初选的方式了。审批判断去向时先读这里（见 refundMethodOf）。
+		if req.RefundMethod != "" {
+			if _, err := tx.Exec(ctx, `
+				UPDATE refunds SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('refund_method', $2::text)
+				 WHERE id = $1`, refund.Id, req.RefundMethod); err != nil {
+				return fmt.Errorf("save refund method: %w", err)
+			}
+		}
 
 		// 这里**不写** transaction_records：退款申请只是待审批的意向，钱还没动。
 		// 申请时写一条、AdminApproveRefund 完成时再写一条，两条都是 -amount，
@@ -622,11 +641,13 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 			status    int16
 			refundNo  string
 			rmk       string
+			extMethod string
 		)
 		err := tx.QueryRow(ctx,
-			`SELECT id, tenant_id, refund_no, payment_id, amount, status, COALESCE(remark, '')
+			`SELECT id, tenant_id, refund_no, payment_id, amount, status, COALESCE(remark, ''),
+			        COALESCE(extra->>'refund_method', '')
 			 FROM refunds WHERE id = $1 FOR UPDATE`, id).Scan(
-			&id, &tenantId, &refundNo, &paymentId, &amountStr, &status, &rmk)
+			&id, &tenantId, &refundNo, &paymentId, &amountStr, &status, &rmk, &extMethod)
 		if err != nil {
 			return fmt.Errorf("refund not found: %w", err)
 		}
@@ -689,7 +710,7 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 		// 退款去向是二选一：退回资产账户 或 走网关原路退回。
 		// 此前两条路径不互斥——支付宝支付 + refund_method="balance" 会先网关原路退、
 		// 又往余额加一笔，等于双倍退款。这里先定去向，网关退款仅在「不退余额」时执行。
-		toBalance := refundToBalance(payType, payMethod, rmk)
+		toBalance := refundToBalance(payType, payMethod, refundMethodOf(extMethod, rmk))
 
 		reason := remark
 		if reason == "" {

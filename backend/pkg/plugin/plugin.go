@@ -58,6 +58,28 @@ type ConfigField struct {
 	// DependsOn 声明本字段选项依赖的上游字段 key；上游值变化时前端需重拉本字段选项。
 	// 例如魔方云：node 依赖 region，os(镜像) 依赖 region+node。
 	DependsOn []string `json:"depends_on,omitempty"`
+	// Placement 位置类参数的层级标记（只用于商品开通参数 ProductParamSchema）：
+	//   PlacementZone  可用区级（区域、节点、存储…），可用区的「上游位置」就存这些键；
+	//   PlacementRoute 线路级（IP 池、网桥…），留给线路（第三步）。
+	// 空 = 不是位置参数。目前只是标记：开通仍按商品参数走，标记不改变任何参数的行为。
+	Placement string `json:"placement,omitempty"`
+}
+
+// 位置类参数的层级（ConfigField.Placement）。
+const (
+	PlacementZone  = "zone"
+	PlacementRoute = "route"
+)
+
+// PlacementFields 商品开通参数里标了某一层级位置标记的字段（保持声明顺序）。
+func PlacementFields(m Manifest, level string) []ConfigField {
+	var out []ConfigField
+	for _, f := range m.ProductParamSchema {
+		if f.Placement == level {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Manifest 插件清单（编译期声明的元信息）。

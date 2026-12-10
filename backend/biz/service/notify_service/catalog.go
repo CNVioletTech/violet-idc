@@ -38,6 +38,9 @@ const (
 	EventTicketReplied    = "ticket.replied"
 	EventRealNameApproved = "realname.approved"
 	EventRealNameRejected = "realname.rejected"
+	// EventRealNameStatusSet 管理员在后台手工设置了客户的实名状态（2.6.0.0）。只告诉客户状态变成了什么，
+	// 不带管理员填的原因（那是写进变更记录和操作日志的内部备注，见 tenant_service.SetRealNameStatus）。
+	EventRealNameStatusSet = "realname.status_set"
 	// EventVerifyCode 邮件/短信验证码（登录、注册、绑定、重置 / 设置密码）。收件人多半还不是租户，TenantID 为 0；
 	// {tenant_name} 在这里是账号昵称（还没有账号的注册场景为「用户」），见 verify_code_service.Send。
 	EventVerifyCode = "account.verify_code"
@@ -75,7 +78,8 @@ var events = []EventDef{
 	{Key: EventServiceUpgraded, Label: "产品变配完成", Category: "product", Vars: []VarDef{
 		{Name: "name", Label: "实例名称"}, {Name: "change_type", Label: "变配类型"}, {Name: "order_no", Label: "订单号"}}},
 	{Key: "service.expiring", Label: "产品即将到期", Category: "product", Vars: []VarDef{
-		{Name: "name", Label: "实例名称"}, {Name: "days", Label: "剩余天数"}}},
+		{Name: "name", Label: "实例名称"}, {Name: "days", Label: "剩余天数"},
+		{Name: "renew_notice", Label: "线路停止续费的说明（只有所在线路关了续费才有内容；模板里没写它时自动接在正文末尾）"}}},
 	{Key: "service.suspended", Label: "产品欠费暂停", Category: "product", Vars: []VarDef{
 		{Name: "instance_id", Label: "实例ID"}}},
 	{Key: "service.traffic_over", Label: "流量超出配额", Category: "product", Vars: []VarDef{
@@ -101,6 +105,8 @@ var events = []EventDef{
 	{Key: EventRealNameApproved, Label: "实名认证通过", Category: "account"},
 	{Key: EventRealNameRejected, Label: "实名认证驳回", Category: "account", Vars: []VarDef{
 		{Name: "reason", Label: "驳回原因"}}},
+	{Key: EventRealNameStatusSet, Label: "实名状态变更（后台设置）", Category: "account", Vars: []VarDef{
+		{Name: "status", Label: "新的实名状态（已实名 / 未实名）"}}},
 	// ---- 通知公告 ----
 	{Key: "status.incident", Label: "服务状态事件", Category: "notice", Vars: []VarDef{
 		{Name: "title", Label: "事件标题"}, {Name: "detail", Label: "事件说明"}}},
@@ -153,8 +159,9 @@ func SampleVars(event string) map[string]string {
 		"invoice_no": "INV20260901000001", "ticket_no": "TK20260901000001",
 		"title": "示例标题", "replier": "客服小云", "balance": "12.50", "reason": "证件照片不清晰，请重新上传",
 		"detail": "示例详情内容", "change_type": "升配", "count": "3",
-		"code": "483920", "ttl_minutes": "10", "purpose": "登录",
+		"code": "483920", "ttl_minutes": "10", "purpose": "登录", "status": "已实名",
 		"lead_name": "张先生", "lead_contact": "sales@example.com", "lead_message": "需要 10 台香港云服务器，带宽 50M 以上",
+		"renew_notice": "注意：该服务所在的线路「香港 CN2」已停止续费，到期后无法续费（自动续费也不会扣款），请提前备份数据。如需继续使用，请联系客服。",
 	}
 	if d := eventDef(event); d != nil {
 		v["subject"] = d.Label

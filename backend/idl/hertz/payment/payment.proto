@@ -34,6 +34,7 @@ message PaymentInfo {
   string created_at = 19; // 创建时间
   string updated_at = 20; // 更新时间
   string voucher_url = 21; // 用户上传的付款凭证（线下渠道）
+  string reject_reason = 23; // 线下入款被驳回的原因（给客户看，不含操作人和内部备注）；超时关闭等其它情况为空
 }
 
 // RefundInfo 退款信息

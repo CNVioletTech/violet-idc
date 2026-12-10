@@ -486,7 +486,7 @@ onMounted(() => {
   margin: 8px 0;
   font-size: 13px;
   color: #8a3f06;
-  background: #fdf1e3;
+  background: var(--k-warn-soft, #fdf1e3);
   border-radius: 6px;
 }
 

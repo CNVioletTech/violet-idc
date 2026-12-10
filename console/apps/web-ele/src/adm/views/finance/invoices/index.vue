@@ -2,7 +2,7 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button type="primary" @click="openManual">{{
+      <el-button type="success" @click="openManual">{{
         $t('手工出账')
       }}</el-button>
     </template>

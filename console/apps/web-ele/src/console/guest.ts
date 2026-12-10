@@ -226,6 +226,44 @@ export async function customerAuthEntry(
   return true;
 }
 
+/**
+ * 只属于客户端、而且会被外面整页直接打开的页面：
+ *  - 付款页、开通结果页（/pay/<订单号>、/pay/<订单号>/result）：在线支付付完，支付渠道跳回开通结果页；
+ *  - 充值页：充值付完跳回这里；
+ *  - 实名认证页：核验完跳回这里。
+ * 管理后台没有这几个地址。有的浏览器、有的支付渠道是在新的标签页里打开回跳地址的。
+ */
+export const isCustomerReturnPath = (path: string) =>
+  /^\/pay\/[^/]+(?:\/result)?$/.test(path) ||
+  path === '/billing/recharge' ||
+  path === '/account/realname';
+
+/**
+ * 路由守卫里调：整页刚打开的是客户端的回跳页（isCustomerReturnPath），而这个标签页按管理后台算。
+ *
+ * 新开的标签页没有自己的身份记录，沿用「最近用过的身份」（console/mode.ts 的 getLoginMode）：
+ * 同一个浏览器里管理员最后登录过，付完款跳回来的标签页就按管理员生成路由，后台没有 /pay/…，
+ * 客户看到的是 404。
+ *
+ * 做法和选购页一样（guestEntry）：把这个标签页切到客户端（只改这个标签页，后台的标签页照常用）；
+ * 「登录过」的标记在的话问一次后端客户端登录着没有（probe）——没有就把这个标签页记成访客，
+ * 共用的标记不动，守卫接下来会把人送去客户登录页，登录后回到这一页。
+ *
+ * 只管整页刚加载、路由还没按身份生成的时候；已经按管理员生成了路由的标签页里页面内跳转不管
+ * （后台没有指向这几页的链接）。返回这个标签页是不是被切到了客户端。
+ */
+export async function customerReturnEntry(
+  to: RouteLocationNormalized,
+  probe: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!isCustomerReturnPath(to.path)) return false;
+  const accessStore = useAccessStore();
+  if (accessStore.isAccessChecked || getLoginMode() === 'user') return false;
+  setLoginModeForTab('user');
+  if (accessStore.accessToken && !guestTab && !(await probe())) markGuestTab();
+  return true;
+}
+
 /** 以客户身份生成路由之前调：访客那一套撤掉 */
 export function dropGuestRoutes(router: Router) {
   if (router.hasRoute(GUEST_SHOP)) router.removeRoute(GUEST_SHOP);

@@ -14,6 +14,7 @@ import {
   expireHint,
   fmtDate,
   STATE_TEXT,
+  suspendReason,
   viewState,
 } from '#/views/instance/parts/shared';
 
@@ -60,6 +61,10 @@ const counts = computed(() =>
 );
 const rows = computed(() =>
   all.value.filter((r) => TABS.find((t) => t.key === filter.value)!.test(r)),
+);
+/** 列出来的行里有没有写着暂停原因的：有的话表格放宽，免得「状态」一列多出来的字把别的列挤窄 */
+const hasWhy = computed(() =>
+  rows.value.some((it) => suspendReason(it) !== ''),
 );
 
 async function load() {
@@ -135,7 +140,10 @@ onMounted(load);
       </div>
 
       <div v-if="rows.length > 0" class="pg-scroll">
-        <table class="sc-table" style="min-width: 860px">
+        <table
+          class="sc-table"
+          :style="{ minWidth: hasWhy ? '970px' : '860px' }"
+        >
           <thead>
             <tr>
               <th>名称 / 编号</th>
@@ -159,9 +167,21 @@ onMounted(load);
               </td>
               <td>{{ it.product_name }}</td>
               <td>
-                <span class="sc-tag" :class="`sc-tag--${viewState(it)}`">
+                <span
+                  class="sc-tag"
+                  :class="`sc-tag--${viewState(it)}`"
+                  :title="suspendReason(it) || undefined"
+                >
                   {{ STATE_TEXT[viewState(it)] }}
                 </span>
+                <!-- 已暂停的写明原因（#100），和实例列表一样：管理员暂停的续费也恢复不了，在这里就让客户知道 -->
+                <div
+                  v-if="suspendReason(it)"
+                  class="sc-muted sc-small rw-why"
+                  :title="suspendReason(it)"
+                >
+                  {{ suspendReason(it) }}
+                </div>
               </td>
               <td>
                 {{ BILLING_TYPE[it.billing_type] }}
@@ -233,6 +253,16 @@ onMounted(load);
 
 .rw-name:hover {
   color: hsl(var(--primary));
+}
+
+/* 暂停原因：固定 14 个字宽、最多两行（后端的几句固定说明都放得下），再长的截断 */
+.rw-why {
+  display: -webkit-box;
+  width: 14em;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .rw-switch {

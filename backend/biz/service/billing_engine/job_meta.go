@@ -44,9 +44,12 @@ var jobMetas = []JobMeta{
 	{"oem_webhook_dispatch", "开放API回调投递", "投递下游事件回调，失败按退避重试", "0 * * * * *"},
 	{"reseller_statement", "代理商对账单", "为月结授信代理商生成上月对账单", "0 20 1 1 * *"},
 	{"metered_billing", "按量实时扣费", "仅 METERED_MODE=realtime 时注册", "0 5 * * * *"},
-	// 下面两条注册在 internal/app/billing_events.go（不走 RegisterJobs）。
+	// 下面几条注册在 internal/app/billing_events.go（不走 RegisterJobs）。
 	{"order_timeout", "订单超时取消", "取消超时未支付订单并关闭其支付单；关闭超时未支付的充值单", "0 */10 * * * *"},
 	{"reinstall_reconcile", "重装残留对账", "复位卡在重装中的实例，渠道侧失败的转人工告警", "0 */2 * * * *"},
+	{"provision_task_requeue", "渠道恢复后重排任务",
+		"开通渠道恢复后，把 7 天内因渠道不可用转待人工的开通、暂停、解除暂停、退订、变配任务各自动重排一次（续费同步除外）",
+		"30 */10 * * * *"},
 }
 
 // JobMetas 返回全部任务的静态描述。

@@ -191,6 +191,7 @@ message CalculatePriceReq {
   optional int32 billing_cycle = 4 [(api.body) = "billing_cycle"]; // 计费周期（可选）
   optional int32 quantity = 5 [(api.body) = "quantity"]; // 数量（可选，默认1）
   optional string coupon_code = 6 [(api.body) = "coupon_code"]; // 优惠券码（可选）
+  optional int64 route_id = 7 [(api.body) = "route_id"]; // 线路ID（可选；只把线路的上游参数注入同名规格，如魔方 V10 的 line_id，不改定价）
 }
 
 // CalculatePriceResp 价格计算响应

@@ -15,7 +15,7 @@ import { htmlToLines } from '#/utils/html-lines';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 
 import { heroArt, productIcon } from './parts/art';
-import { useConfigure } from './use-configure';
+import { OFF_SALE_TEXT, useConfigure } from './use-configure';
 
 /**
  * 访客看到的选购页（官网版式）。对应原型 reports/storefront-2026-11.prototype.html?page=buy：
@@ -56,8 +56,23 @@ const {
   loading,
   MAX_QTY,
   missing,
+  needRealname,
+  offSale,
   optionsOf,
   originalTotal,
+  pickRegion,
+  pickRoute,
+  pickZone,
+  placementsFailed,
+  placeRegion,
+  placeRegions,
+  placeRoute,
+  placeZone,
+  placeZones,
+  regionBuyable,
+  routeMode,
+  routeReason,
+  zoneBuyable,
   pickedImage,
   pickFamily,
   price,
@@ -66,6 +81,7 @@ const {
   quoteError,
   quoting,
   regions,
+  routeChanged,
   saved,
   setQuantity,
   setSpec,
@@ -84,7 +100,12 @@ const {
 /* ---------- 目录：同分类的商品、分类的标语 ---------- */
 const categories = ref<CatalogCategory[]>([]);
 const catalog = ref<CatalogItem[]>([]);
-const blocks = ref<StoreBlocks>({ faqs: [], features: [], guarantees: [] });
+const blocks = ref<StoreBlocks>({
+  faqs: [],
+  features: [],
+  guarantees: [],
+  taglines: {},
+});
 const art = ref('');
 
 const me = computed(() => catalog.value.find((p) => p.id === productId.value));
@@ -104,7 +125,15 @@ const siblings = computed(() =>
 const desc = computed(() =>
   parseDesc(product.value?.description ?? me.value?.desc),
 );
-const tagline = computed(() => parseTagline(category.value?.tagline));
+/**
+ * 分类说明。目录接口只回第一行，头图标签要的要点（第 2 行起）在官网引导接口的完整说明里，
+ * 先用那一份；官网商品里没配这个分类时用目录接口给的（老后端回的是原样多行）。
+ */
+const tagline = computed(() =>
+  parseTagline(
+    blocks.value.taglines[category.value?.id ?? 0] || category.value?.tagline,
+  ),
+);
 const intro = computed(
   () =>
     desc.value.intro ||
@@ -218,12 +247,102 @@ onMounted(() => {
 
       <div class="gb-in gb-grid">
         <div class="gb-panel">
+          <!-- 分类停用 / 删掉了：目录里已经看不到这个商品，知道地址还能打开这一页。先说清楚不能买 -->
+          <p v-if="offSale" class="gb-off" role="alert">
+            {{ OFF_SALE_TEXT }}，不能加入购物车或下单。
+            <RouterLink to="/buy">看看其它商品</RouterLink>
+          </p>
           <p class="gb-guest">
             现在显示的是访客价，<RouterLink :to="loginTo">登录</RouterLink
             >后按{{
               editionHas('membership') ? '你的会员等级' : '你的账号'
             }}计价，还能用优惠券。
           </p>
+
+          <!-- 线路没取到：不知道商品勾没勾线路，不当成老商品——说清楚、给重试，取到之前不让提交 -->
+          <div v-if="placementsFailed" class="gb-opt" role="alert">
+            <span class="k">线路</span>
+            <p class="gb-hint gb-need">
+              线路信息没有取到，暂时不能加入购物车或下单。
+              <button class="gb-retry" type="button" @click="load()">
+                重试
+              </button>
+            </p>
+          </div>
+          <!-- 商品勾了线路（第三步一期）：地域 → 可用区 → 线路依次选，不能买的置灰写原因 -->
+          <template v-else-if="routeMode">
+            <p v-if="routeChanged" class="gb-hint gb-need" role="alert">
+              {{ routeChanged }}
+            </p>
+            <div v-if="placeRegions.length === 0" class="gb-opt">
+              <span class="k">线路</span>
+              <p class="gb-hint">这个商品暂时没有可选的线路，请联系客服。</p>
+            </div>
+            <template v-else>
+              <div class="gb-opt">
+                <span class="k">地域</span>
+                <div class="gb-seg">
+                  <button
+                    v-for="r in placeRegions"
+                    :key="r.id"
+                    :aria-pressed="form.regionId === r.id"
+                    :class="{ dim: !regionBuyable(r) }"
+                    type="button"
+                    @click="pickRegion(r.id)"
+                  >
+                    {{ r.name }}
+                    <small v-if="!regionBuyable(r)">暂无可售</small>
+                  </button>
+                </div>
+              </div>
+              <div class="gb-opt">
+                <span class="k">可用区</span>
+                <div class="gb-seg">
+                  <button
+                    v-for="z in placeZones"
+                    :key="z.id"
+                    :aria-pressed="form.zoneId === z.id"
+                    :class="{ dim: !zoneBuyable(z) }"
+                    type="button"
+                    @click="pickZone(z.id)"
+                  >
+                    {{ z.name }}
+                    <small v-if="z.sold_out">售罄</small>
+                    <small v-else-if="!zoneBuyable(z)">暂无可售</small>
+                  </button>
+                </div>
+              </div>
+              <div class="gb-opt">
+                <span class="k">线路</span>
+                <div>
+                  <div class="gb-seg">
+                    <button
+                      v-for="r in placeZone?.routes ?? []"
+                      :key="r.id"
+                      :aria-disabled="!r.purchasable"
+                      :aria-pressed="form.routeId === r.id"
+                      :class="{ off: !r.purchasable }"
+                      type="button"
+                      @click="pickRoute(r)"
+                    >
+                      {{ r.name }}
+                      <small v-if="r.subtitle">{{ r.subtitle }}</small>
+                      <em v-if="!r.purchasable" class="gb-why">{{
+                        routeReason(r)
+                      }}</em>
+                    </button>
+                  </div>
+                  <p class="gb-hint">
+                    购买后不能更换地域和线路，选离你的用户近的。
+                  </p>
+                  <!-- 实名要求可能来自商品、可用区或全站开关（后端按「商品 → 可用区 → 全站」算好了，2.6.0.0 起商品也能单独设） -->
+                  <p v-if="needRealname" class="gb-hint gb-need">
+                    这个商品或所选可用区要求先完成实名认证，登录后付款前要先认证。
+                  </p>
+                </div>
+              </div>
+            </template>
+          </template>
 
           <div v-if="regions.length > 0" class="gb-opt">
             <span class="k">地域</span>
@@ -532,6 +651,14 @@ onMounted(() => {
           </div>
           <div class="gb-sum-mid">
             <dl class="gb-lines">
+              <template v-if="routeMode">
+                <dt>地域</dt>
+                <dd>{{ placeRegion?.name || '未选' }}</dd>
+                <dt>可用区</dt>
+                <dd>{{ placeZone?.name || '未选' }}</dd>
+                <dt>线路</dt>
+                <dd>{{ placeRoute?.name || '未选' }}</dd>
+              </template>
               <template v-if="regions.length > 0">
                 <dt>地域</dt>
                 <dd>{{ regions.find((r) => r.id === form.regionId)?.name }}</dd>
@@ -575,7 +702,7 @@ onMounted(() => {
             <div class="gb-acts">
               <button
                 class="gb-btn gb-btn--pri"
-                :disabled="busy !== ''"
+                :disabled="busy !== '' || offSale"
                 type="button"
                 @click="submit('buy')"
               >
@@ -583,14 +710,17 @@ onMounted(() => {
               </button>
               <button
                 class="gb-btn gb-btn--line"
-                :disabled="busy !== ''"
+                :disabled="busy !== '' || offSale"
                 type="button"
                 @click="submit('cart')"
               >
                 {{ editingLine ? '保存到购物车' : '加入购物车' }}
               </button>
             </div>
-            <p class="gb-after">下一步需要登录或注册，选好的配置会保留</p>
+            <p v-if="offSale" class="gb-after gb-need">{{ OFF_SALE_TEXT }}</p>
+            <p v-else class="gb-after">
+              下一步需要登录或注册，选好的配置会保留
+            </p>
             <div v-if="blocks.guarantees.length > 0" class="gb-safe">
               <span v-for="g in blocks.guarantees.slice(0, 3)" :key="g"
                 >✓ {{ g }}</span
@@ -683,7 +813,7 @@ onMounted(() => {
         </div>
         <button
           class="gb-btn gb-btn--line"
-          :disabled="busy !== ''"
+          :disabled="busy !== '' || offSale"
           type="button"
           @click="submit('cart')"
         >
@@ -691,11 +821,11 @@ onMounted(() => {
         </button>
         <button
           class="gb-btn gb-btn--pri"
-          :disabled="busy !== ''"
+          :disabled="busy !== '' || offSale"
           type="button"
           @click="submit('buy')"
         >
-          立即购买
+          {{ offSale ? '暂不可购买' : '立即购买' }}
         </button>
       </div>
     </template>
@@ -894,6 +1024,21 @@ onMounted(() => {
   color: var(--g-brand);
 }
 
+.gb-off {
+  padding: 12px 14px;
+  margin: 18px 0 0;
+  font-size: 13px;
+  color: #b4540a;
+  background: #fdf0e1;
+  border-radius: 10px;
+}
+
+.gb-off a {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--g-brand);
+}
+
 .gb-opt {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
@@ -1030,6 +1175,47 @@ onMounted(() => {
   margin-top: 8px;
   font-size: 12px;
   color: var(--g-ink-3);
+}
+
+/* 勾了线路的商品：没有能买的线路的地域 / 可用区虚线框，不能买的线路置灰写原因 */
+.gb-seg button.dim {
+  border-style: dashed;
+}
+
+.gb-seg button.off {
+  cursor: not-allowed;
+  background: #f4f5f7;
+  opacity: 0.65;
+}
+
+.gb-seg button.off:hover {
+  border-color: var(--g-line-2);
+}
+
+.gb-why {
+  display: inline-block;
+  padding: 0 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+  color: #b4540a;
+  background: #fdf0e1;
+  border-radius: 3px;
+}
+
+.gb-need {
+  color: #b4540a;
+}
+
+.gb-retry {
+  padding: 0;
+  margin-left: 6px;
+  font-size: inherit;
+  color: hsl(var(--primary));
+  cursor: pointer;
+  background: none;
+  border: 0;
 }
 
 .gb-slider {
@@ -1300,6 +1486,10 @@ onMounted(() => {
   font-size: 12px;
   color: var(--g-ink-3);
   text-align: center;
+}
+
+.gb-after.gb-need {
+  color: #b4540a;
 }
 
 .gb-safe {

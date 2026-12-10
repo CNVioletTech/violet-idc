@@ -133,6 +133,9 @@ message RechargeReq {
   string pay_method = 2 [(api.body) = "pay_method", (api.vd) = "len($)>0"]; // 支付方式（必填: alipay/wechat/bank）
   optional int32 account_type = 3 [(api.body) = "account_type"]; // 账户类型（可选，默认1现金账户）
   optional string return_url = 4 [(api.body) = "return_url"]; // 支付回调URL（可选）
+  optional string scene = 5 [(api.body) = "scene"]; // 设备场景（可选）：pc 电脑 / mobile 手机浏览器 / wechat 微信内 / alipay 支付宝内；不带按 User-Agent 推。后端按它在后台勾选的支付产品里挑
+  optional string page_url = 6 [(api.body) = "page_url"]; // 发起付款的页面地址（可选，须是本站地址）：JSAPI 网页授权完跳回这里；支付宝手机网站支付中途退出回这里
+  optional string oauth_code = 7 [(api.body) = "oauth_code"]; // 网页授权回跳带回的 code（微信 code / 支付宝 auth_code），pay_mode=oauth 跳回来后带上再调一次
 }
 
 // RechargeResp 用户端充值响应
@@ -141,10 +144,12 @@ message RechargeResp {
   string pay_url = 2; // 支付链接
   string amount = 3; // 充值金额
   string payment_no = 4; // 支付单号（线下渠道上传凭证时用）
-  string instructions = 5; // 付款指引（对公转账/USDT 等线下渠道）
+  string instructions = 5; // 付款指引（对公转账/USDT 等线下渠道）；pay_mode=open_in_browser 时是给客户的提示
   bool manual = 6; // 需人工/外部确认到账
-  string pay_mode = 7; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native 等，不要跳 pay_url）/ manual 显示付款指引
+  string pay_mode = 7; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native、支付宝当面付，不要跳 pay_url）/ manual 显示付款指引 / jsapi 用 jsapi_params 调起收银台 / oauth 先整页跳 pay_url 做网页授权 / open_in_browser 这里付不了（微信里拦支付宝页面），显示 instructions 让客户换到浏览器，未建支付单
   string qr_content = 8; // 二维码内容（pay_mode=qrcode 时必有；manual 渠道如 USDT 为收款地址）
+  string pay_product = 9; // 实际用的支付产品：支付宝 page 电脑网站 / wap 手机网站 / precreate 当面付 / jsapi 支付宝内；微信 native / h5 / jsapi；其它渠道为空
+  map<string, string> jsapi_params = 10; // pay_mode=jsapi 时调起收银台的参数（微信交给 getBrandWCPayRequest；支付宝是 tradeNO，交给 tradePay）
 }
 
 // ==================== 提现 (架构 §6.10 + §5.7) ====================

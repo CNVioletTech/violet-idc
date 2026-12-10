@@ -46,7 +46,8 @@ func (s *BillingService) PayInvoice(ctx context.Context, c *app.RequestContext, 
 
 	// 结清后恢复欠费/暂停的实例：此前恢复只挂在自动扣费任务上，用户手工付清后
 	// 实例仍被 overdue 状态机推进到暂停/终止。RestoreTenantInstances 幂等自洽。
-	billing_engine.RestoreTenantInstances(ctx, tid)
+	// 上游解除暂停只排队、后台异步做：付款请求不等上游（复查 S6）
+	billing_engine.RestoreTenantInstancesQueued(ctx, tid)
 
 	return &billing.PayInvoiceResp{
 		InvoiceNo: result.InvoiceNo,

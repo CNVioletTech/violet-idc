@@ -118,6 +118,7 @@
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { showApprovalHint } from '#/admin/approval-hint';
   import type {
     Columns,
     DatasourceFunction
@@ -188,12 +189,18 @@
         `/v1/admin/payments/${current.value.id}/confirm`,
         { ...confirmForm }
       );
-      if (r.data.code !== 0) throw new Error(r.data.message);
+      if (r.data.code !== 0) throw Object.assign(new Error(r.data.message), { code: r.data.code });
       KitMessage.success(t('已确认到账'));
       confirmVisible.value = false;
       tableRef.value?.reload?.();
     } catch (e: any) {
-      KitMessage.error(e.message);
+      // 配成多步审核时：说明要先在审批中心审完前面的步骤，并给入口
+      // 带上支付单 ID：提示里的按钮直达这张单据的审批详情
+      if (showApprovalHint(e, 'offline_payment', current.value?.id)) {
+        confirmVisible.value = false;
+        tableRef.value?.reload?.();
+      }
+      else KitMessage.error(e.message);
     } finally {
       confirming.value = false;
     }

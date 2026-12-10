@@ -2,6 +2,9 @@ import type {
   Addon,
   CustomerField,
   OrderDraft,
+  PlacementRoute,
+  Placements,
+  PlacementZone,
   ProductDetail,
   ProductImage,
   Quote,
@@ -19,15 +22,19 @@ import {
   createOrder,
   CYCLES,
   getCart,
+  getPlacements,
   getProduct,
   listAddons,
   listCustomerFields,
   listImages,
   listRegions,
+  PLACEMENT_REASON,
   quote,
   removeCartLine,
 } from '#/api/shop';
+import { editionHas } from '#/console/edition';
 import { isGuest, loginLocation } from '#/console/guest';
+import { isRouteBlock } from '#/console/route-text';
 import {
   compareVersionDesc,
   groupByFamily,
@@ -44,6 +51,12 @@ import { useSpecRules } from '#/utils/use-spec-rules';
  *
  * 页面上有哪些段落完全由商品决定：规格来自规格模板，系统镜像、要客户填的内容、
  * 增值服务、地域各有各的接口，没有就不显示那一段。
+ *
+ * 商品勾了线路时（后台改造第三步一期，GET /v1/products/:id/placements 的 enabled=true），
+ * 原来的「地域」换成「地域 → 可用区 → 线路」依次选：停售、售罄、不能买的列出但置灰写原因；
+ * 由线路决定的规格（hidden_specs，魔方 V10 的 line_id 等）不再让客户选、也不提交，但所选线路的 spec_values
+ * 当成这些规格已选的值，用来算显示条件和组合规则（V10 按线路拆开的带宽档）；试算、下单、加车都带 route_id，
+ * 可用区由线路推出来，不再传 domain_id。商品没勾线路时，页面和请求和改造前完全一样。
  */
 
 /** 访客点「立即购买」时把选好的配置暂存在这里，登录回来再填回去 */
@@ -57,6 +70,8 @@ interface SavedDraft {
   productId: number;
   quantity: number;
   regionId: number;
+  /** 商品勾了线路时选的线路 */
+  routeId?: number;
   specs: Record<string, number | string>;
 }
 
@@ -66,6 +81,12 @@ const num = (v: unknown, fallback: number) => {
     ? fallback
     : n;
 };
+
+/** 后端的「商品不可购买」：商品下架，或者它所在的分类买家看不见（下单、加购、结算都回这个码） */
+const PRODUCT_NOT_AVAILABLE = 60_723;
+
+/** 商品所在分类看不见时选购页上的那句话（和按钮提示、点了以后的提示是同一句） */
+export const OFF_SALE_TEXT = '这个商品暂不可购买';
 
 export function useConfigure() {
   const route = useRoute();
@@ -81,6 +102,20 @@ export function useConfigure() {
   const fields = ref<CustomerField[]>([]);
   const addons = ref<Addon[]>([]);
   const regions = ref<Region[]>([]);
+  /** 选购页的地域 → 可用区 → 线路；商品没勾线路时 enabled=false */
+  const placements = ref<null | Placements>(null);
+  /**
+   * 进页面时线路没取到（网络问题、5xx 等；老后端没有这个接口不算）：不知道商品勾没勾线路，
+   * 不能悄悄当成老商品——页面上明确提示并给「重试」，取到之前不让加车、下单。
+   */
+  const placementsFailed = ref(false);
+  /**
+   * 这个商品现在不能新购（2.6.0.0）：它所在的分类被删了、停用了，或者上级分类停用了。
+   * 选购目录里不再列它（api/shop.ts 的 getCatalog），但知道地址的人还能打开这一页；后端下单、加购、结算都会拦（60723），
+   * 这里提前说清楚、把两个按钮禁用，别让客户选了半天配置才被拒。
+   * 老后端不回这个字段，当能买；线路没取到时不知道能不能买，走上面 placementsFailed 那一套。
+   */
+  const offSale = computed(() => placements.value?.purchasable === false);
 
   const specs = reactive<Record<string, number | string>>({});
   const inputs = reactive<Record<string, string>>({});
@@ -91,18 +126,229 @@ export function useConfigure() {
     osId: '',
     quantity: 1,
     regionId: 0,
+    /** 勾了线路的商品：选的线路（可用区由它推出来） */
+    routeId: 0,
+    /** 勾了线路的商品：选的可用区 */
+    zoneId: 0,
   });
+
+  /* ---------- 地域 → 可用区 → 线路（商品勾了线路时） ---------- */
+  /** 商品勾了线路：按「地域 → 可用区 → 线路 → 配置」依次选 */
+  const routeMode = computed(() => !!placements.value?.enabled);
+  /** 由线路决定、不再让客户选的规格 */
+  const hiddenSpecs = computed(
+    () =>
+      new Set(routeMode.value ? (placements.value?.hidden_specs ?? []) : []),
+  );
+  const placeRegions = computed(() => placements.value?.regions ?? []);
+  const placeRegion = computed(() =>
+    placeRegions.value.find((r) => r.id === form.regionId),
+  );
+  const placeZones = computed(() => placeRegion.value?.zones ?? []);
+  const placeZone = computed(() =>
+    placeZones.value.find((z) => z.id === form.zoneId),
+  );
+  const placeRoutes = computed(() => placeZone.value?.routes ?? []);
+  const placeRoute = computed(() =>
+    placeRoutes.value.find((r) => r.id === form.routeId),
+  );
+  const zoneBuyable = (z: PlacementZone) =>
+    !z.sold_out && z.routes.some((r) => r.purchasable);
+  const regionBuyable = (r: { zones: PlacementZone[] }) =>
+    r.zones.some((z) => zoneBuyable(z));
+  /** 线路不能买时给客户看的原因：停售 / 售罄 / 暂不可售 */
+  const routeReason = (r: PlacementRoute) =>
+    r.purchasable ? '' : (PLACEMENT_REASON[r.reason] ?? '暂不可售');
+
+  /**
+   * 所选线路决定的规格值（spec_values）写进 specs：规格的显示条件（when）、组合规则都按它算，
+   * 魔方 V10 按线路拆开的带宽档（bw_l58 只在 line_id=58 时出现）靠它显示对。
+   * 这些规格不在页面上出现、也不提交（visibleSpecs 去掉了 hidden_specs），由后端按线路注入。
+   * 换了线路，组合规则不允许的档位由 useSpecRules 切到最近的合法值并提示一句，试算跟着重算。
+   *
+   * hidden_specs 是这个商品所有线路决定的规格的并集：所选线路没给值的（线路 A 给了 data_center_id、线路 B 没给），
+   * 回到规格模板的默认值，不沿用上一条线路的——同一条线路不管先前选过哪条，显示和提交的规格都一样。
+   * 没选线路时全部回到默认值。
+   */
+  function applyRouteSpecs() {
+    const sv = placeRoute.value?.spec_values ?? {};
+    for (const k of hiddenSpecs.value) {
+      const t = product.value?.spec_templates.find((x) => x.code === k);
+      const raw = sv[k];
+      let v: number | string;
+      if (raw === undefined || raw === null || raw === '') {
+        // 模板里没有的键不用管：不参与显示，也不提交
+        if (!t) continue;
+        v = defaultSpec(t);
+      } else {
+        v =
+          t && !t.options?.length && !Number.isNaN(Number(raw))
+            ? Number(raw)
+            : String(raw);
+      }
+      if (String(specs[k] ?? '') !== String(v)) specs[k] = v;
+    }
+  }
+  /**
+   * 登录回来 / 从购物车回来时，原来选的线路选不回去了（停售、停用、登录后不对这个客户开放）：
+   * 页面停在默认选中的另一条线路上，这里写明换成了哪条，客户自己再点过地域、可用区或线路就收起。
+   */
+  const routeChanged = ref('');
+  /** 原来选的线路选不回去：记下一句说明并提示（name 是原来那条的名字，可能不知道） */
+  function noteRouteChanged(routeId: number, name?: string) {
+    const old =
+      name ||
+      placeRegions.value
+        .flatMap((r) => r.zones.flatMap((z) => z.routes))
+        .find((x) => x.id === routeId)?.name;
+    const was = old ? `原来选的线路「${old}」` : '原来选的线路';
+    const now = placeRoute.value
+      ? [placeRegion.value?.name, placeZone.value?.name, placeRoute.value.name]
+          .filter(Boolean)
+          .join(' › ')
+      : '';
+    routeChanged.value = now
+      ? `${was}现在不能买了，已换成「${now}」，价格和配置可能不一样，请确认后再提交。`
+      : `${was}现在不能买了，请重新选一条线路。`;
+    ElMessage.warning(routeChanged.value);
+  }
+  function pickZone(id: number) {
+    routeChanged.value = '';
+    form.zoneId = id;
+    form.routeId = placeRoutes.value.find((r) => r.purchasable)?.id ?? 0;
+    applyRouteSpecs();
+  }
+  function pickRegion(id: number) {
+    form.regionId = id;
+    const z =
+      placeZones.value.find((x) => zoneBuyable(x)) ?? placeZones.value[0];
+    pickZone(z?.id ?? 0);
+  }
+  function pickRoute(r: PlacementRoute) {
+    if (!r.purchasable) return;
+    routeChanged.value = '';
+    form.routeId = r.id;
+    applyRouteSpecs();
+  }
+  /** 选中某条线路（从购物车「修改配置」、登录回来时用）；找不到或不能买时返回 false */
+  function selectRoute(routeId: number) {
+    for (const r of placeRegions.value) {
+      for (const z of r.zones) {
+        const hit = z.routes.find((x) => x.id === routeId);
+        if (hit?.purchasable) {
+          form.regionId = r.id;
+          form.zoneId = z.id;
+          form.routeId = hit.id;
+          applyRouteSpecs();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  /**
+   * 清掉所选线路让客户重选。原来的地域 / 可用区已经不在了的话，挪到第一个有能买的线路的地域 / 可用区上，
+   * 让线路那一行有东西可点；线路不替客户选（被拦下以后换哪一条由客户自己定）。
+   */
+  function clearRoute() {
+    form.routeId = 0;
+    if (!placeRegion.value) {
+      form.regionId =
+        (
+          placeRegions.value.find((x) => regionBuyable(x)) ??
+          placeRegions.value[0]
+        )?.id ?? 0;
+    }
+    if (!placeZone.value) {
+      form.zoneId =
+        (placeZones.value.find((x) => zoneBuyable(x)) ?? placeZones.value[0])
+          ?.id ?? 0;
+    }
+    applyRouteSpecs();
+  }
+  /**
+   * 下单 / 加车被线路拦下后重新取线路：选的那条还能买就留着，不能买了就清掉让客户重选。
+   * 以响应回来时客户选着的线路为准——重取途中客户可能已经改选了别的，不能按发请求前记下的那条恢复。
+   * 重取失败时原来的线路数据不动（不掉回老商品模式），提示一句；客户再提交时后端照样会拦，届时再重取。
+   */
+  async function refreshPlacements() {
+    const pid = productId.value;
+    let next: Placements;
+    try {
+      next = await getPlacements(pid);
+    } catch {
+      ElMessage.warning('线路信息没能刷新，请稍后再试，或刷新页面后重新选择');
+      return;
+    }
+    // 途中换了商品：这份线路不是现在这个商品的
+    if (pid !== productId.value) return;
+    if (!next.enabled) {
+      // 商品的可售范围被清空了（回到老模式）：整页按老商品重新来，不能留着线路的地域 id 当资源域用
+      await load();
+      return;
+    }
+    placements.value = next;
+    if (!selectRoute(form.routeId)) clearRoute();
+  }
+  /**
+   * 下单 / 加车被后端以「商品不可购买」拦下后，再问一次还能不能买：页面开着时分类被停用或删掉的，
+   * 把页面换成「暂不可购买」的样子（提示 + 按钮禁用），客户不用再点一次才知道。
+   * 只更新能不能买这一项，线路和已选的配置不动；问不到就算了——后端那句话已经提示过，再点还是会被拦。
+   */
+  async function recheckOffSale() {
+    const pid = productId.value;
+    try {
+      const next = await getPlacements(pid);
+      if (pid !== productId.value || !placements.value) return;
+      if (next.purchasable === false) {
+        placements.value = {
+          ...placements.value,
+          purchasable: false,
+          purchase_block: next.purchase_block ?? '',
+        };
+      }
+    } catch {
+      /* 见上 */
+    }
+  }
+  /** 默认选第一个有能买的线路的地域、可用区里的第一条能买的线路 */
+  function initPlacement() {
+    const r =
+      placeRegions.value.find((x) => regionBuyable(x)) ?? placeRegions.value[0];
+    pickRegion(r?.id ?? 0);
+  }
+  /**
+   * 在选中的可用区买这个商品要先实名、而客户还没实名（社区版没有实名功能，不提示）。
+   * requirements.realname 后端已经按「商品 → 可用区 → 全站」算好（2.6.0.0 起商品可以单独设实名要求）
+   */
+  const needRealname = computed(
+    () =>
+      editionHas('realname') &&
+      !!placeZone.value?.requirements?.realname &&
+      !placeZone.value.realname_satisfied,
+  );
+  /** 选中的地域 › 可用区 › 线路（概要和购物车里显示） */
+  const placeSummary = computed(() => ({
+    region: placeRegion.value?.name ?? '',
+    route: placeRoute.value?.name ?? '',
+    zone: placeZone.value?.name ?? '',
+  }));
 
   /* ---------- 规格 ---------- */
   const minOf = (t: SpecTemplate) => num(t.min_value, 1);
   const stepOf = (t: SpecTemplate) => Math.max(num(t.step, 1), 1);
 
-  /** 显示条件满足的规格才出现，也只有它们参与算价和下单 */
+  /**
+   * 显示条件满足的规格才出现，也只有它们参与算价和下单。
+   * 勾了线路的商品：由线路决定的规格（hidden_specs）不出现、也不提交，后端按所选线路注入。
+   */
   const visibleSpecs = computed(() =>
-    (product.value?.spec_templates ?? []).filter((t) =>
-      Object.entries(t.when ?? {}).every(
-        ([k, v]) => String(specs[k] ?? '') === String(v),
-      ),
+    (product.value?.spec_templates ?? []).filter(
+      (t) =>
+        !hiddenSpecs.value.has(t.code) &&
+        Object.entries(t.when ?? {}).every(
+          ([k, v]) => String(specs[k] ?? '') === String(v),
+        ),
     ),
   );
 
@@ -120,22 +366,33 @@ export function useConfigure() {
   } = useSpecRules(specTemplates, specs, minOf, (list) =>
     ElMessage.info(`已按这款商品的配置组合规则调整：${list}`),
   );
+  /**
+   * 由线路决定的规格以线路为准：组合规则自动切档、购物车 / 草稿填回来的旧值改了它们时，改回所选线路的值
+   * （V10 的上游规则只拿 line_id 当条件，不会去改它；这里兜一下，免得显示条件和下单时注入的值对不上）。
+   */
+  watch(
+    () => [...hiddenSpecs.value].map((k) => String(specs[k] ?? '')).join('|'),
+    () => {
+      if (routeMode.value) applyRouteSpecs();
+    },
+  );
   /** 规则收窄后的上下限 */
   const lo = (t: SpecTemplate) => numMin(t);
   const hi = (t: SpecTemplate) => numMax(t, 0);
 
+  /** 一项规格的默认值：模板的默认值；选项里没有它就取第一个选项，数值型没配就取下限 */
+  function defaultSpec(t: SpecTemplate): number | string {
+    if (t.options?.length) {
+      const d = String(t.default_value ?? '');
+      return t.options.some((o) => String(o.value) === d)
+        ? d
+        : String(t.options[0]!.value);
+    }
+    return num(t.default_value, minOf(t));
+  }
   function initSpecs(list: SpecTemplate[]) {
     for (const k of Object.keys(specs)) Reflect.deleteProperty(specs, k);
-    for (const t of list) {
-      if (t.options?.length) {
-        const d = String(t.default_value ?? '');
-        specs[t.code] = t.options.some((o) => String(o.value) === d)
-          ? d
-          : String(t.options[0]!.value);
-      } else {
-        specs[t.code] = num(t.default_value, minOf(t));
-      }
-    }
+    for (const t of list) specs[t.code] = defaultSpec(t);
   }
 
   function setSpec(t: SpecTemplate, raw: number) {
@@ -268,6 +525,10 @@ export function useConfigure() {
   const quoteError = ref('');
   let seq = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** 防抖里还有一次试算没发出去 */
+  let quotePending = false;
+  /** 最近一次试算（不会 reject） */
+  let lastQuote: Promise<void> | undefined;
 
   function draft(): OrderDraft {
     const filled = Object.fromEntries(
@@ -279,7 +540,10 @@ export function useConfigure() {
       addon_ids: chosenAddons.value.map((a) => a.id),
       billing_cycle: form.cycle,
       billing_type: 1,
-      domain_id: form.regionId || undefined,
+      // 勾了线路的商品：可用区由线路推出来，只传 route_id；没勾的照旧传地域
+      ...(routeMode.value
+        ? { route_id: form.routeId || undefined }
+        : { domain_id: form.regionId || undefined }),
       product_id: productId.value,
       quantity: form.quantity,
       specs: {
@@ -290,7 +554,11 @@ export function useConfigure() {
     };
   }
 
-  async function requote() {
+  function requote() {
+    lastQuote = runQuote();
+    return lastQuote;
+  }
+  async function runQuote() {
     if (!product.value) return;
     const mine = ++seq;
     quoting.value = true;
@@ -314,12 +582,33 @@ export function useConfigure() {
       form.quantity,
       JSON.stringify(specs),
       visibleSpecs.value.length,
+      // 魔方 V10 的线路会改注入的规格，价格可能跟着变
+      form.routeId,
     ],
     () => {
       clearTimeout(timer);
-      timer = setTimeout(requote, 300);
+      quotePending = true;
+      timer = setTimeout(() => {
+        quotePending = false;
+        requote();
+      }, 300);
     },
   );
+  /**
+   * 等价格跟上现在的选择：防抖里的试算马上发，发出去的等它回来。
+   * 换线路（魔方 V10 的价格随线路变）后 300 毫秒内点加车，不然记进购物车的是上一条线路的价格。
+   */
+  async function settleQuote() {
+    while (quotePending || quoting.value) {
+      if (quotePending) {
+        clearTimeout(timer);
+        quotePending = false;
+        await requote();
+      } else {
+        await lastQuote;
+      }
+    }
+  }
 
   const total = computed(
     () => Number(price.value?.final_price ?? 0) + addonTotal.value,
@@ -360,6 +649,16 @@ export function useConfigure() {
   const guest = computed(() => isGuest());
 
   function invalid(): string {
+    if (placementsFailed.value)
+      return '线路信息没有取到，暂时不能提交。请点「重试」，取到后再继续';
+    if (offSale.value) return OFF_SALE_TEXT;
+    if (routeMode.value) {
+      if (placeRegions.value.length === 0)
+        return '这个商品暂时没有可买的线路，请联系客服';
+      if (!form.routeId) return '请选择线路';
+      if (placeRoute.value && !placeRoute.value.purchasable)
+        return `这条线路${routeReason(placeRoute.value)}，请换一条`;
+    }
     for (const t of visibleSpecs.value) {
       const v = specs[t.code];
       if (t.required && (v === undefined || v === '')) return `请选择${t.name}`;
@@ -391,6 +690,7 @@ export function useConfigure() {
       productId: productId.value,
       quantity: form.quantity,
       regionId: form.regionId,
+      routeId: form.routeId,
       specs: { ...specs },
     };
     try {
@@ -439,8 +739,15 @@ export function useConfigure() {
     }
     setQuantity(d.quantity);
     if (cycles.value.some((c) => c.value === d!.cycle)) form.cycle = d.cycle;
-    if (regions.value.some((r) => r.id === d!.regionId))
+    if (routeMode.value) {
+      // 登录后看得到的线路可能不一样（可见范围按客户身份）：选不回来就留着默认的
+      // 选不回来就留着默认的那条，并写明换成了哪条——不能让客户没注意线路换了就付款
+      if (d.routeId && !selectRoute(d.routeId)) noteRouteChanged(d.routeId);
+      // 草稿里由线路决定的规格是旧值：以现在选中的线路为准
+      applyRouteSpecs();
+    } else if (regions.value.some((r) => r.id === d!.regionId)) {
       form.regionId = d.regionId;
+    }
     form.addonIds = (d.addonIds ?? []).filter((id) =>
       addons.value.some((a) => a.id === id),
     );
@@ -448,6 +755,16 @@ export function useConfigure() {
   }
 
   async function submit(mode: 'buy' | 'cart') {
+    // 勾了线路的商品：刚换了线路 / 规格、新价格还没算回来时，先等它回来再往下走。
+    // 没勾线路的老商品不走这里，和改造前一样
+    if (routeMode.value && (quotePending || quoting.value)) {
+      busy.value = mode;
+      try {
+        await settleQuote();
+      } finally {
+        busy.value = '';
+      }
+    }
     const why = invalid();
     if (why) {
       ElMessage.warning(why);
@@ -463,6 +780,7 @@ export function useConfigure() {
             price: a.price,
           })),
           amount: total.value,
+          ...(routeMode.value ? { place: placeSummary.value } : {}),
           productName: product.value?.name ?? '',
           secretKeys: secretKeys(),
         });
@@ -486,8 +804,13 @@ export function useConfigure() {
       const order = await createOrder(draft());
       if (order?.order_no) router.push(`/pay/${order.order_no}`);
       else router.push('/billing/orders');
-    } catch {
-      /* 失败原因已由请求层提示 */
+    } catch (error) {
+      // 失败原因已由请求层提示（后端的话，如「所选线路已停止新购」）。
+      // 页面开着时线路停了新购、停用等：重新取一遍线路，那一条就置灰了，客户换一条再买
+      const code = (error as { code?: number })?.code;
+      if (routeMode.value && isRouteBlock(code)) await refreshPlacements();
+      // 页面开着时商品的分类被停用 / 删掉了：换成「暂不可购买」的样子
+      else if (code === PRODUCT_NOT_AVAILABLE) await recheckOffSale();
     } finally {
       busy.value = '';
     }
@@ -512,6 +835,13 @@ export function useConfigure() {
       setQuantity(line.quantity || 1);
       if (cycles.value.some((c) => c.value === line.billing_cycle))
         form.cycle = line.billing_cycle;
+      // 这一行原来选的线路；后来不能买了（停售等）就留着默认的，并写明换成了哪条
+      if (routeMode.value) {
+        if (line.route_id && !selectRoute(line.route_id))
+          noteRouteChanged(line.route_id, line.route_name);
+        // 车行里由线路决定的规格是旧值：以现在选中的线路为准
+        applyRouteSpecs();
+      }
       form.addonIds = (line.addons ?? []).map((a) => a.id);
     } catch {
       /* 取不到就当新选购 */
@@ -526,6 +856,7 @@ export function useConfigure() {
     loading.value = true;
     missing.value = false;
     resumed.value = false;
+    routeChanged.value = '';
     price.value = null;
     try {
       product.value = await getProduct(productId.value);
@@ -537,27 +868,47 @@ export function useConfigure() {
     }
     initSpecs(product.value.spec_templates);
     loadRules(product.value.spec_rules);
-    const [im, fs, ad, rg] = await Promise.all([
+    const [im, fs, ad, rg, got] = await Promise.all([
       listImages(productId.value),
       listCustomerFields(productId.value),
       listAddons(productId.value),
       listRegions(),
+      // 取不到（不是「接口不存在」）：不当成老商品，页面提示并不让提交，见 placementsFailed
+      getPlacements(productId.value).catch(() => null),
     ]);
+    placementsFailed.value = !got;
+    const pl: Placements = got ?? {
+      enabled: false,
+      hidden_specs: [],
+      product_id: productId.value,
+      regions: [],
+    };
     images.value = im;
     fields.value = fs;
     addons.value = ad;
-    regions.value = rg;
+    placements.value = pl;
+    // 勾了线路的商品不再显示原来的「地域」（全部资源域），换成地域 → 可用区 → 线路；
+    // 线路没取到时两种都不显示（不知道该是哪一种），只出提示和「重试」
+    regions.value = pl.enabled || !got ? [] : rg;
     for (const k of Object.keys(inputs)) Reflect.deleteProperty(inputs, k);
     for (const f of fs) inputs[f.key] = f.default ?? '';
     form.addonIds = [];
     form.quantity = 1;
-    form.regionId = rg[0]?.id ?? 0;
+    form.regionId = pl.enabled || !got ? 0 : (rg[0]?.id ?? 0);
+    form.zoneId = 0;
+    form.routeId = 0;
+    if (pl.enabled) {
+      initPlacement();
+      // 默认线路的 spec_values 已写进规格：按它静默再修一遍组合规则（不弹「已调整」）
+      loadRules(product.value.spec_rules);
+    }
     form.cycle = cycles.value[0]?.value ?? 1;
     form.osFamily = '';
     form.osId = '';
     if (families.value[0]) pickFamily(families.value[0]);
     if (editingLine.value) await applyCartLine();
-    else if (route.query.resume) resumed.value = applyDraft();
+    // 线路没取到时先不动登录前的草稿（只能用一次）：重试取到后再填回去，线路才选得回来
+    else if (route.query.resume && got) resumed.value = applyDraft();
     loading.value = false;
     requote();
   }
@@ -596,7 +947,23 @@ export function useConfigure() {
     loading,
     MAX_QTY,
     missing,
+    needRealname,
+    offSale,
     optionsOf,
+    pickRegion,
+    pickRoute,
+    pickZone,
+    placeRegion,
+    placementsFailed,
+    placeRegions,
+    placeRoute,
+    placeRoutes,
+    placeZone,
+    placeZones,
+    regionBuyable,
+    routeMode,
+    routeReason,
+    zoneBuyable,
     originalTotal,
     pickedImage,
     pickFamily,
@@ -607,6 +974,7 @@ export function useConfigure() {
     quoting,
     regions,
     resumed,
+    routeChanged,
     saved,
     setQuantity,
     setSpec,

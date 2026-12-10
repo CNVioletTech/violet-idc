@@ -21,13 +21,13 @@ export const tenantTypeText = (v?: number | null): string =>
   TENANT_TYPE[Number(v)] ?? '-';
 
 /**
- * 租户实名认证状态
+ * 租户实名状态（叫法统一为「已实名 / 未实名」，2.6.0.0）
  * 权威来源：biz/service/tenant_service/submit_real_name.go 常量 realNameStatusVerified=1 / realNameStatusReview=2；entity/tenant.proto 注释同此
- * 注意：idl/hertz/tenant/tenant.proto 及生成物 tenant.pb.go 把 real_name_status 的 1/2 写反（写成“1审核中 2已认证”）。以 submit_real_name.go 常量为准：1=已认证 2=审核中。
+ * 注意：idl/hertz/tenant/tenant.proto 及生成物 tenant.pb.go 把 real_name_status 的 1/2 写反（写成“1审核中 2已认证”）。以 submit_real_name.go 常量为准：1=已实名 2=审核中。
  */
 export const REAL_NAME_STATUS: Record<number, EnumTag> = {
-  0: { text: "未认证", type: "info" },
-  1: { text: "已认证", type: "success" },
+  0: { text: "未实名", type: "info" },
+  1: { text: "已实名", type: "success" },
   2: { text: "审核中", type: "warning" },
   3: { text: "认证失败", type: "danger" },
 };

@@ -19,5 +19,9 @@ func (s *ServiceInstanceService) AdminGetServiceInstance(ctx context.Context, c 
 
 	info := instanceToProto(result)
 	enrichInstanceIdentities(ctx, []*service_instance.ServiceInstanceInfo{info})
+	// 详情也补商品名（以前只有列表补，详情页商品名一直是空的）；商品删了照样显示原名
+	enrichInstanceProducts(ctx, []*service_instance.ServiceInstanceInfo{info})
+	enrichInstancePlacements(ctx, []*service_instance.ServiceInstanceInfo{info})
+	enrichInstanceUpstream(ctx, []*service_instance.ServiceInstanceInfo{info})
 	return info, code.Success
 }

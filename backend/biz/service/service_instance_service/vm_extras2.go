@@ -18,6 +18,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/plugin"
+	"Printf/backend_template/pkg/speckeys"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -229,10 +230,13 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 func provisionRequestOf(ctx context.Context, si *entity.ServiceInstance) plugin.ProvisionRequest {
 	specs := map[string]any{}
 	if m, ok := any(si.Specs).(map[string]any); ok {
-		specs = m
+		// 发给开通插件 / 上游的规格不带 _ 开头的内部键（_route_id / _domain_id / _addons…）：
+		// 那是本站自己记账用的，HTTP 驱动、Smart 对 Smart 这类插件会把整份规格原样转出去
+		specs = speckeys.Public(m)
 	}
 	provParams := map[string]any{}
-	if product := repo.NewProductRepo().FindByID(ctx, si.ProductId); product != nil {
+	// 商品被删了实例照样在跑：转售的续费 / 变配 / 重装照样要上游商品 id 和规格对照，含已删除的商品
+	if product := repo.NewProductRepo().FindByIDIncludingDeleted(ctx, si.ProductId); product != nil {
 		if m, ok := any(product.ProvisionParams).(map[string]any); ok {
 			for k, v := range m {
 				provParams[k] = v

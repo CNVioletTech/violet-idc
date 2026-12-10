@@ -30,8 +30,9 @@
 //	  "featured": [140, 205, 301, 302]      // 首页「核心产品」区，最多 4 个
 //	}
 //
-// 每个商品带「起价」（pricing_plans 里最低的 base_price）——云服务能力区的
-// 卡片要显示 "￥30.45 起 / 月"。没有计价方案的商品起价为空，前端不显示价格。
+// 每个商品带「起价」——云服务能力区的卡片要显示 "￥30.45 起 / 月"。口径和控制台目录、
+// 选购页默认合计一致（pricing_service.EntryPrices：基础价 + 各计价项最便宜一档 + 必选附加项）；
+// 没有带周期的方案时退回最低 base_price。没有计价方案的商品起价为空，前端不显示价格。
 
 package sitecms
 
@@ -42,6 +43,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -278,17 +281,17 @@ const categorySubtreeSQL = `
 
 // loadCategorySubtree 取一个分类和它的二级分类。groupOf 把子树里每个分类映射到
 // 它所属的分组：分类自己 → 自己，二级及更深 → 所在的二级分类。
-// 分类不存在 / 已停用时 ok=false（官网同步不展示）。
+// 分类不存在 / 买家看不见（已停用，或某一级上级停用，见 repo.BuyerVisibleProductCond）时 ok=false（官网同步不展示）。
 func loadCategorySubtree(ctx context.Context, id int64) (root catNode, children []catNode, groupOf map[int64]int64, ok bool) {
-	var status int16
+	var visible bool
 	if err := globals.DB.Pool.QueryRow(ctx,
-		`SELECT id, name, code, COALESCE(icon,''), COALESCE(status,1)
+		`SELECT id, name, code, COALESCE(icon,''), `+repo.BuyerVisibleProductCond("id")+`
 		 FROM product_categories WHERE id = $1 AND deleted_at IS NULL`, id).
-		Scan(&root.Id, &root.Name, &root.Code, &root.Icon, &status); err != nil {
+		Scan(&root.Id, &root.Name, &root.Code, &root.Icon, &visible); err != nil {
 		hlog.CtxWarnf(ctx, "sitecms: 官网商品分类 %d 不存在，已跳过", id)
 		return root, nil, nil, false
 	}
-	if status != 1 {
+	if !visible {
 		return root, nil, nil, false
 	}
 	groupOf = map[int64]int64{root.Id: root.Id}
@@ -398,8 +401,10 @@ func flattenGroups(groups []homeProductGroup) []homeProductItem {
 	return out
 }
 
-// 商品投影 SQL。起价取该商品所有启用计价方案里最低的 base_price。
+// 商品投影 SQL。这里先取最低的 base_price 兜底，scanProducts 再按 EntryPrices 覆盖成真正的起价。
 // LEFT JOIN：没有计价方案的商品也要能上官网（展示类商品、咨询类服务）。
+// 下面三个取商品的地方都带 buyerVisible：所在分类被删 / 停用 / 上级停用的商品不上官网（2.6.0.0 跟进 #14，
+// 运营在热门推荐 / 核心产品里按编号勾过的也一样——客户点进去也买不了）。
 const productSelect = `
 	SELECT p.id, p.name, COALESCE(p.description,''), COALESCE(c.name,''),
 	       COALESCE((SELECT MIN(pp.base_price)::text FROM pricing_plans pp
@@ -411,8 +416,10 @@ const productSelect = `
 	FROM products p
 	LEFT JOIN product_categories c ON c.id = p.category_id`
 
-func scanProducts(rows pgx.Rows) []homeProductItem {
-	defer rows.Close()
+// buyerVisible 商品所在分类买家看得见（口径同控制台目录、下单拦截）。
+var buyerVisible = repo.BuyerVisibleProductCond("p.category_id")
+
+func scanProducts(ctx context.Context, rows pgx.Rows) []homeProductItem {
 	out := []homeProductItem{}
 	for rows.Next() {
 		var p homeProductItem
@@ -423,43 +430,63 @@ func scanProducts(rows pgx.Rows) []homeProductItem {
 			out = append(out, p)
 		}
 	}
+	rows.Close()
+	applyEntryPrices(ctx, out)
 	return out
+}
+
+// applyEntryPrices 起价换成和选购页默认合计同一口径的整机最低价（以前只取 base_price：
+// 基础价 360、必选的独立 IP +40，官网卡片写 ¥360 起，选购页默认 400）。
+func applyEntryPrices(ctx context.Context, items []homeProductItem) {
+	if len(items) == 0 {
+		return
+	}
+	ids := make([]int64, len(items))
+	for i := range items {
+		ids[i] = items[i].Id
+	}
+	entry := pricing_service.EntryPrices(ctx, ids)
+	for i := range items {
+		if e, ok := entry[items[i].Id]; ok {
+			items[i].Price, items[i].Cycle = trimPrice(e.Price), cycleLabel(e.Cycle)
+		}
+	}
 }
 
 // productsByIDs 按给定顺序取商品（运营勾选的顺序就是展示顺序）。
 func productsByIDs(ctx context.Context, ids []int64) []homeProductItem {
 	rows, err := globals.DB.Pool.Query(ctx, productSelect+`
-		WHERE p.id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL
+		WHERE p.id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL AND `+buyerVisible+`
 		ORDER BY array_position($1, p.id)`, ids)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "sitecms: 查询官网商品失败: %v", err)
 		return []homeProductItem{}
 	}
-	return scanProducts(rows)
+	return scanProducts(ctx, rows)
 }
 
 // productsInCategories 一组分类下全部已上架商品，按商品排序。分组与每组截断在 groupProducts 里做。
 func productsInCategories(ctx context.Context, catIDs []int64) []homeProductItem {
 	rows, err := globals.DB.Pool.Query(ctx, productSelect+`
-		WHERE p.category_id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL
+		WHERE p.category_id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL AND `+buyerVisible+`
 		ORDER BY p.sort_order ASC, p.id ASC LIMIT 500`, catIDs)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "sitecms: 查询分类商品失败: %v", err)
 		return []homeProductItem{}
 	}
-	return scanProducts(rows)
+	return scanProducts(ctx, rows)
 }
 
 // latestProducts 一组分类下最新上架（按创建时间）的几个商品。
 func latestProducts(ctx context.Context, catIDs []int64, n int) []homeProductItem {
 	rows, err := globals.DB.Pool.Query(ctx, productSelect+`
-		WHERE p.category_id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL
+		WHERE p.category_id = ANY($1) AND p.status = 1 AND p.deleted_at IS NULL AND `+buyerVisible+`
 		ORDER BY p.created_at DESC, p.id DESC LIMIT $2`, catIDs, n)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "sitecms: 查询最新商品失败: %v", err)
 		return []homeProductItem{}
 	}
-	return scanProducts(rows)
+	return scanProducts(ctx, rows)
 }
 
 // trimPrice "30.450000" → "30.45"，"100.00" → "100"。

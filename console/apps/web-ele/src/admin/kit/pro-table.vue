@@ -1,13 +1,36 @@
 <script lang="ts" setup>
 import type { Columns, DatasourceFunction } from './types';
 
-import { computed, onMounted, ref, shallowRef, useAttrs, watch } from 'vue';
+import {
+  computed,
+  inject,
+  onMounted,
+  ref,
+  shallowRef,
+  useAttrs,
+  watch,
+} from 'vue';
 import { useRoute } from 'vue-router';
 
+import { Fullscreen, Minimize, Settings, UnfoldVertical } from '@vben/icons';
+
 import { useMediaQuery } from '@vueuse/core';
-import { ElMessage, ElPagination, ElTable, ElTableColumn } from 'element-plus';
+import {
+  ElCheckbox,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElMessage,
+  ElPagination,
+  ElPopover,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus';
+
+import { adminLookActive } from '#/admin/shell/look';
 
 import { groupArt } from './art';
+import { KIT_PAGE_ACTIONS } from './basic';
 import { t } from './i18n';
 
 /**
@@ -60,6 +83,11 @@ const emit = defineEmits<{
 }>();
 
 const attrs = useAttrs();
+/** 经典版样式的后台：页面的按钮放进工具栏（见 KitPage），分页居中 */
+const classic = adminLookActive();
+const pageActions = inject(KIT_PAGE_ACTIONS, null);
+const ownsActions = !!pageActions?.claim();
+const PageActions = () => (ownsActions ? pageActions?.render() : null);
 /** 空状态的配图：这一页所在菜单组的图标 */
 const emptyArt = groupArt(useRoute().path);
 const tableRef = ref<InstanceType<typeof ElTable>>();
@@ -71,7 +99,8 @@ const page = ref(1);
 const paging = computed(() =>
   typeof props.pagination === 'object' ? props.pagination : {},
 );
-const limit = ref(Number(paging.value.pageSize) || 10);
+// 经典版样式的后台每页一律默认 10 条（主人 12-01 定的），页面自己写的条数只在别处用
+const limit = ref(adminLookActive() ? 10 : Number(paging.value.pageSize) || 10);
 const pageSizes = computed<number[]>(
   () => paging.value.pageSizes ?? [10, 20, 30, 50, 100],
 );
@@ -182,10 +211,13 @@ onMounted(() => {
   if (props.loadOnCreated) load();
 });
 
-const showReload = computed(
-  () =>
-    props.tools === true ||
-    (Array.isArray(props.tools) && props.tools.length > 0),
+const showReload = computed(() =>
+  classic
+    ? // 经典版样式：写了 tools 列表的页面只显示列出来的那几个工具（经典版没有刷新的就不加）
+      props.tools === true ||
+      (Array.isArray(props.tools) && props.tools.includes('reload'))
+    : props.tools === true ||
+      (Array.isArray(props.tools) && props.tools.length > 0),
 );
 
 /** 手机宽度：不固定列（固定列会把本来就窄的表格盖掉大半），翻页条也收成短的 */
@@ -215,6 +247,37 @@ function columnProps(col: Columns[number]): Record<string, any> {
 const columnKeyOf = (col: Columns[number], i: number) =>
   String(col.columnKey ?? col.prop ?? col.type ?? i);
 
+/**
+ * 经典版样式的工具栏右边三个小工具（页面在 tools 里写了才显示）：
+ * 表格密度、列设置（勾掉的列不显示）、全屏（表格铺满整个内容区）。
+ */
+const classicTools = computed(() =>
+  classic && Array.isArray(props.tools) ? props.tools : [],
+);
+const density = ref<'default' | 'large' | 'small'>('default');
+const DENSITIES = [
+  { label: '宽松', value: 'large' },
+  { label: '中等', value: 'default' },
+  { label: '紧凑', value: 'small' },
+] as const;
+const hiddenCols = ref(new Set<string>());
+const visibleColumns = computed(() =>
+  props.columns.filter((c, i) => !hiddenCols.value.has(columnKeyOf(c, i))),
+);
+/** 列设置里能勾的列：有标题的（选择框、序号这类没有标题的列一直显示） */
+const settableColumns = computed(() =>
+  props.columns
+    .map((c, i) => ({ key: columnKeyOf(c, i), label: String(c.label ?? '') }))
+    .filter((c) => c.label),
+);
+function toggleColumn(key: string, show: boolean) {
+  const next = new Set(hiddenCols.value);
+  if (show) next.delete(key);
+  else next.add(key);
+  hiddenCols.value = next;
+}
+const maximized = ref(false);
+
 defineExpose({
   getData: () => rows.value,
   getTableRef: () => tableRef.value,
@@ -225,13 +288,25 @@ defineExpose({
 </script>
 
 <template>
-  <div class="kit-pro-table" :class="{ 'has-bottom-line': bottomLine }">
+  <div
+    class="kit-pro-table"
+    :class="{
+      'has-bottom-line': bottomLine,
+      'is-maximized': maximized,
+      [`is-density-${density}`]: classic,
+    }"
+  >
     <!-- 状态页签（全部 / 待支付…）：放在筛选栏上面，见 KitStatusTabs。
          页面没有别的筛选条件时不单独占一行筛选栏，刷新按钮收到页签这一行的右边 -->
-    <div v-if="$slots.tabs" class="kit-pro-table__tabs">
+    <div v-if="$slots.tabs && !classic" class="kit-pro-table__tabs">
       <slot name="tabs"></slot>
       <div
-        v-if="toolbar && !$slots.toolbar && ($slots.tools || showReload)"
+        v-if="
+          toolbar &&
+          !$slots.toolbar &&
+          !ownsActions &&
+          ($slots.tools || showReload)
+        "
         class="kit-pro-table__tools"
       >
         <slot name="tools"></slot>
@@ -260,13 +335,81 @@ defineExpose({
     <div
       v-if="
         toolbar &&
-        ($slots.toolbar || (!$slots.tabs && ($slots.tools || showReload)))
+        ($slots.toolbar ||
+          ownsActions ||
+          (classic && $slots.tabs) ||
+          (!$slots.tabs && ($slots.tools || showReload)))
       "
       class="kit-pro-table__bar"
     >
-      <div class="kit-pro-table__filters"><slot name="toolbar"></slot></div>
+      <div
+        class="kit-pro-table__filters"
+        :class="{ 'has-status': classic && $slots.tabs }"
+      >
+        <slot name="toolbar"></slot>
+        <!-- 经典版样式：状态下拉框排在筛选条件后面、按钮前面（顺序靠样式排，见 shell.css） -->
+        <slot v-if="classic" name="tabs"></slot>
+        <PageActions v-if="ownsActions" />
+      </div>
       <div class="kit-pro-table__tools">
         <slot name="tools"></slot>
+        <ElDropdown
+          v-if="classicTools.includes('size')"
+          trigger="click"
+          @command="density = $event"
+        >
+          <button class="kit-pro-table__tool" :title="t('密度')" type="button">
+            <UnfoldVertical />
+          </button>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem
+                v-for="d in DENSITIES"
+                :key="d.value"
+                :command="d.value"
+                :class="{ 'is-on': density === d.value }"
+              >
+                {{ t(d.label) }}
+              </ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
+        <ElPopover
+          v-if="classicTools.includes('columns')"
+          placement="bottom-end"
+          trigger="click"
+          :width="180"
+        >
+          <template #reference>
+            <button
+              class="kit-pro-table__tool"
+              :title="t('列设置')"
+              type="button"
+            >
+              <Settings />
+            </button>
+          </template>
+          <div class="kit-col-set">
+            <ElCheckbox
+              v-for="c in settableColumns"
+              :key="c.key"
+              :model-value="!hiddenCols.has(c.key)"
+              @change="toggleColumn(c.key, !!$event)"
+            >
+              {{ c.label }}
+            </ElCheckbox>
+          </div>
+        </ElPopover>
+        <button
+          v-if="classicTools.includes('maximized')"
+          class="kit-pro-table__tool"
+          :title="maximized ? t('退出全屏') : t('全屏')"
+          type="button"
+          @click="maximized = !maximized"
+        >
+          <Minimize v-if="maximized" />
+          <Fullscreen v-else />
+        </button>
         <button
           v-if="showReload && typeof datasource === 'function'"
           :aria-label="t('刷新')"
@@ -299,7 +442,7 @@ defineExpose({
       :row-key="rowKey"
       @sort-change="onSort"
     >
-      <template v-for="(col, i) in columns" :key="columnKeyOf(col, i)">
+      <template v-for="(col, i) in visibleColumns" :key="columnKeyOf(col, i)">
         <ElTableColumn v-bind="columnProps(col)">
           <template
             v-if="col.headerSlot && $slots[col.headerSlot]"
@@ -324,11 +467,14 @@ defineExpose({
 
     <div v-if="showPager" class="kit-pro-table__pager">
       <ElPagination
+        :size="classic ? 'small' : undefined"
         :current-page="page"
         :layout="
           narrow
             ? 'total, ->, prev, pager, next'
-            : 'total, ->, sizes, prev, pager, next, jumper'
+            : classic
+              ? 'total, prev, pager, next, sizes, jumper'
+              : 'total, ->, sizes, prev, pager, next, jumper'
         "
         :pager-count="narrow ? 5 : 7"
         :page-size="limit"

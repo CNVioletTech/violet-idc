@@ -7,7 +7,7 @@
   与「客户管理 → 实名审核」(/customer/reals) 不是一回事：那个是**用户级**实名
   (users/reals 表，布尔 r_status)，这个是**租户级**实名 (tenants.real_name_status)。
 
-  状态方向：0未认证 1已认证 2审核中 3认证失败。
+  状态方向：0未实名 1已实名 2审核中 3认证失败。
   （idl/hertz/tenant/tenant.proto 的注释把 1/2 写反了，前端一律走 enums.generated.ts）
 -->
 <template>
@@ -96,7 +96,7 @@
           tenantTypeText(currentRow?.tenant_type)
         }}）
         <template v-if="reviewPass">
-          {{ $t('，通过后该租户实名状态将变为「已认证」。') }}
+          {{ $t('，通过后该租户实名状态将变为「已实名」。') }}
         </template>
       </div>
       <div v-if="!reviewPass" style="margin-bottom: 6px">

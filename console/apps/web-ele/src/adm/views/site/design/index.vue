@@ -437,11 +437,22 @@
                     :placeholder="$t('留空用分类原名')"
                   />
                 </el-form-item>
-                <el-form-item :label="$t('一句话说明')">
+                <!-- 多行：第一行是说明，第二行起是官网分类介绍卡上的要点。
+                     以前是单行输入框，带换行的内容在这里存一次就被拼成一行 -->
+                <el-form-item :label="$t('分类说明')">
                   <el-input
                     v-model="hp.cat[cid].tagline"
+                    type="textarea"
+                    :autosize="{ minRows: 2, maxRows: 4 }"
                     :placeholder="$t('例如：弹性可扩展的云计算服务')"
                   />
+                  <div class="form-hint">
+                    {{
+                      $t(
+                        '第一行是一句话说明，第二行起每行一条要点（最多 3 条，显示在官网分类介绍卡上）'
+                      )
+                    }}
+                  </div>
                 </el-form-item>
                 <el-form-item :label="$t('指定商品')">
                   <el-select
@@ -691,13 +702,13 @@
             >
               <template #label>
                 <span class="design-more-label">
-                  {{ sc.name }}
+                  {{ $t(sc.name) }}
                   <i v-if="hasContent(sc.key)" class="design-more-dot"></i>
                 </span>
               </template>
               <div v-loading="loading">
                 <div class="design-more-where">
-                  {{ $t('显示位置') }}：{{ sc.where }}
+                  {{ $t('显示位置') }}：{{ $t(sc.where) }}
                 </div>
                 <BlockListEditor
                   v-if="moreTab === sc.key"
@@ -847,6 +858,7 @@
   import NavEditor from './components/nav-editor.vue';
   import BlockListEditor from './components/block-list-editor.vue';
   import { BLOCK_SCHEMAS } from './components/block-schemas';
+  import { normalizeTagline } from './tagline';
   import {
     listBanners,
     saveBanner,
@@ -890,6 +902,7 @@
 
   /* ---------- 官网商品白名单（block_key = home_products） ----------
    * payload: { limit, categories:[{id,name,tagline,products}], hot:{products,feature}, featured:[id] }
+   * tagline 是多行文本（第一行说明，第二行起每行一条要点），字符串里带 \n。
    * 三块独立，对应官网三个位置。与后端 sitecms/products.go 一致。 */
   type CatCfg = { name: string; tagline: string; products: number[] };
   const emptyFeature = () => ({
@@ -1131,7 +1144,8 @@
         categories: hp.categoryIds.map((id) => ({
           id,
           name: hp.cat[id]?.name || undefined,
-          tagline: hp.cat[id]?.tagline || undefined,
+          // 多行：第一行说明，后面每行一条要点；换行原样存进去
+          tagline: normalizeTagline(hp.cat[id]?.tagline) || undefined,
           products: hp.cat[id]?.products?.length
             ? hp.cat[id].products
             : undefined

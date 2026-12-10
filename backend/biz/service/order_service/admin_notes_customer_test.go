@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"Printf/backend_template/biz/model/hertz/order"
-	"Printf/backend_template/biz/service/custfix"
+	"Printf/backend_template/biz/service/route_policy/routefix"
 	"Printf/backend_template/pkg/code"
 
 	"github.com/bytedance/sonic"
@@ -20,7 +20,7 @@ import (
 const secretNotes = "管理员代客下单（sfadmin）：内部备注-NOTE-SECRET\n代客下单越过线路限制：线路「代理内部专线」的可见范围不包括这个客户"
 
 func TestOrderAdminNotesHiddenFromCustomer(t *testing.T) {
-	f := custfix.New(t)
+	f := routefix.New(t)
 	uid, tid := f.Tenant("sfnotes")
 	c := f.Req(uid, tid)
 	p := f.Product("manual", nil, "8.00")

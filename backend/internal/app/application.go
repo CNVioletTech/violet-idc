@@ -125,6 +125,8 @@ func New(opts Options) (*Application, error) {
 	// 官网 HTML 的品牌/SEO 注入读的是同一张 site_configs；webassets 不能反向
 	// 依赖 handler 层，所以在这里把读取函数塞过去。
 	webassets.SetNotFound(sitecms.PageNotFound)
+	// 微信公众号网页授权域名的校验文件（JSAPI 支付）：后台填文件名，根目录直接能访问
+	webassets.SetRootFile(wechatMPVerifyFile)
 	webassets.LogStartup()
 
 	// RBAC 数据卫生：清掉 menus 的历史垃圾（重复权限点、别的项目的演示菜单），

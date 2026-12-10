@@ -45,5 +45,9 @@ func (s *ServiceInstanceService) GetServiceInstance(ctx context.Context, c *app.
 		info = instanceToProtoWithSecrets(result)
 	}
 	hideAdminFields(info)
+	// 详情也补商品名（以前只有列表补）；商品删了照样显示原名
+	enrichInstanceProducts(ctx, []*service_instance.ServiceInstanceInfo{info})
+	// 地域 / 可用区 / 线路（第三步一期）
+	enrichInstancePlacements(ctx, []*service_instance.ServiceInstanceInfo{info})
 	return info, code.Success
 }

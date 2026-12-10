@@ -82,12 +82,12 @@ var registry = []enumDef{
 	},
 	{
 		TSName: "REAL_NAME_STATUS",
-		Doc:    "租户实名认证状态",
+		Doc:    "租户实名状态（叫法统一为「已实名 / 未实名」，2.6.0.0）",
 		Source: "biz/service/tenant_service/submit_real_name.go 常量 " +
 			"realNameStatusVerified=1 / realNameStatusReview=2；entity/tenant.proto 注释同此",
 		Entries: []entry{
-			{0, "未认证", "info"},
-			{1, "已认证", "success"},
+			{0, "未实名", "info"},
+			{1, "已实名", "success"},
 			{2, "审核中", "warning"},
 			{3, "认证失败", "danger"},
 		},
@@ -97,7 +97,7 @@ var registry = []enumDef{
 		ProtoParsed:     map[int]string{0: "未认证", 1: "审核中", 2: "已认证", 3: "认证失败"},
 		ProtoKnownWrong: true,
 		WrongNote: "idl/hertz/tenant/tenant.proto 及生成物 tenant.pb.go 把 real_name_status 的 " +
-			"1/2 写反（写成“1审核中 2已认证”）。以 submit_real_name.go 常量为准：1=已认证 2=审核中。",
+			"1/2 写反（写成“1审核中 2已认证”）。以 submit_real_name.go 常量为准：1=已实名 2=审核中。",
 	},
 	{
 		TSName: "REAL_NAME_VERIFY_STATUS",

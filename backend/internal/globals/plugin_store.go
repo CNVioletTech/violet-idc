@@ -3,11 +3,14 @@ package globals
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"Printf/backend_template/pkg/plugin"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -146,15 +149,32 @@ func PaymentPluginFor(method string) (plugin.PaymentPlugin, bool) {
 
 // ProvisionerPluginFor 取指定名称的、已启用的 provisioner 插件。
 func ProvisionerPluginFor(name string) (plugin.ProvisionerPlugin, bool) {
+	pp, err := provisionerFor(name)
+	return pp, err == nil
+}
+
+// ErrProvisionerUnavailable 商品配了开通渠道，但渠道现在用不了（插件未启用 / 不存在、
+// 接入点停用 / 不存在 / 与商品的插件不一致）。ProvisionerForEndpoint 返回的错误都包着它，
+// 错误文本说清是哪一种——开通任务把它写进失败原因，管理员在开通任务页能看到。
+var ErrProvisionerUnavailable = errors.New("开通渠道不可用")
+
+func unavailable(format string, args ...any) error {
+	return fmt.Errorf("%w：%s", ErrProvisionerUnavailable, fmt.Sprintf(format, args...))
+}
+
+func provisionerFor(name string) (plugin.ProvisionerPlugin, error) {
 	if PluginManager == nil || !PluginManager.IsEnabled(name) {
-		return nil, false
+		return nil, unavailable("开通插件「%s」未启用", name)
 	}
 	p, ok := plugin.Get(name)
 	if !ok {
-		return nil, false
+		return nil, unavailable("开通插件「%s」不存在（这个版本没有带这个插件）", name)
 	}
 	pp, ok := p.(plugin.ProvisionerPlugin)
-	return pp, ok
+	if !ok {
+		return nil, unavailable("插件「%s」不是开通插件", name)
+	}
+	return pp, nil
 }
 
 // ==================== provisioner 接入点 ====================
@@ -177,39 +197,56 @@ func InvalidateEndpointCache(endpointID int64) {
 // endpointID<=0 回退全局配置（兼容旧行为）。要求：基础插件已启用（总开关）、
 // 接入点存在且启用且插件名匹配、插件实现 Configurable。
 func ProvisionerPluginForEndpoint(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, bool) {
+	pp, err := ProvisionerForEndpoint(ctx, name, endpointID)
+	return pp, err == nil
+}
+
+// ProvisionerForEndpoint 同 ProvisionerPluginForEndpoint（判断条件逐条相同），取不到时返回原因。
+// 渠道配置层面的原因都包着 ErrProvisionerUnavailable；读库失败是另一种错误（暂时性的）。
+func ProvisionerForEndpoint(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, error) {
 	if endpointID <= 0 {
-		return ProvisionerPluginFor(name)
+		return provisionerFor(name)
 	}
-	if PluginManager == nil || !PluginManager.IsEnabled(name) || DB == nil || DB.Pool == nil {
-		return nil, false
+	if PluginManager == nil || !PluginManager.IsEnabled(name) {
+		return nil, unavailable("开通插件「%s」未启用", name)
+	}
+	if DB == nil || DB.Pool == nil {
+		return nil, errors.New("数据库未就绪，读不到接入点")
 	}
 	var (
 		pluginName string
+		title      string
 		cfgRaw     []byte
 		enabled    bool
 		updatedAt  time.Time
 	)
 	if err := DB.Pool.QueryRow(ctx, `
-		SELECT plugin_name, config, enabled, updated_at
+		SELECT plugin_name, title, config, enabled, updated_at
 		FROM provisioner_endpoints WHERE id = $1`, endpointID).
-		Scan(&pluginName, &cfgRaw, &enabled, &updatedAt); err != nil {
-		return nil, false
+		Scan(&pluginName, &title, &cfgRaw, &enabled, &updatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, unavailable("接入点 #%d 不存在（可能已被删除）", endpointID)
+		}
+		return nil, fmt.Errorf("读取接入点 #%d 失败: %w", endpointID, err)
 	}
-	if !enabled || pluginName != name {
-		return nil, false
+	if !enabled {
+		return nil, unavailable("接入点 #%d「%s」已停用", endpointID, title)
+	}
+	if pluginName != name {
+		return nil, unavailable("接入点 #%d「%s」属于插件「%s」，与商品的开通插件「%s」不一致", endpointID, title, pluginName, name)
 	}
 	if v, ok := endpointPluginCache.Load(endpointID); ok {
 		if e := v.(endpointCacheEntry); e.updatedAt.Equal(updatedAt) {
-			return e.plug, true
+			return e.plug, nil
 		}
 	}
 	base, ok := plugin.Get(name)
 	if !ok {
-		return nil, false
+		return nil, unavailable("开通插件「%s」不存在（这个版本没有带这个插件）", name)
 	}
 	conf, ok := base.(plugin.Configurable)
 	if !ok {
-		return nil, false
+		return nil, unavailable("开通插件「%s」不支持接入点", name)
 	}
 	cfg := map[string]string{}
 	if len(cfgRaw) > 0 {
@@ -217,10 +254,10 @@ func ProvisionerPluginForEndpoint(ctx context.Context, name string, endpointID i
 	}
 	bound, ok := conf.WithConfig(cfg).(plugin.ProvisionerPlugin)
 	if !ok {
-		return nil, false
+		return nil, unavailable("插件「%s」不是开通插件", name)
 	}
 	endpointPluginCache.Store(endpointID, endpointCacheEntry{updatedAt: updatedAt, plug: bound})
-	return bound, true
+	return bound, nil
 }
 
 // EnabledEndpointIDs 列出某插件全部已启用接入点 ID（指标采集等遍历用）。

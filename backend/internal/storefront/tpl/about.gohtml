@@ -23,7 +23,7 @@
   <form class="cform" id="lead-form" novalidate><h4>留下需求，我们会尽快联系你</h4>
     <label>称呼<input name="name" maxlength="20" placeholder="怎么称呼你" required></label>
     <label>联系方式<input name="contact" maxlength="50" placeholder="手机号或邮箱" required></label>
-    <label class="w">需求描述<textarea name="message" maxlength="500" placeholder="比如：需要 10 台香港云服务器，带宽 50M 以上" required></textarea></label>
+    <label class="w">需求描述<textarea name="message" maxlength="500" placeholder="{{.Copy.LeadPlaceholderText}}" required></textarea></label>
     <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
     <button class="btn btn-primary" type="submit">提交</button><p class="lead-tip" id="lead-tip" hidden></p></form>
   </div></div></section>

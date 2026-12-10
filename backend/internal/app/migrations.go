@@ -94,6 +94,8 @@ func FullMigrationEntities() []migrate.Entity {
 		&entity.PricingTier{},
 		&entity.Product{},
 		&entity.ProductCategory{},
+		&entity.ProductCompliance{}, // 2.6.0.0 商品实名要求（商业版读写）
+		&entity.TenantRealNameLog{}, // 2.6.0.0 实名状态手工变更记录
 		&entity.Referral{},
 		&entity.ReferralCommission{},
 		&entity.ApiKey{},
@@ -152,6 +154,7 @@ func FullMigrationEntities() []migrate.Entity {
 		&entity.ProvisionerEndpoint{},
 		&entity.ProvisionerAccount{},
 		&entity.ServiceInstanceHost{},
+		&entity.ServiceInstanceUpstreamExpiry{},
 		&entity.ProvisionTask{},
 		&entity.InstanceActionLog{},
 		&entity.TenantHealthScore{},

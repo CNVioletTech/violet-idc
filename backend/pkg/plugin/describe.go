@@ -37,6 +37,9 @@ type InstanceInfo struct {
 	OSName      string         `json:"os_name,omitempty"`
 	Node        string         `json:"node,omitempty"`
 	Raw         map[string]any `json:"raw,omitempty"`
+	// UpstreamExpiry 转售类插件顺带读到的上游到期时间（没读到 / 不是转售为 nil，见 UpstreamExpiry）。
+	// 平台记下来给后台实例列表的「上游到期」列用；不序列化、不给客户看。
+	UpstreamExpiry *UpstreamExpiry `json:"-"`
 }
 
 // InstanceDescriber 拉取远端主机信息。

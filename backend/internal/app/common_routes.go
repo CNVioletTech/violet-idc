@@ -45,6 +45,7 @@ import (
 	"Printf/backend_template/biz/handler/vmops"
 	withdrawalhandler "Printf/backend_template/biz/handler/withdrawal"
 	"Printf/backend_template/biz/middleware"
+	"Printf/backend_template/biz/service/approval_service"
 	"Printf/backend_template/biz/service/payment_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/live"
@@ -196,6 +197,16 @@ func RegisterCommonRoutes(r *server.Hertz) {
 
 	// 复制商品（hz 生成的 products 路由组不便手改，挂在这里）
 	r.POST("/api/v1/admin/products/:id/clone", middleware.AdminJWTAuth(), producthandler.CloneProduct)
+	// 商品管理 2.6.0.0（两版都有）：批量删除 / 批量上架下架、已删除商品列表 + 恢复、上游来源筛选项。
+	// 静态段（deleted、batch-delete…）优先于 hz 生成的 /products/:id，不冲突。权限点见 seedmenu/zz_product_manage.go
+	r.POST("/api/v1/admin/products/batch-delete", middleware.AdminJWTAuth(), producthandler.BatchDeleteProducts)
+	r.POST("/api/v1/admin/products/batch-status", middleware.AdminJWTAuth(), producthandler.BatchSetProductStatus)
+	r.GET("/api/v1/admin/products/deleted", middleware.AdminJWTAuth(), producthandler.ListDeletedProducts)
+	r.POST("/api/v1/admin/products/:id/restore", middleware.AdminJWTAuth(), producthandler.RestoreProduct)
+	r.GET("/api/v1/admin/products/upstream-sources", middleware.AdminJWTAuth(), producthandler.ListUpstreamSources)
+	// 用户端按实例取商品详情（升降配弹窗）：只给实例的主人，商品下架 / 已删除也给；公开商品详情照旧只给上架商品
+	r.GET("/api/v1/service-instances/:id/product",
+		middleware.JWTAuthOptional(), middleware.TenantResolver(), producthandler.GetInstanceProduct)
 	// 规格组合规则（「CPU 为 4核 时内存只能选 4GB、8GB」）：上游同步来的只读，手配的可增删改
 	r.GET("/api/v1/admin/products/:id/spec-rules", middleware.AdminJWTAuth(), spechandler.ListSpecRules)
 	r.POST("/api/v1/admin/products/:id/spec-rules", middleware.AdminJWTAuth(), spechandler.CreateSpecRule)
@@ -269,6 +280,8 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	// 已暂停/已过期也可操作），外加主机信息/凭据/开通控制/财务/改配/转移/任务日志等专属接口。
 	// 权限点：tools/seed/seedmenu/menus.go 的 instanceConsole 段，与这里逐条对应。
 	adminVM := r.Group("/api/v1/admin/service-instances", middleware.AdminJWTAuth(), vmops.AdminOps(), vmops.ActionLog(entity.ActorAdmin))
+	// 改已暂停实例的「给客户看的说明」（#100）：权限沿用「暂停」（admin:service-instances::suspend:post，见 adminAuthorityAliases）
+	adminVM.PUT("/:id/suspend-reason", admininst.UpdateSuspendReason)
 	adminVM.POST("/:id/power", vmops.Power)
 	adminVM.GET("/:id/remote-status", vmops.RemoteStatus)
 	adminVM.GET("/:id/snapshots", vmops.Snapshots)
@@ -453,8 +466,13 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	// 没有任何放款或驳回路径，钱卡死在 frozen_amount 里且 TR 已记平台出款。
 	adminWithdrawals := r.Group("/api/v1/admin/withdrawals", middleware.AdminJWTAuth())
 	adminWithdrawals.GET("", withdrawalhandler.AdminListWithdrawal)
-	adminWithdrawals.POST("/:id/approve", withdrawalhandler.AdminApproveWithdrawal)
-	adminWithdrawals.POST("/:id/reject", withdrawalhandler.AdminRejectWithdrawal)
+	// 审批中心配成多步时：放款要等前面的步骤审完，驳回任何一步都行；两者成功后都写审批记录（approval_service.LegacyGuard）
+	adminWithdrawals.POST("/:id/approve",
+		approval_service.LegacyGuard(approval_service.TypeWithdrawal, entity.ApprovalActionApprove),
+		withdrawalhandler.AdminApproveWithdrawal)
+	adminWithdrawals.POST("/:id/reject",
+		approval_service.LegacyGuard(approval_service.TypeWithdrawal, entity.ApprovalActionReject),
+		withdrawalhandler.AdminRejectWithdrawal)
 
 	// 用户端商品目录聚合（分类 + 可售商品 + 起价/热门），目录页一次取齐
 	// 商品目录总览：匿名可读（公开目录页 /catalog 与官网「产品」都走它）。
@@ -572,6 +590,10 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	adminCrm.GET("/:id/transaction-summary", crmhandler.TransactionSummary)
 	// 「以该客户登录」：独立权限点 admin:tenants::impersonate:post，先写审计再签发
 	adminCrm.POST("/:id/impersonate", crmhandler.Impersonate)
+	// 后台手工设置实名状态（两版都有，2.6.0.0）：必须填原因、记变更记录和操作日志；
+	// 设置走独立权限点 admin:tenants::real-name-status:post，变更记录沿用「租户-详情」的权限
+	adminCrm.POST("/:id/real-name-status", crmhandler.SetRealNameStatus)
+	adminCrm.GET("/:id/real-name-status/logs", crmhandler.RealNameStatusLogs)
 	// 租户列表补销售/分组两列（列表接口 proto 没这些字段，批量按 id 取）
 	r.GET("/api/v1/admin/tenant-profiles", middleware.AdminJWTAuth(), crmhandler.ProfileIndex)
 	// 客户分组（手动分组；与按消费自动升的会员等级是两回事）
@@ -684,8 +706,12 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	// 线下渠道：用户上传付款凭证 + 管理端确认收款
 	r.POST("/api/v1/payments/:paymentNo/voucher",
 		middleware.JWTAuthOptional(), middleware.TenantResolver(), payment_service.SubmitPaymentVoucher)
+	// 人工确认收款不分渠道，都归审批中心的「线下入款」管：多步时要等前面的步骤审完（approval_service.LegacyGuard），
+	// 出厂 1 步时照旧执行并留审批记录。以前只管对公转账 / USDT，别的渠道的待支付单能一个人确认（复查问题 1）。
 	r.POST("/api/v1/admin/payments/:id/confirm",
-		middleware.AdminJWTAuth(), payment_service.AdminConfirmPayment)
+		middleware.AdminJWTAuth(),
+		approval_service.LegacyGuard(approval_service.TypeOfflinePayment, entity.ApprovalActionApprove),
+		payment_service.AdminConfirmPayment)
 
 	// 商业版独有的路由（社区版构建里是空函数），见 pro_routes.go / editions.md
 	registerProCommonRoutes(r)

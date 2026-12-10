@@ -130,6 +130,8 @@ func (s *ProductService) CloneProduct(ctx context.Context, sourceID int64) (int6
 			}
 		}
 	}
+	// 实名要求（商业版）一起带到副本，社区版什么都不做
+	cloneProductCompliance(ctx, sourceID, newID)
 	hlog.CtxInfof(ctx, "clone product %d → %d ok", sourceID, newID)
 	return newID, code.ProductSuccess
 }

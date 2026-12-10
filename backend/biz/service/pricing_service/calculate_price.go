@@ -1,6 +1,7 @@
 package pricing_service
 
 import (
+	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/service/specrules"
 	"Printf/backend_template/pkg/currency"
 	"context"
@@ -8,12 +9,14 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/pricing"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/shopspring/decimal"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 // specs 入参规模上限，见 CalculatePrice 里收集 specs 处的说明。
@@ -53,6 +56,29 @@ func (s *PricingService) CalculatePrice(ctx context.Context, c *app.RequestConte
 	resolved, rc := s.ResolvePlan(ctx, req.GetProductId(), req.GetBillingCycle(), req.GetBillingType())
 	if rc != code.PricingSuccess {
 		return resp, rc
+	}
+	// 选购页试算带了线路（第三步一期）：把线路的上游参数注入同名规格（魔方 V10 的 line_id），
+	// 按线路拆开的带宽档才算得对；不改定价。没带 route_id 的调用（含升级、续费等内部调用）什么都不做。
+	// 线路按调用方身份走和客户自己下单同一个判定：看不到的（访客只看得到「不限」）和不属于这个商品的一样回 73131，
+	// 停用、停止新购、可用区暂不能买也照下单拦，都不给价。管理端令牌在这里按访客算（代客下单弹窗试算见对接说明 3.2）。
+	if req.GetRouteId() > 0 {
+		specs := map[string]any{}
+		if req.GetSpecs() != nil {
+			specs = req.GetSpecs().AsMap()
+		}
+		var tid int64
+		if c != nil {
+			tid = middleware.TenantIDFromRequest(c)
+		}
+		viewer := route_policy.Viewer{TenantID: tid, LoggedIn: tid > 0}
+		if rc := route_policy.PricingInject(ctx, req.GetProductId(), req.GetRouteId(), specs, viewer); rc != code.Success {
+			return resp, rc
+		}
+		st, err := structpb.NewStruct(specs)
+		if err != nil {
+			return resp, code.PricingCalcFailed
+		}
+		req.Specs = st
 	}
 	return s.CalculateWithPlan(ctx, c, req, resolved)
 }

@@ -8,6 +8,8 @@
  *  - 登录过期是「HTTP 200 + code 401」或 HTTP 401，只有这两种才回登录页。
  *  - 登录着但没有这个权限点是 HTTP 403 + code 30004：不登出。
  *    带 silent 的请求（外壳角标、卡片这类自动发的）静默失败，其余提示一句「没有权限」。
+ *  - 带 silentCodes 的请求：只有列出的那几个业务码不弹提示（调用方自己写在页面上），
+ *    其余失败（别的业务码、没有权限、网络错误、超时、HTTP 4xx/5xx、登录过期）和不带时完全一样。
  *  - 靠 Cookie 认证的写请求必须带 X-Requested-With（后端的 CSRF 防线）。
  */
 import type { RequestClientOptions } from '@vben/request';
@@ -127,7 +129,10 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
       if (code === 401) {
         // noExpire：只是问一下「登录着吗」，没登录不算过期，不跳登录页
         if (!(config as any).noExpire) handleExpired();
-      } else if (!(config as any).silent) {
+      } else if (
+        !(config as any).silent &&
+        !(config as any).silentCodes?.includes(code)
+      ) {
         ElMessage.error(message || '请求失败，请稍后再试');
       }
       throw new ApiError(message, code, body?.data);

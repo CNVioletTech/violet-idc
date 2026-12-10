@@ -306,14 +306,10 @@ describe('挂在管理后台外壳上', () => {
       path.join(here, '../../layouts/basic.vue'),
       'utf8',
     );
-    // 2.5.0.x 的外壳是老写法（adminPart 只取 adm/components 下的），弹窗另用一个 glob 取
+    expect(src).toContain("'../admin/update/notice-host.vue'");
     expect(src).toContain(
-      "const updateNoticeParts = import.meta.glob('../admin/update/notice-host.vue');",
+      "const UpdateNotice = adminPart('../admin/update/notice-host.vue');",
     );
-    expect(src).toMatch(
-      /const UpdateNotice = admin\s*\?\s*defineAsyncComponent\(\s*updateNoticeParts\[\s*'\.\.\/admin\/update\/notice-host\.vue'\s*\]/,
-    );
-    expect(src).not.toMatch(/import\s+\w+\s+from\s+'[^']*notice-host\.vue'/);
     expect(src).toContain('<component :is="UpdateNotice" v-if="admin" />');
   });
 });

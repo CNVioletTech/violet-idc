@@ -25,8 +25,9 @@ import (
 //
 //   - APP_OEM_WEBHOOK_ALLOW_PRIVATE: biz/service/oem_webhook/webhook.go
 //   - APP_AI_ALLOW_PRIVATE_URL:      plugins/ai/providers.go
+//   - APP_PLUGIN_ALLOW_PRIVATE_URL:  pkg/netguard（插件 / 接入点地址的写入侧校验，2.6.0.0 起开通插件拨号阶段也看它）
 //
-// 两者都是「部署形态决定、进程启动后不会变」的 SSRF 放行开关，语义对称。
+// 三者都是「部署形态决定、进程启动后不会变」的 SSRF 放行开关，语义对称。
 //
 // 另外三个是 /zjmf 供货兼容层回给下游魔方的 reserver 模块名与版本
 // （biz/handler/zjmfcompat）：不同大版本的魔方自带模块版本不同（10.4.6 是 2.1.0，
@@ -35,6 +36,7 @@ import (
 var directEnvVars = []string{
 	"APP_OEM_WEBHOOK_ALLOW_PRIVATE",
 	"APP_AI_ALLOW_PRIVATE_URL",
+	"APP_PLUGIN_ALLOW_PRIVATE_URL",
 	"APP_INTEROP_ZJMF_MODULE",
 	"APP_INTEROP_ZJMF_MODULE_VERSION",
 	"APP_INTEROP_FINANCE_MODULE",

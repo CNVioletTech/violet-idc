@@ -2,6 +2,7 @@ import { reactive, shallowRef } from 'vue';
 
 import { updatePreferences } from '@vben/preferences';
 
+import { adminLookActive, setSiteIdentity } from '#/admin/shell/look';
 import { requestClient } from '#/api/request';
 import { overridesPreferences } from '#/preferences';
 
@@ -43,6 +44,19 @@ export const site = reactive({
   logo: '',
   name: '',
   slogan: '',
+  /**
+   * 页脚用的（管理后台经典版样式的页脚，见 admin/shell/admin-footer.vue）：
+   * 官网地址、备案号、公安备案、客服入口、后台「站点信息 › 控制台」配的页脚链接
+   */
+  footer: {
+    icp: '',
+    links: [] as { name: string; url: string }[],
+    police: '',
+    service: '',
+    website: '',
+  },
+  /** 只显示 logo（logo 图里已经带了站名） */
+  logoOnly: false,
 });
 
 /**
@@ -116,6 +130,26 @@ export function loadSite(force = false): Promise<void> {
       site.loginNotice = (s['login.notice'] || '').trim();
       site.loginPoints = parsePoints(s['login.selling_points']);
       site.brandColor = (s['site.brand_color'] || '').trim();
+      site.logoOnly = String(s['site.logo_only'] || '').trim() === 'true';
+      site.footer.website = (s['company.website'] || '').trim();
+      site.footer.icp = (s['footer.icp'] || '').trim();
+      site.footer.police = (s['footer.police'] || '').trim();
+      site.footer.service = (s['console.service_entry'] || '').trim();
+      try {
+        const links = JSON.parse(
+          (s['console.footer_links'] || '').trim() || '[]',
+        );
+        site.footer.links = Array.isArray(links)
+          ? links
+              .filter(
+                (l) =>
+                  l && l.name && /^(https?:\/\/|\/)/.test(String(l.url || '')),
+              )
+              .map((l) => ({ name: String(l.name), url: String(l.url) }))
+          : [];
+      } catch {
+        site.footer.links = [];
+      }
       for (const k of Object.keys(site.features)) {
         const v = s[`features.${k}`];
         if (v !== undefined && v !== null && v !== '') {
@@ -124,13 +158,15 @@ export function loadSite(force = false): Promise<void> {
       }
       // 品牌主色：后台配了就让整个控制台（客户端和管理后台）跟着走；没配用默认蓝。
       // 偏好存在浏览器本地，清掉品牌色时要显式改回默认，不然一直是上次的颜色
-      updatePreferences({
-        theme: {
-          colorPrimary: /^#[\da-f]{6}$/i.test(site.brandColor)
-            ? site.brandColor
-            : (overridesPreferences.theme?.colorPrimary ?? 'hsl(228 82% 55%)'),
-        },
-      });
+      const brand = /^#[\da-f]{6}$/i.test(site.brandColor)
+        ? site.brandColor
+        : (overridesPreferences.theme?.colorPrimary ?? 'hsl(228 82% 55%)');
+      // 管理后台（经典版样式）：设置面板里选了主题色就用选的，「默认」那一格才跟品牌主色；
+      // 侧栏顶上的 logo 和站名用站点自己的。后台样式没开时这里只是记下来
+      setSiteIdentity(brand, site.name, site.logo, site.logoOnly);
+      if (!adminLookActive()) {
+        updatePreferences({ theme: { colorPrimary: brand } });
+      }
       if (site.name)
         document.title = document.title.replace(/控制台$/, site.name);
     } catch {

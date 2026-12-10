@@ -46,6 +46,8 @@ type ProvisionResult struct {
 	ExternalID string         // 外部资源 ID（魔方云实例 ID 等），回写本地实例
 	AccessInfo map[string]any // 接入信息：IP、面板地址、初始密码等（敏感项加密存储）
 	Status     string         // 远端状态
+	// UpstreamExpiry 开通回来就带了上游到期时间的（转售类插件回读到上游实例时）填它，没有为 nil（见 UpstreamExpiry）
+	UpstreamExpiry *UpstreamExpiry
 }
 
 // ResourceRef 资源引用（本地实例 + 外部资源 ID）。
@@ -59,4 +61,6 @@ type ResourceRef struct {
 type ResourceStatus struct {
 	Status  string         // running/stopped/suspended/...
 	Metrics map[string]any // 可选：CPU/内存/流量等
+	// UpstreamExpiry 转售类插件查状态时顺带读到的上游到期时间，没有为 nil（见 UpstreamExpiry）。不序列化、不给客户看
+	UpstreamExpiry *UpstreamExpiry `json:"-"`
 }

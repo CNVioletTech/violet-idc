@@ -70,6 +70,7 @@ const (
 	FeatureOEMWebhook       = "oem_webhook"       // OEM 回调
 	FeatureTenantLimit      = "tenant_limit"      // 多租户上限
 	FeatureClassicConsole   = "classic_console"   // 经典版控制台（全站切换）
+	FeatureApprovalFlow     = "approval_flow"     // 审批中心的多步审核配置（每类 1 到 3 步、每步指定角色）
 )
 
 // commercialOnly 只有商业版带的功能。
@@ -78,7 +79,7 @@ var commercialOnly = map[string]bool{
 	FeatureUpstream: true, FeatureMigration: true, FeatureReseller: true, FeatureChannel: true,
 	FeatureMembership: true, FeatureReferral: true, FeatureRealName: true, FeatureFapiao: true,
 	FeatureContract: true, FeatureRisk: true, FeatureAnalytics: true, FeatureOEMWebhook: true,
-	FeatureTenantLimit: true, FeatureClassicConsole: true,
+	FeatureTenantLimit: true, FeatureClassicConsole: true, FeatureApprovalFlow: true,
 }
 
 // Has 这个功能有没有编进本二进制（运行期开关另说，比如 APP_MODULE_DOMAIN_ENABLED）。

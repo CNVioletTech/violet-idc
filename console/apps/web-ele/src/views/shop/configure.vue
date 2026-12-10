@@ -6,7 +6,7 @@ import { parseDesc } from '#/api/storefront';
 import { editionHas } from '#/console/edition';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 
-import { useConfigure } from './use-configure';
+import { OFF_SALE_TEXT, useConfigure } from './use-configure';
 
 /**
  * 配置并购买一个商品（登录后控制台里的版式）。
@@ -15,6 +15,8 @@ import { useConfigure } from './use-configure';
  *
  * 选配、组合规则联动、试算、加车和下单的逻辑都在 use-configure.ts，
  * 和访客看到的官网版式（guest-configure.vue）共用，这里只管版式。
+ * 商品勾了线路时，「地域」一段换成「地域 → 可用区 → 线路」（第三步一期）；没勾的和原来一模一样。
+ * 商品所在的分类停用 / 删掉后（offSale，2.6.0.0）：页面照常能看，顶上写明暂不可购买，两个按钮禁用。
  */
 const {
   addonAmount,
@@ -43,7 +45,22 @@ const {
   loading,
   MAX_QTY,
   missing,
+  needRealname,
+  offSale,
   optionsOf,
+  pickRegion,
+  pickRoute,
+  pickZone,
+  placementsFailed,
+  placeRegion,
+  placeRegions,
+  placeRoute,
+  placeZone,
+  placeZones,
+  regionBuyable,
+  routeMode,
+  routeReason,
+  zoneBuyable,
   originalTotal,
   pickedImage,
   pickFamily,
@@ -53,6 +70,7 @@ const {
   quoting,
   regions,
   resumed,
+  routeChanged,
   saved,
   setQuantity,
   setSpec,
@@ -126,11 +144,109 @@ onBeforeUnmount(() => {
 
     <div v-else-if="product" class="cf-body">
       <div class="cf-main">
+        <!-- 分类停用 / 删掉了：目录里已经看不到这个商品，知道地址还能打开这一页。先说清楚不能买 -->
+        <p v-if="offSale" class="cf-need cf-off" role="alert">
+          {{ OFF_SALE_TEXT }}，不能加入购物车或下单。
+          <RouterLink to="/buy">看看其它商品</RouterLink>
+        </p>
         <p v-if="resumed" class="cf-resumed">
           登录前选好的配置已经带回来了，价格按{{
             editionHas('membership') ? '你的会员等级' : '你的账号'
           }}重新算过。密码这类内容没有保存，要重新填。
+          <b v-if="routeChanged">线路和登录前选的不一样了，见下面的说明。</b>
         </p>
+        <!-- 线路没取到：不知道商品勾没勾线路，不当成老商品——说清楚、给重试，取到之前不让提交 -->
+        <section v-if="placementsFailed" class="sc-card cf-sec" role="alert">
+          <h2>地域与线路</h2>
+          <p class="cf-row cf-need">
+            线路信息没有取到，暂时不能加入购物车或下单。
+            <button class="cf-retry" type="button" @click="load()">重试</button>
+          </p>
+        </section>
+        <!-- 商品勾了线路：地域 → 可用区 → 线路依次选；不能买的列出来置灰写原因 -->
+        <section v-else-if="routeMode" class="sc-card cf-sec">
+          <h2>地域与线路</h2>
+          <p v-if="routeChanged" class="cf-need cf-changed" role="alert">
+            {{ routeChanged }}
+          </p>
+          <p v-if="placeRegions.length === 0" class="cf-row cf-hint">
+            这个商品暂时没有可选的线路，请联系客服。
+          </p>
+          <template v-else>
+            <div class="cf-row">
+              <label>地域</label>
+              <div class="cf-opts">
+                <button
+                  v-for="r in placeRegions"
+                  :key="r.id"
+                  :aria-pressed="form.regionId === r.id"
+                  class="cf-opt"
+                  :class="{
+                    on: form.regionId === r.id,
+                    dim: !regionBuyable(r),
+                  }"
+                  type="button"
+                  @click="pickRegion(r.id)"
+                >
+                  {{ r.name }}
+                  <small v-if="!regionBuyable(r)">暂无可售</small>
+                </button>
+              </div>
+            </div>
+            <div class="cf-row">
+              <label>可用区</label>
+              <div class="cf-opts">
+                <button
+                  v-for="z in placeZones"
+                  :key="z.id"
+                  :aria-pressed="form.zoneId === z.id"
+                  class="cf-opt"
+                  :class="{ on: form.zoneId === z.id, dim: !zoneBuyable(z) }"
+                  type="button"
+                  @click="pickZone(z.id)"
+                >
+                  {{ z.name }}
+                  <small v-if="z.sold_out">售罄</small>
+                  <small v-else-if="!zoneBuyable(z)">暂无可售</small>
+                </button>
+              </div>
+            </div>
+            <div class="cf-row">
+              <label>线路</label>
+              <div>
+                <div class="cf-routes">
+                  <button
+                    v-for="r in placeZone?.routes ?? []"
+                    :key="r.id"
+                    :aria-disabled="!r.purchasable"
+                    :aria-pressed="form.routeId === r.id"
+                    class="cf-route"
+                    :class="{ on: form.routeId === r.id, off: !r.purchasable }"
+                    :title="r.purchasable ? '' : `${r.name}：${routeReason(r)}`"
+                    type="button"
+                    @click="pickRoute(r)"
+                  >
+                    <b>{{ r.name }}</b>
+                    <small v-if="r.subtitle">{{ r.subtitle }}</small>
+                    <em v-if="!r.purchasable">{{ routeReason(r) }}</em>
+                  </button>
+                </div>
+                <p v-if="placeZone && !zoneBuyable(placeZone)" class="cf-hint">
+                  这个可用区现在没有能买的线路，换一个可用区看看。
+                </p>
+                <p v-else class="cf-hint">
+                  购买后不能更换地域和线路，选离你的用户近的。
+                </p>
+                <!-- 实名要求可能来自商品、可用区或全站开关（后端按「商品 → 可用区 → 全站」算好了，2.6.0.0 起商品也能单独设） -->
+                <p v-if="needRealname" class="cf-need">
+                  这个商品或所选可用区要求先完成实名认证，没认证的付款前会被拦下。
+                  <RouterLink to="/account/realname">去认证</RouterLink>
+                </p>
+              </div>
+            </div>
+          </template>
+        </section>
+
         <section v-if="regions.length > 0" class="sc-card cf-sec">
           <h2>地域</h2>
           <div class="cf-row">
@@ -429,6 +545,18 @@ onBeforeUnmount(() => {
       <aside class="sc-card cf-sum">
         <h2>配置概要</h2>
         <dl>
+          <template v-if="routeMode">
+            <dt>地域与线路</dt>
+            <dd>
+              <span>地域</span><span>{{ placeRegion?.name || '未选' }}</span>
+            </dd>
+            <dd>
+              <span>可用区</span><span>{{ placeZone?.name || '未选' }}</span>
+            </dd>
+            <dd>
+              <span>线路</span><span>{{ placeRoute?.name || '未选' }}</span>
+            </dd>
+          </template>
           <template v-if="regions.length > 0">
             <dt>地域</dt>
             <dd>
@@ -500,7 +628,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="sc-muted sc-small cf-dock-note">
-        <template v-if="quoteError">{{ quoteError }}</template>
+        <template v-if="offSale">{{ OFF_SALE_TEXT }}</template>
+        <template v-else-if="quoteError">{{ quoteError }}</template>
         <template v-else-if="saved > 0">
           原价 ¥{{ money(originalTotal) }}，已省 ¥{{ money(saved) }}
         </template>
@@ -508,7 +637,8 @@ onBeforeUnmount(() => {
       <span class="cf-sp"></span>
       <button
         class="sc-btn cf-big"
-        :disabled="busy !== ''"
+        :disabled="busy !== '' || offSale"
+        :title="offSale ? OFF_SALE_TEXT : undefined"
         type="button"
         @click="submit('cart')"
       >
@@ -516,7 +646,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         class="sc-btn sc-btn--pri cf-big"
-        :disabled="busy !== ''"
+        :disabled="busy !== '' || offSale"
+        :title="offSale ? OFF_SALE_TEXT : undefined"
         type="button"
         @click="submit('buy')"
       >
@@ -641,6 +772,107 @@ onBeforeUnmount(() => {
   background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
   box-shadow: inset 0 0 0 1px hsl(var(--primary));
+}
+
+.cf-opt.dim {
+  color: hsl(var(--muted-foreground));
+  border-style: dashed;
+}
+
+.cf-opt small {
+  margin-left: 4px;
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+}
+
+/* 线路：名字 + 副标题，不能买的置灰并写原因 */
+.cf-routes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  max-width: 860px;
+}
+
+.cf-route {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  padding: 8px 12px;
+  text-align: left;
+  cursor: pointer;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+.cf-route:hover {
+  border-color: hsl(var(--primary));
+}
+
+.cf-route b {
+  font-weight: 600;
+}
+
+.cf-route small {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+.cf-route em {
+  padding: 0 6px;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+  color: #b4540a;
+  background: #fdf0e1;
+  border-radius: 3px;
+}
+
+.cf-route.on {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 9%);
+  border-color: hsl(var(--primary));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary));
+}
+
+.cf-route.off {
+  cursor: not-allowed;
+  background: hsl(var(--muted) / 45%);
+  opacity: 0.65;
+}
+
+.cf-route.off:hover {
+  border-color: hsl(var(--border));
+}
+
+.cf-need {
+  padding: 8px 12px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #b4540a;
+  background: #fdf0e1;
+  border-radius: 6px;
+}
+
+.cf-need a {
+  margin-left: 6px;
+  color: hsl(var(--primary));
+}
+
+.cf-changed,
+.cf-off {
+  margin: 0 0 12px;
+}
+
+.cf-retry {
+  padding: 0;
+  margin-left: 6px;
+  font-size: inherit;
+  color: hsl(var(--primary));
+  cursor: pointer;
+  background: none;
+  border: 0;
 }
 
 .cf-hint {

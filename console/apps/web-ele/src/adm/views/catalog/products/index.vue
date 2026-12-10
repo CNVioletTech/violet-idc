@@ -2,8 +2,12 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
+      <!-- 需求表 #3：从上游批量导入（魔方 V10、老财务），只在商业版，按权限点显示 -->
+      <el-button v-if="canBatchImport" @click="openBatchImport">{{
+        $t('从上游批量导入')
+      }}</el-button>
       <el-button @click="openEdit()">{{ $t('新建商品') }}</el-button>
-      <el-button type="primary" @click="quickVisible = true">{{
+      <el-button type="success" @click="quickVisible = true">{{
         $t('快速新建')
       }}</el-button>
     </template>
@@ -23,11 +27,53 @@
             @node-click="onCatClick"
           />
         </el-scrollbar>
+        <!-- 2.6.0.0 加的三样放在分类树下面，不占筛选栏（待定单 #24：1440 宽时筛选栏一行排得下） -->
+        <div v-if="sources.length || canDeleted" class="prod-cat-more">
+          <!-- 需求表 #16：按上游来源（对接平台 + 接入点）筛，批量导入的那批能一次筛出来 -->
+          <el-select
+            v-if="sources.length"
+            v-model="where.source"
+            :placeholder="$t('上游来源')"
+            clearable
+            filterable
+            @change="onSourceChange"
+          >
+            <el-option
+              v-for="s in sources"
+              :key="sourceKey(s)"
+              :label="sourceLabel(s, t)"
+              :value="sourceKey(s)"
+            />
+          </el-select>
+          <el-select
+            v-if="sourceBatches.length"
+            v-model="where.batch"
+            :placeholder="$t('导入批次')"
+            clearable
+            @change="reload"
+          >
+            <el-option
+              v-for="b in sourceBatches"
+              :key="b.batch"
+              :label="batchLabel(b, t)"
+              :value="b.batch"
+            />
+          </el-select>
+          <!-- 需求表 #13：删掉的商品在这里找回来（要「商品-已删除列表」权限点） -->
+          <el-button
+            v-if="canDeleted"
+            class="prod-cat-deleted"
+            text
+            @click="deletedVisible = true"
+            >{{ $t('已删除商品') }}</el-button
+          >
+        </div>
       </kit-card>
 
       <!-- 右：商品列表 -->
       <kit-card
         class="prod-main"
+        :class="{ 'is-picking': picking }"
         :body-style="{ paddingTop: '8px' }"
         :flex-table="true"
       >
@@ -42,6 +88,8 @@
           :tools="['size', 'maximized']"
           :pagination="{ pageSize: 20 }"
           cache-key="AdminProductsTable"
+          @selection-change="onSelection"
+          @done="onLoaded"
         >
           <template #tabs>
             <kit-status-tabs
@@ -66,7 +114,74 @@
               <el-button type="primary" @click="reload">{{
                 $t('查询')
               }}</el-button>
+              <!-- 需求表 #16：批量上架 / 下架 / 删除。勾了商品才出现（待定单 #24）：这一行换成批量操作条，
+                   筛选条件和页面按钮先收起来（样式见 .is-picking），取消勾选就换回来 -->
+              <div v-if="picking" class="prod-batch">
+                <span class="prod-picked">{{
+                  pickedAll
+                    ? t('已选中筛选出的全部 {v1} 个商品', {
+                        v1: pickedAll.length
+                      })
+                    : t('已选 {v1} 个', { v1: picked.length })
+                }}</span>
+                <el-button
+                  v-if="canBatchStatus"
+                  :disabled="!!batchBusy"
+                  :loading="batchBusy === 'online'"
+                  @click="doBatch('online')"
+                  >{{ $t('批量上架') }}</el-button
+                >
+                <el-button
+                  v-if="canBatchStatus"
+                  :disabled="!!batchBusy"
+                  :loading="batchBusy === 'offline'"
+                  @click="doBatch('offline')"
+                  >{{ $t('批量下架') }}</el-button
+                >
+                <el-button
+                  v-if="canBatchDelete"
+                  type="danger"
+                  plain
+                  :disabled="!!batchBusy"
+                  :loading="batchBusy === 'delete'"
+                  @click="doBatch('delete')"
+                  >{{ $t('批量删除') }}</el-button
+                >
+                <span class="prod-picked">
+                  <!-- 这一页全勾上了、筛出来的不止这一页：能一次把筛出来的全选上 -->
+                  <el-link
+                    v-if="!pickedAll && canPickAll"
+                    type="primary"
+                    :underline="false"
+                    :disabled="pickingAll"
+                    @click="pickAll"
+                    >{{
+                      t('选中筛选出的全部 {v1} 个', { v1: listTotal })
+                    }}</el-link
+                  >
+                  <el-link
+                    type="primary"
+                    :underline="false"
+                    @click="clearPicked"
+                    >{{ $t('取消选择') }}</el-link
+                  >
+                </span>
+              </div>
             </el-space>
+          </template>
+          <!-- 需求表 #15：在用台数，点了去实例列表看是哪些 -->
+          <template #inuse="{ row }">
+            <template v-if="inUseOf(row) > 0">
+              <router-link
+                v-if="canInstances"
+                class="prod-link prod-inuse"
+                :title="$t('查看这个商品在用的实例')"
+                :to="instancesOfProduct(row.id)"
+                >{{ inUseOf(row) }}</router-link
+              >
+              <b v-else class="prod-inuse">{{ inUseOf(row) }}</b>
+            </template>
+            <span v-else class="prod-inuse-none">0</span>
           </template>
           <template #status="{ row }">
             <el-tag
@@ -136,6 +251,10 @@
                   <el-dropdown-item command="addons">{{
                     $t('增值服务')
                   }}</el-dropdown-item>
+                  <!-- 第三步一期：勾这个商品能卖哪些线路（直接打开编辑弹窗的「可售范围」页签） -->
+                  <el-dropdown-item v-if="canScope" command="routes">{{
+                    $t('可售范围')
+                  }}</el-dropdown-item>
                   <el-dropdown-item
                     v-if="isFollowProduct(row)"
                     command="markup"
@@ -159,9 +278,16 @@
 
     <kit-modal
       v-model="editVisible"
-      :title="form.id ? t('编辑商品') : t('新建商品')"
-      width="560px"
+      :title="form.id ? t('编辑商品') + ' · ' + form.name : t('新建商品')"
+      :width="editTab === 'scope' ? 'min(1080px, 96vw)' : '560px'"
     >
+      <!-- 已有商品多一个「可售范围」页签（第三步一期，勾能卖的线路）；新建商品只有基本信息，不显示页签头 -->
+      <el-tabs
+        v-model="editTab"
+        class="prod-edit-tabs"
+        :class="{ 'prod-edit-tabs--single': !scopeTabShown }"
+      >
+        <el-tab-pane :label="$t('基本信息')" name="basic">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item :label="$t('商品名称')" prop="name"
           ><el-input v-model="form.name"
@@ -202,6 +328,14 @@
         <el-form-item :label="$t('描述')"
           ><el-input v-model="form.description" type="textarea" :rows="2"
         /></el-form-item>
+        <!-- 实名要求（需求表 #12，只在商业版）：跟随全站 / 必须实名 / 不需要。不走商品保存接口，商品存好后单独存（见 submit） -->
+        <component
+          :is="ProductRealname"
+          v-if="ProductRealname && hasRealname"
+          ref="realnameRef"
+          :product-id="form.id"
+          :open-seq="editOpenSeq"
+        />
 
         <!-- 开通参数：按资源类型绑定的 provisioner 动态渲染（组件与快速新建向导共用） -->
         <ProvisionParams
@@ -212,10 +346,25 @@
           :params="provisionParams"
         />
       </el-form>
+        </el-tab-pane>
+        <el-tab-pane
+          v-if="scopeTabShown"
+          :label="$t('可售范围')"
+          name="scope"
+          lazy
+        >
+          <ProductScope :product-id="form.id" :open-seq="editOpenSeq" />
+        </el-tab-pane>
+      </el-tabs>
       <template #footer>
-        <el-button @click="editVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="submit">{{
-          $t('保存')
+        <template v-if="editTab === 'basic'">
+          <el-button @click="editVisible = false">{{ $t('取消') }}</el-button>
+          <el-button type="primary" :loading="saving" @click="submit">{{
+            $t('保存')
+          }}</el-button>
+        </template>
+        <el-button v-else @click="editVisible = false">{{
+          $t('关闭')
         }}</el-button>
       </template>
     </kit-modal>
@@ -413,6 +562,23 @@
         </el-table-column>
       </el-table>
     </kit-modal>
+    <!-- 需求表 #13：已删除商品的列表和恢复 -->
+    <ProductDeleted
+      v-model="deletedVisible"
+      :can-restore="canRestore"
+      :can-see-instances="canInstances"
+      @restored="onRestored"
+    />
+    <!-- 需求表 #16：批量操作有跳过的时，列出跳过了哪些、为什么 -->
+    <ProductBatchResult
+      v-model="batchResultVisible"
+      :kind="batchKind"
+      :result="batchResult"
+      :busy="batchBusy === 'offline'"
+      :can-offline="canBatchStatus"
+      :can-see-instances="canInstances"
+      @offline="offlineSkipped"
+    />
   </kit-page>
 </template>
 
@@ -424,11 +590,50 @@
     ref,
     reactive,
     computed,
+    defineAsyncComponent,
     onMounted,
     onActivated,
     nextTick
   } from 'vue';
-  import { useI18n } from '#/admin/kit';
+  import type { Component } from 'vue';
+  import { useRoute, useRouter } from 'vue-router';
+  import { hasPermission, useI18n } from '#/admin/kit';
+  import { productListFilter } from '#/admin/product-list-filter';
+  import {
+    UPSTREAM_BATCH_PATH,
+    upstreamBatchEntryShown
+  } from '#/admin/upstream-batch-entry';
+  import ProductScope from '#/views/admin/delivery/parts/product-scope.vue';
+  // 2.6.0.0（需求表 #13–#16）：已删除商品、批量操作的结果两个弹窗，和它们背后的算法、接口
+  import ProductBatchResult from '#/views/admin/catalog/parts/product-batch-result.vue';
+  import ProductDeleted from '#/views/admin/catalog/parts/product-deleted.vue';
+  import {
+    BATCH_STATUS,
+    batchLabel,
+    batchSummary,
+    collectAllProducts,
+    deleteBlocked,
+    filterableSources,
+    INSTANCES_AUTHORITY,
+    instancesOfProduct,
+    inUseOf,
+    pickedOf,
+    sourceFilter,
+    sourceKey,
+    sourceLabel,
+    type BatchKind,
+    type PickedProduct
+  } from '#/admin/product-ops';
+  import {
+    batchDeleteProducts,
+    batchSetProductStatus,
+    deleteProduct,
+    listUpstreamSources,
+    PRODUCT_PERMS,
+    ProductInUseError,
+    type BatchResult,
+    type UpstreamSource
+  } from '#/api/admin-products';
   import { editionHas } from '#/console/edition';
   // 这两个符号一直被用但从来没 import 过（TS 之前没检查到这个文件）
   import { KitMessage } from '#/admin/kit';
@@ -442,7 +647,6 @@
     adminListProducts,
     adminCreateProduct,
     adminUpdateProduct,
-    adminDeleteProduct,
     adminCloneProduct,
     adminSyncUpstreamSpecs,
     adminResyncUpstream,
@@ -475,9 +679,31 @@
     name?: string;
     status?: number;
     category_id?: number;
+    /** 选中的上游来源（sourceKey：对接平台 + 接入点）和它下面的一批批量导入 */
+    source?: string;
+    batch?: string;
   }>({});
   const editVisible = ref(false);
+  /** 编辑弹窗第几次打开：弹窗关掉不销毁内容，「可售范围」页签靠它在每次打开时重新取 */
+  const editOpenSeq = ref(0);
   const saving = ref(false);
+  /** 编辑弹窗的页签：基本信息 / 可售范围（第三步一期） */
+  const editTab = ref<'basic' | 'scope'>('basic');
+  const canScope = hasPermission('admin:products::routes:get');
+  const scopeTabShown = computed(() => !!form.id && canScope);
+  /**
+   * 商品的「实名要求」（需求表 #12，只在商业版）：一项单独的设置，放在 views/admin/catalog/parts/product-realname.vue。
+   * 开源导出时那个文件整份删掉，这里按 glob 取，文件不在、或这一版没有实名功能就不出这一项。
+   */
+  const realnameFiles = import.meta.glob(
+    '../../../../views/admin/catalog/parts/product-realname.vue'
+  );
+  const realnameFile = Object.values(realnameFiles)[0];
+  const ProductRealname: Component | null = realnameFile
+    ? defineAsyncComponent(realnameFile as any)
+    : null;
+  const hasRealname = editionHas('realname');
+  const realnameRef = ref<any>(null);
   const categories = ref<AdminCategoryNode[]>([]); // 分类树（一级带 children，最多两级）
 
   // 左侧树数据：置顶“全部商品”虚拟根 + 分类树
@@ -500,6 +726,23 @@
     where.category_id = node.id > 0 ? node.id : undefined;
     reload();
   };
+  /**
+   * 从别处带着筛选链过来（批量导入的结果页点一个商品、点「去商品列表」）：地址上的 ?category_id=、?name=
+   * 直接筛好，左边的分类树也选中那个分类。同一组筛选只套一次：页签切走再切回来时，不把管理员后来自己改的筛选冲掉。
+   */
+  const route = useRoute();
+  let appliedFilter = '';
+  const applyRouteFilter = () => {
+    const f = productListFilter(route.query);
+    if (!f || f.key === appliedFilter) return false;
+    appliedFilter = f.key;
+    currentCat.value = f.category_id ?? 0;
+    where.category_id = f.category_id;
+    where.name = f.name;
+    return true;
+  };
+  // 表格挂上去就会取第一页：筛选要在那之前定好
+  applyRouteFilter();
   const resourceTypes = ref<any[]>([]);
 
   const form = reactive<any>({
@@ -606,6 +849,10 @@
   };
 
   const columns = computed<Columns>(() => [
+    // 有批量操作权限的才出勾选框
+    ...(canBatch
+      ? [{ type: 'selection' as const, columnKey: 'selection', width: 44 }]
+      : []),
     { prop: 'id', label: 'ID', width: 70, align: 'center' },
     {
       prop: 'name',
@@ -614,16 +861,18 @@
       showOverflowTooltip: true,
       slot: 'name'
     },
+    // 编码、分类的最小宽度收了一点（原来 110 / 180）：加了勾选框和「在用」两列以后，1440 宽的屏幕上
+    // 「在用」要能不横向滚动就看到（右边的操作列是固定的，会盖住放不下的列）；宽屏上照旧按比例撑开
     {
       prop: 'code',
       label: t('编码'),
-      minWidth: 110,
+      minWidth: 100,
       showOverflowTooltip: true
     },
     {
       prop: 'category_name',
       label: t('分类'),
-      minWidth: 180,
+      minWidth: 110,
       showOverflowTooltip: true,
       formatter: (r: any) => r.category_name || '-'
     },
@@ -632,6 +881,14 @@
       label: t('状态'),
       slot: 'status',
       width: 90,
+      align: 'center'
+    },
+    // 需求表 #15：还没终止的实例有几台（待开通、运行中、已暂停、已过期未释放）
+    {
+      columnKey: 'in_use',
+      label: t('在用'),
+      slot: 'inuse',
+      width: 70,
       align: 'center'
     },
     {
@@ -652,15 +909,217 @@
     }
   ]);
 
+  // ---------- 上游来源筛选（需求表 #16） ----------
+  const canSources = hasPermission(PRODUCT_PERMS.sources);
+  const sources = ref<UpstreamSource[]>([]);
+  /** 选中的来源下批量导入过的批次（只有商业版会有） */
+  const sourceBatches = computed(
+    () =>
+      sources.value.find((s) => sourceKey(s) === where.source)?.batches ?? []
+  );
+  const loadSources = () => {
+    if (!canSources) return;
+    listUpstreamSources()
+      .then((all) => {
+        const l = filterableSources(all);
+        sources.value = l;
+        // 选着的来源下已经没有商品了（刚批量删完）：筛选清掉
+        if (where.source && !l.some((s) => sourceKey(s) === where.source)) {
+          where.source = undefined;
+          where.batch = undefined;
+        }
+      })
+      .catch(() => {});
+  };
+  /** 列表带的筛选：名称、状态、分类，加上选中的上游来源 */
+  const listQuery = () => {
+    const { source, batch, ...rest } = where;
+    return { ...rest, ...sourceFilter(sources.value, source, batch) };
+  };
+  /** 现在这一页是按什么筛出来的（「选中筛选出的全部」照它取，不看筛选框里后来又改了什么） */
+  let loadedQuery: Record<string, unknown> = {};
   const datasource: DatasourceFunction = async ({ page, limit }) => {
+    const query = listQuery();
     try {
-      return await adminListProducts({ page, limit, ...where });
+      const d = await adminListProducts({ page, limit, ...query });
+      loadedQuery = query;
+      return d;
     } catch (e: any) {
       KitMessage.error(e.message);
       return { list: [], count: 0 };
     }
   };
   const reload = () => tableRef.value?.reload?.({ page: 1 });
+  /** 改完数据以后刷新：留在当前页（这一页空了表格自己会退回上一页） */
+  const refresh = () => {
+    tableRef.value?.reload?.();
+    loadSources();
+  };
+  const onSourceChange = () => {
+    where.batch = undefined;
+    reload();
+  };
+
+  // ---------- 多选和批量操作（需求表 #16） ----------
+  const canBatchDelete = hasPermission(PRODUCT_PERMS.batchDelete);
+  const canBatchStatus = hasPermission(PRODUCT_PERMS.batchStatus);
+  const canBatch = canBatchDelete || canBatchStatus;
+  /** 「在用」的数字、被拦下时的「查看在用实例」要能看实例列表 */
+  const canInstances = hasPermission(INSTANCES_AUTHORITY);
+  /** 这一页勾中的行 */
+  const pageRows = ref<any[]>([]);
+  /** 点了「选中筛选出的全部」以后：筛选出的所有商品（不止这一页） */
+  const pickedAll = ref<PickedProduct[] | null>(null);
+  const picked = computed<PickedProduct[]>(
+    () => pickedAll.value ?? pickedOf(pageRows.value)
+  );
+  /** 勾了商品（待定单 #24）：筛选栏这一行换成批量操作条 */
+  const picking = computed(() => canBatch && picked.value.length > 0);
+  /** 这一页有几行、筛选出的一共多少 */
+  const pageCount = ref(0);
+  const listTotal = ref(0);
+  const pickingAll = ref(false);
+  const canPickAll = computed(
+    () =>
+      pageCount.value > 0 &&
+      pageRows.value.length >= pageCount.value &&
+      listTotal.value > pageCount.value
+  );
+  /** 表格每取完一次数加一：「选中筛选出的全部」取到一半列表变了，取回来的就不算数 */
+  let loadSeq = 0;
+  const onSelection = (rows: any[]) => {
+    pageRows.value = rows;
+    // 管理员又动了勾选：以他勾的这一页为准
+    pickedAll.value = null;
+  };
+  const onLoaded = (r: { data: any[]; total: number }) => {
+    loadSeq++;
+    pageCount.value = r.data.length;
+    listTotal.value = r.total;
+    // 换了一页数据，表格自己会把勾选清掉
+    pageRows.value = [];
+    pickedAll.value = null;
+  };
+  const clearPicked = () => {
+    tableRef.value?.getTableRef?.()?.clearSelection?.();
+    pageRows.value = [];
+    pickedAll.value = null;
+  };
+  /** 一页一页把筛选出的商品取全，再批量操作就是对这一整批 */
+  const pickAll = async () => {
+    if (pickingAll.value) return;
+    pickingAll.value = true;
+    const mine = loadSeq;
+    const query = loadedQuery;
+    try {
+      const r = await collectAllProducts((page, limit) =>
+        adminListProducts({ page, limit, ...query })
+      );
+      if (mine !== loadSeq) return;
+      pickedAll.value = r.list;
+      if (r.truncated) {
+        KitMessage.warning(
+          t('筛选出的商品太多，只选中了前 {v1} 个，做完这一批再选剩下的', {
+            v1: r.list.length
+          })
+        );
+      }
+    } catch (e: any) {
+      KitMessage.error(e?.message);
+    } finally {
+      pickingAll.value = false;
+    }
+  };
+
+  /** 正在做哪一种批量操作（空 = 没在做） */
+  const batchBusy = ref<'' | BatchKind>('');
+  const batchKind = ref<BatchKind>('delete');
+  const batchResult = ref<BatchResult | null>(null);
+  const batchResultVisible = ref(false);
+  const runBatch = async (kind: BatchKind, ids: number[]) => {
+    if (batchBusy.value || !ids.length) return;
+    batchBusy.value = kind;
+    try {
+      const r =
+        kind === 'delete'
+          ? await batchDeleteProducts(ids)
+          : await batchSetProductStatus(ids, BATCH_STATUS[kind]);
+      if (r.skipped.length) {
+        // 有跳过的：列出来是哪些、为什么（批量删除时有实例在用的会被跳过）
+        batchKind.value = kind;
+        batchResult.value = r;
+        batchResultVisible.value = true;
+      } else {
+        batchResultVisible.value = false;
+        KitMessage.success(batchSummary(kind, r, t));
+      }
+    } catch (e: any) {
+      KitMessage.error(e?.message);
+    } finally {
+      batchBusy.value = '';
+      // 失败了也刷新：商品多的时候是分几次发的，前面几次可能已经做成
+      clearPicked();
+      refresh();
+    }
+  };
+  const doBatch = async (kind: BatchKind) => {
+    const items = picked.value;
+    if (!items.length || batchBusy.value) return;
+    const n = items.length;
+    const using = items.filter((p) => p.in_use_count > 0).length;
+    const message =
+      kind === 'delete'
+        ? t('确认删除选中的 {v1} 个商品？', { v1: n }) +
+          (using > 0
+            ? t('其中 {v1} 个还有实例在用，会自动跳过、不会删。', {
+                v1: using
+              })
+            : t('删的时候如果发现有实例在用，会自动跳过。')) +
+          t('删掉的商品可以在「已删除商品」里恢复。')
+        : kind === 'offline'
+          ? t(
+              '确认下架选中的 {v1} 个商品？下架后前台不再展示、不能新购，已有客户照常续费、升级降级。',
+              { v1: n }
+            )
+          : t(
+              '确认上架选中的 {v1} 个商品？上架后客户就能看到、能购买，请先确认价格和开通参数都配好了。',
+              { v1: n }
+            );
+    try {
+      await ElMessageBox.confirm(
+        message,
+        kind === 'delete'
+          ? t('批量删除')
+          : kind === 'offline'
+            ? t('批量下架')
+            : t('批量上架'),
+        {
+          type: 'warning',
+          confirmButtonText:
+            kind === 'delete'
+              ? t('删除')
+              : kind === 'offline'
+                ? t('下架')
+                : t('上架'),
+          cancelButtonText: t('取消')
+        }
+      );
+    } catch {
+      return;
+    }
+    await runBatch(
+      kind,
+      items.map((p) => p.id)
+    );
+  };
+  /** 批量删除的结果里点「把在用的下架」 */
+  const offlineSkipped = (ids: number[]) => runBatch('offline', ids);
+
+  // ---------- 已删除商品（需求表 #13） ----------
+  const canDeleted = hasPermission(PRODUCT_PERMS.deleted);
+  const canRestore = hasPermission(PRODUCT_PERMS.restore);
+  const deletedVisible = ref(false);
+  const onRestored = () => refresh();
   const quickVisible = ref(false);
   const onQuickCreated = () => {
     reloadOptions();
@@ -671,6 +1130,10 @@
    * （isUpstreamProduct / isFollowProduct 在社区版里恒为假）
    */
   const hasUpstream = editionHas('upstream');
+  /** 「从上游批量导入」的入口：商业版，且有「商品-批量导入上游目录」的权限点 */
+  const canBatchImport = upstreamBatchEntryShown(editionHas, hasPermission);
+  const router = useRouter();
+  const openBatchImport = () => router.push(UPSTREAM_BATCH_PATH);
   /** 转售商品才有「同步上游规格」：本地商品的配置是自己配的，没有上游可拉 */
   const isUpstreamProduct = (row: any) => {
     if (!hasUpstream) return false;
@@ -852,17 +1315,70 @@
   /** 「更多」下拉的命令分发 */
   const onRowCommand = (cmd: string, row: any) => {
     if (cmd === 'addons') openAddons(row);
+    else if (cmd === 'routes') openEdit(row, 'scope');
     else if (cmd === 'markup') openMarkup(row);
     else if (cmd === 'clone') doClone(row);
-    else if (cmd === 'delete') {
-      ElMessageBox.confirm(t('确认删除该商品？'), t('提示'), {
+    else if (cmd === 'delete') askDelete(row);
+  };
+
+  // ---------- 删除一个商品：还有实例在用的不让删（需求表 #14） ----------
+  const canUpdate = hasPermission('admin:products::put');
+  /**
+   * 被拦下：说清还有几台在用，上架 / 草稿的给「下架」（下架后不再卖，老客户照常用），
+   * 能看实例列表的给「查看在用实例」。
+   */
+  const showDeleteBlocked = async (row: any, inUse: number) => {
+    const b = deleteBlocked(row, inUse, t);
+    const offline = b.canOffline && canUpdate;
+    let action = '';
+    try {
+      await ElMessageBox.confirm(b.message, b.title, {
+        type: 'warning',
+        distinguishCancelAndClose: true,
+        showCancelButton: offline || canInstances,
+        confirmButtonText: offline
+          ? t('下架')
+          : canInstances
+            ? t('查看在用实例')
+            : t('知道了'),
+        cancelButtonText:
+          offline && canInstances ? t('查看在用实例') : t('关闭')
+      });
+      action = offline ? 'offline' : canInstances ? 'instances' : '';
+    } catch (e) {
+      action = e === 'cancel' && offline && canInstances ? 'instances' : '';
+    }
+    if (action === 'instances') {
+      router.push(instancesOfProduct(row.id));
+    } else if (action === 'offline') {
+      adminUpdateProduct(row.id, { status: 2 })
+        .then(() => {
+          KitMessage.success(t('已下架「{v1}」', { v1: row.name }));
+          refresh();
+        })
+        .catch((e: Error) => KitMessage.error(e.message));
+    }
+  };
+  const askDelete = (row: any) => {
+    // 列表上已经看得出有人在用：不用等点了「删除」再被后端拦
+    if (inUseOf(row) > 0) {
+      showDeleteBlocked(row, inUseOf(row));
+      return;
+    }
+    ElMessageBox.confirm(
+      t(
+        '确认删除商品「{v1}」？删除后客户看不到、不能新购，可以在「已删除商品」里恢复。',
+        { v1: row.name }
+      ),
+      t('提示'),
+      {
         type: 'warning',
         confirmButtonText: t('删除'),
         cancelButtonText: t('取消')
-      })
-        .then(() => doDelete(row))
-        .catch(() => {});
-    }
+      }
+    )
+      .then(() => doDelete(row))
+      .catch(() => {});
   };
 
   /** 复制商品：连定价方案、规格模板、开通参数一起拷，副本下架；复制完直接打开编辑改名改价 */
@@ -883,7 +1399,9 @@
       .catch((e: Error) => KitMessage.error(e.message));
   };
 
-  const openEdit = (row?: any) => {
+  const openEdit = (row?: any, tab: 'basic' | 'scope' = 'basic') => {
+    editOpenSeq.value++;
+    editTab.value = row && tab === 'scope' && canScope ? 'scope' : 'basic';
     reloadOptions();
     // 先清空旧参数
     Object.keys(provisionParams).forEach((k) => delete provisionParams[k]);
@@ -942,7 +1460,19 @@
       const p = form.id
         ? adminUpdateProduct(form.id, body)
         : adminCreateProduct(body);
-      p.then(() => {
+      p.then(async (d: any) => {
+        // 实名要求（只在商业版）不走商品保存接口：商品存好了再单独存，新建的用刚拿到的编号；没改过不发请求
+        const id = Number(form.id || d?.id) || 0;
+        const failed: string = (await realnameRef.value?.save?.(id)) || '';
+        if (failed) {
+          // 商品本身已经存好：留在弹窗里，新建的转成编辑这个商品（再点保存不会重复建一个）
+          if (id) form.id = id;
+          KitMessage.error(
+            t('商品已保存，但实名要求没有保存：{v1}', { v1: failed })
+          );
+          reload();
+          return;
+        }
         KitMessage.success(t('已保存'));
         editVisible.value = false;
         reload();
@@ -952,12 +1482,20 @@
     });
   };
   const doDelete = (row: any) =>
-    adminDeleteProduct(row.id)
+    deleteProduct(row.id)
       .then(() => {
         KitMessage.success(t('已删除'));
-        reload();
+        refresh();
       })
-      .catch((e: Error) => KitMessage.error(e.message));
+      .catch((e: Error) => {
+        // 点确认的这一会儿有人下单了（后端 60111）：一样拦下，列表上的数字也刷新
+        if (e instanceof ProductInUseError) {
+          showDeleteBlocked(row, e.inUse);
+          refresh();
+        } else {
+          KitMessage.error(e.message);
+        }
+      });
 
   // 分类 / 资源类型 / 开通插件的选项。页签是 keep-alive 的：去分类页新建一个分类
   // 再切回来，onMounted 不会再跑，下拉里就永远没有新分类——所以每次页签重新激活
@@ -972,16 +1510,24 @@
     listPlugins('provisioner')
       .then((l) => (provisioners.value = l))
       .catch(() => {});
+    loadSources();
   };
   onMounted(reloadOptions);
   let activatedOnce = false;
   onActivated(() => {
-    if (activatedOnce) reloadOptions();
+    if (activatedOnce) {
+      reloadOptions();
+      // 页签留着的时候又带着新的筛选链过来
+      if (applyRouteFilter()) reload();
+    }
     activatedOnce = true;
   });
 </script>
 
 <style lang="scss" scoped>
+  .prod-edit-tabs--single > :deep(.el-tabs__header) {
+    display: none;
+  }
   .prod-layout {
     display: flex;
     gap: 12px;
@@ -1042,6 +1588,74 @@
     margin-right: 4px;
     font-size: 13px;
     color: #6a7181;
+  }
+  // 「在用」的台数：有人在用的加粗，点了去实例列表；没人用的淡一点
+  .prod-inuse {
+    font-weight: 600;
+  }
+  .prod-inuse-none {
+    color: var(--el-text-color-placeholder);
+  }
+  // 分类树下面：2.6.0.0 加的上游来源筛选、导入批次、「已删除商品」入口。放这里不占筛选栏——
+  // 筛选栏里只剩名称、状态、查询和页面按钮，1440 宽时一行排得下（待定单 #24）
+  .prod-cat-more {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 8px 4px;
+    margin-top: 6px;
+    border-top: 1px solid var(--el-border-color-lighter);
+
+    .el-select {
+      width: 100%;
+    }
+  }
+  .prod-cat-deleted {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 0 4px;
+    margin: 0;
+    color: var(--el-text-color-regular);
+  }
+  // 勾了商品以后的批量操作条：已选几个、批量上架 / 下架 / 删除、选中全部 / 取消选择
+  .prod-batch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+
+    .el-button + .el-button {
+      margin-left: 0;
+    }
+  }
+  .prod-picked {
+    font-size: 13px;
+    color: #6a7181;
+
+    .el-link {
+      vertical-align: baseline;
+
+      + .el-link {
+        margin-left: 10px;
+      }
+    }
+  }
+  // 勾了商品：筛选栏这一行只留批量操作条。筛选条件、状态、页面按钮只是看不见（visibility），照样占着位置，
+  // 批量操作条盖在上面——这一行的高度不变，勾第一个的时候表格不会往下跳一下；屏幕窄、筛选栏折成两行时也一样
+  .prod-main.is-picking :deep(.kit-pro-table__filters) {
+    position: relative;
+
+    > *,
+    > .el-space > .el-space__item {
+      visibility: hidden;
+    }
+
+    > .el-space > .el-space__item:has(> .prod-batch) {
+      position: absolute;
+      inset: 0 0 auto;
+      visibility: visible;
+    }
   }
   // 操作列里的 router-link 要和同排的 el-link 视觉一致（含 hover 反馈）
   .prod-link {

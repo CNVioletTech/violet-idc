@@ -5,6 +5,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
+import { usePayPoll } from '#/console/pay-poll';
 import { qrImage } from '#/utils/qr-image';
 
 /**
@@ -12,11 +13,7 @@ import { qrImage } from '#/utils/qr-image';
  * 微信支付用它（微信给的 weixin://wxpay/… 只能画成码让微信扫，不能当网址打开）。
  *
  * 怎么算办完由用它的页面给（check）：办完了发 done，页面自己跳走或刷新；这笔已经关了就停下来写明。
- * 查不到（网络断了、接口出错）当成还没办完，接着等。
- *
- * 多久查一次照和后端的约定（reports/pay-bugs-2026-12/后端报告.md「前端要配合的」第 3 条）：每 3 秒一次，
- * 最多约 10 分钟，到点就不再自动查，留着按钮让客户自己再查一次；页面切到后台（别的标签页、别的应用）时不查，
- * 切回来马上查一次再接着查——在手机上付完款切回来的人不用等。
+ * 多久查一次、查不到怎么办、页面切到后台怎么办，见 console/pay-poll.ts（和微信收银台框共用）。
  */
 const props = withDefaults(
   defineProps<{
@@ -54,12 +51,17 @@ const emit = defineEmits<{ closed: []; done: [] }>();
 const img = ref('');
 /** 码没画出来（内容太长之类） */
 const broken = ref(false);
-/** waiting 自动查询中；stale 等太久停了；closed 这笔已经关了 */
-const state = ref<'closed' | 'stale' | 'waiting'>('waiting');
-const checking = ref(false);
-let polls = 0;
-let timer: ReturnType<typeof setTimeout> | undefined;
 let alive = true;
+
+const { checking, query, restart, state } = usePayPoll({
+  check: () => props.check(),
+  interval: () => props.interval,
+  maxPolls: () => props.maxPolls,
+  onClosed: () => emit('closed'),
+  onDone: () => emit('done'),
+  onPending: () =>
+    ElMessage.info({ grouping: true, message: props.pendingText }),
+});
 
 async function draw() {
   broken.value = false;
@@ -72,76 +74,19 @@ async function draw() {
   }
 }
 
-const hidden = () => document.visibilityState === 'hidden';
-
-function schedule() {
-  clearTimeout(timer);
-  if (!alive || state.value === 'closed') return;
-  if (polls >= props.maxPolls) {
-    state.value = 'stale';
-    return;
-  }
-  // 页面在后台时不排下一次：切回来由 onVisible 马上查一次，再接着排
-  if (hidden()) return;
-  timer = setTimeout(() => {
-    polls++;
-    query(false);
-  }, props.interval);
-}
-
-/** 查一次；byHand 是客户自己点的按钮，没查到要回一句话 */
-async function query(byHand: boolean) {
-  if (!alive || checking.value) return;
-  clearTimeout(timer);
-  checking.value = true;
-  let r: ScanResult = 'pending';
-  try {
-    r = await props.check();
-  } catch {
-    /* 查不到就当还没办完 */
-  }
-  checking.value = false;
-  if (!alive) return;
-  if (r === 'done') {
-    emit('done');
-    return;
-  }
-  if (r === 'closed') {
-    state.value = 'closed';
-    emit('closed');
-    return;
-  }
-  if (byHand) ElMessage.info({ grouping: true, message: props.pendingText });
-  schedule();
-}
-
-/** 切到后台：停下不查。从别的应用、别的标签页切回来：马上查一次 */
-function onVisible() {
-  if (hidden()) clearTimeout(timer);
-  else if (state.value !== 'closed') query(false);
-}
-
 watch(
   () => props.content,
   () => {
     // 换了一个码（重新发起）：重新画、重新开始等
-    polls = 0;
-    state.value = 'waiting';
     draw();
-    schedule();
+    restart();
   },
 );
 
-onMounted(() => {
-  draw();
-  schedule();
-  document.addEventListener('visibilitychange', onVisible);
-});
+onMounted(draw);
 
 onBeforeUnmount(() => {
   alive = false;
-  clearTimeout(timer);
-  document.removeEventListener('visibilitychange', onVisible);
 });
 </script>
 
@@ -156,6 +101,8 @@ onBeforeUnmount(() => {
       <span v-else class="sc-muted sc-small">正在生成二维码…</span>
     </div>
     <p v-for="(line, i) in lines" :key="i" class="sb-line">{{ line }}</p>
+    <!-- 除了扫码以外的办法（手机上「打开支付宝付款」），由页面放进来 -->
+    <slot name="extra"></slot>
     <p class="sb-state sc-small" :class="{ warn: state !== 'waiting' }">
       <template v-if="state === 'waiting'">{{ waitingText }}</template>
       <template v-else-if="state === 'stale'">

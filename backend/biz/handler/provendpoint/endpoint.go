@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Printf/backend_template/biz/service/delivery_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -60,6 +61,8 @@ type endpointRow struct {
 	Config     map[string]string `json:"config"`
 	Enabled    bool              `json:"enabled"`
 	CreatedAt  string            `json:"created_at"`
+	// 交付模块附加的字段（插件名称、API 地址、通讯状态、绑定可用区、镜像数…），平铺在同一层
+	*delivery_service.EndpointExtras
 }
 
 // List GET /v1/admin/provisioner-endpoints?plugin_name=
@@ -79,6 +82,7 @@ func List(ctx context.Context, c *app.RequestContext) {
 	}
 	defer rows.Close()
 	list := []endpointRow{}
+	keys := []delivery_service.EndpointKey{}
 	for rows.Next() {
 		var r endpointRow
 		var cfgRaw []byte
@@ -90,6 +94,14 @@ func List(ctx context.Context, c *app.RequestContext) {
 		// Secret 掩码。拿不到插件 schema 时无法判断哪些键是密钥，
 		// 一律全掩（宁可让页面少显示，也不能明文吐凭据）。
 		secrets, known := secretKeys(r.PluginName)
+		// 交付字段里的「API 地址」：只在能确认它不是密钥时给（同上，插件不在就不给）
+		addr := map[string]string{}
+		for _, k := range []string{"base_url", "api_url"} {
+			if known && !secrets[k] {
+				addr[k] = cfg[k]
+			}
+		}
+		keys = append(keys, delivery_service.EndpointKey{ID: r.Id, PluginName: r.PluginName, Config: addr})
 		for k := range cfg {
 			if cfg[k] == "" {
 				continue
@@ -100,6 +112,11 @@ func List(ctx context.Context, c *app.RequestContext) {
 		}
 		r.Config = cfg
 		list = append(list, r)
+	}
+	rows.Close()
+	extras := delivery_service.EndpointExtrasFor(ctx, keys)
+	for i := range list {
+		list[i].EndpointExtras = extras[list[i].Id]
 	}
 	utils.SuccessPage(ctx, c, code.Success, int64(len(list)), list)
 }
@@ -169,6 +186,18 @@ func Update(ctx context.Context, c *app.RequestContext) {
 	}
 	oldCfg := map[string]string{}
 	_ = sonic.Unmarshal(oldRaw, &oldCfg)
+	// 非密钥项改了（比如地址），库里的密钥就不能沿用：密钥回传掩码、或者干脆没传而库里存着的，要求重新填写，
+	// 什么都不改（安全检查第 4 条，与「测试连接」同一条规则）。否则把地址换成别人的服务器、密钥留掩码，保存以后
+	// 定时探测就会带着库里的上游密钥去连新地址。只改标题 / 启停、配置没变的不受影响。
+	if changed, secret, known := delivery_service.NonSecretChanged(pluginName, oldCfg, b.Config); known && changed {
+		for k := range secret {
+			v, sent := b.Config[k]
+			if (sent && v == maskValue) || (!sent && oldCfg[k] != "") {
+				utils.Error(ctx, c, code.EndpointSecretReentry)
+				return
+			}
+		}
+	}
 	// 以旧配置为基底做合并，而不是拿请求里的 config 整份覆盖。
 	//
 	// 覆盖语义下，前端只要漏传一个键（新增字段前端还没跟上、某个 tab 没渲染、

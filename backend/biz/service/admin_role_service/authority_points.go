@@ -14,7 +14,7 @@ import (
 // 权限点原本只在 `seed --minimal` 时写库。在线更新只换二进制，不会再跑 seed，
 // 于是新版本新增的接口（备份、角标…）在老部署上没有权限点：super_admin 之外的
 // 角色访问一律 403，而且后台角色管理里根本看不到这个点、没法授权。
-// 这里按 authority 做自然键补齐，已有的一行不动（标题/排序的人工调整保留）。
+// 这里按 authority 做自然键补齐，已有的一行不动（标题/排序的人工调整保留；新版本改了默认标题的，见 retitledAuthorities）。
 // 新补进来的权限点里，从老权限点拆出来的（见 impliedAuthorities）顺手授给原来有老权限点的角色。
 func EnsureAuthorityPoints(ctx context.Context, db *pgxpool.Pool) {
 	if db == nil {
@@ -46,6 +46,35 @@ func EnsureAuthorityPoints(ctx context.Context, db *pgxpool.Pool) {
 		hlog.Infof("[RBAC] 已补齐 %d 个新版本新增的接口权限点（请在角色管理里按需授权）", added)
 	}
 	grantImpliedAuthorities(ctx, db, addedAuth)
+	retitleAuthorityPoints(ctx, db, apis)
+}
+
+// retitledAuthorities 新版本改过默认标题的权限点：authority → 以前版本种进库的默认标题。
+//
+// 上面「已有的一行不动」，老部署上这几行就一直是旧标题。库里的标题还等于旧默认值的（没人动过），换成清单里的新标题；
+// 管理员在菜单管理里自己改过的不动。换过一次以后标题不再等于旧值，再启动是零改动。
+var retitledAuthorities = map[string][]string{
+	// #100：标题里写明代客下单弹窗要连带勾的查看权限（见 seedmenu 里这一行的注释）
+	"admin:orders:post": {"订单-代客下单"},
+}
+
+func retitleAuthorityPoints(ctx context.Context, db *pgxpool.Pool, apis []seedmenu.Menu) {
+	for _, a := range apis {
+		old, ok := retitledAuthorities[a.Authority]
+		if !ok {
+			continue
+		}
+		tag, err := db.Exec(ctx, `
+			UPDATE menus SET title = $2, updated_at = NOW()
+			 WHERE authority = $1 AND deleted = false AND title = ANY($3::text[])`, a.Authority, a.Title, old)
+		if err != nil {
+			hlog.Warnf("[RBAC] 更新权限点 %s 的标题失败: %v", a.Authority, err)
+			continue
+		}
+		if tag.RowsAffected() > 0 {
+			hlog.Infof("[RBAC] 权限点 %s 的标题已更新为「%s」", a.Authority, a.Title)
+		}
+	}
 }
 
 // impliedAuthorities 新权限点 → 它是从哪个老权限点拆出来的。
@@ -57,10 +86,22 @@ var impliedAuthorities = map[string]string{
 	"admin:product-lines:channels::put": "admin:product-lines::put",
 }
 
+// impliedAnyOf 同上，但新权限点是由几个老权限点合并出来的：有其中任何一个的角色都授。
+// 由各功能的文件在 init 里登记（如 authority_points_finance.go）。
+var impliedAnyOf = map[string][]string{}
+
+func impliedSources(auth string) []string {
+	var out []string
+	if from, ok := impliedAuthorities[auth]; ok {
+		out = append(out, from)
+	}
+	return append(out, impliedAnyOf[auth]...)
+}
+
 func grantImpliedAuthorities(ctx context.Context, db *pgxpool.Pool, added []string) {
 	for _, auth := range added {
-		from, ok := impliedAuthorities[auth]
-		if !ok {
+		from := impliedSources(auth)
+		if len(from) == 0 {
 			continue
 		}
 		tag, err := db.Exec(ctx, `
@@ -75,7 +116,7 @@ func grantImpliedAuthorities(ctx context.Context, db *pgxpool.Pool, added []stri
 			 WHERE m.authority = $1 AND m.deleted = false
 			   AND r.deleted = false AND r.code IS DISTINCT FROM 'super_admin'
 			   AND jsonb_typeof(r.menu) = 'array'
-			   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = $2)
+			   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = ANY($2))
 			   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = $1)`, auth, from)
 		if err != nil {
 			hlog.Warnf("[RBAC] 把新权限点 %s 授给有 %s 的角色失败: %v", auth, from, err)

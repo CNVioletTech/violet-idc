@@ -38,7 +38,7 @@ type Me struct {
 	HasPassword bool `json:"has_password"`
 	// TenantId 由 TenantResolver 解析（含子账号成员），0 表示未解析出租户。
 	TenantId int64 `json:"tenant_id"`
-	// RealNameStatus 实名状态：0未认证 1已认证 2审核中 3认证失败（见 tenants 表）。
+	// RealNameStatus 实名状态：0未实名 1已实名 2审核中 3认证失败（见 tenants 表）。
 	// 只回状态码，**不回实名信息本身**。
 	RealNameStatus int16 `json:"real_name_status"`
 	// Balance 现金账户余额概要。取不到（没有租户 / 没开过账户 / 查询失败）

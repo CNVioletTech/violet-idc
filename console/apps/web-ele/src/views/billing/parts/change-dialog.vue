@@ -14,7 +14,8 @@ import {
   previewUpgrade,
   upgradeInstance,
 } from '#/api/billing';
-import { getProduct, money } from '#/api/shop';
+import { getInstanceProduct, money } from '#/api/shop';
+import { changeBlockOf } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 /**
@@ -22,6 +23,19 @@ import { fmtDate } from '#/views/instance/parts/shared';
  *  - 升配：当场算出要补的差价，确认后生成订单去付款，付款后生效；
  *  - 降配：不退款，下个计费周期开始时生效。
  * 改了哪几项由后端判断是否允许（比如磁盘不能缩），不允许时试算会给出原因。
+ *
+ * 归了线路的实例（第三步一期）：线路关了升级时试算就被拦（73141），由线路决定的规格（魔方 V10 的 line_id 等）
+ * 不能在这里改（73142）——弹窗里用后端那句话说明，不当成系统错误；由线路决定的规格只显示、不让选。
+ *
+ * 没归线路的老实例（商品勾线路之前买的；后端 971cc1aa，对接说明 5.2）：这些规格照常能选，但改了就等于换到另一条
+ * 线路，后端按新购的口径判定目标线路，不通过回 73131（看不到的线路；740f5973 之前是 73134）/ 73132 / 73133 /
+ * 73135 / 73137（升级另有 73141），对应不到唯一一条线路回 73142。升级试算和升级下单是同一个判定，试算阶段就回：原因和说明写在弹窗里、拦住提交；
+ * 降级只在提交时查，提交被拦同样写在弹窗里。这几个码提交请求不弹提示（api/billing.ts），不会弹两次。
+ *
+ * 商品信息按实例取（2.6.0.0，需求表 #14；GET /v1/service-instances/:id/product）：商品下架了、被后台删了，
+ * 老客户照样能给自己的实例升级降级——以前这里取的是公开的商品详情，下架 / 已删除的查不到，弹窗就只剩一句
+ * 「没有可以调整的规格」。由线路决定的规格（hidden_specs）也从这个接口来。商品已经不卖了的在弹窗里说一声；
+ * 真取不到（实例不存在等）时把后端的原因写在弹窗里。
  */
 const props = defineProps<{
   instance: Instance | null;
@@ -39,6 +53,16 @@ const up = ref<null | UpgradeQuote>(null);
 const down = ref<DowngradeQuote | null>(null);
 const quoting = ref(false);
 const error = ref('');
+/** 被线路拦下（所在线路关了升级、改了线路决定的规格、老实例改规格等于换到买不了的线路）：后端的话 + 说明 */
+const blockedBy = ref<null | { hint: string; message: string }>(null);
+/** 实例归没归线路：没归的老实例被拦下时，说明的是「改这一项等于换线路」 */
+const assigned = computed(() => Number(props.instance?.route_id) > 0);
+/** 由线路决定、不能在这里改的规格 code */
+const lockedSpecs = ref<Set<string>>(new Set());
+/** 商品已经不卖了（下架或被后台删除）：不影响给现有实例改配置，说一声免得客户疑惑 */
+const offSale = ref(false);
+/** 商品信息没取到时后端给的原因 */
+const loadError = ref('');
 const busy = ref(false);
 let seq = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -64,6 +88,8 @@ const changed = computed(() =>
     (t) => String(specs[t.code]) !== String(original.value[t.code]),
   ),
 );
+/** 由线路决定的规格：值是实例现在的，不能改 */
+const locked = (t: SpecTemplate) => lockedSpecs.value.has(t.code);
 
 function setNumber(t: SpecTemplate, raw: number) {
   const min = minOf(t);
@@ -83,6 +109,7 @@ async function requote() {
     up.value = null;
     down.value = null;
     error.value = '';
+    blockedBy.value = null;
     return;
   }
   const mine = ++seq;
@@ -98,11 +125,15 @@ async function requote() {
       down.value = d;
     }
     error.value = '';
+    blockedBy.value = null;
   } catch (error_: any) {
     if (mine !== seq) return;
     up.value = null;
     down.value = null;
-    error.value = error_?.message || '这个配置暂时算不出价格';
+    blockedBy.value = changeBlockOf(error_, assigned.value);
+    error.value = blockedBy.value
+      ? blockedBy.value.message
+      : error_?.message || '这个配置暂时算不出价格';
   } finally {
     if (mine === seq) quoting.value = false;
   }
@@ -123,8 +154,15 @@ watch(open, async (v) => {
   down.value = null;
   error.value = '';
   for (const k of Object.keys(specs)) delete specs[k];
+  blockedBy.value = null;
+  lockedSpecs.value = new Set();
+  offSale.value = false;
+  loadError.value = '';
   try {
-    const p = await getProduct(props.instance.product_id);
+    // 按实例取：下架、已删除的商品也取得到；哪些规格由线路决定也在里面（没锁住的改了后端会回 73142，写在弹窗里）
+    const p = await getInstanceProduct(props.instance.id);
+    lockedSpecs.value = new Set(p.hidden_specs);
+    offSale.value = p.product_deleted || !p.product_on_sale;
     templates.value = p.spec_templates;
     const cur = (props.instance.specs ?? {}) as Record<string, unknown>;
     for (const t of p.spec_templates) {
@@ -139,8 +177,9 @@ watch(open, async (v) => {
       }
     }
     original.value = { ...specs };
-  } catch {
+  } catch (error_: any) {
     templates.value = [];
+    loadError.value = error_?.message || '商品信息暂时取不到，请稍后再试';
   } finally {
     loading.value = false;
   }
@@ -162,8 +201,11 @@ async function submit() {
       emit('done');
       ElMessage.success('降配已提交，下个计费周期开始时生效');
     }
-  } catch {
-    /* 失败原因已由请求层提示 */
+  } catch (error_: any) {
+    // 被线路拦下的（ROUTE_CHANGE_BLOCK_CODES）：请求层对这几个码不弹，写在弹窗里。
+    // 其余失败原因已由请求层提示，和改造前一样，这里不再弹
+    blockedBy.value = changeBlockOf(error_, assigned.value);
+    if (blockedBy.value) error.value = blockedBy.value.message;
   } finally {
     busy.value = false;
   }
@@ -186,12 +228,26 @@ async function submit() {
             : '降配不退款，下个计费周期开始时生效。'
         }}
       </p>
+      <p v-if="offSale && visible.length > 0" class="sc-muted sc-small cg-off">
+        该商品已停售，不影响为现有实例变更配置。
+      </p>
 
       <template v-if="visible.length > 0">
         <div v-for="t in visible" :key="t.code" class="cg-row">
           <span class="cg-label">{{ t.name }}</span>
           <div>
-            <div v-if="t.options?.length" class="fm-seg">
+            <!-- 由线路决定的规格：只显示，不让改（换线路这一期不做） -->
+            <div v-if="locked(t)" class="cg-locked">
+              {{
+                t.options?.find(
+                  (o) => String(o.value) === String(specs[t.code]),
+                )?.label ?? `${specs[t.code] ?? ''} ${t.unit || ''}`
+              }}
+              <span class="sc-muted sc-small"
+                >由所在线路决定，不能在这里改</span
+              >
+            </div>
+            <div v-else-if="t.options?.length" class="fm-seg">
               <button
                 v-for="o in t.options"
                 :key="o.id"
@@ -235,10 +291,17 @@ async function submit() {
           </div>
         </div>
       </template>
+      <p v-else-if="loadError && !loading" class="cg-err" role="alert">
+        {{ loadError }}
+      </p>
       <p v-else-if="!loading" class="cg-none">这个商品没有可以调整的规格。</p>
 
       <div v-if="visible.length > 0" v-loading="quoting" class="cg-box">
         <p v-if="!changed" class="sc-muted">改动上面的规格后，这里显示费用。</p>
+        <div v-else-if="blockedBy" class="cg-block" role="alert">
+          <b>{{ blockedBy.message }}</b>
+          <p>{{ blockedBy.hint }}</p>
+        </div>
         <p v-else-if="error" class="cg-err">{{ error }}</p>
         <template v-else-if="isUp && up">
           <div class="cg-kv">
@@ -289,6 +352,31 @@ async function submit() {
 </template>
 
 <style scoped>
+.cg-locked {
+  padding: 6px 0;
+}
+
+.cg-locked .sc-small {
+  margin-left: 8px;
+}
+
+.cg-block {
+  padding: 18px 4px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.cg-block b {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cg-block p {
+  color: hsl(var(--muted-foreground));
+}
+
 .cg {
   min-height: 160px;
   font-size: 14px;
@@ -296,6 +384,10 @@ async function submit() {
 
 .cg-who {
   margin-bottom: 14px;
+}
+
+.cg-off {
+  margin: -8px 0 14px;
 }
 
 .cg-row {

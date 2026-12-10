@@ -6,20 +6,21 @@
 // 前端拼不出像样的卡片。这里一次查齐，前端只管渲染。
 //
 // 只返回**能买**的商品：上架 + 至少一个启用且带计费周期的计价方案。没有计价方案
-// （或方案没填周期）的商品点进去也下不了单，摆出来只会制造报错。
+// （或方案没填周期）的商品点进去也下不了单，摆出来只会制造报错。所在分类被删 / 停用 / 上级停用的
+// 也不返回（2.6.0.0 跟进 #14：客户新购会被拦回 60723；以前分类列表里没有它、商品却还列着）。
+// 这个接口只给买家用（控制台 / 访客选购、概览页推荐、经典版选购、官网「产品」），后台代客下单选商品走
+// 管理端商品列表，不受影响。
 //
 // 分类最多两级：返回扁平列表（一级后面紧跟它的子分类），带 parent_id 由前端组树；
 // count 是子树口径（自身 + 子分类的可售商品），组装规则见 product_service.BuildCategoryNav。
 package catalog
 
 import (
-	"Printf/backend_template/pkg/money"
 	"context"
-	"github.com/shopspring/decimal"
 	"strconv"
 	"strings"
 
-	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/service/product_service"
 	"Printf/backend_template/biz/utils"
@@ -88,6 +89,7 @@ func buildOverview(ctx context.Context) (*overview, int) {
 		  AND EXISTS (SELECT 1 FROM pricing_plans pp
 		              WHERE pp.product_id = p.id AND pp.status = 1 AND pp.deleted_at IS NULL
 		                AND COALESCE(pp.billing_cycle,'') <> '')
+		  AND `+repo.BuyerVisibleProductCond("p.category_id")+`
 		ORDER BY p.sort_order ASC, p.id ASC`)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "catalog overview: 查询商品失败: %v", err)
@@ -118,13 +120,14 @@ func buildOverview(ctx context.Context) (*overview, int) {
 		hlog.CtxErrorf(ctx, "catalog overview: 读取商品失败: %v", rowsErr)
 		return nil, code.DBQueryFailed
 	}
-	// 起价 = 基础价 + 每个计价项的最低档：跟随上游的商品基础价是 0、钱全在档位里，
-	// 只看 base_price 目录上就是「$0 起」。
-	if entry := entryPrices(ctx, ids); len(entry) > 0 {
+	// 起价 = 基础价 + 每个计价项的最低档 + 必选的随周期附加项：跟随上游的商品基础价是 0、
+	// 钱全在档位里，只看 base_price 目录上就是「$0 起」。口径见 pricing_service.EntryPrices，
+	// 官网、商店卡片用的是同一份。
+	if entry := pricing_service.EntryPrices(ctx, ids); len(entry) > 0 {
 		for i := range out.Products {
 			if e, ok := entry[out.Products[i].Id]; ok {
-				out.Products[i].Price = trimPrice(e.price)
-				out.Products[i].Cycle = cycleLabel(e.cycle)
+				out.Products[i].Price = trimPrice(e.Price)
+				out.Products[i].Cycle = cycleLabel(e.Cycle)
 			}
 		}
 	}
@@ -184,12 +187,24 @@ func categoryTaglines(ctx context.Context) map[int64]string {
 	out := map[int64]string{}
 	if wl := loadHomeProducts(ctx); wl != nil {
 		for _, c := range wl.Categories {
-			if c.Tagline != "" {
-				out[c.Id] = c.Tagline
+			if t := firstTaglineLine(c.Tagline); t != "" {
+				out[c.Id] = t
 			}
 		}
 	}
 	return out
+}
+
+// firstTaglineLine 分类标语的第一行。后台「官网商品」里的分类说明可以写多行：第一行是一句话说明，
+// 后面几行是官网分类介绍卡上的要点（sitecms.splitTagline）。目录页只拿它当副标题，只给第一行——
+// 以前只能写一行，老的调用方看到的形状不变；多行原样给出去会被页面挤成一行。
+func firstTaglineLine(t string) string {
+	for _, l := range strings.Split(strings.ReplaceAll(t, "\r\n", "\n"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
 }
 
 func trimPrice(s string) string {
@@ -227,195 +242,4 @@ func cycleLabel(c string) string {
 		return "一次性"
 	}
 	return c
-}
-
-type entryPrice struct{ price, cycle string }
-
-// entryPrices 每个商品的最低整机价：各方案里取 (基础价 + Σ 计价项最低价) 最小的那个。
-// 计价项最低价见 entryPart。
-func entryPrices(ctx context.Context, ids []int64) map[int64]entryPrice {
-	out := map[int64]entryPrice{}
-	if len(ids) == 0 {
-		return out
-	}
-	type plan struct {
-		productID int64
-		cycle     string
-		total     decimal.Decimal
-	}
-	plans := map[int64]*plan{}
-	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT id, product_id, COALESCE(billing_cycle,''), base_price::text FROM pricing_plans
-		WHERE product_id = ANY($1) AND status = 1 AND deleted_at IS NULL AND COALESCE(billing_cycle,'') <> ''`, ids)
-	if err != nil {
-		return out
-	}
-	for rows.Next() {
-		var id, pid int64
-		var cyc, base string
-		if rows.Scan(&id, &pid, &cyc, &base) == nil {
-			plans[id] = &plan{productID: pid, cycle: cyc, total: money.Parse(base)}
-		}
-	}
-	rows.Close()
-	if len(plans) == 0 {
-		return out
-	}
-	planIDs := make([]int64, 0, len(plans))
-	for id := range plans {
-		planIDs = append(planIDs, id)
-	}
-	// 带显示条件的规格（按线路出的带宽档 bw / bw_l2 …）互斥：同一规格名下只有一份会生效，
-	// 起价里按「同名取最低」算一份，不能每条线路都加一遍。
-	rows, err = globals.DB.Pool.Query(ctx, `
-		SELECT pi.id, pi.plan_id, pi.price_type, pi.unit_price::text, pi.min_quantity,
-		       COALESCE(st.name, ''),
-		       (st.depends_on IS NOT NULL AND st.depends_on::text NOT IN ('null', '{}')),
-		       COALESCE(st.input_type, ''), COALESCE(st.min_value::text, '')
-		FROM pricing_items pi
-		JOIN pricing_plans pp ON pp.id = pi.plan_id
-		LEFT JOIN spec_templates st ON st.product_id = pp.product_id AND st.code = pi.spec_code AND st.deleted_at IS NULL
-		WHERE pi.plan_id = ANY($1)`, planIDs)
-	if err != nil {
-		return out
-	}
-	type row struct {
-		id, planID  int64
-		specName    string
-		conditional bool
-		it          entryItem
-	}
-	var items []*row
-	byID := map[int64]*row{}
-	var tieredIDs []int64
-	for rows.Next() {
-		r := &row{}
-		var unit, inputType, specMin string
-		if rows.Scan(&r.id, &r.planID, &r.it.priceType, &unit, &r.it.minQty, &r.specName, &r.conditional, &inputType, &specMin) != nil {
-			continue
-		}
-		if plans[r.planID] == nil {
-			continue
-		}
-		r.it.unit = money.Parse(unit)
-		r.it.numeric = numericInput[inputType]
-		if r.it.numeric && specMin != "" {
-			v := money.Parse(specMin)
-			r.it.specMin = &v
-		}
-		items = append(items, r)
-		byID[r.id] = r
-		if r.it.priceType == "tiered" {
-			tieredIDs = append(tieredIDs, r.id)
-		}
-	}
-	rows.Close()
-	if len(tieredIDs) > 0 {
-		trows, err := globals.DB.Pool.Query(ctx, `
-			SELECT pricing_item_id, tier_start::text, tier_end::text, unit_price::text, flat_fee::text
-			FROM pricing_tiers WHERE pricing_item_id = ANY($1) ORDER BY pricing_item_id, tier_start`, tieredIDs)
-		if err != nil {
-			return out
-		}
-		for trows.Next() {
-			var t entity.PricingTier
-			if trows.Scan(&t.PricingItemId, &t.TierStart, &t.TierEnd, &t.UnitPrice, &t.FlatFee) != nil {
-				continue
-			}
-			if r := byID[t.PricingItemId]; r != nil {
-				r.it.tiers = append(r.it.tiers, t)
-			}
-		}
-		trows.Close()
-	}
-	type condKey struct {
-		planID int64
-		name   string
-	}
-	condMin := map[condKey]decimal.Decimal{}
-	for _, r := range items {
-		p := plans[r.planID]
-		part := entryPart(r.it)
-		if r.conditional && r.specName != "" {
-			k := condKey{r.planID, r.specName}
-			if cur, ok := condMin[k]; !ok || part.LessThan(cur) {
-				condMin[k] = part
-			}
-			continue
-		}
-		p.total = p.total.Add(part)
-	}
-	for k, part := range condMin {
-		if p := plans[k.planID]; p != nil {
-			p.total = p.total.Add(part)
-		}
-	}
-	for _, p := range plans {
-		cur, ok := out[p.productID]
-		if !ok || p.total.LessThan(money.Parse(cur.price)) {
-			out[p.productID] = entryPrice{price: p.total.StringFixed(2), cycle: p.cycle}
-		}
-	}
-	return out
-}
-
-// numericInput 数值型规格的输入方式（与 upstream_resync_pending 扫旧取值同一组）。
-var numericInput = map[string]bool{"number": true, "slider": true, "input": true}
-
-// entryItem 起价用到的一条计价项。
-type entryItem struct {
-	priceType string
-	unit      decimal.Decimal
-	minQty    int
-	tiers     []entity.PricingTier // tiered 才有，按 tier_start 升序
-	numeric   bool                 // 规格是数值型（数据盘、系统盘……）
-	specMin   *decimal.Decimal     // 数值型规格模板的下限，没配为 nil
-}
-
-// entryPart 一条计价项在「最便宜的配置」里的价。
-//
-//   - 数值型规格：按最小可选量算，量的取法与 calculate_price 一致——下限 >0 用下限；
-//     下限为 0 / 没配时按计价项 min_quantity（0 就是 0）。以前阶梯一律取最低一档起始量，
-//     魔方 V10 的数据盘区间从 1GB 起、下限却是 0（= 不加），起价就按 1GB 多算了一份：
-//     客户卡片「¥50.25 起」，点进去默认配置 ¥50.00。
-//   - 下拉规格（tier_start 是选项值不是数量）：各档里最便宜的一档。
-//   - 按量：数值型同上；其余至少 1 份（原口径）。固定：单价。
-func entryPart(it entryItem) decimal.Decimal {
-	switch it.priceType {
-	case "fixed":
-		return it.unit
-	case "tiered":
-		if it.numeric {
-			return pricing_service.TieredSubtotal(it.tiers, entryQty(it), it.unit)
-		}
-		var low *decimal.Decimal
-		for _, t := range it.tiers {
-			v := money.Parse(t.FlatFee).Add(money.Parse(t.UnitPrice).Mul(money.Parse(t.TierStart)))
-			if low == nil || v.LessThan(*low) {
-				low = &v
-			}
-		}
-		if low == nil {
-			return decimal.Zero
-		}
-		return *low
-	default: // per_unit
-		if it.numeric {
-			return it.unit.Mul(entryQty(it))
-		}
-		q := it.minQty
-		if q < 1 {
-			q = 1
-		}
-		return it.unit.Mul(decimal.NewFromInt(int64(q)))
-	}
-}
-
-// entryQty 数值型规格的最小可选量：前端按下限填，下限不是正数时询价按 min_quantity 算
-// （calculate_price：qty 不为正就取 MinQuantity）。
-func entryQty(it entryItem) decimal.Decimal {
-	if it.specMin != nil && it.specMin.IsPositive() {
-		return *it.specMin
-	}
-	return decimal.NewFromInt(int64(it.minQty))
 }

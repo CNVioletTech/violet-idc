@@ -2,9 +2,8 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button
+      <el-button type="primary" plain
         v-permission="'admin:orders:post'"
-        type="primary"
         @click="createVisible = true"
         >{{ $t('新建订单') }}</el-button
       >
@@ -36,11 +35,32 @@
               @keyup.enter="reload"
               @clear="reload"
             />
+            <!-- 按用户 ID 查（需求 #11）：就是「租户」列名字下面的那个 ID；可以和订单号、状态一起筛 -->
+            <el-input
+              v-model="where.user_id"
+              class="ord-user-id"
+              :placeholder="$t('用户 ID')"
+              clearable
+              maxlength="18"
+              :formatter="digitsOnly"
+              :parser="digitsOnly"
+              style="width: 120px"
+              @keyup.enter="reload"
+              @clear="reload"
+            />
             <el-button type="primary" @click="reload">{{
               $t('查询')
             }}</el-button>
             <el-button @click="resetWhere">{{ $t('重置') }}</el-button>
           </el-space>
+        </template>
+        <!-- 租户：名字点了去用户详情，下面小字「ID n」（需求 #11） -->
+        <template #tenant="{ row }">
+          <TenantCell
+            :name="row.tenant_name"
+            :tenant-id="row.tenant_id"
+            :user-id="row.user_id"
+          />
         </template>
         <template #orderType="{ row }">
           <el-tag size="small" effect="plain">{{
@@ -161,6 +181,8 @@
   import OrderDetailModal from '@/components/smart/OrderDetailModal.vue';
   import AdminCreateOrderModal from '@/components/smart/AdminCreateOrderModal.vue';
   import AdminAdjustOrderModal from '@/components/smart/AdminAdjustOrderModal.vue';
+  import TenantCell from '@/components/smart/TenantCell.vue';
+  import { digitsOnly } from '#/admin/instance-list';
 
   defineOptions({ name: 'FinanceOrders' });
 
@@ -203,17 +225,24 @@
   const tableRef = ref<any>(null);
   // 地址上带 ?order_no= 时先按这个订单号筛（顶栏搜索点进来的）
   const route = useRoute();
-  const where = reactive<{ order_no?: string; status?: number }>({
+  const where = reactive<{
+    order_no?: string;
+    status?: number;
+    /** 按用户 ID 查：输入框里只留数字，所以是字符串 */
+    user_id?: string;
+  }>({
     order_no: (route.query.order_no as string) || undefined
   });
 
   const columns = computed<Columns>(() => [
     { prop: 'order_no', label: t('订单号'), minWidth: 180 },
     {
-      prop: 'tenant_name',
+      columnKey: 'tenant',
       label: t('租户'),
-      minWidth: 110,
-      formatter: (r: any) => r.tenant_name || `#${r.tenant_id}`
+      minWidth: 120,
+      slot: 'tenant',
+      // 这一格是两行（名字 + ID），名字自己截断并带 title，不用表格的溢出提示
+      showOverflowTooltip: false
     },
     {
       prop: 'product_name',
@@ -293,6 +322,7 @@
   const resetWhere = () => {
     where.order_no = undefined;
     where.status = undefined;
+    where.user_id = undefined;
     reload();
   };
 

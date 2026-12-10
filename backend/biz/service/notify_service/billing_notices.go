@@ -40,6 +40,12 @@ func fromBillingEvent(ctx context.Context, subject string, payload []byte) *Noti
 		vars = map[string]string{
 			"name": asString(p["name"]),
 			"days": fmt.Sprint(asInt64(p["days_left"])),
+			// renew_notice 所在线路关了「续费」时才有内容（第三步一期），平时是空串
+			"renew_notice": "",
+		}
+		if b, _ := p["renew_disabled"].(bool); b {
+			vars["renew_notice"] = i18n.T(lang, "notice.service_expiring.renew_notice",
+				map[string]string{"route": asString(p["route_name"])})
 		}
 	case mq.SubjectAccountLowBalance:
 		key = "low_balance"
@@ -60,13 +66,19 @@ func fromBillingEvent(ctx context.Context, subject string, payload []byte) *Noti
 		return nil
 	}
 
-	return &Notice{
+	n := &Notice{
 		TenantID: tenantID,
 		Event:    subject,
 		Subject:  i18n.T(lang, "notice."+key+".subject", vars),
 		Content:  i18n.T(lang, "notice."+key+".content", vars),
 		Vars:     vars,
 	}
+	// 线路停止续费的说明：接在正文后面（站内信、没有模板的渠道直接用 Content）；
+	// 邮件 / 短信模板没写 {renew_notice} 的，在 resolveOutbound 里补（见 appendRenewNotice）
+	if rn := vars["renew_notice"]; rn != "" {
+		n.Content += "\n\n" + rn
+	}
+	return n
 }
 
 // localeOfTenant 取租户的语言偏好；查不到按默认语言，不因此中断通知。

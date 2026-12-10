@@ -17,6 +17,7 @@ const (
 	FapiaoNotPending          = 66115 // 申请不是待开票状态
 	FapiaoIssueFailed         = 66116 // 开票失败
 	FapiaoIssueInfoRequired   = 66117 // 请填写电子发票地址或快递信息
+	FapiaoFileURLInvalid      = 66118 // 发票文件地址不正确：只支持 http / https 开头、带域名的完整地址
 
 	FapiaoUserIdentityMissing = 66190 // 用户身份缺失
 )

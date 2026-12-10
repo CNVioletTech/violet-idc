@@ -62,10 +62,10 @@
   type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger';
   const rnStatus = computed<{ text: string; type: TagType }>(() => {
     const st = Number(tenant.value.real_name_status);
-    if (st === 1) return { text: t('已认证'), type: 'success' };
+    if (st === 1) return { text: t('已实名'), type: 'success' };
     if (st === 2) return { text: t('审核中'), type: 'warning' };
     if (st === 3) return { text: t('认证失败'), type: 'danger' };
-    return { text: t('未认证'), type: 'warning' };
+    return { text: t('未实名'), type: 'warning' };
   });
 
   /** 姓名脱敏：保留首字，其余打星（企业名不打） */

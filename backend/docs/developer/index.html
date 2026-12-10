@@ -277,14 +277,15 @@ pre{border-radius:10px;background:#060a1c}
 
 <h3>商品目录</h3>
 <div class="tbl"><table><thead><tr><th>接口</th><th>说明</th></tr></thead><tbody>
-<tr><td class="f">GET /api/v1/products</td><td>全部上架商品列表，支持查询参数 <code>page</code>、<code>limit</code>、<code>name</code>、<code>category_id</code>、<code>resource_type_id</code>，按 <code>sort_order DESC, id DESC</code> 排序，只返回上架商品的公开基础字段（不含开通参数）。匿名可用。</td></tr>
+<tr><td class="f">GET /api/v1/products</td><td>全部上架商品列表，支持查询参数 <code>page</code>、<code>limit</code>、<code>name</code>、<code>category_id</code>、<code>resource_type_id</code>，按 <code>sort_order DESC, id DESC</code> 排序，只返回上架商品的公开基础字段（不含开通参数）；所在分类被删、停用或上级分类停用的商品不返回（2.6.0.0 起）。匿名可用。</td></tr>
 <tr><td class="f">GET /api/v1/resource-domains</td><td>启用中的资源域（地域 / 可用区）树。</td></tr>
 <tr><td class="f">GET /api/v1/currencies</td><td>启用的币种与汇率。</td></tr>
-<tr><td class="f">GET /api/v1/payment-methods</td><td>启用的支付方式 <code>{name, title, manual}</code>，不含任何配置。</td></tr>
+<tr><td class="f">GET /api/v1/payment-methods</td><td>启用的支付方式 <code>{name, title, manual, product, available, hint}</code>，不含任何配置。可带 <code>?scene=pc|mobile|wechat|alipay</code>（设备场景，不带按 User-Agent 推）：支付宝 / 微信按后台勾选的支付产品回这台设备上会用哪种（<code>product</code>）；一种能用的都没有时 <code>available=false</code>，<code>hint</code> 是给客户看的原因，主题应置灰该渠道。</td></tr>
 <tr><td class="f">GET /api/v1/kb/articles · /kb/articles/:id</td><td>知识库文章列表 / 详情。</td></tr>
 <tr><td class="f">GET /api/v1/ticket-categories</td><td>工单分类。</td></tr>
 <tr><td class="f">GET /api/v1/dict/:type</td><td>字典项（如状态文案）。</td></tr>
 </tbody></table></div>
+<div class="callout"><span class="t">主题自己做付款页时</span><p>充值 <code>POST /api/v1/asset-accounts/recharge</code> 与订单支付 <code>POST /api/v1/orders/:id/pay</code> 请带上 <code>scene</code>（同上）和 <code>page_url</code>（当前页地址，须是本站地址），应答按 <code>pay_mode</code> 处理：<code>redirect</code> 整页跳 <code>pay_url</code>；<code>qrcode</code> 把 <code>qr_content</code> 画成二维码并轮询结果；<code>manual</code> 显示付款指引；<code>paid</code> 已付清；<code>oauth</code> 整页跳 <code>pay_url</code> 做微信网页授权，回到 <code>page_url</code> 后把地址栏里的 <code>code</code>（<code>state=smartpay</code>）作为 <code>oauth_code</code> 再调一次；<code>jsapi</code> 把 <code>jsapi_params</code> 交给 <code>WeixinJSBridge.invoke('getBrandWCPayRequest', …)</code>；<code>open_in_browser</code> 这里付不了（微信里拦支付宝页面），显示 <code>instructions</code> 让客户换到浏览器，没有建支付单。授权失效时接口回业务码 <code>60815</code>，提示客户重新点击支付。<code>pay_product</code> 是实际用的支付产品。到账一律以轮询支付单 / 订单状态为准。</p></div>
 <div class="callout"><span class="t">需要登录态的商城功能</span><p>商品详情 <code>GET /api/v1/products/:id</code>、镜像、试算 <code>POST /api/v1/pricing/calculate</code>、购物车、下单、支付都要求用户 JWT（<code>Authorization: Bearer</code>），主题应引导用户先登录。登录、注册、验证码、发送验证码接口都在 <code>/api/v1/auth/*</code>，均有 IP 限流。未登录调用这些接口得到的是业务码（购物车 <code>66790</code>、订单 <code>60750</code>），不是 HTTP 401。</p></div>
 </section>
 <section id="plugins">
@@ -475,6 +476,7 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <tr><td class="f">60706</td><td>订单状态不允许该操作</td></tr>
 <tr><td class="f">60708</td><td>订单已过期</td></tr>
 <tr><td class="f">60710</td><td>支付订单失败</td></tr>
+<tr><td class="f">60815</td><td>微信授权已失效，请重新点击支付（JSAPI 网页授权回来的 code 无效 / 已用过 / 过期，客户重新点支付会重新授权；充值、订单支付都可能回）</td></tr>
 <tr><td class="f">60720 / 60721</td><td>无效的订单类型 / 订单明细为空</td></tr>
 <tr><td class="f">60722</td><td>无效的商品 ID</td></tr>
 <tr><td class="f">60723</td><td>商品不可购买</td></tr>

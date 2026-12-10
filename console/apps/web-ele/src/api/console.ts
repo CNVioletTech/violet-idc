@@ -1,4 +1,5 @@
 import { requestClient } from '#/api/request';
+import { buyableProducts } from '#/utils/catalog-visible';
 
 /** 客户首页的汇总数字（GET /v1/tenants/dashboard） */
 export interface TenantDashboard {
@@ -8,7 +9,7 @@ export interface TenantDashboard {
   expiring_service_count: number;
   pending_invoice_amount: string;
   pending_invoice_count: number;
-  /** 0 未认证 1 已认证 2 审核中 3 认证失败 */
+  /** 0 未实名 1 已实名 2 审核中 3 认证失败 */
   real_name_status: number;
   total_balance: string;
 }
@@ -122,7 +123,7 @@ export async function getCartCount() {
   return Number(data?.count ?? data?.list?.length ?? 0);
 }
 
-/** 商品目录：分类 + 商品。用它把实例按分类归到产品线 */
+/** 商品目录：分类 + 在售商品。概览页拿它给还没买过东西的客户推荐商品 */
 export interface CatalogOverview {
   categories: Array<{ code?: string; id: number; name: string }>;
   products: Array<{
@@ -139,13 +140,18 @@ export interface CatalogOverview {
   }>;
 }
 
+/**
+ * 分类被删、被停用（或上级停用）的商品不能新购，不推荐给客户：2.6.0.0 的后端已经不给了，
+ * 这里再滤一遍只是为了连着老后端时一样对（老后端还给，见 utils/catalog-visible.ts）。
+ */
 export async function getCatalogOverview() {
   const data = await requestClient.get<CatalogOverview>(
     '/v1/catalog/overview',
     { silent: true } as any,
   );
+  const categories = data?.categories ?? [];
   return {
-    categories: data?.categories ?? [],
-    products: data?.products ?? [],
+    categories,
+    products: buyableProducts(categories, data?.products ?? []),
   };
 }

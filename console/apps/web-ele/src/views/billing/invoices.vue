@@ -29,6 +29,12 @@ import { usePaged } from './parts/use-paged';
  */
 const tab = ref<'requests' | 'titles'>('requests');
 
+/** 开票文件地址：只有 http(s) 开头的才当下载链接，别的按纯文本显示（不让别的协议的地址变成可点的链接） */
+const fileLink = (url?: string) => {
+  const v = (url ?? '').trim();
+  return /^https?:\/\//i.test(v) ? v : '';
+};
+
 const { limit, load, loading, page, rows, total } = usePaged<InvoiceRequest>(
   (p, l) => listInvoiceRequests(p, l),
 );
@@ -290,14 +296,20 @@ onMounted(() => {
                 <td>
                   <div class="pg-acts">
                     <a
-                      v-if="r.status === 2 && r.file_url"
+                      v-if="r.status === 2 && fileLink(r.file_url)"
                       class="sc-link"
-                      :href="r.file_url"
+                      :href="fileLink(r.file_url)"
                       rel="noopener"
                       target="_blank"
                     >
                       下载
                     </a>
+                    <span
+                      v-else-if="r.status === 2 && r.file_url"
+                      class="sc-small sc-muted pg-file"
+                    >
+                      {{ r.file_url }}
+                    </span>
                     <button
                       v-if="r.status === 1"
                       class="sc-link"
@@ -552,6 +564,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.pg-file {
+  word-break: break-all;
+}
+
 .iv-form {
   grid-template-columns: 84px 1fr;
 }

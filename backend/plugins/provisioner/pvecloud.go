@@ -26,7 +26,6 @@ package provisioner
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +38,7 @@ import (
 
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/httpx"
+	"Printf/backend_template/pkg/netguard"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/bytedance/sonic"
@@ -86,11 +86,11 @@ func (*pvecloudPlugin) Manifest() plugin.Manifest {
 		// 镜像不在这里选：用「同步镜像」把 GET /images?type=template 入库，客户购买页选系统，
 		// 客户选的 os 随 specs["os"] 提升进 Extra["os"]（vm_extras2.go provisionRequestOf）。
 		ProductParamSchema: []plugin.ConfigField{
-			{Key: "region", Label: "区域", Type: plugin.FieldSelect, Remote: true, Help: "PVE Cloud 区域（regions）；只用于筛选节点"},
-			{Key: "node", Label: "节点", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"region"}, Help: "留空由 PVE Cloud 按负载自动调度"},
+			{Key: "region", Label: "区域", Type: plugin.FieldSelect, Remote: true, Placement: plugin.PlacementZone, Help: "PVE Cloud 区域（regions）；只用于筛选节点"},
+			{Key: "node", Label: "节点", Type: plugin.FieldSelect, Remote: true, DependsOn: []string{"region"}, Placement: plugin.PlacementZone, Help: "留空由 PVE Cloud 按负载自动调度"},
 			{Key: "instance_type", Label: "实例类型", Type: plugin.FieldSelect, Default: "kvm", Options: []plugin.Option{{Value: "kvm", Label: "KVM 虚拟机"}, {Value: "lxc", Label: "LXC 容器"}}},
 			{Key: "network_type", Label: "网络类型", Type: plugin.FieldSelect, Default: "vpc", Options: []plugin.Option{{Value: "vpc", Label: "VPC 私网 + NAT"}, {Value: "classic", Label: "经典网络（公网 IP 直通）"}}},
-			{Key: "ip_pool", Label: "公网 IP 池", Type: plugin.FieldSelect, Remote: true, Help: "留空由 PVE Cloud 从任意可用池分配"},
+			{Key: "ip_pool", Label: "公网 IP 池", Type: plugin.FieldSelect, Remote: true, Placement: plugin.PlacementRoute, Help: "留空由 PVE Cloud 从任意可用池分配"},
 			{Key: "remote_port_mode", Label: "远程端口模式", Type: plugin.FieldSelect, Default: "vm", Options: []plugin.Option{{Value: "vm", Label: "VM 内修改端口"}, {Value: "nat", Label: "NAT 端口映射（仅 VPC）"}}},
 			{Key: "retention_days", Label: "终止后保留天数", Type: plugin.FieldNumber, Default: "7", Help: "退订后实例在 PVE Cloud 保留多少天可恢复，0=到期即清理"},
 			{Key: "hostname_prefix", Label: "主机名前缀", Type: plugin.FieldText, Help: "主机名 = 前缀 + 实例编号（客户下单时填了主机名则用客户的）"},
@@ -182,9 +182,10 @@ func (p *pvecloudPlugin) do(ctx context.Context, method, path string, body any, 
 	if idemKey != "" {
 		req.Header.Set("Idempotency-Key", idemKey)
 	}
-	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: httpx.NoRedirect}
+	// 传输层在拨号阶段拦内网地址；跳过证书校验是用户显式开启的
+	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: httpx.NoRedirect, Transport: netguard.PluginTransport()}
 	if p.insecureTLS() {
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // 用户显式开启
+		client.Transport = netguard.PluginTransportInsecure()
 	}
 	resp, err := client.Do(req)
 	if err != nil {

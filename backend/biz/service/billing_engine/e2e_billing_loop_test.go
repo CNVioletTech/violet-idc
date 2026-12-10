@@ -269,9 +269,11 @@ func seedBillingLoop(ctx context.Context, t *testing.T, ts int64) *billingLoopFi
 		   total_recharged, total_consumed, credit_limit, priority, status)
 		 VALUES ($1, 'cash', 'CNY', 'e2e cash', 1000, 0, 1000, 0, 0, 1, 1) RETURNING id`,
 		fx.tenantID).Scan(&fx.accountID))
+	// 没有开通渠道的商品要写 manual：配了一个不存在 / 没启用的插件名，现在按「渠道不可用」
+	// 开通失败（进重试、不激活），而这个用例要的是付款后当场激活
 	must("cloud_resource_type", db.QueryRow(ctx,
 		`INSERT INTO cloud_resource_types (code, name, provisioner_type, sort_order, status)
-		 VALUES ($1, 'E2E CRT', 'e2e', 0, 1) RETURNING id`,
+		 VALUES ($1, 'E2E CRT', 'manual', 0, 1) RETURNING id`,
 		fmt.Sprintf("e2e_crt_%d", ts)).Scan(&fx.crtID))
 	must("product_category", db.QueryRow(ctx,
 		`INSERT INTO product_categories (parent_id, name, code, sort_order, status)

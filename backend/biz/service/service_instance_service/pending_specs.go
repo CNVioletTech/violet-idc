@@ -1,7 +1,6 @@
 package service_instance_service
 
 import (
-	"Printf/backend_template/biz/model/entity"
 	"context"
 
 	"Printf/backend_template/biz/model/repo"
@@ -48,7 +47,7 @@ func ApplyPendingSpecs(ctx context.Context, siID int64) bool {
 	var specs map[string]any
 	if err := sonic.Unmarshal(specsRaw, &specs); err == nil && len(specs) > 0 {
 		if si := repo.NewServiceInstanceRepo().FindByID(ctx, siID); si != nil {
-			syncRemoteOrRetry(ctx, si, VerbChangePlan, entity.TaskVerbChangePlan, "", specs, 0, map[string]any{"specs": specs})
+			SyncRemote(ctx, si, SyncRequest{Verb: VerbChangePlan, Trigger: TriggerDowngrade, Specs: specs})
 		}
 	}
 	return true

@@ -31,11 +31,18 @@ export interface GuestLine {
   billing_cycle: number;
   billing_type: number;
   domain_id?: number;
+  /** 选了线路时的可用区名（只用来显示） */
+  domain_name?: string;
   /** 本地行号：负数，不会和服务端的自增 id 撞上 */
   id: number;
   product_id: number;
   product_name: string;
   quantity: number;
+  /** 选了线路时的地域名（只用来显示） */
+  region_name?: string;
+  /** 商品勾了线路时选的线路（第三步一期）；登录后随这一行推给服务端 */
+  route_id?: number;
+  route_name?: string;
   specs: Record<string, unknown>;
   unit_price: string;
 }
@@ -237,6 +244,7 @@ function payloadOf(l: GuestLine, secrets: Secrets) {
     billing_type: l.billing_type,
     ...(l.domain_id ? { domain_id: l.domain_id } : {}),
     product_id: l.product_id,
+    ...(l.route_id ? { route_id: l.route_id } : {}),
     quantity: l.quantity,
     specs: { ...l.specs, ...secrets[String(l.id)] },
   };

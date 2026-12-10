@@ -9,6 +9,7 @@ import type {
 import { computed, onMounted, reactive, ref } from 'vue';
 
 import {
+  ElAlert,
   ElButton,
   ElDialog,
   ElForm,
@@ -367,257 +368,262 @@ onMounted(async () => {
 
 <template>
   <KitPage>
-    <template #actions>
-      <ElButton @click="load">{{ t('刷新') }}</ElButton>
-      <ElButton
-        v-permission="'admin:product-lines:post'"
-        type="primary"
-        @click="openCreate"
-      >
-        {{ t('新建业务线') }}
-      </ElButton>
-    </template>
-
-    <section class="sc-card pl-intro">
-      <img alt="" :src="art('icons-feature-3')" />
-      <div>
-        <b>{{
+    <!-- 版式照经典版的列表页：卡片顶上一排按钮，下面一条说明，再下面是表格 -->
+    <KitCard class="pl-card" :body-style="{ padding: 0 }">
+      <div class="pl-bar">
+        <ElButton
+          v-permission="'admin:product-lines:post'"
+          type="success"
+          @click="openCreate"
+        >
+          {{ t('新建业务线') }}
+        </ElButton>
+        <ElButton @click="load">{{ t('刷新') }}</ElButton>
+      </div>
+      <ElAlert
+        class="pl-intro"
+        :closable="false"
+        show-icon
+        :title="
           t(
             '客户端按业务线分组：侧栏、「全部产品与服务」、总览「我的产品」都用这里的名称、图标和顺序',
           )
-        }}</b>
-        <p>
-          {{
-            t(
-              '每个开通渠道（资源类型）归到一条业务线，客户只看到业务线，看不到渠道。新加的渠道按对接模块自动归类，不对的话在下面改「归到」。一条线下面没有在售商品、客户也没有实例时，客户端不显示它；域名、企业邮箱装了对应的插件并且可用时才会出现。',
-            )
-          }}
-        </p>
-      </div>
-    </section>
-
-    <KitCard :body-style="{ padding: 0 }">
-      <ElTable
-        v-loading="loading"
-        :data="lines"
-        :expand-row-keys="expanded"
-        row-key="key"
+        "
+        type="info"
       >
-        <ElTableColumn type="expand" width="36">
-          <template #default="{ row }: { row: AdminLine }">
-            <div class="pl-chs">
-              <p v-if="isFixed(row)" class="pl-hint">
-                {{ t('系统自带的业务线，不归开通渠道。') }}
-              </p>
-              <p v-else-if="(row.channels?.length ?? 0) === 0" class="pl-hint">
-                {{
-                  t(
-                    '还没有开通渠道归到这条线，客户端不会出现它。到其他线的渠道里把「归到」改成这条线即可。',
-                  )
-                }}
-              </p>
-              <table v-else class="pl-ch-table">
-                <colgroup>
-                  <col style="width: 34%" />
-                  <col style="width: 16%" />
-                  <col style="width: 12%" />
-                  <col style="width: 8%" />
-                  <col />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>{{ t('开通渠道（资源类型）') }}</th>
-                    <th>{{ t('对接模块') }}</th>
-                    <th class="r">{{ t('在售 / 商品') }}</th>
-                    <th class="r">{{ t('实例') }}</th>
-                    <th>{{ t('归到') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="ch in row.channels" :key="ch.resource_type_id">
-                    <td>
-                      {{ ch.name }}
-                      <span class="pl-sub">rt-{{ ch.resource_type_id }}</span>
-                      <ElTag
-                        v-if="ch.status === 2"
-                        disable-transitions
-                        size="small"
-                        type="info"
-                      >
-                        {{ t('停用') }}
-                      </ElTag>
-                    </td>
-                    <td>{{ ch.provisioner_type || 'manual' }}</td>
-                    <td class="r">
-                      {{ ch.on_sale_count ?? 0 }} / {{ ch.product_count ?? 0 }}
-                    </td>
-                    <td class="r">{{ ch.instance_count ?? 0 }}</td>
-                    <td>
-                      <div class="pl-assign">
-                        <ElSelect
-                          :aria-label="t('「{v1}」归到', { v1: ch.name })"
-                          :disabled="!canAssign || assigning !== 0"
-                          :empty-values="[null, undefined]"
-                          :loading="assigning === ch.resource_type_id"
-                          :model-value="ch.assign === 'manual' ? row.key : ''"
-                          size="small"
-                          style="width: 200px"
-                          @change="(v: string) => assign(ch, v)"
-                        >
-                          <ElOption
-                            :label="
-                              t('自动（{v1}）', {
-                                v1: lineName(ch.auto_line) || t('其他'),
-                              })
-                            "
-                            value=""
-                          />
-                          <ElOption
-                            v-for="l in targets"
-                            :key="l.key"
-                            :label="l.name"
-                            :value="l.key"
-                          />
-                        </ElSelect>
-                        <ElTag
-                          v-if="ch.assign === 'manual'"
-                          disable-transitions
-                          effect="plain"
-                          size="small"
-                          type="warning"
-                        >
-                          {{ t('手动指定') }}
-                        </ElTag>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('业务线')" min-width="220">
-          <template #default="{ row }: { row: AdminLine }">
-            <div class="pl-name">
-              <img alt="" :src="iconSrc(row.icon)" />
-              <div>
-                <b>{{ row.name }}</b>
-                <span class="pl-sub">
-                  {{ row.key
-                  }}<template v-if="isCustom(row)">
-                    · {{ t('管理员自建') }}</template
-                  >
-                </span>
-              </div>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('类型')" width="110">
-          <template #default="{ row }: { row: AdminLine }">
-            <ElTag
-              v-if="isFixed(row)"
-              disable-transitions
-              effect="plain"
-              size="small"
-              type="warning"
-            >
-              {{ t('系统自带') }}
-            </ElTag>
-            <ElTag
-              v-else-if="isCustom(row)"
-              disable-transitions
-              effect="plain"
-              size="small"
-            >
-              {{ t('自建') }}
-            </ElTag>
-            <ElTag
-              v-else
-              disable-transitions
-              effect="plain"
-              size="small"
-              type="info"
-            >
-              {{ t('内置') }}
-            </ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('页面样式')" min-width="120">
-          <template #default="{ row }: { row: AdminLine }">
-            {{ kindText(row.kind) }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn align="right" :label="t('渠道')" width="80">
-          <template #default="{ row }: { row: AdminLine }">
-            <template v-if="isFixed(row)">—</template>
-            <span v-else :class="{ 'pl-zero': !row.channels?.length }">
-              {{ row.channels?.length ?? 0 }}
-            </span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          align="right"
-          :label="t('实例')"
-          prop="instance_count"
-          width="90"
-        />
-        <ElTableColumn :label="t('状态')" min-width="120">
-          <template #default="{ row }: { row: AdminLine }">
-            <ElTag
-              disable-transitions
-              size="small"
-              :type="row.available ? 'success' : 'info'"
-            >
-              {{ row.available ? t('可用') : t('不可用') }}
-            </ElTag>
-            <div v-if="!row.available && row.reason" class="pl-sub">
-              {{ row.reason }}
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          align="right"
-          :label="t('排序')"
-          prop="sort_order"
-          width="80"
-        />
-        <ElTableColumn align="center" :label="t('显示')" width="90">
-          <template #default="{ row }: { row: AdminLine }">
-            <ElSwitch
-              :disabled="toggling === row.key"
-              :model-value="row.visible"
-              @change="(v) => setVisible(row, Boolean(v))"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          align="right"
-          fixed="right"
-          :label="t('操作')"
-          width="130"
+        {{
+          t(
+            '每个开通渠道（资源类型）归到一条业务线，客户只看到业务线，看不到渠道。新加的渠道按对接模块自动归类，不对的话在下面改「归到」。一条线下面没有在售商品、客户也没有实例时，客户端不显示它；域名、企业邮箱装了对应的插件并且可用时才会出现。',
+          )
+        }}
+      </ElAlert>
+      <div class="pl-table">
+        <ElTable
+          v-loading="loading"
+          :data="lines"
+          :expand-row-keys="expanded"
+          row-key="key"
         >
-          <template #default="{ row }: { row: AdminLine }">
-            <ElButton link type="primary" @click="openEdit(row)">
-              {{ t('编辑') }}
-            </ElButton>
-            <ElButton
-              v-if="isCustom(row)"
-              v-permission="'admin:product-lines::delete'"
-              link
-              type="danger"
-              @click="remove(row)"
-            >
-              {{ t('删除') }}
-            </ElButton>
+          <ElTableColumn type="expand" width="36">
+            <template #default="{ row }: { row: AdminLine }">
+              <div class="pl-chs">
+                <p v-if="isFixed(row)" class="pl-hint">
+                  {{ t('系统自带的业务线，不归开通渠道。') }}
+                </p>
+                <p
+                  v-else-if="(row.channels?.length ?? 0) === 0"
+                  class="pl-hint"
+                >
+                  {{
+                    t(
+                      '还没有开通渠道归到这条线，客户端不会出现它。到其他线的渠道里把「归到」改成这条线即可。',
+                    )
+                  }}
+                </p>
+                <table v-else class="pl-ch-table">
+                  <colgroup>
+                    <col style="width: 34%" />
+                    <col style="width: 16%" />
+                    <col style="width: 12%" />
+                    <col style="width: 8%" />
+                    <col />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>{{ t('开通渠道（资源类型）') }}</th>
+                      <th>{{ t('对接模块') }}</th>
+                      <th class="r">{{ t('在售 / 商品') }}</th>
+                      <th class="r">{{ t('实例') }}</th>
+                      <th>{{ t('归到') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="ch in row.channels" :key="ch.resource_type_id">
+                      <td>
+                        {{ ch.name }}
+                        <span class="pl-sub">rt-{{ ch.resource_type_id }}</span>
+                        <ElTag
+                          v-if="ch.status === 2"
+                          disable-transitions
+                          size="small"
+                          type="info"
+                        >
+                          {{ t('停用') }}
+                        </ElTag>
+                      </td>
+                      <td>{{ ch.provisioner_type || 'manual' }}</td>
+                      <td class="r">
+                        {{ ch.on_sale_count ?? 0 }} /
+                        {{ ch.product_count ?? 0 }}
+                      </td>
+                      <td class="r">{{ ch.instance_count ?? 0 }}</td>
+                      <td>
+                        <div class="pl-assign">
+                          <ElSelect
+                            :aria-label="t('「{v1}」归到', { v1: ch.name })"
+                            :disabled="!canAssign || assigning !== 0"
+                            :empty-values="[null, undefined]"
+                            :loading="assigning === ch.resource_type_id"
+                            :model-value="ch.assign === 'manual' ? row.key : ''"
+                            size="small"
+                            style="width: 200px"
+                            @change="(v: string) => assign(ch, v)"
+                          >
+                            <ElOption
+                              :label="
+                                t('自动（{v1}）', {
+                                  v1: lineName(ch.auto_line) || t('其他'),
+                                })
+                              "
+                              value=""
+                            />
+                            <ElOption
+                              v-for="l in targets"
+                              :key="l.key"
+                              :label="l.name"
+                              :value="l.key"
+                            />
+                          </ElSelect>
+                          <ElTag
+                            v-if="ch.assign === 'manual'"
+                            disable-transitions
+                            effect="plain"
+                            size="small"
+                            type="warning"
+                          >
+                            {{ t('手动指定') }}
+                          </ElTag>
+                        </div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('业务线')" min-width="220">
+            <template #default="{ row }: { row: AdminLine }">
+              <div class="pl-name">
+                <img alt="" :src="iconSrc(row.icon)" />
+                <div>
+                  <b>{{ row.name }}</b>
+                  <span class="pl-sub">
+                    {{ row.key
+                    }}<template v-if="isCustom(row)">
+                      · {{ t('管理员自建') }}</template
+                    >
+                  </span>
+                </div>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('类型')" width="110">
+            <template #default="{ row }: { row: AdminLine }">
+              <ElTag
+                v-if="isFixed(row)"
+                disable-transitions
+                effect="plain"
+                size="small"
+                type="warning"
+              >
+                {{ t('系统自带') }}
+              </ElTag>
+              <ElTag
+                v-else-if="isCustom(row)"
+                disable-transitions
+                effect="plain"
+                size="small"
+              >
+                {{ t('自建') }}
+              </ElTag>
+              <ElTag
+                v-else
+                disable-transitions
+                effect="plain"
+                size="small"
+                type="info"
+              >
+                {{ t('内置') }}
+              </ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="t('页面样式')" min-width="120">
+            <template #default="{ row }: { row: AdminLine }">
+              {{ kindText(row.kind) }}
+            </template>
+          </ElTableColumn>
+          <ElTableColumn align="right" :label="t('渠道')" width="80">
+            <template #default="{ row }: { row: AdminLine }">
+              <template v-if="isFixed(row)">—</template>
+              <span v-else :class="{ 'pl-zero': !row.channels?.length }">
+                {{ row.channels?.length ?? 0 }}
+              </span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            align="right"
+            :label="t('实例')"
+            prop="instance_count"
+            width="90"
+          />
+          <ElTableColumn :label="t('状态')" min-width="120">
+            <template #default="{ row }: { row: AdminLine }">
+              <ElTag
+                disable-transitions
+                size="small"
+                :type="row.available ? 'success' : 'info'"
+              >
+                {{ row.available ? t('可用') : t('不可用') }}
+              </ElTag>
+              <div v-if="!row.available && row.reason" class="pl-sub">
+                {{ row.reason }}
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            align="right"
+            :label="t('排序')"
+            prop="sort_order"
+            width="80"
+          />
+          <ElTableColumn align="center" :label="t('显示')" width="90">
+            <template #default="{ row }: { row: AdminLine }">
+              <ElSwitch
+                :disabled="toggling === row.key"
+                :model-value="row.visible"
+                @change="(v) => setVisible(row, Boolean(v))"
+              />
+            </template>
+          </ElTableColumn>
+          <ElTableColumn
+            align="right"
+            fixed="right"
+            :label="t('操作')"
+            width="130"
+          >
+            <template #default="{ row }: { row: AdminLine }">
+              <ElButton link type="primary" @click="openEdit(row)">
+                {{ t('编辑') }}
+              </ElButton>
+              <ElButton
+                v-if="isCustom(row)"
+                v-permission="'admin:product-lines::delete'"
+                link
+                type="danger"
+                @click="remove(row)"
+              >
+                {{ t('删除') }}
+              </ElButton>
+            </template>
+          </ElTableColumn>
+          <template #empty>
+            <div class="kit-empty">
+              <img alt="" :src="art('icons-product-1')" />
+              <p>{{ t('还没有业务线') }}</p>
+            </div>
           </template>
-        </ElTableColumn>
-        <template #empty>
-          <div class="kit-empty">
-            <img alt="" :src="art('icons-product-1')" />
-            <p>{{ t('还没有业务线') }}</p>
-          </div>
-        </template>
-      </ElTable>
+        </ElTable>
+      </div>
     </KitCard>
     <p class="pl-foot">
       {{
@@ -777,30 +783,24 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.pl-intro {
+.pl-bar {
   display: flex;
-  gap: 14px;
+  gap: 8px;
   align-items: center;
-  padding: 14px 18px;
-  margin-bottom: 12px;
+  padding: 16px 20px 12px;
 }
 
-.pl-intro img {
-  flex: none;
-  width: 52px;
-  height: 52px;
-  object-fit: contain;
+.pl-bar .el-button + .el-button {
+  margin-left: 0;
 }
 
-.pl-intro b {
-  font-size: 14px;
-  font-weight: 600;
+.pl-intro {
+  width: auto;
+  margin: 0 20px 12px;
 }
 
-.pl-intro p {
-  margin-top: 2px;
-  font-size: 13px;
-  color: #6a7181;
+.pl-table {
+  padding: 0 20px 16px;
 }
 
 .pl-name {
@@ -824,7 +824,7 @@ onMounted(async () => {
 .pl-sub {
   margin: 0 4px;
   font-size: 12px;
-  color: #6a7181;
+  color: var(--k-ink-3, #6a7181);
 }
 
 .pl-name .pl-sub {
@@ -832,7 +832,7 @@ onMounted(async () => {
 }
 
 .pl-zero {
-  color: #9aa0ad;
+  color: var(--el-text-color-placeholder, #9aa0ad);
 }
 
 .pl-chs {
@@ -845,22 +845,22 @@ onMounted(async () => {
   font-size: 13px;
   table-layout: fixed;
   border-collapse: collapse;
-  border: 1px solid #e3e6ec;
+  border: 1px solid hsl(var(--border));
   border-radius: 6px;
 }
 
 .pl-ch-table th {
   padding: 6px 10px;
-  font-weight: 500;
-  color: #6a7181;
+  font-weight: 600;
+  color: var(--k-ink-3, #6a7181);
   text-align: left;
   white-space: nowrap;
-  background: #f7f8fa;
+  background: var(--k-head, #f7f8fa);
 }
 
 .pl-ch-table td {
   padding: 7px 10px;
-  border-top: 1px solid #eef0f4;
+  border-top: 1px solid var(--k-line-2, #eef0f4);
 }
 
 .pl-ch-table .r {
@@ -877,7 +877,7 @@ onMounted(async () => {
 .pl-foot {
   margin-top: 10px;
   font-size: 12px;
-  color: #6a7181;
+  color: var(--k-ink-3, #6a7181);
 }
 
 .pl-edit {
@@ -891,7 +891,7 @@ onMounted(async () => {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.6;
-  color: #6a7181;
+  color: var(--k-ink-3, #6a7181);
 }
 
 .pl-styles {
@@ -906,8 +906,8 @@ onMounted(async () => {
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
-  background: #fff;
-  border: 1px solid #e3e6ec;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
   border-radius: 6px;
 }
 
@@ -929,13 +929,13 @@ onMounted(async () => {
 
 .pl-styles span {
   font-size: 12px;
-  color: #6a7181;
+  color: var(--k-ink-3, #6a7181);
 }
 
 .pl-modes {
   display: inline-flex;
   padding: 2px;
-  background: #eef0f4;
+  background: var(--k-line-2, #eef0f4);
   border-radius: 6px;
 }
 
@@ -943,7 +943,7 @@ onMounted(async () => {
   height: 28px;
   padding: 0 14px;
   font-size: 13px;
-  color: #6a7181;
+  color: var(--k-ink-3, #6a7181);
   cursor: pointer;
   background: none;
   border: 0;
@@ -952,8 +952,8 @@ onMounted(async () => {
 
 .pl-modes button.on {
   font-weight: 600;
-  color: #171a21;
-  background: #fff;
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
   box-shadow: 0 1px 2px rgb(23 26 33 / 12%);
 }
 
@@ -972,8 +972,8 @@ onMounted(async () => {
   height: 52px;
   padding: 0;
   cursor: pointer;
-  background: #fff;
-  border: 1px solid #e3e6ec;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
   border-radius: 8px;
 }
 
@@ -1006,7 +1006,7 @@ onMounted(async () => {
   width: 52px;
   height: 52px;
   object-fit: contain;
-  border: 1px solid #e3e6ec;
+  border: 1px solid hsl(var(--border));
   border-radius: 8px;
 }
 
@@ -1029,7 +1029,7 @@ onMounted(async () => {
   align-items: center;
   align-self: start;
   padding: 14px 12px;
-  background: #f4f5f7;
+  background: var(--el-fill-color-light, #f4f5f7);
   border-radius: 8px;
 }
 
@@ -1069,8 +1069,8 @@ onMounted(async () => {
   align-items: flex-start;
   width: 100%;
   padding: 12px 14px;
-  background: #fff;
-  border: 1px solid #e3e6ec;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
   border-radius: 8px;
 }
 

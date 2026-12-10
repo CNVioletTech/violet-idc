@@ -74,18 +74,81 @@
             </div>
           </div>
           <div class="kit-hero__ops">
-            <el-button :disabled="inst.status === 4" @click="openEdit">{{
+            <el-button plain :disabled="inst.status === 4" @click="openEdit">{{
               $t('备注 / 自动续费')
             }}</el-button>
-            <el-button :disabled="inst.status === 4" @click="openTransfer">{{
+            <el-button plain :disabled="inst.status === 4" @click="openTransfer">{{
               $t('转移租户')
             }}</el-button>
             <el-button @click="reloadAll">{{ $t('刷新') }}</el-button>
           </div>
         </section>
 
+        <!-- 待开通的实例（多半是手工交付）：客户选的地域 / 可用区 / 线路放在最上面，照它去开机（第三步一期） -->
+        <el-alert
+          v-if="inst.status === 0 && (inst.route_name || inst.domain_name)"
+          class="inst-place-alert"
+          :closable="false"
+          show-icon
+          type="warning"
+        >
+          <template #title>
+            {{
+              t('待开通：客户选的是「{v1}」。手工交付的商品请按这个位置开机。', {
+                v1: placeText(inst)
+              })
+            }}
+          </template>
+        </el-alert>
+
+        <!-- 已暂停：客户在控制台看到的暂停原因（#100，实例返回里的 suspend_reason），方便核对口径。
+             管理员备注是内部的，在下面「产品 / 主机」里；后端没给原因（还没升级）时不显示 -->
+        <el-alert
+          v-if="customerSuspendReason"
+          class="inst-place-alert inst-suspend-alert"
+          :closable="false"
+          show-icon
+          type="warning"
+          :description="
+            $t(
+              '客户在控制台的实例列表和实例详情里看到的就是这句；管理员备注客户看不到。'
+            )
+          "
+        >
+          <template #title>
+            {{ $t('客户看到的暂停原因：')
+            }}<span class="inst-suspend-reason">{{
+              customerSuspendReason
+            }}</span>
+            <!-- 只改给客户看的说明，不操作机器；权限点和「暂停」是同一个，没有就不显示 -->
+            <el-button
+              v-if="canSuspend"
+              class="inst-suspend-edit"
+              link
+              type="primary"
+              @click="openReason"
+              >{{ $t('修改说明') }}</el-button
+            >
+          </template>
+        </el-alert>
+
+        <!-- 上游先到期（需求 #10，后端给的 upstream_first）：本地到期比上游晚，客户以为没到期、上游可能先停机 -->
+        <el-alert
+          v-if="upstream?.first"
+          class="inst-place-alert inst-upstream-alert"
+          :closable="false"
+          show-icon
+          type="error"
+          :title="$t('上游先到期')"
+        >
+          {{ upstreamFirstTip(inst, fmtTime)
+          }}<template v-if="upstream.readAt">{{
+            t('（上游到期读取于 {v1}）', { v1: fmtTime(upstream.readAt) })
+          }}</template>
+        </el-alert>
+
         <!-- ===== 要点：到期、计费、地址、系统 ===== -->
-        <div class="kit-facts">
+        <div class="kit-facts" :class="{ 'has-upstream': !!upstream }">
           <div class="kit-fact">
             <div class="kit-fact__k">{{ $t('到期时间') }}</div>
             <div class="kit-fact__v">
@@ -100,6 +163,30 @@
             </div>
             <div class="kit-fact__s">
               {{ inst.auto_renew ? $t('已开自动续费') : $t('未开自动续费') }}
+            </div>
+          </div>
+          <!-- 上游到期（需求 #10）：最近一次读到的上游到期时间和读取时间；没有上游、还没读到过的不出这一张 -->
+          <div
+            v-if="upstream"
+            class="kit-fact inst-upstream-fact"
+            :class="{ 'is-first': upstream.first }"
+          >
+            <div class="kit-fact__k">{{ $t('上游到期') }}</div>
+            <div class="kit-fact__v">
+              <template v-if="upstream.noExpiry">{{ $t('上游不限期') }}</template>
+              <template v-else>{{ fmtTime(upstream.at) }}</template>
+              <el-tag v-if="upstream.first" size="small" type="danger">{{
+                $t('上游先到期')
+              }}</el-tag>
+            </div>
+            <div class="kit-fact__s">
+              <template v-if="upstream.readAt">
+                {{ $t('读取于') }} {{ fmtTime(upstream.readAt)
+                }}<template v-if="upstreamSourceText(upstream.source)">
+                  · {{ upstreamSourceText(upstream.source) }}</template
+                >
+              </template>
+              <template v-else>{{ $t('没记读取时间') }}</template>
             </div>
           </div>
           <div class="kit-fact">
@@ -117,6 +204,13 @@
             <div class="kit-fact__s">{{
               host?.hostname || $t('主机名') + ' -'
             }}</div>
+          </div>
+          <div class="kit-fact">
+            <div class="kit-fact__k">{{ $t('线路') }}</div>
+            <div class="kit-fact__v">{{ inst.route_name || '-' }}</div>
+            <div class="kit-fact__s">
+              {{ zoneText(inst) || $t('没记可用区') }}
+            </div>
           </div>
           <div class="kit-fact">
             <div class="kit-fact__k">{{ $t('操作系统') }}</div>
@@ -351,24 +445,28 @@
             }}</kit-text>
           </template>
           <div class="cmd-bar">
-            <el-button-group>
-              <el-popconfirm
-                v-if="inst.status === 1"
-                :title="$t('确认暂停该实例？会同步通知渠道停机')"
-                @confirm="doSuspend"
-              >
-                <template #reference>
-                  <el-button type="warning" plain>{{ $t('暂停') }}</el-button>
-                </template>
-              </el-popconfirm>
+            <!-- 暂停 / 解除暂停 / 终止各有自己的权限点（和实例列表一样）：没有权限的不显示；三个都不显示时不留空的按钮组 -->
+            <el-button-group
+              v-if="showSuspend || showUnsuspend || canTerminate"
+              class="cmd-life"
+            >
+              <!-- 暂停走弹窗（#100）：内部备注和给客户看的说明分开填，都可以不填 -->
               <el-button
-                v-if="inst.status === 2"
+                v-if="showSuspend"
+                type="warning"
+                plain
+                @click="openSuspend"
+                >{{ $t('暂停') }}</el-button
+              >
+              <el-button
+                v-if="showUnsuspend"
                 type="success"
                 plain
                 @click="doUnsuspend"
                 >{{ $t('解除暂停') }}</el-button
               >
               <el-popconfirm
+                v-if="canTerminate"
                 :title="$t('确认终止该实例？将释放远端资源，不可恢复')"
                 @confirm="doTerminate"
               >
@@ -1000,6 +1098,14 @@
           </template>
         </kit-modal>
 
+        <!-- 暂停：内部备注（客户看不到）和给客户看的说明分开；已暂停时用同一个弹窗只改给客户看的说明 -->
+        <SuspendDialog
+          v-model="suspendVisible"
+          :mode="suspendMode"
+          :instance="inst"
+          @done="onSuspendDone"
+        />
+
         <!-- 转移租户 -->
         <kit-modal
           v-model="transferVisible"
@@ -1129,10 +1235,11 @@
   loadCurrencies();
   import { ref, reactive, computed, onMounted, watch } from 'vue';
   import { useLive } from '@/utils/live';
-  import { art, useI18n } from '#/admin/kit';
+  import { art, hasPermission, useI18n } from '#/admin/kit';
   import { useRoute, useRouter } from 'vue-router';
   import { ElMessageBox } from 'element-plus';
   import { KitMessage } from '#/admin/kit';
+  import { showSyncResult } from '#/admin/sync-notice';
   import {
     specEntries as toSpecEntries,
     specName,
@@ -1141,7 +1248,6 @@
   import {
     adminGetInstance,
     adminRenewInstance,
-    adminSuspendInstance,
     adminUnsuspendInstance,
     adminTerminateInstance,
     adminUpdateInstance,
@@ -1185,8 +1291,16 @@
   } from '@/api/smart/vm-ops';
   import SnapshotsTab from '@/components/smart/instance/SnapshotsTab.vue';
   import ChannelInfo from '@/components/smart/instance/ChannelInfo.vue';
+  import SuspendDialog from '@/components/smart/instance/SuspendDialog.vue';
   import BackupsTab from '@/components/smart/instance/BackupsTab.vue';
   import FirewallTab from '@/components/smart/instance/FirewallTab.vue';
+  import { placeText as routePlaceText } from '#/console/route-text';
+  import {
+    upstreamExpiry,
+    upstreamFirstTip,
+    upstreamSourceText
+  } from '#/admin/instance-list';
+  import { suspendReason } from '#/views/instance/parts/shared';
   import MetricsTab from '@/components/smart/instance/MetricsTab.vue';
   import SystemTab from '@/components/smart/instance/SystemTab.vue';
   import NetworkTab from '@/components/smart/instance/NetworkTab.vue';
@@ -1228,6 +1342,33 @@
     renew: '续费',
     upgrade: '升配',
     downgrade: '降配'
+  };
+
+  /** 客户看到的暂停原因：只有已暂停且后端给了才有（和客户控制台同一个判断） */
+  const customerSuspendReason = computed(() => suspendReason(inst.value));
+
+  /** 上游到期（需求 #10）：没有上游、还没读到过的是 null，页面上不出这一块 */
+  const upstream = computed(() => upstreamExpiry(inst.value));
+  /**
+   * 「拉取信息」、打开详情时查远端状态，后端都可能读到新的上游到期（接口约定 1.4），但这些接口的返回里不带：
+   * 做完以后再取一次实例，只换上游到期这几个字段，不动页面上别的东西（表单里正在填的、到期时间……）。
+   * 取不到就留着原来的。
+   */
+  const UPSTREAM_FIELDS = [
+    'upstream_expire_at',
+    'upstream_expire_read_at',
+    'upstream_expire_source',
+    'upstream_no_expiry',
+    'upstream_first'
+  ];
+  const refreshUpstream = async () => {
+    try {
+      const fresh: any = await adminGetInstance(instanceId);
+      if (!inst.value || !fresh) return;
+      for (const k of UPSTREAM_FIELDS) inst.value[k] = fresh[k];
+    } catch {
+      /* 留着原来的 */
+    }
   };
 
   // ==================== 加载 ====================
@@ -1389,6 +1530,8 @@
       fillHostForm();
       KitMessage.success(t('已拉取远端信息'));
       loadRemote();
+      // 拉取时后端顺带读了上游到期，返回的主机信息里不带，重新取一次实例
+      refreshUpstream();
     } catch (e: any) {
       KitMessage.error(e?.message || t('拉取失败'));
     } finally {
@@ -1477,6 +1620,15 @@
       savingBilling.value = false;
     }
   };
+
+  /**
+   * 客户买的位置：地域 › 可用区 › 线路（第三步一期；没归线路的只有地域、可用区）。
+   * 老数据里可用区直接选成了地域的，地域名和可用区名一样，只写一次（console/route-text.ts 的 placeText）。
+   */
+  const placeText = (x: any) => routePlaceText(x);
+  /** 地域 › 可用区（不带线路） */
+  const zoneText = (x: any) =>
+    routePlaceText({ domain_name: x?.domain_name, region_name: x?.region_name });
 
   // ==================== 产品配置 ====================
   const specTemplates = ref<any[]>([]);
@@ -1740,9 +1892,10 @@
       periods: renewForm.periods,
       reason: renewForm.reason || undefined
     })
-      .then(() => {
+      .then((notice) => {
         renewVisible.value = false;
-        KitMessage.success(t('已续费'));
+        // 上游没当场同步上时给提示和任务链接，不当成报错
+        showSyncResult(notice, t('已续费'));
         load();
         loadRelated();
       })
@@ -1834,24 +1987,49 @@
     }
   };
 
-  const doSuspend = () =>
-    adminSuspendInstance(instanceId)
-      .then(() => {
-        KitMessage.success(t('已暂停'));
-        reloadAll();
-      })
-      .catch((e: Error) => KitMessage.error(e.message));
+  /*
+   * 暂停 / 解除暂停 / 终止各有自己的权限点，和实例列表（instances/index.vue 的 v-permission）是同一组。
+   * 以前这一页三个按钮谁都看得到，没有权限的管理员点了才被后端拒；现在没有权限就不显示。
+   */
+  const canSuspend = hasPermission('admin:service-instances::suspend:post');
+  const canUnsuspend = hasPermission('admin:service-instances::unsuspend:post');
+  const canTerminate = hasPermission('admin:service-instances::terminate:post');
+  /** 运行中的实例才有「暂停」，已暂停的才有「解除暂停」 */
+  const showSuspend = computed(() => canSuspend && inst.value?.status === 1);
+  const showUnsuspend = computed(
+    () => canUnsuspend && inst.value?.status === 2
+  );
+
+  // 暂停：打开弹窗填内部备注 / 给客户看的说明（都选填），提交和结果提示在弹窗里（SuspendDialog）。
+  // 已暂停的实例用同一个弹窗只改给客户看的说明（mode = reason）：不操作机器、不动管理员备注，权限点和「暂停」是同一个
+  const suspendVisible = ref(false);
+  const suspendMode = ref<'suspend' | 'reason'>('suspend');
+  const openSuspend = () => {
+    suspendMode.value = 'suspend';
+    suspendVisible.value = true;
+  };
+  const openReason = () => {
+    suspendMode.value = 'reason';
+    suspendVisible.value = true;
+  };
+  /** 弹窗做完了：改说明成功时带着客户现在看到的说明，先回填到提示条，再整页重新取（状态、操作记录跟着变） */
+  const onSuspendDone = (r?: { suspend_reason: string }) => {
+    if (r && inst.value)
+      inst.value = { ...inst.value, suspend_reason: r.suspend_reason };
+    reloadAll();
+  };
+  // 上游没当场同步上时（回包带 notice）给提示和任务链接，不当成报错
   const doUnsuspend = () =>
     adminUnsuspendInstance(instanceId)
-      .then(() => {
-        KitMessage.success(t('已恢复'));
+      .then((notice) => {
+        showSyncResult(notice, t('已恢复'));
         reloadAll();
       })
       .catch((e: Error) => KitMessage.error(e.message));
   const doTerminate = () =>
     adminTerminateInstance(instanceId)
-      .then(() => {
-        KitMessage.success(t('已终止'));
+      .then((notice) => {
+        showSyncResult(notice, t('已终止'));
         reloadAll();
       })
       .catch((e: Error) => KitMessage.error(e.message));
@@ -1866,6 +2044,10 @@
       loadRelated()
     ]);
     loadSpecs();
+    // 有上游的实例：上面查远端状态时后端可能刚读到上游到期，而实例是在那之前取的
+    if (host.value?.provisioner && host.value.provisioner !== 'manual') {
+      refreshUpstream();
+    }
   };
 
   watch(tab, (v) => {
@@ -1884,11 +2066,44 @@
 </script>
 
 <style lang="scss" scoped>
+  .inst-place-alert {
+    margin-bottom: 12px;
+  }
+  /* 管理员填的说明可能分了行，照原样分行 */
+  .inst-suspend-reason {
+    white-space: pre-line;
+  }
+  .inst-suspend-edit {
+    margin-left: 12px;
+    vertical-align: baseline;
+  }
   .block-card {
     margin-bottom: 12px;
   }
   .kit-facts {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    /* 第三步一期多了一张「线路」：5 张一排 */
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  /* 有上游到期的实例多一张「上游到期」：6 张一排，放不下时和别的一样折成 3 张、2 张一排 */
+  .kit-facts.has-upstream {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  /* 上游先到期：时间标红 */
+  .inst-upstream-fact.is-first .kit-fact__v {
+    color: var(--el-color-danger);
+  }
+  .inst-upstream-fact .kit-fact__v {
+    font-size: 16px;
+  }
+  @media (width <= 1500px) {
+    .kit-facts.has-upstream {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @media (width <= 1280px) {
+    .kit-facts {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   @media (width <= 1100px) {
     .kit-facts {

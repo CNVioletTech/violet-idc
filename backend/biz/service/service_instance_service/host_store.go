@@ -222,7 +222,7 @@ func HostViewFor(ctx context.Context, si *entity.ServiceInstance) *HostView {
 
 // productProvisioner 商品 → 资源类型 → provisioner_type 与商品选的接入点。
 func productProvisioner(ctx context.Context, productID int64) (name string, provParams map[string]any, endpointID int64) {
-	product := repo.NewProductRepo().FindByID(ctx, productID)
+	product := repo.NewProductRepo().FindByIDIncludingDeleted(ctx, productID) // 含已删除：实例的渠道不因商品被删而丢
 	if product == nil {
 		return "", nil, 0
 	}

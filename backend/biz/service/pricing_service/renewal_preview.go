@@ -4,9 +4,11 @@ import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/hertz/pricing"
 	"Printf/backend_template/biz/service/renewal_policy"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
 	"context"
 	"time"
@@ -38,6 +40,11 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 		req.ServiceInstanceId, tid)
 	if err := row.Scan(&productID, &perCycleStr, &billingCycle, &billingType, &cycleEnd); err != nil {
 		return resp, code.ServiceInstanceNotFound
+	}
+	// 实例所在线路关了「续费」（第三步一期）：试算一并拦下，免得客户看到价格却下不了单
+	if r := route_policy.RenewBlocked(ctx, req.ServiceInstanceId); r != nil {
+		errdetail.Set(ctx, "线路「"+r.Name+"」")
+		return resp, code.RouteRenewDisabled
 	}
 
 	// 方案配了 renewal_price 就按续费价试算，否则沿用现价。

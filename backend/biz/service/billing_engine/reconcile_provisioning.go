@@ -7,6 +7,7 @@ import (
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/alert"
 	"Printf/backend_template/pkg/postgres"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -68,60 +69,85 @@ func runProvisionReconcile(ctx context.Context, cfg *config.BillingConfig) {
 	runTerminateReconcile(ctx)
 }
 
-// runTerminateReconcile 终止对账补偿：重试「本地已退订、远端释放失败」的实例。
+// runTerminateReconcile 历史退订失败标记转任务。
 //
-// 退订路径先软删本地记录、再尽力而为地派发 Terminate。派发失败时
-// delete_service_instance 会在 extra 上打 terminate_failed 标记 —— 没有这个补偿任务
-// 的话，那条记录被软删后再没有任何任务能找到它，机器一直跑在上游，客户已不付费，
-// 成本由平台承担。
+// 以前退订 / 终止时上游释放失败，会在实例 extra 上打 terminate_failed 标记，由这里每 5 分钟直接再调一次
+// 上游，只管打标后 7 天内的；7 天后既不重试也不告警。渠道用不了时 Dispatch 返回 nil，这里还会当成功清掉标记。
 //
-// 幂等：Terminate 对已释放的资源应当是幂等的（插件侧负责）；重试成功即清标记。
+// 现在上游释放失败由开通任务（provision_tasks，退订动作）重试约 24 小时、用尽转待人工并告警，
+// 管理员在开通任务页处理。这里只把还带老标记、却从没建过退订任务的实例（升级前留下的）转成任务：
+//   - 打标在 7 天内的（terminate_failed_at，没有就看 updated_at）：转成退订任务交给执行器，与老代码的重试窗口一致；
+//   - 更老的**不自动执行**：老代码早就不再重试它们，管理员可能已在上游手工删过机器，而 PVE 会把删掉的 VMID
+//     给之后开通的新机器——这时再按编号去删，删掉的是另一个客户的机器。只落一条「待人工」的退订任务列在
+//     开通任务页（触发来源：历史退订失败），整批只告警一次，由人到上游核对后重试或关闭。
+//
+// 新代码失败时会同时打标记和建任务，NOT EXISTS 会跳过它们；管理员关闭任务（已在上游手工处理）后标记会被清掉。
 func runTerminateReconcile(ctx context.Context) {
 	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT id FROM service_instances
-		WHERE (extra->>'terminate_failed')::boolean IS TRUE
-		  AND updated_at > NOW() - INTERVAL '7 days'
-		ORDER BY id ASC LIMIT 100`)
+		SELECT si.id,
+		       CASE WHEN COALESCE(si.extra->>'terminate_failed_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+		            THEN (si.extra->>'terminate_failed_at')::timestamptz ELSE si.updated_at END
+		         > NOW() - make_interval(days => $1)
+		  FROM service_instances si
+		 WHERE (si.extra->>'terminate_failed')::boolean IS TRUE
+		   AND NOT EXISTS (SELECT 1 FROM provision_tasks t
+		                    WHERE t.service_instance_id = si.id AND t.verb = 'terminate')
+		 ORDER BY si.id ASC LIMIT 100`, legacyTerminateWindowDays)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "terminate_reconcile: query failed: %v", err)
 		return
 	}
-	var ids []int64
+	type flagged struct {
+		id    int64
+		fresh bool
+	}
+	var list []flagged
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		var f flagged
+		if rows.Scan(&f.id, &f.fresh) == nil {
+			list = append(list, f)
 		}
 	}
 	rows.Close()
-	if len(ids) == 0 {
+	if len(list) == 0 {
 		return
 	}
 
-	fixed := 0
-	for _, id := range ids {
-		// 这些实例都是软删过的，仓储层的 FindByID 带 deleted_at IS NULL，取不到，
-		// 所以这里直接按 id 读整行。
+	queued := 0
+	var stale []int64
+	for _, f := range list {
+		// 这些实例多半已终止或软删过，仓储层的 FindByID 带 deleted_at IS NULL 取不到，直接按 id 读整行
 		si, ok := postgres.Get[entity.ServiceInstance](globals.DB.Pool, ctx,
-			pgq.Select("*").From("service_instances").Where(pgq.Expr("id = ?", id)))
+			pgq.Select("*").From("service_instances").Where(pgq.Expr("id = ?", f.id)))
 		if !ok || si == nil {
 			continue
 		}
-		if err := service_instance_service.DispatchProvisioner(
-			ctx, si, service_instance_service.VerbTerminate, "退订终止重试", nil); err != nil {
-			hlog.CtxErrorf(ctx, "[ALERT] terminate_reconcile: si=%d 仍然失败: %v", id, err)
+		if !f.fresh {
+			if _, err := service_instance_service.RecordStaleTerminateFlag(ctx, si); err != nil {
+				hlog.CtxErrorf(ctx, "terminate_reconcile: si=%d 记待人工失败: %v", f.id, err)
+				continue
+			}
+			stale = append(stale, f.id)
 			continue
 		}
-		if _, err := globals.DB.Pool.Exec(ctx, `
-			UPDATE service_instances
-			SET extra = COALESCE(extra, '{}'::jsonb) - 'terminate_failed' - 'terminate_error',
-			    updated_at = NOW()
-			WHERE id = $1`, id); err != nil {
-			hlog.CtxErrorf(ctx, "terminate_reconcile: clear flag si=%d failed: %v", id, err)
+		if _, err := service_instance_service.EnqueueRemote(ctx, si, service_instance_service.SyncRequest{
+			Verb: service_instance_service.VerbTerminate, Trigger: service_instance_service.TriggerLegacyFlag,
+			Reason: "退订终止重试"}); err != nil {
+			hlog.CtxErrorf(ctx, "terminate_reconcile: si=%d 转退订任务失败: %v", f.id, err)
 			continue
 		}
-		service_instance_service.SetHostProvision(ctx, id, entity.ProvisionStatusNone, "")
-		fixed++
+		queued++
 	}
-	hlog.CtxInfof(ctx, "terminate_reconcile: %d/%d 终止失败实例已重试成功", fixed, len(ids))
+	if len(stale) > 0 {
+		// 每台只会被记一次（之后已有退订任务，NOT EXISTS 跳过），所以这条告警对同一批实例只发一次
+		alert.Moneyf(ctx, alert.ScenarioRemoteSyncFailed,
+			"%d 台实例带着超过 %d 天的历史退订失败标记，没有自动执行退订（上游可能早已手工处理，机器编号也可能已被别的机器复用），"+
+				"已列在开通任务页「待人工」（触发来源：历史退订失败），请到上游核对后重试或关闭: 实例 %v",
+			len(stale), legacyTerminateWindowDays, stale)
+	}
+	hlog.CtxInfof(ctx, "terminate_reconcile: %d 个历史退订失败实例已转成退订任务，%d 个超过 %d 天的转待人工核对",
+		queued, len(stale), legacyTerminateWindowDays)
 }
+
+// legacyTerminateWindowDays 历史退订失败标记自动执行的窗口（与老代码的重试窗口一致）。
+const legacyTerminateWindowDays = 7

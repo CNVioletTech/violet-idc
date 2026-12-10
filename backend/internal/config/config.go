@@ -403,6 +403,10 @@ type ModuleConfig struct {
 	InstanceTransfer ModuleSwitch `envPrefix:"INSTANCE_TRANSFER_"`
 	// Mail 企业邮箱（商业版，internal/app/mail_module.go）
 	Mail ModuleSwitch `envPrefix:"MAIL_"`
+	// Delivery 交付：接入点测试与定时探测、地域与可用区、镜像、开通任务（internal/app/delivery_module.go）
+	Delivery ModuleSwitch `envPrefix:"DELIVERY_"`
+	// Finance 财务：审批中心、对账（internal/app/finance_module.go）。关掉时原有审批接口按出厂 1 步放行
+	Finance ModuleSwitch `envPrefix:"FINANCE_"`
 }
 
 // ModuleSwitch 单个模块的启停开关

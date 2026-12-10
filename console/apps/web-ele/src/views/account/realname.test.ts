@@ -58,7 +58,7 @@ const IPHONE_WECHAT =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50(0x18003233) NetType/WIFI Language/zh_CN';
 
 /**
- * 后端这边：账号的实名状态（0 未认证 1 已认证 2 审核中 3 认证失败）、
+ * 后端这边：账号的实名状态（0 未实名 1 已实名 2 审核中 3 认证失败）、
  * 这张核验单的状态（1 进行中 2 通过 3 未通过）、向核验方查结果时出不出错
  */
 let tenantStatus = 0;

@@ -31,8 +31,8 @@ func (s *ServiceInstanceService) AdminUnsuspendServiceInstance(ctx context.Conte
 		return &resp, code.UnsuspendFailed
 	}
 
-	// 远端同步开机（尽力而为）
-	_ = DispatchProvisioner(ctx, existing, VerbUnsuspend, "", nil)
+	// 上游同步开机：失败（含渠道用不了）落任务重试并马上告警，响应带 notice（见 SyncRemote）
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerAdmin, Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
 }

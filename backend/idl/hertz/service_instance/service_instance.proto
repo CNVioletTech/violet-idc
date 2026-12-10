@@ -37,6 +37,16 @@ message ServiceInstanceInfo {
   string updated_at = 23; // 更新时间
   string terminated_at = 24; // 终止/退订时间（格式同 expire_at，未终止为空）
   string termination_reason = 25; // 终止原因（用户退订 / 退款终止 / 管理端终止原因）
+  int64 route_id = 26; // 线路ID（没归线路为 0）
+  string route_name = 27; // 线路名称
+  int64 region_id = 28; // 地域ID（domain_id 是可用区）
+  string region_name = 29; // 地域名称
+  string suspend_reason = 30; // 暂停原因（给客户和代理商看的；只有 status=2 已暂停时有值，其余为空串。管理员内部备注不在这里，见 remark）
+  string upstream_expire_at = 31; // 上游到期时间（只管理端有值；最近一次读到的，格式同 expire_at；没有上游 / 没读到过 / 上游不按到期管为空串）
+  string upstream_expire_read_at = 32; // 最近一次读到上游到期的时间（只管理端有值；没读到过为空串）
+  string upstream_expire_source = 33; // 最近一次从哪读到的: renew_sync 续费同步前读 / pull 拉取信息或定时同步 / provision 开通回来带的 / status 查远端状态带的（只管理端有值）
+  bool upstream_no_expiry = 34; // 上游明确不按到期管（一次性 / 免费 / 后付费，只管理端有值）
+  bool upstream_first = 35; // 上游先到期：读到过上游到期、实例没终止、本地到期比上游晚 1 分钟以上（只管理端有值）
 }
 
 // ==================== 管理端请求 ====================
@@ -52,12 +62,15 @@ message AdminListServiceInstanceReq {
   optional int32 billing_type = 7 [(api.query) = "billing_type"]; // 计费类型筛选（可选）
   optional string instance_no = 8 [(api.query) = "instance_no"]; // 实例编号筛选（可选）
   optional string name = 9 [(api.query) = "name"]; // 名称筛选（可选）
+  optional int64 route_id = 10 [(api.query) = "route_id"]; // 线路筛选（可选）
+  optional bool upstream_first = 11 [(api.query) = "upstream_first"]; // 只看上游先到期的（可选，true 时生效；口径同 ServiceInstanceInfo.upstream_first）
 }
 
 // AdminListServiceInstanceResp 管理端服务实例列表响应
 message AdminListServiceInstanceResp {
   repeated ServiceInstanceInfo list = 1; // 服务实例列表
   int64 count = 2; // 总数
+  string filter_product_name = 3; // 带了 product_id 筛选时这个商品的名字（已删除的也给），给筛选标签用；没带或商品不存在为空串
 }
 
 // AdminGetServiceInstanceReq 管理端服务实例详情请求
@@ -78,7 +91,8 @@ message AdminUpdateServiceInstanceReq {
 // AdminActionServiceInstanceReq 管理端操作服务实例请求（暂停/恢复/终止）
 message AdminActionServiceInstanceReq {
   int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 服务实例ID（路径参数）
-  optional string reason = 2 [(api.body) = "reason"]; // 操作原因（可选）
+  optional string reason = 2 [(api.body) = "reason"]; // 操作原因（可选；暂停时写进管理员内部备注，不给客户看）
+  optional string customer_reason = 3 [(api.body) = "customer_reason"]; // 给客户看的暂停说明（只有暂停用，选填，最多 200 字；不填客户看到「管理员已暂停这台实例，请联系客服」）
 }
 
 // AdminRenewServiceInstanceReq 管理端手动续费请求

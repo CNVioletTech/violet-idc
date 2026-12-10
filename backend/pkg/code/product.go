@@ -20,6 +20,9 @@ const (
 	ProductInvalidCategory = 60108 // 商品所属分类无效
 	ProductInvalidResource = 60109 // 商品关联的云资源类型无效
 	ProductResourceLocked  = 60110 // 商品已有实例，只能换到对接模块相同的资源类型
+	ProductInUse           = 60111 // 商品还有在用的实例，不能删除（data.in_use_count = 台数）
+	ProductNotDeleted      = 60112 // 商品没有被删除，不用恢复
+	ProductBatchInvalid    = 60113 // 批量操作没选商品或超过上限
 
 	// ---------- ProductCategory 商品分类 ----------
 

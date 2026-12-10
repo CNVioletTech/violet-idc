@@ -35,10 +35,15 @@ type BillingEvents struct {
 func ConfigureBillingEvents(runtime *Runtime) *BillingEvents {
 	be := &BillingEvents{scheduler: runtime.CronScheduler}
 
-	// order_timeout: 每 10 分钟取消超时未支付订单（6 段 cron 表达式，含秒）
+	// order_timeout: 每 10 分钟取消超时未支付订单、关闭超时没付的充值单（6 段 cron 表达式，含秒）。
+	// 和后台「补跑」是同一个函数（order_service.RunOrderTimeout）：以前这里只取消订单，充值单只有手动补跑才关。
 	if err := runtime.CronScheduler.AddJob("order_timeout", "0 */10 * * * *", func() {
-		if n := order_service.CancelExpiredOrders(context.Background()); n > 0 {
-			hlog.Infof("order_timeout: cancelled %d expired orders", n)
+		cancelled, closed := order_service.RunOrderTimeout(context.Background())
+		if cancelled > 0 {
+			hlog.Infof("order_timeout: cancelled %d expired orders", cancelled)
+		}
+		if closed > 0 {
+			hlog.Infof("order_timeout: closed %d expired pending payments", closed)
 		}
 	}); err != nil {
 		hlog.Errorf("billing jobs: register order_timeout failed: %v", err)
@@ -69,6 +74,18 @@ func ConfigureBillingEvents(runtime *Runtime) *BillingEvents {
 		hlog.Errorf("billing jobs: register provision_task_runner failed: %v", err)
 	} else {
 		be.jobs = append(be.jobs, "provision_task_runner")
+	}
+
+	// provision_task_requeue: 每 10 分钟看一遍「开通渠道不可用」而转待人工的任务，渠道恢复了就自动重排一次
+	// （7 天内、没被关闭的；续费同步除外，见 service_instance_service/provision_task_requeue.go）。
+	if err := runtime.CronScheduler.AddJob("provision_task_requeue", "30 */10 * * * *", func() {
+		if n := service_instance_service.RequeueRecoveredChannelTasks(context.Background()); n > 0 {
+			hlog.Infof("provision_task_requeue: requeued %d tasks", n)
+		}
+	}); err != nil {
+		hlog.Errorf("billing jobs: register provision_task_requeue failed: %v", err)
+	} else {
+		be.jobs = append(be.jobs, "provision_task_requeue")
 	}
 
 	// exchange_rate_sync: 每日 05:15 自动同步汇率（config exchange_rate.auto_daily='1' 才执行；

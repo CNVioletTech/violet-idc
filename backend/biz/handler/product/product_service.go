@@ -188,7 +188,10 @@ func DeleteProductCategory(ctx context.Context, c *app.RequestContext) {
 // @Tags product
 // @Produce json
 // @Param req query product.ListProductReq true "查询参数"
-// @Success 200 {object} utils.ApiResult{data=product.ListProductResp} "成功返回分页列表"
+// @Param provisioner query string false "对接平台（资源类型的对接模块名）"
+// @Param endpoint_id query int false "接入点 id（0 = 没填接入点，需同时给 provisioner）"
+// @Param import_batch query string false "批量导入批次号（商业版）"
+// @Success 200 {object} utils.ApiResult{data=product_service.AdminProductList} "成功返回分页列表"
 // @Failure 400 {object} utils.ApiResult "请求参数错误"
 func ListProduct(ctx context.Context, c *app.RequestContext) {
 	var req product.ListProductReq
@@ -197,7 +200,9 @@ func ListProduct(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	resp, code := product_service.Get().ListProduct(ctx, c, &req)
+	// 上游来源三个筛选（2.6.0.0）不进 proto：product.pb.go 是生成的，几路同时改会冲突。
+	// 列表每行多 in_use_count / provisioner / endpoint_id / import_batch，原字段原样平铺。
+	resp, code := product_service.Get().ListProductAdmin(ctx, &req, sourceFilterFromQuery(c))
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -282,8 +287,13 @@ func DeleteProduct(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	resp, code := product_service.Get().DeleteProduct(ctx, c, &req)
-	utils.Ok(ctx, c, code, resp)
+	// 有在用实例不删（2.6.0.0）：回 60111，data.in_use_count 给前端弹窗用
+	res := product_service.Get().DeleteProductChecked(ctx, req.GetId())
+	if res.Code == pkgcode.ProductInUse {
+		utils.ErrorWithData(ctx, c, res.Code, map[string]any{"in_use_count": res.InUse})
+		return
+	}
+	utils.Ok(ctx, c, res.Code, &product.CommonResp{})
 }
 
 // ListPublicProduct .

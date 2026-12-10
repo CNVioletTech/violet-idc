@@ -116,7 +116,7 @@ export function initSpecs(
 /**
  * 把后端业务码带给调用方。
  *
- * 绝大多数接口只需要 message，但少数流程要按码分支（实名 60032 已认证 / 60033 审核中），
+ * 绝大多数接口只需要 message，但少数流程要按码分支（实名 60032 已实名 / 60033 审核中），
  * 光看文案没法可靠判断。返回的仍然是 Error，`e.message` 照旧，
  * 已有的 `catch (e: Error) => KitMessage.error(e.message)` 不受影响。
  */
@@ -165,6 +165,12 @@ export async function getProductCustomerParams(
 /** 价格试算 */
 export async function calculatePrice(data: {
   product_id: number;
+  /**
+   * 所选线路（第三步一期）：线路的上游参数注入同名规格后再算，不改定价。
+   * 后端 cad6e814 起带了它就按调用方身份走和下单同一个线路判定（看不到的回 73131、停用 73132、停止新购 73133……
+   * 不给价）。管理端令牌在这个接口按访客算，所以代客下单弹窗不带它，改把线路的 spec_values 并进 specs。
+   */
+  route_id?: number;
   specs?: Record<string, unknown>;
   billing_type: number;
   billing_cycle?: number;
@@ -679,7 +685,7 @@ export async function getMyTenant() {
 export async function submitRealName(data: Record<string, unknown>) {
   const res = await request.post<ApiResult<any>>('/v1/tenant/real-name', data);
   if (res.data.code === 0) return res.data.data ?? res.data.message;
-  // 同 certify：60032（已认证）/60033（审核中）要按码分支，不能只看文案
+  // 同 certify：60032（已实名）/60033（审核中）要按码分支，不能只看文案
   return Promise.reject(apiError(res.data));
 }
 
@@ -712,7 +718,7 @@ export interface RealNameProvider {
 }
 
 export interface RealNameStatusView {
-  /** 0未认证 1已认证 2审核中 3认证失败（注意 proto 注释把 1/2 写反，以此为准） */
+  /** 0未实名 1已实名 2审核中 3认证失败（注意 proto 注释把 1/2 写反，以此为准） */
   real_name_status: number;
   plugin_available: boolean;
   /** 默认渠道显示名 = providers[0].title */
@@ -767,7 +773,7 @@ export async function startRealNameCertify(body: {
     body
   );
   if (res.data.code === 0 && res.data.data) return res.data.data;
-  // 60032（已认证）/60033（审核中）要在页面上分开处理，所以把码带出去
+  // 60032（已实名）/60033（审核中）要在页面上分开处理，所以把码带出去
   return Promise.reject(apiError(res.data));
 }
 

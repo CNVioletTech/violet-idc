@@ -1,6 +1,7 @@
+import type { AdminMenuNode } from '#/admin/menu-custom';
+
 import { t } from '#/admin/kit';
-import { adminGroups } from '#/admin/menu';
-import { editionHas } from '#/console/edition';
+import { adminMenuTree, adminNavScope } from '#/admin/menu-custom';
 import { loadLinesForAdmin } from '#/console/lines';
 import {
   clientMenuTree,
@@ -55,9 +56,16 @@ export interface MenuCustomScope {
 }
 
 export interface MenuCustom {
+  /** 经典版控制台的后台菜单定制（老的 13 组菜单），新后台不改它 */
   admin?: MenuCustomScope;
+  /** 新后台的菜单定制（顶栏入口 → 侧栏小组 → 页面），见 admin/menu-custom.ts */
+  adminNav?: MenuCustomScope;
   user?: MenuCustomScope;
 }
+
+/** 编辑器的「后台菜单」页签存在哪一份里：新后台的是 adminNav，经典版那份（admin）不动 */
+export const scopeKey = (scope: 'admin' | 'user') =>
+  scope === 'admin' ? ('adminNav' as const) : ('user' as const);
 
 /**
  * 客户端菜单里的产品线来自后端（后台「产品线配置」），画客户端的菜单树之前要先取一次。
@@ -69,26 +77,16 @@ export const loadClientMenuSource = () =>
 /** 代码里的菜单树（不含详情页这类不进菜单的页面） */
 export function rawMenusOf(scope: 'admin' | 'user'): Menu[] {
   if (scope === 'admin') {
-    // 标题过一遍词表：后台切成英文时，这里显示的默认名和侧栏上看到的一致
+    // 顶栏入口 → 侧栏小组 → 页面。标题过一遍词表：后台切成英文时，这里显示的默认名和菜单上看到的一致；
     // 这一版没有的功能（社区版里的商业版页面、域名邮箱整组）不进树
-    return adminGroups
-      .filter(
-        (g) =>
-          editionHas(g.line) &&
-          g.pages.some((p) => !p.hide && editionHas(p.edition)),
-      )
-      .map((g) => ({
-      children: g.pages
-        .filter((p) => !p.hide && editionHas(p.edition))
-        .map((p) => ({
-          authority: p.authority,
-          path: p.path,
-          title: t(p.title),
-        })),
-      icon: g.icon,
-      path: `/${g.key}`,
-      title: t(g.title),
-    }));
+    const walk = (list: AdminMenuNode[]): Menu[] =>
+      list.map((n) => ({
+        ...(n.children ? { children: walk(n.children) } : {}),
+        icon: n.icon,
+        path: n.path,
+        title: t(n.title),
+      }));
+    return walk(adminMenuTree());
   }
   // 客户端：新控制台的菜单（总览 + 各产品线 / 各中心），和客户登录后看到的是同一棵树
   return clientMenuTree();
@@ -98,9 +96,19 @@ export function rawMenusOf(scope: 'admin' | 'user'): Menu[] {
  * 把存着的配置换成现在的菜单路径，再交给页面画树。
  * 客户端那一份可能还是旧控制台存的（旧菜单的路径）：按 console/menu-custom.ts 的对照表
  * 换成新路径，对不上的条目去掉——保存之后存回去的就是新路径了。
- * 管理后台那一份的路径新旧一致，不用动。
+ * 管理后台：新后台还没保存过（没有 adminNav）时，从经典版那一份（admin）换算出来
+ * （admin/menu-custom.ts 的 migrateLegacyAdmin），admin 那一份原样留着给经典版用。
  */
 export function migrateMenuCustom(custom: MenuCustom): MenuCustom {
-  if (!custom?.user) return custom;
-  return { ...custom, user: migrateClientMenuCustom(custom.user).scope };
+  const next = { ...custom };
+  if (custom?.user)
+    next.user = migrateClientMenuCustom(custom.user).scope;
+  if (!custom?.adminNav && custom?.admin) {
+    const scope = adminNavScope(custom);
+    next.adminNav = {
+      links: (scope?.links ?? []) as MenuLink[],
+      overrides: scope?.overrides ?? {},
+    };
+  }
+  return next;
 }

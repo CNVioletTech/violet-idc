@@ -19,6 +19,7 @@ import {
   BILLING_TYPE as GEN_BILLING_TYPE,
   BILLING_CYCLE as GEN_BILLING_CYCLE
 } from '@/api/smart/enums.generated';
+import { reasonBody, suspendBody } from '#/admin/suspend-form';
 
 export interface PageData<T> {
   list: T[];
@@ -131,6 +132,8 @@ export interface AdminCreateOrderBody {
   tenant_id: number;
   product_id: number;
   domain_id?: number;
+  /** 商品勾了线路时必选（第三步一期）；可用区由线路推出来，这时不传 domain_id */
+  route_id?: number;
   specs: Record<string, unknown>;
   /** 1 包周期 2 按量 3 一次性 */
   billing_type: number;
@@ -509,17 +512,104 @@ export async function adminUpdateTenant(
 }
 
 // ============ 管理端：服务实例 ============
-export const adminListInstances = (params: Record<string, unknown>) =>
-  pageList('/v1/admin/service-instances', params);
-export const adminSuspendInstance = (id: number, reason?: string) =>
-  doAction(
-    `/v1/admin/service-instances/${id}/suspend`,
-    reason ? { reason } : {}
+/**
+ * 管理端实例列表。2.6.0.0 第 3 路（接口约定 reports/v2.6.0.0/v26-instances/接口约定.md 第 1 节）：
+ *  - 筛选多了 upstream_first=true（只看上游先到期的）；product_id、user_id、route_id 现在能和 IP 等条件叠加；
+ *  - 每行多了上游到期的 5 个字段（upstream_expire_at / _read_at / _source、upstream_no_expiry、upstream_first）；
+ *  - 带了 product_id 时回包多一个 filter_product_name（这个商品的名字，给页面上的筛选标签用；商品不存在是空串）。
+ */
+export interface AdminInstancePage extends PageData<any> {
+  filter_product_name: string;
+}
+export async function adminListInstances(
+  params: Record<string, unknown>
+): Promise<AdminInstancePage> {
+  const query: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') {
+      query[k] = v;
+    }
+  }
+  const res = await request.get<
+    ApiResult<PageData<any> & { filter_product_name?: string }>
+  >('/v1/admin/service-instances', { params: query });
+  if (res.data.code === 0 && res.data.data) {
+    return {
+      list: res.data.data.list ?? [],
+      count: res.data.data.count ?? 0,
+      filter_product_name: res.data.data.filter_product_name ?? ''
+    };
+  }
+  return Promise.reject(new Error(res.data.message));
+}
+
+/**
+ * 暂停 / 恢复 / 终止 / 手工续费：本地已经生效、但上游没当场同步上时，回包 data 里带 notice（接口仍回成功）。
+ * 上游当场同步成功、或者本来不用做时没有 notice。见 smart 仓库 docs/delivery-frontend-api.md 4.6。
+ */
+export interface SyncNotice {
+  /** 失败原因（retrying 时有） */
+  reason: string;
+  /** retrying：当场试了没成，已转后台任务自动重试；queued：这台机器上还有同类任务没做完，排在它后面 */
+  remote_sync: 'queued' | 'retrying';
+  task_id: number;
+  verb: string;
+  verb_label: string;
+}
+
+async function doActionNotice(
+  url: string,
+  body?: object
+): Promise<SyncNotice | undefined> {
+  const res = await request.post<ApiResult<{ notice?: SyncNotice }>>(
+    url,
+    body ?? {}
   );
+  if (res.data.code === 0) return res.data.data?.notice ?? undefined;
+  // 带上后端的业务码：暂停弹窗要认 10003（给客户看的说明超长）
+  return Promise.reject(
+    Object.assign(new Error(res.data.message), { code: res.data.code })
+  );
+}
+
+/**
+ * 暂停实例。两个选填的原因去处不一样（待办 #100，后端 48330ceb，对接说明 delivery-frontend-api.md 4.8）：
+ *  - reason：管理员内部备注，后端写进实例的管理员备注、会覆盖原来的，客户看不到；
+ *  - customerReason：给客户看的说明（最多 200 字），客户控制台原样显示；不填客户看到「管理员已暂停这台实例，请联系客服」。
+ * 请求体只带非空的字段（见 admin/suspend-form.ts 的 suspendBody）：不填内部备注就不动原来的备注。
+ */
+export const adminSuspendInstance = (
+  id: number,
+  reason?: string,
+  customerReason?: string
+) =>
+  doActionNotice(
+    `/v1/admin/service-instances/${id}/suspend`,
+    suspendBody(reason, customerReason)
+  );
+/**
+ * 已暂停的实例单独改「给客户看的说明」（后端 77906c01，对接说明 delivery-frontend-api.md 4.8）。
+ * 只改说明：不碰上游（不会开机再停机）、不改状态、不动管理员备注；空串 = 恢复默认说明。
+ * 返回客户现在看到的说明（data.suspend_reason）。失败时带着后端的业务码：
+ * 60524 实例没在暂停中、60501 实例不存在、10003 参数不对（含超 200 字）、60503 写库失败。
+ */
+export async function adminUpdateSuspendReason(
+  id: number,
+  customerReason: string
+): Promise<string> {
+  const res = await request.put<ApiResult<{ suspend_reason?: string }>>(
+    `/v1/admin/service-instances/${id}/suspend-reason`,
+    reasonBody(customerReason)
+  );
+  if (res.data.code === 0) return res.data.data?.suspend_reason ?? '';
+  return Promise.reject(
+    Object.assign(new Error(res.data.message), { code: res.data.code })
+  );
+}
 export const adminUnsuspendInstance = (id: number) =>
-  doAction(`/v1/admin/service-instances/${id}/unsuspend`);
+  doActionNotice(`/v1/admin/service-instances/${id}/unsuspend`);
 export const adminTerminateInstance = (id: number, reason?: string) =>
-  doAction(
+  doActionNotice(
     `/v1/admin/service-instances/${id}/terminate`,
     reason ? { reason } : {}
   );
@@ -550,7 +640,7 @@ export const adminListAccountTransactions = (
 export const adminRenewInstance = (
   id: number,
   data: { billing_cycle: number; periods?: number; reason?: string }
-) => doAction(`/v1/admin/service-instances/${id}/renew`, data);
+) => doActionNotice(`/v1/admin/service-instances/${id}/renew`, data);
 
 /** 管理端：实例信息修改（备注/自动续费/到期时间） */
 export async function adminUpdateInstance(
@@ -581,9 +671,9 @@ export const tenantTypeText = genTenantTypeText;
 export const REAL_NAME_STATUS = GEN_REAL_NAME_STATUS;
 export const realNameStatusText = genRealNameStatusText;
 export const realNameStatusTag = genRealNameStatusTag;
-/** 是否已实名通过：只有 1 算通过，审核中(2) 不能当成已认证 */
+/** 是否已实名通过：只有 1 算通过，审核中(2) 不能当成已实名 */
 export const isRealNameVerified = (s?: number | null) => Number(s) === 1;
-/** 是否可以提交实名：已认证(1)/审核中(2) 都不能再提交，后端会直接报错 */
+/** 是否可以提交实名：已实名(1)/审核中(2) 都不能再提交，后端会直接报错 */
 export const canSubmitRealName = (s?: number | null) =>
   Number(s) !== 1 && Number(s) !== 2;
 // 实名核验流水（real_name_verifications）的状态与来源，同样只做再导出

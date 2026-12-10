@@ -12,10 +12,13 @@ import {
   localizeAdminRoutes,
   syncAdminLang,
 } from '#/admin/setup';
+import { syncAdminLook } from '#/admin/shell/look';
+import { withTextIcons } from '#/admin/text-icon';
 import { customerLoggedIn } from '#/api/core/user';
 import { editionHas, loadEditionFeatures } from '#/console/features';
 import {
   customerAuthEntry,
+  customerReturnEntry,
   dropGuestRoutes,
   guestEntry,
   isGuestTab,
@@ -46,6 +49,7 @@ import { lineRoutes } from '#/router/routes/modules/console';
 import { useAuthStore } from '#/store';
 
 import { generateAccess } from './access';
+import { keepAdminRoutes, pruneAdminGroups } from './admin-access';
 
 /**
  * 去掉被功能开关关掉的页面，和现在用不了的固定产品线（域名没装注册商插件时）。
@@ -69,50 +73,14 @@ async function withoutDisabledFeatures(
 }
 
 /**
- * 管理后台：去掉这一版没有的东西——后端没有的固定产品线（域名模块没编进来或关掉了）那一组页面，
- * 和商业版才有的页面（访问密钥、过户记录）。
+ * 管理后台：去掉这一版没有的页面、页签、整个入口（规则见 ./admin-access.ts 的 keepAdminRoutes）。
  */
 async function withoutMissing(
   routes: RouteRecordRaw[],
 ): Promise<RouteRecordRaw[]> {
   // 重新取一次：这个标签页之前可能以客户身份登录过，手里那份是客户看到的
   await Promise.all([loadLinesForAdmin(true), loadEditionFeatures()]);
-  const keep = (list: RouteRecordRaw[]): RouteRecordRaw[] =>
-    list
-      .filter(
-        (r) =>
-          lineInstalled(r.meta?.line as string | undefined) &&
-          editionHas(r.meta?.edition as string | undefined),
-      )
-      .map((r) => (r.children ? { ...r, children: keep(r.children) } : r))
-      // 一组里的页面都不在这一版里（社区版的「经营分析」），整组不出现
-      .filter(
-        (r) => !r.children || r.children.some((c) => !c.meta?.hideInMenu),
-      );
-  return keep(routes);
-}
-
-/**
- * 管理后台：一组里没有一页是这个管理员进得去的（没有对应的权限点），整组不出现在窄侧栏上；
- * 点菜单组时进的第一页也换成他进得去的那一页。不然受限的管理员看到一排点进去全是 403 的组。
- * 超级管理员的角色编码在每一页的 authority 里，不受影响。
- */
-function pruneAdminGroups(
-  routes: RouteRecordRaw[],
-  roles: string[],
-): RouteRecordRaw[] {
-  const can = (r: RouteRecordRaw) => {
-    const need = r.meta?.authority as string[] | undefined;
-    return !need || need.some((x) => roles.includes(x));
-  };
-  return routes.flatMap((r) => {
-    if (!String(r.name ?? '').startsWith('admin-group:') || !r.children) {
-      return [r];
-    }
-    const children = r.children.filter((c) => can(c));
-    const first = children.find((c) => !c.meta?.hideInMenu);
-    return first ? [{ ...r, children, redirect: first.path }] : [];
-  });
+  return keepAdminRoutes(routes, { edition: editionHas, line: lineInstalled });
 }
 
 /**
@@ -157,6 +125,8 @@ function setupCommonGuard(router: Router) {
     }
     // 管理后台（含入口登录页）用管理员选的语言，客户端只出中文
     await syncAdminLang(to.name === 'AdminLogin' || adminSide);
+    // 管理后台用经典版样式的外壳（侧栏、顶栏、页签），客户端用原来的（admin/shell/look.ts）
+    syncAdminLook(adminSide);
     to.meta.loaded = loadedPaths.has(to.path);
 
     // 页面加载进度条
@@ -221,6 +191,11 @@ function setupAccessGuard(router: Router) {
     const guest = await guestEntry(router, to, customerLoggedIn);
     if (guest !== undefined) return guest;
 
+    // 付款页、开通结果页这些付完款跳回来的页面只属于客户端：新开的标签页沿用「最近用过的身份」，
+    // 管理员最后登录过就会按后台生成路由，客户看到 404。先把这个标签页切到客户端；
+    // 客户没登录的，下面照常送去客户登录页，登录后回到这一页（console/guest.ts）
+    await customerReturnEntry(to, customerLoggedIn);
+
     // accessToken 检查
     if (!loggedIn()) {
       // 明确声明忽略权限访问权限，则可以访问
@@ -265,10 +240,13 @@ function setupAccessGuard(router: Router) {
     // 客户端先把后台「功能开关」里关掉的功能连页面带入口一起去掉
     const routes = isAdminMode()
       ? pruneAdminGroups(
-          applyAdminMenuCustom(
-            localizeAdminRoutes(await withoutMissing(accessRoutes)),
-            await loadAdminMenuCustom(),
-            userRoles,
+          // 侧栏收起时没有图标的菜单项显示名字的第一个字（admin/text-icon.ts），名字取菜单定制改过以后的
+          withTextIcons(
+            applyAdminMenuCustom(
+              localizeAdminRoutes(await withoutMissing(accessRoutes)),
+              await loadAdminMenuCustom(),
+              userRoles,
+            ),
           ),
           userRoles,
         )
@@ -288,6 +266,12 @@ function setupAccessGuard(router: Router) {
     accessStore.setAccessMenus(accessibleMenus);
     accessStore.setAccessRoutes(accessibleRoutes);
     accessStore.setIsAccessChecked(true);
+    // 管理后台：侧栏上的数字（开通任务待人工、审批中心待我审批）。按需加载，客户端不打包它
+    if (isAdminMode()) {
+      import('#/admin/menu-badges')
+        .then((m) => m.startMenuBadges())
+        .catch(() => {});
+    }
     const redirectPath =
       readRedirect(from.query.redirect) ||
       (to.path === preferences.app.defaultHomePath

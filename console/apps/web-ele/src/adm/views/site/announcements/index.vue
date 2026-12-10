@@ -3,9 +3,8 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button
+      <el-button type="success"
         v-permission="'admin:announcements:post'"
-        type="primary"
         @click="openEdit()"
         >{{ $t('新建公告') }}</el-button
       >

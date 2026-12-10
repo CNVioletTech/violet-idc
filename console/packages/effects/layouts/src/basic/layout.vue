@@ -411,10 +411,13 @@ const headerSlots = computed(() => {
     <!-- 页脚 -->
     <template v-if="preferences.footer.enable" #footer>
       <LayoutFooter>
-        <Copyright
-          v-if="preferences.copyright.enable"
-          v-bind="preferences.copyright"
-        />
+        <!-- 应用可以换成自己的页脚（管理后台的经典版样式页脚） -->
+        <slot name="footer">
+          <Copyright
+            v-if="preferences.copyright.enable"
+            v-bind="preferences.copyright"
+          />
+        </slot>
       </LayoutFooter>
     </template>
 

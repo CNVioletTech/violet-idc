@@ -2,7 +2,7 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button @click="$router.push('/platform/billing-jobs')">{{
+      <el-button type="primary" @click="$router.push('/platform/billing-jobs')">{{
         $t('任务管理 / 手动补跑')
       }}</el-button>
     </template>

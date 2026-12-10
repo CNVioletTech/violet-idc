@@ -483,7 +483,7 @@ onMounted(countSuspended);
   align-items: center;
   padding: 12px 16px;
   margin-bottom: 12px;
-  background: #fdf1e3;
+  background: var(--k-warn-soft, #fdf1e3);
   border: 1px solid #f3cfa2;
   border-radius: 8px;
 }

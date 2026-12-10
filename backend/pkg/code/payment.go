@@ -20,6 +20,9 @@ const (
 	PaymentNotPaid             = 60812 // 支付尚未完成
 	PaymentModAlreadyConfirmed = 60814 // 该支付单已确认（重复确认收款，未重复入账）
 	PaymentGatewayCallFailed   = 60813 // 调用支付网关失败
+	// PaymentAuthExpired 网页授权回来带的 code 换不到付款人标识（微信 JSAPI：code 无效 / 已用过 / 过期，
+	// 或一时连不上微信）。客户重新点一次付款，会重新走一遍静默授权。充值、订单支付两个接口都用它（需求表 #4）
+	PaymentAuthExpired = 60815
 
 	// ---- 退款 ----
 	RefundSuccess          = 60830 // 退款操作成功

@@ -8,6 +8,7 @@ import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -31,13 +32,28 @@ const tenantStatusCancelled int16 = 4
 //
 // 身份折扣按目标租户算（合成一个挂着 tenant_id 的计价上下文），不是按管理员。
 func (s *OrderService) AdminCreateOrder(ctx context.Context, c *app.RequestContext, req *order.AdminCreateOrderReq) (*order.OrderInfo, int) {
+	info, _, ret := s.AdminCreateOrderWithNotice(ctx, c, req)
+	return info, ret
+}
+
+// AdminCreateOrderWithNotice 同 AdminCreateOrder，另回一条给管理员看的非阻断提示
+// （客户未实名而所选可用区要求实名，见 zone_realname.go）；没有提示时为 nil。
+func (s *OrderService) AdminCreateOrderWithNotice(ctx context.Context, c *app.RequestContext, req *order.AdminCreateOrderReq) (*order.OrderInfo, *AdminOrderNotice, int) {
+	info, notice, _, ret := s.AdminCreateOrderWithNotices(ctx, c, req)
+	return info, notice, ret
+}
+
+// AdminCreateOrderWithNotices 同 AdminCreateOrderWithNotice，另回线路的提示（第三步一期）：
+// 代客下单越过了线路的新购开关、停用、可见范围或可用区售罄时，订单照常创建，提示管理员客户自己下单会被拦下，
+// 并在订单的管理员备注里留一行痕。没有提示时为 nil。
+func (s *OrderService) AdminCreateOrderWithNotices(ctx context.Context, c *app.RequestContext, req *order.AdminCreateOrderReq) (*order.OrderInfo, *AdminOrderNotice, *AdminOrderNotice, int) {
 	tenant := s.tenantRepo.FindByID(ctx, req.GetTenantId())
 	if tenant == nil {
 		hlog.CtxWarnf(ctx, "AdminCreateOrder: tenant not found id=%d", req.GetTenantId())
-		return nil, code.OrderTenantNotFound
+		return nil, nil, nil, code.OrderTenantNotFound
 	}
 	if tenant.Status == tenantStatusCancelled {
-		return nil, code.OrderTenantUnavailable
+		return nil, nil, nil, code.OrderTenantUnavailable
 	}
 
 	adminID, label := adminActor(c)
@@ -45,7 +61,7 @@ func (s *OrderService) AdminCreateOrder(ctx context.Context, c *app.RequestConte
 	if override != "" {
 		d, err := money.ParseStrict(override)
 		if err != nil || d.IsNegative() {
-			return nil, code.InvalidAmount
+			return nil, nil, nil, code.InvalidAmount
 		}
 		override = money.Format(d)
 	}
@@ -62,8 +78,10 @@ func (s *OrderService) AdminCreateOrder(ctx context.Context, c *app.RequestConte
 	pricingCtx := app.NewContext(0)
 	pricingCtx.Set("tenant_id", tenant.Id)
 
+	var placement route_policy.PurchaseResult
 	ord, ret := s.createOrderCore(ctx, tenant, createOrderInput{
 		ProductID:      req.GetProductId(),
+		RouteID:        req.GetRouteId(),
 		DomainID:       req.GetDomainId(),
 		Specs:          req.GetSpecs(),
 		BillingType:    req.GetBillingType(),
@@ -78,13 +96,27 @@ func (s *OrderService) AdminCreateOrder(ctx context.Context, c *app.RequestConte
 		adminID:        adminID,
 		adminNotes:     notes,
 		extra:          extra,
+		admin:          true,
+		placement:      &placement,
 	})
 	if ret != code.OrderSuccess {
-		return nil, ret
+		return nil, nil, nil, ret
 	}
 	hlog.CtxInfof(ctx, "AdminCreateOrder: admin=%d tenant=%d order_no=%s payable=%s override=%q",
 		adminID, tenant.Id, ord.OrderNo, ord.PayableAmount, override)
-	return s.adminOrderInfo(ctx, ord.Id), code.OrderSuccess
+	// 可用区：勾了线路的商品由线路推出来，否则就是请求里的 domain_id
+	zoneID := req.GetDomainId()
+	if placement.Route != nil {
+		zoneID = placement.ZoneID
+	}
+	var routeNotice *AdminOrderNotice
+	if len(placement.Notices) > 0 {
+		msg := strings.Join(placement.Notices, "；")
+		appendAdminNotes(ctx, ord.Id, "代客下单越过线路限制："+msg)
+		routeNotice = &AdminOrderNotice{Code: code.RouteNewDisabled,
+			Message: msg + "。代客下单不受这些限制，订单已创建；客户自己下单会被拦下。"}
+	}
+	return s.adminOrderInfo(ctx, ord.Id), adminRealNameNotice(ctx, tenant, req.GetProductId(), zoneID), routeNotice, code.OrderSuccess
 }
 
 // adminOrderInfo 按管理端详情的口径重新读一遍订单并组装 OrderInfo

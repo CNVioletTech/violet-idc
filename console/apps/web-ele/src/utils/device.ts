@@ -20,3 +20,22 @@ export function isMobileDevice(
 export function isWechatBrowser(ua: string = navigator.userAgent): boolean {
   return /MicroMessenger/i.test(ua);
 }
+
+/** 付款时的设备场景，取值和后端 pkg/plugin/payproduct.go 的一样 */
+export type PayScene = 'alipay' | 'mobile' | 'pc' | 'wechat';
+
+/**
+ * 付款请求、支付方式列表里带的设备场景（需求表 #4）：后端按它在后台勾选的支付产品里挑
+ * （电脑网站支付 / 手机网站支付 / 当面付，Native / H5 / JSAPI）。
+ * 判断顺序和后端按浏览器型号兜底的那一套一样：支付宝里 → 微信里 → 手机浏览器 → 电脑。
+ * 企业微信也带 MicroMessenger，但公众号的 JSAPI 支付在企业微信里调不起来，按普通浏览器算。
+ * 前端带上的原因：报成 Mac 的 iPad 只有前端能靠触摸点数认出来，后端按型号认不出。
+ */
+export function payScene(
+  ua: string = navigator.userAgent,
+  touchPoints: number = navigator.maxTouchPoints ?? 0,
+): PayScene {
+  if (/AlipayClient/i.test(ua)) return 'alipay';
+  if (isWechatBrowser(ua) && !/wxwork/i.test(ua)) return 'wechat';
+  return isMobileDevice(ua, touchPoints) ? 'mobile' : 'pc';
+}

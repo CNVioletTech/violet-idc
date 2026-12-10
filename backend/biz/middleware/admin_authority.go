@@ -54,6 +54,10 @@ var adminAuthWhitelist = map[string]bool{
 // 不沿用的话被授予「系统授权-查看」的非超管角色会被新地址拦下。
 var adminAuthorityAliases = map[string]string{
 	"admin:license:status:get": "admin:license:get",
+	// 改已暂停实例的「给客户看的说明」（#100）：和「暂停」同一个权限点，能暂停就能改说明，角色里不多一项
+	"admin:service-instances::suspend-reason:put": "admin:service-instances::suspend:post",
+	// 实名状态的手工变更记录（2.6.0.0）：能看客户详情就能看，角色里不多一项（设置本身是独立权限点）
+	"admin:tenants::real-name-status:logs:get": "admin:tenants::get",
 }
 
 // CanonicalAuthority 权限点归一：别名换成它沿用的旧权限点，其余原样。

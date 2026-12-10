@@ -265,6 +265,11 @@
               :title="w"
               style="margin-bottom: 6px"
             />
+            <!-- 要导入后到计价页手填价格的规格（后端 specs[].needs_manual_price，3314649c 起） -->
+            <UpstreamManualPrice
+              :specs="preview.specs"
+              :cycles="preview.cycles"
+            />
             <kit-text
               v-if="
                 preview.upstream_currency &&
@@ -748,6 +753,7 @@
   import type { PluginItem } from '@/api/smart/admin-system';
   import type { CurrencyRow } from '@/api/smart/currency';
   import ProvisionParams from './provision-params.vue';
+  import UpstreamManualPrice from './upstream-manual-price.vue';
   import { SPEC_PRESETS, type SpecPresetItem } from '../../spec-presets';
   import { currencyState, loadCurrencies } from '@/utils/currency';
   loadCurrencies();

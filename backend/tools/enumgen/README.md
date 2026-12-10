@@ -2,7 +2,7 @@
 
 把前端手写的 21 个 `Record<number, ...>` 字典，收敛为**从后端权威来源生成**一份
 `eleadmin/src/api/smart/enums.generated.ts`，杜绝“不同的人各自抄一遍 proto 注释”
-导致的方向反转（本轮已发生三次：tenant_type 个人↔企业、real_name_status 审核中↔已认证、
+导致的方向反转（本轮已发生三次：tenant_type 个人↔企业、real_name_status 审核中↔已实名、
 billing_cycle 回存改错周期）。
 
 ## 权威优先级（冲突时从高到低）
@@ -23,7 +23,8 @@ billing_cycle 回存改错周期）。
 
 - `idl/hertz/tenant/tenant.proto` real_name_status 写成 “0未认证 **1审核中 2已认证** 3认证失败”，
   **1/2 写反**；生成物 `biz/model/hertz/tenant/tenant.pb.go` 同错。
-  正确：1=已认证 2=审核中（依据 `submit_real_name.go` 常量，且 `idl/entity/tenant.proto` 正确）。
+  正确：1=已实名 2=审核中（依据 `submit_real_name.go` 常量，且 `idl/entity/tenant.proto` 正确）。
+  生成的 `REAL_NAME_STATUS` 文案 2.6.0.0 起统一叫「未实名 / 已实名 / 审核中 / 认证失败」（proto 注释还是「未认证 / 已认证」，不影响生成）。
 - `idl/hertz/tenant/tenant.proto` status 写成 “1正常 2冻结 **3注销**”，**漏一档且 3 标错**；
   库列与 `idl/entity/tenant.proto` 为 “1正常 2冻结 **3欠费 4注销**”。
 - 任务描述曾称 `idl/entity/tenant.proto` 的 real_name 也反了 —— 经核对**当前该文件是对的**，
@@ -66,8 +67,8 @@ go run ./tools/enumgen -check   # 只校验 proto 是否出现“新漂移”，
 ### 库真实值 → 生成常量 → 页面显示（迁移正确性核对）
 
 - 租户 158/311 `type=1` → `TENANT_TYPE[1]='个人'` → 页面“个人”（不再反成企业）。
-- 全部租户 `real_name_status=0` → `REAL_NAME_STATUS[0]='未认证'`；`=1`→'已认证'、`=2`→'审核中'
-  （不再把审核中显示成已认证）。
+- 全部租户 `real_name_status=0` → `REAL_NAME_STATUS[0]='未实名'`；`=1`→'已实名'、`=2`→'审核中'
+  （不再把审核中显示成已实名；2.6.0.0 前的叫法是「未认证 / 已认证」）。
 - 服务实例 `billing_type='prepaid'` →(mapper)→ API `1` → `BILLING_TYPE[1]='包周期'`。
 - 券模板 7 `type='discount_amount'` →(mapper)→ API `1`；catalog `CT_STR[1]='discount_amount'`
   → `COUPON_TYPE['discount_amount']='满减'`。券 8 `discount_rate` → '折扣'。

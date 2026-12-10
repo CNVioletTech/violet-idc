@@ -2,7 +2,7 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <el-button type="primary" :icon="Plus" @click="openEdit()"
+      <el-button type="success" :icon="Plus" @click="openEdit()"
         >{{ $t('新建配置') }}</el-button
       >
     </template>

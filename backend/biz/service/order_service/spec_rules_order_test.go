@@ -86,7 +86,6 @@ func TestCreateOrder_SpecComboRules(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()
@@ -148,7 +147,6 @@ func TestCheckChange_OnlyTouchedSpecs(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()
@@ -200,7 +198,6 @@ func TestSpecRulesAdmin(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	f, cleanup := newAdminFixture(ctx, t)
 	defer cleanup()

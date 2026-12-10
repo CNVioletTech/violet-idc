@@ -27,7 +27,6 @@ func TestOrderService_AdminListOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -45,7 +44,6 @@ func TestOrderService_AdminGetOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -60,7 +58,6 @@ func TestOrderService_AdminUpdateOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -75,7 +72,6 @@ func TestOrderService_AdminCancelOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -90,7 +86,6 @@ func TestOrderService_ListOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -106,7 +101,6 @@ func TestOrderService_GetOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -121,7 +115,6 @@ func TestOrderService_CreateOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -136,7 +129,6 @@ func TestOrderService_CancelOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -151,7 +143,6 @@ func TestOrderService_PayOrder(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 	ctx := context.Background()
 	c := app.NewContext(1)
 	s := Get()
@@ -176,7 +167,6 @@ func TestOrderService_E2E_CreatePayCancel(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
-	defer globals.Close()
 
 	ctx := context.Background()
 	ts := time.Now().UnixNano()

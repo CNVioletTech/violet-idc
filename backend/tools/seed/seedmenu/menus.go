@@ -288,7 +288,11 @@ var writeOps = []Menu{
 	{Title: "租户-冻结", Path: "/api/v1/admin/tenants/:id/freeze", Authority: "admin:tenants::freeze:post"},
 	{Title: "租户-解冻", Path: "/api/v1/admin/tenants/:id/unfreeze", Authority: "admin:tenants::unfreeze:post"},
 	{Title: "订单-取消", Path: "/api/v1/admin/orders/:id/cancel", Authority: "admin:orders::cancel:post"},
-	{Title: "订单-代客下单", Path: "/api/v1/admin/orders", Authority: "admin:orders:post"},
+	// 「订单-代客下单」只管提交那一下。代客下单弹窗还要搜客户（租户-查看）、搜商品（商品-查看）、读商品的规格和在售周期
+	// （商品-详情），这几个接口各有各的权限点，不因为代客下单放宽（#100 定的）：只勾代客下单的角色，弹窗打开后搜不到客户和商品。
+	// 角色管理页的权限树只显示标题和权限标识，所以把要连带勾的写进标题；列的名字要和那几项的标题逐字一致
+	// （admin_role_service/authority_retitle_test.go 会核对）。老部署上的旧标题由 EnsureAuthorityPoints 换掉（retitledAuthorities）。
+	{Title: "订单-代客下单（需同时勾选：租户-查看、商品-查看、商品-详情）", Path: "/api/v1/admin/orders", Authority: "admin:orders:post"},
 	{Title: "订单-调整金额/周期", Path: "/api/v1/admin/orders/:id/adjust", Authority: "admin:orders::adjust:post"},
 	{Title: "订单-余额扣款", Path: "/api/v1/admin/orders/:id/pay-balance", Authority: "admin:orders::pay-balance:post"},
 	{Title: "实例-暂停", Path: "/api/v1/admin/service-instances/:id/suspend", Authority: "admin:service-instances::suspend:post"},

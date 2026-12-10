@@ -37,6 +37,10 @@ func (s *ServiceInstanceService) DowngradeServiceInstance(ctx context.Context, c
 	if tid, ok := requireTenant(c); !ok || tid != existing.TenantId {
 		return resp, code.ServiceInstanceNotFound
 	}
+	// 线路（第三步一期）：降级不看「升级」开关，但由线路决定的规格同样不许改
+	if rc := routeChangeGate(ctx, existing, req.Specs, false); rc != code.Success {
+		return resp, rc
+	}
 	// 先定位本次要用的计价方案：白名单（pricing_items 挂在方案上）和下周期计价
 	// 必须落在**同一张方案**上，否则会出现"按 A 方案校验规格、按 B 方案算价"。
 	instCycle := pricing_service.CycleCodeLoose(string(existing.BillingCycle))

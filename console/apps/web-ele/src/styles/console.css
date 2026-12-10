@@ -85,33 +85,37 @@ html
   color: hsl(var(--primary));
 }
 
-/* ---------- 外壳结构：顶栏通栏，窄侧栏在顶栏下面 ----------
+/* ---------- 外壳结构：顶栏通栏，窄侧栏在顶栏下面（只管客户端） ----------
  * 原型是顶栏从最左边开始横贯整页，侧栏从顶栏下方开始。
+ * 管理后台是经典版样式的外壳（html.adm-shell，见 src/admin/shell），不套这几条。
  * Vben 的「双列侧栏」布局相反：侧栏通高，顶栏只占右边。它的位置都写在行内样式里，
  * 没有对应的配置项，所以只能用 !important 盖。50px 是顶栏高度（preferences.header.height 的默认值）。
  */
-div:has(> header.bg-header) {
+html:not(.adm-shell) div:has(> header.bg-header) {
   left: 0 !important;
   width: 100% !important;
 }
 
-aside.fixed.left-0 {
+html:not(.adm-shell) aside.fixed.left-0 {
   top: 50px !important;
   height: calc(100% - 50px) !important;
 }
 
 /* 第二列（产品线自己的菜单）同样从顶栏下方开始 */
-aside.fixed.left-0 > div.fixed.top-0 {
+html:not(.adm-shell) aside.fixed.left-0 > div.fixed.top-0 {
   top: 50px !important;
   height: calc(100% - 50px) !important;
 }
 
 /* 侧栏顶上原本留给 logo 的空位：logo 已经放进顶栏，这里不留白 */
-aside.fixed.left-0 > .bg-sidebar-deep > div:first-child:empty {
+html:not(.adm-shell)
+  aside.fixed.left-0
+  > .bg-sidebar-deep
+  > div:first-child:empty {
   display: none !important;
 }
 
-header.bg-header {
+html:not(.adm-shell) header.bg-header {
   padding-left: 16px !important;
 }
 
@@ -231,13 +235,18 @@ header.bg-header {
   background: #fdecec;
 }
 
-/* 开通中：刚付款、上游还没开好（实例 status 0）。圆点一闪一闪 */
-.sc-tag--provisioning {
+/*
+ * 开通中：刚付款、上游还没开好（实例 status 0）。圆点一闪一闪。
+ * 同步中：本地已恢复 / 已变配，上游还没同步好（实例的 sync_pending），和开通中一个样子。
+ */
+.sc-tag--provisioning,
+.sc-tag--syncing {
   color: hsl(var(--primary));
   background: hsl(var(--primary) / 9%);
 }
 
-.sc-tag--provisioning::before {
+.sc-tag--provisioning::before,
+.sc-tag--syncing::before {
   animation: sc-blink 1.2s ease-in-out infinite;
 }
 
@@ -248,7 +257,8 @@ header.bg-header {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sc-tag--provisioning::before {
+  .sc-tag--provisioning::before,
+  .sc-tag--syncing::before {
     animation: none;
   }
 }

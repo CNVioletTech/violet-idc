@@ -31,6 +31,47 @@ export function viewState(inst: Instance, power?: string): ViewState {
   return power === 'stopped' ? 'off' : 'running';
 }
 
+/**
+ * 给客户看的暂停原因：只有已暂停（status = 2）且后端给了原因才有，其余是空串。
+ * 后端 48330ceb 起实例返回带 suspend_reason（欠费、流量超额是固定说明；管理员在后台暂停时可以另填一段，
+ * 不填是「管理员已暂停这台实例，请联系客服」），内容就是写给客户看的，原样显示。
+ * 连的是还没升级的后端时没有这个字段，页面照旧。
+ */
+export function suspendReason(
+  inst?: null | Pick<Instance, 'status' | 'suspend_reason'>,
+): string {
+  if (!inst || inst.status !== 2) return '';
+  return String(inst.suspend_reason ?? '').trim();
+}
+
+/** 「同步中」在页面上怎么写：标签上的字，和鼠标停上去 / 详情页写出来的那一句 */
+export interface SyncHint {
+  /** 从什么时候开始等上游的（显示到分钟）；后端没给或认不出是空串 */
+  since: string;
+  text: string;
+  tip: string;
+}
+
+/**
+ * 「同步中」：本地已经生效（已恢复运行 / 已按新配置计费），上游还没同步好（后端 2.6.0.0，对接说明 4.7）。
+ * 后端只在有没做完的解除暂停（本地已是运行中）或变配任务时给 sync_pending，没有是 null；
+ * 连的是还没升级的后端时列表里没有这个字段，页面照旧。已终止的实例不提示。
+ */
+export function syncPending(
+  inst?: null | Pick<Instance, 'status' | 'sync_pending'>,
+): null | SyncHint {
+  const p = inst?.sync_pending;
+  if (!inst || !p || typeof p !== 'object' || inst.status === 4) return null;
+  const tip =
+    p.verb === 'unsuspend'
+      ? '正在恢复，若长时间未完成请联系客服'
+      : p.verb === 'changeplan'
+        ? '配置变更同步中，若长时间未完成请联系客服'
+        : // 以后后端多给了别的动作：按它给的中文名写
+          `${String(p.verb_label ?? '').trim() || '操作'}同步中，若长时间未完成请联系客服`;
+  return { since: fmtDate(p.since, true), text: '同步中', tip };
+}
+
 const DAY = 86_400_000;
 
 /** 距到期还有几天；负数是已过期几天；没有到期日返回 null */

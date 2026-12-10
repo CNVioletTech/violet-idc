@@ -8,9 +8,12 @@ package product_service
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"Printf/backend_template/internal/globals"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // NavCategory 买家侧分类导航的一项。
@@ -124,6 +127,52 @@ func BuildCategoryNav(rows []NavCategoryRow, direct map[int64]int) []NavCategory
 		walk(r, 0)
 	}
 	return out
+}
+
+// categoryHiddenSQL 某分类和它一路往上的未删上级：自身行数、自身是否已删、链上停用的个数。
+// 上级被删就停（BuildCategoryNav 里上级不在导航时按一级算）；深度封顶防环。
+const categoryHiddenSQL = `
+	WITH RECURSIVE up AS (
+		SELECT id, parent_id, COALESCE(status, 1) AS status, deleted_at IS NOT NULL AS gone, 0 AS depth
+		  FROM product_categories WHERE id = $1
+		UNION ALL
+		SELECT c.id, c.parent_id, COALESCE(c.status, 1), false, up.depth + 1
+		  FROM product_categories c JOIN up ON c.id = up.parent_id
+		 WHERE c.deleted_at IS NULL AND up.depth < 8 AND NOT up.gone
+	)
+	SELECT COUNT(*) FILTER (WHERE depth = 0),
+	       COUNT(*) FILTER (WHERE depth = 0 AND gone),
+	       COUNT(*) FILTER (WHERE status <> 1)
+	FROM up`
+
+// CategoryHidden 商品所在的分类买家看不见：分类被删了 / 不存在、停用了，或者某一级上级停用了
+// （上级被删的按一级算）。口径与 BuildCategoryNav 一致——控制台目录、官网都不展示这种商品。
+// categoryID<=0（没挂分类）不算看不见。
+//
+// 客户自助新购（直接下单、加购物车、购物车结算）据此拦下，和商品下架一个思路；
+// 管理员代客下单、已有实例的续费和升降配不受影响。
+func CategoryHidden(ctx context.Context, categoryID int64) (bool, error) {
+	if categoryID <= 0 {
+		return false, nil
+	}
+	var self, gone, disabled int
+	if err := globals.DB.Pool.QueryRow(ctx, categoryHiddenSQL, categoryID).Scan(&self, &gone, &disabled); err != nil {
+		return false, err
+	}
+	return self == 0 || gone > 0 || disabled > 0, nil
+}
+
+// ProductCategoryHidden 按商品编号判断它所在分类是否买家看不见（见 CategoryHidden）。商品不存在算看不见。
+func ProductCategoryHidden(ctx context.Context, productID int64) (bool, error) {
+	var catID int64
+	err := globals.DB.Pool.QueryRow(ctx, `SELECT COALESCE(category_id, 0) FROM products WHERE id = $1 AND deleted_at IS NULL`, productID).Scan(&catID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return CategoryHidden(ctx, catID)
 }
 
 // migratedNotePrefix 迁移工具早期写进分类描述的来源备注（「迁移自 魔方财务 3.x」）。

@@ -1,6 +1,10 @@
 package storefront
 
-import "html/template"
+import (
+	"html/template"
+	"strconv"
+	"strings"
+)
 
 // 这个文件是官网页面的「视图模型」：模板只认这些类型，不认数据库。
 // 数据从哪来（site_configs / site_banners / site_blocks…）由调用方
@@ -266,6 +270,8 @@ type Shell struct {
 	LegalLinks []Link // 隐私政策、服务条款这一行
 	QRs        []Link // 二维码：Title 说明，URL 图片地址
 	CTA        CTA
+	// Copy 几处原来写死的固定文字（首页、产品列表页头、关于我们留言框），后台可关可改
+	Copy Copy
 	// 当前页（给导航高亮和 <body> 类名用）
 	Page string
 	// Title / Desc 本页的 <title> 与 description；空则用站点级
@@ -280,6 +286,110 @@ type CTA struct {
 	// 两句都渲染进页面，按 data-auth / data-authed 约定由 site.css 根据 sf-authed 显隐（见 partials.gohtml 的说明）。
 	AuthedTitle string
 	Gift        bool
+}
+
+// Copy 官网上几处固定文字：首页「热门产品」副标题、「控制台能力」区、「上云步骤」区，
+// 产品列表页头那一句，关于我们留言框的占位。来自后台「首页装修」的 home_copy 内容块。
+//
+// 这几处说的是「下单后系统自动开通」，对人工开通的业务（托管、代办）不成立，所以要能关、能改。
+// **零值 = 出厂样子**：哪个字段留空就用出厂文字，模板只调下面的方法，不自己补默认值。
+type Copy struct {
+	ProductsSub  string // 空 = 「{前 4 个分类名}，下单后系统自动开通」
+	ProductsHero string // 空 = 「共 {n} 款在售，在线下单，系统自动开通。」；可写 {n} 代表在售商品数
+
+	ConsoleHidden             bool
+	ConsoleTitle, ConsoleDesc string
+	ConsolePoints             []string
+
+	StepsHidden           bool
+	StepsTitle, StepsDesc string
+	Steps                 [4]Point // 四个步骤，哪项留空哪项用出厂文字
+
+	LeadPlaceholder string
+}
+
+// Step 上云步骤里的一步（模板用）。
+type Step struct {
+	N                 int
+	Icon, Title, Desc string
+}
+
+// 出厂文字。改这里等于改所有没在后台配过的站点。
+const (
+	defaultConsoleTitle = "买完之后，在控制台里全都自己来"
+	defaultConsoleDesc  = "不用发工单等人处理，常用操作在控制台点一下就完成。"
+	defaultStepsTitle   = "四步上云"
+	defaultStepsDesc    = "不用联系销售，也不用等人工，全程自己在线完成"
+	// DefaultLeadPlaceholder 关于我们留言框的出厂占位。以前写死「需要 10 台香港云服务器……」，
+	// 对不卖香港云的站点是错的，换成不提具体产品的说法。
+	DefaultLeadPlaceholder = "简单说说你的需求，比如产品类型、数量、配置要求和预算"
+)
+
+var (
+	defaultConsolePoints = []string{"开机、关机、重启", "重装系统", "网页远程控制台", "修改密码", "用量监控图表", "续费、升级配置", "工单与发票", "余额与账单"}
+	defaultSteps         = [4]Step{
+		{1, "icons-feature-6", "注册账号", "手机号或邮箱注册，几十秒完成"},
+		{2, "icons-feature-2", "选择配置", "选好规格和时长，价格实时计算"},
+		{3, "icons-promo-3", "在线支付", "在线付款或用账户余额支付"},
+		{4, "icons-feature-1", "自动开通", "系统自动开通，在控制台里管理"},
+	}
+)
+
+func orText(v, def string) string {
+	if v != "" {
+		return v
+	}
+	return def
+}
+
+// ProductsSubText 首页「热门产品」标题下那一句。
+func (c Copy) ProductsSubText(cats []Category) string {
+	if c.ProductsSub != "" {
+		return c.ProductsSub
+	}
+	names := make([]string, 0, 4)
+	for i, cat := range cats {
+		if i == 4 {
+			break
+		}
+		names = append(names, cat.Name)
+	}
+	return strings.Join(names, "、") + "，下单后系统自动开通"
+}
+
+// ProductsHeroText 产品列表页（全部产品）页头那一句，n 是在售商品数。
+func (c Copy) ProductsHeroText(n int) string {
+	if c.ProductsHero != "" {
+		return strings.ReplaceAll(c.ProductsHero, "{n}", strconv.Itoa(n))
+	}
+	return "共 " + strconv.Itoa(n) + " 款在售，在线下单，系统自动开通。"
+}
+
+func (c Copy) ConsoleTitleText() string { return orText(c.ConsoleTitle, defaultConsoleTitle) }
+func (c Copy) ConsoleDescText() string  { return orText(c.ConsoleDesc, defaultConsoleDesc) }
+
+// ConsoleItems 控制台能力区的要点。
+func (c Copy) ConsoleItems() []string {
+	if len(c.ConsolePoints) > 0 {
+		return c.ConsolePoints
+	}
+	return defaultConsolePoints
+}
+
+func (c Copy) StepsTitleText() string { return orText(c.StepsTitle, defaultStepsTitle) }
+func (c Copy) StepsDescText() string  { return orText(c.StepsDesc, defaultStepsDesc) }
+
+// StepItems 四个步骤：图标和序号固定，标题、说明哪项没配哪项用出厂文字。
+func (c Copy) StepItems() []Step {
+	out := make([]Step, 4)
+	for i, d := range defaultSteps {
+		out[i] = Step{N: d.N, Icon: d.Icon, Title: orText(c.Steps[i].Title, d.Title), Desc: orText(c.Steps[i].Desc, d.Desc)}
+	}
+	return out
+}
+
+func (c Copy) LeadPlaceholderText() string {
+	return orText(c.LeadPlaceholder, DefaultLeadPlaceholder)
 }
 
 // Page 传给模板的根对象。

@@ -16,6 +16,8 @@ import {
 } from '#/api/billing';
 import { money } from '#/api/shop';
 import { iconUrl } from '#/console/lines';
+import { offlineRejectedText } from '#/console/offline-rejected';
+import { placeText } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 import Pager from './parts/pager.vue';
@@ -52,6 +54,22 @@ function pick(i: number) {
   else reset();
 }
 watch(focusId, reset);
+
+/**
+ * 线下付款（对公转账 / USDT）被财务驳回的订单，在那一行下面写明驳回原因（2.6.0.0，console/offline-rejected.ts）：
+ * 不然客户只看到订单还是「待支付」，不知道自己交的那笔转账没被认。
+ * 订单列表接口每一项都带 offline_payment_rejected（没被驳回是 null），直接用列表里的，不再逐张查详情。
+ * 列表里只给待支付的写；已取消的订单只在按 ?id= 看这一张时提示（那时要告诉客户得重新下单）。
+ */
+const rejectedNotes = computed(() => {
+  const notes = new Map<number, string>();
+  for (const o of rows.value) {
+    if (!focusId.value && o.status !== 0) continue;
+    const text = offlineRejectedText(o);
+    if (text) notes.set(o.id, text);
+  }
+  return notes;
+});
 
 async function cancel(o: OrderRow) {
   try {
@@ -126,53 +144,67 @@ onMounted(load);
             </tr>
           </thead>
           <tbody>
-            <tr v-for="o in rows" :key="o.id">
-              <td class="sc-mono">{{ o.order_no }}</td>
-              <td>{{ ORDER_TYPE[String(o.order_type)] ?? '其他' }}</td>
-              <td>
-                {{ o.product_name || '多件商品' }}
-                <span v-if="o.quantity > 1" class="sc-muted"
-                  >× {{ o.quantity }}</span
-                >
-              </td>
-              <td>{{ fmtDate(o.created_at, true) }}</td>
-              <td class="is-right pg-money">
-                ¥{{ money(o.payable_amount) }}
-                <div
-                  v-if="Number(o.discount_amount) > 0"
-                  class="sc-small sc-muted"
-                  style="font-weight: 400"
-                >
-                  已优惠 ¥{{ money(o.discount_amount) }}
-                </div>
-              </td>
-              <td>
-                <span
-                  class="sc-hint"
-                  :class="`sc-hint--${ORDER_STATUS[o.status]?.kind ?? 'plain'}`"
-                >
-                  {{ ORDER_STATUS[o.status]?.text ?? '未知' }}
-                </span>
-                <span
-                  v-if="o.status === 1 && FULFILLMENT[o.fulfillment ?? '']"
-                  class="sc-hint"
-                  style="margin-left: 4px"
-                  :class="`sc-hint--${FULFILLMENT[o.fulfillment ?? '']!.kind}`"
-                >
-                  {{ FULFILLMENT[o.fulfillment ?? '']!.text }}
-                </span>
-              </td>
-              <td>
-                <div v-if="o.status === 0" class="pg-acts">
-                  <RouterLink class="sc-link" :to="`/pay/${o.order_no}`"
-                    >去支付</RouterLink
+            <template v-for="o in rows" :key="o.id">
+              <tr :class="{ 'pg-has-note': rejectedNotes.has(o.id) }">
+                <td class="sc-mono">{{ o.order_no }}</td>
+                <td>{{ ORDER_TYPE[String(o.order_type)] ?? '其他' }}</td>
+                <td>
+                  {{ o.product_name || '多件商品' }}
+                  <span v-if="o.quantity > 1" class="sc-muted"
+                    >× {{ o.quantity }}</span
                   >
-                  <button class="sc-link" type="button" @click="cancel(o)">
-                    取消
-                  </button>
-                </div>
-              </td>
-            </tr>
+                  <!-- 买的是哪条线路（第三步一期）：没勾线路的商品不写，和原来一样 -->
+                  <div v-if="o.route_name" class="sc-muted sc-small">
+                    {{ placeText(o) }}
+                  </div>
+                </td>
+                <td>{{ fmtDate(o.created_at, true) }}</td>
+                <td class="is-right pg-money">
+                  ¥{{ money(o.payable_amount) }}
+                  <div
+                    v-if="Number(o.discount_amount) > 0"
+                    class="sc-small sc-muted"
+                    style="font-weight: 400"
+                  >
+                    已优惠 ¥{{ money(o.discount_amount) }}
+                  </div>
+                </td>
+                <td>
+                  <span
+                    class="sc-hint"
+                    :class="`sc-hint--${ORDER_STATUS[o.status]?.kind ?? 'plain'}`"
+                  >
+                    {{ ORDER_STATUS[o.status]?.text ?? '未知' }}
+                  </span>
+                  <span
+                    v-if="o.status === 1 && FULFILLMENT[o.fulfillment ?? '']"
+                    class="sc-hint"
+                    style="margin-left: 4px"
+                    :class="`sc-hint--${FULFILLMENT[o.fulfillment ?? '']!.kind}`"
+                  >
+                    {{ FULFILLMENT[o.fulfillment ?? '']!.text }}
+                  </span>
+                </td>
+                <td>
+                  <div v-if="o.status === 0" class="pg-acts">
+                    <RouterLink class="sc-link" :to="`/pay/${o.order_no}`"
+                      >去支付</RouterLink
+                    >
+                    <button class="sc-link" type="button" @click="cancel(o)">
+                      取消
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <!-- 线下付款被驳回：紧跟在这张订单下面写明原因 -->
+              <tr v-if="rejectedNotes.has(o.id)" class="pg-note-row">
+                <td colspan="7">
+                  <div class="pg-rejected" role="note">
+                    {{ rejectedNotes.get(o.id) }}
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -189,3 +221,28 @@ onMounted(load);
     </section>
   </div>
 </template>
+
+<style scoped>
+/* 线下付款被驳回的说明：紧贴在那张订单下面，中间不画分隔线 */
+.pg-has-note td {
+  border-bottom: 0;
+}
+
+.pg-note-row td {
+  padding-top: 0;
+}
+
+.pg-note-row:hover td {
+  background: none;
+}
+
+.pg-rejected {
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #c62f2f;
+  overflow-wrap: anywhere;
+  background: #fdecec;
+  border-radius: 6px;
+}
+</style>

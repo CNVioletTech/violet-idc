@@ -14,6 +14,16 @@ import (
 	"github.com/bytedance/sonic"
 )
 
+// pveFakeVMs 测试可设：假 PVE 的 cluster/resources 里额外出现的虚拟机
+// （退订、重装删除前要核对 VMID 上的机器还是不是这个实例）。用完要清掉。
+var pveFakeVMs []any
+
+// pveOwnVM105 让 pve1/105 成为实例 SI-TEST-1 的机器（开通时按 InstanceNo 命名）。
+func pveOwnVM105(t *testing.T) {
+	pveFakeVMs = []any{map[string]any{"vmid": 105, "node": "pve1", "name": "SI-TEST-1", "status": "running"}}
+	t.Cleanup(func() { pveFakeVMs = nil })
+}
+
 // newPVEServer 起一个最小可用的假 PVE API，记录收到的请求序列。
 func newPVEServer(t *testing.T) (*httptest.Server, *[]string, *sync.Map) {
 	t.Helper()
@@ -42,11 +52,11 @@ func newPVEServer(t *testing.T) (*httptest.Server, *[]string, *sync.Map) {
 			write("105")
 		case r.URL.Path == "/api2/json/cluster/resources":
 			// 无同名 VM（幂等分支单独测）；含一台模板应被指标过滤
-			write([]any{
+			write(append([]any{
 				map[string]any{"vmid": 100, "node": "pve1", "name": "tpl-debian", "template": 1},
 				map[string]any{"vmid": 101, "node": "pve1", "name": "other-vm", "status": "running",
 					"cpu": 0.25, "mem": 512 * 1024 * 1024, "maxmem": 1024 * 1024 * 1024, "maxdisk": 20 * 1024 * 1024 * 1024},
-			})
+			}, pveFakeVMs...))
 		case r.URL.Path == "/api2/json/nodes/pve1/qemu/100/clone":
 			write("UPID:pve1:clone:1")
 		// 重装销毁前会先查模板 config 确认模板真的在这个节点上
@@ -71,6 +81,8 @@ func newPVEServer(t *testing.T) (*httptest.Server, *[]string, *sync.Map) {
 				"mem": 2 * 1024 * 1024 * 1024, "maxmem": 4 * 1024 * 1024 * 1024, "uptime": 3600})
 		case r.URL.Path == "/api2/json/nodes/pve1/qemu/105" && r.Method == http.MethodDelete:
 			write("UPID:pve1:destroy:1")
+		case r.URL.Path == "/api2/json/nodes/pve2/qemu/105" && r.Method == http.MethodDelete:
+			write("UPID:pve2:destroy:1")
 		case r.URL.Path == "/api2/json/nodes":
 			write([]any{map[string]any{"node": "pve1"}, map[string]any{"node": "pve2"}})
 		case r.URL.Path == "/api2/json/nodes/pve1/qemu":
@@ -215,6 +227,7 @@ func TestProxmoxProvisionIdempotent(t *testing.T) {
 }
 
 func TestProxmoxLifecycleAndStatus(t *testing.T) {
+	pveOwnVM105(t)
 	srv, calls, _ := newPVEServer(t)
 	defer srv.Close()
 	p := newTestProxmox(srv.URL)
@@ -489,6 +502,7 @@ func TestProxmoxListOSImages(t *testing.T) {
 }
 
 func TestProxmoxReinstall(t *testing.T) {
+	pveOwnVM105(t)
 	srv, calls, forms := newPVEServer(t)
 	defer srv.Close()
 	p := newTestProxmox(srv.URL)
@@ -633,5 +647,78 @@ func TestProxmoxIPLifecycle(t *testing.T) {
 	// 不存在的 IP 要报错而不是静默成功
 	if err := p.DetachIP(context.Background(), ref, "198.51.100.7"); err == nil {
 		t.Error("解绑不存在的 IP 应报错")
+	}
+}
+
+// 退订删除前核对 VMID 上的机器还是不是这个实例（复查 M1）：PVE 会把删掉的 VMID 给下一台新机器，
+// 名字对不上就拒绝删除；整个集群都没有这个 VMID 视为已删除（成功）；迁移到别的节点照样能删。
+func TestProxmoxTerminateChecksOwner(t *testing.T) {
+	ref := plugin.ResourceRef{ExternalID: "pve1/105", InstanceNo: "SI-TEST-1"}
+	deleted := func(calls *[]string) bool {
+		for _, c := range *calls {
+			if strings.HasPrefix(c, "DELETE ") {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. VMID 已被另一个客户的新机器复用：拒绝，不停机也不删
+	pveFakeVMs = []any{map[string]any{"vmid": 105, "node": "pve1", "name": "INS-OTHER-CUSTOMER"}}
+	srv, calls, _ := newPVEServer(t)
+	err := newTestProxmox(srv.URL).Terminate(context.Background(), ref, "x")
+	srv.Close()
+	if err == nil || !strings.Contains(err.Error(), "拒绝删除") {
+		t.Fatalf("名字对不上应拒绝删除: %v", err)
+	}
+	if deleted(calls) || strings.Contains(strings.Join(*calls, "\n"), "/status/stop") {
+		t.Fatalf("名字对不上时不应停机、删除: %v", *calls)
+	}
+
+	// 2. 整个集群都没有这个 VMID（已手工删掉）：按成功处理，不发删除
+	pveFakeVMs = nil
+	srv, calls, _ = newPVEServer(t)
+	err = newTestProxmox(srv.URL).Terminate(context.Background(), ref, "x")
+	srv.Close()
+	if err != nil || deleted(calls) {
+		t.Fatalf("VMID 已不存在应按成功处理且不发删除: err=%v calls=%v", err, *calls)
+	}
+
+	// 3. 是本实例，但已迁移到 pve2：在 pve2 上删
+	pveFakeVMs = []any{map[string]any{"vmid": 105, "node": "pve2", "name": "SI-TEST-1"}}
+	srv, calls, _ = newPVEServer(t)
+	err = newTestProxmox(srv.URL).Terminate(context.Background(), ref, "x")
+	srv.Close()
+	if err != nil || !strings.Contains(strings.Join(*calls, "\n"), "DELETE /api2/json/nodes/pve2/qemu/105") {
+		t.Fatalf("迁移到 pve2 的本实例应在 pve2 上删除: err=%v calls=%v", err, *calls)
+	}
+
+	// 4. 模板也不删
+	pveFakeVMs = []any{map[string]any{"vmid": 105, "node": "pve1", "name": "SI-TEST-1", "template": 1}}
+	srv, calls, _ = newPVEServer(t)
+	err = newTestProxmox(srv.URL).Terminate(context.Background(), ref, "x")
+	srv.Close()
+	pveFakeVMs = nil
+	if err == nil || deleted(calls) {
+		t.Fatalf("VMID 上是模板时应拒绝删除: err=%v calls=%v", err, *calls)
+	}
+}
+
+// 重装同样先核对：VMID 上已经是别人的机器时不停机、不销毁。
+func TestProxmoxReinstallChecksOwner(t *testing.T) {
+	pveFakeVMs = []any{map[string]any{"vmid": 105, "node": "pve1", "name": "INS-OTHER-CUSTOMER"}}
+	t.Cleanup(func() { pveFakeVMs = nil })
+	srv, calls, _ := newPVEServer(t)
+	defer srv.Close()
+	_, err := newTestProxmox(srv.URL).Reinstall(context.Background(),
+		plugin.ResourceRef{InstanceNo: "SI-TEST-1", ExternalID: "pve1/105"}, "100",
+		plugin.ProvisionRequest{InstanceNo: "SI-TEST-1", Specs: map[string]any{"cpu": 2, "memory_gb": 2}})
+	if err == nil || !strings.Contains(err.Error(), "已取消重装") {
+		t.Fatalf("VMID 上是别人的机器时应取消重装: %v", err)
+	}
+	for _, c := range *calls {
+		if strings.HasPrefix(c, "DELETE ") || strings.HasSuffix(c, "/status/stop") {
+			t.Fatalf("取消重装前不应停机、销毁: %v", *calls)
+		}
 	}
 }

@@ -44,6 +44,10 @@ const (
 	// 不是资金路径，但后果同级：开通、出账、通知这些**钱已经收了**才要做的事
 	// 全部停在队列里，而进程还活着、健康检查还是绿的。
 	ScenarioMQConnectionLost = "mq_connection_lost"
+	// ScenarioRemoteSyncFailed 本地已暂停 / 解除暂停 / 退订，上游没跟上（渠道用不了或上游报错），
+	// 重试用尽（解除暂停是第一次失败就报：客户付了钱、机器还停着）。续费同步、变配仍记在
+	// ScenarioProvisionFailed 下，不改原有标签。
+	ScenarioRemoteSyncFailed = "remote_sync_failed"
 )
 
 var failures = promauto.NewCounterVec(prometheus.CounterOpts{

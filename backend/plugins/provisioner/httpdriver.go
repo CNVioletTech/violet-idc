@@ -17,6 +17,7 @@ import (
 
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/httpx"
+	"Printf/backend_template/pkg/netguard"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/bytedance/sonic"
@@ -184,6 +185,7 @@ func (p *httpDriverPlugin) call(ctx context.Context, path string, body map[strin
 	resp, err := (&http.Client{
 		Timeout:       timeout,
 		CheckRedirect: httpx.NoRedirect,
+		Transport:     netguard.PluginTransport(), // 拨号阶段拦内网地址
 	}).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("httpdriver %s: %w", path, err)

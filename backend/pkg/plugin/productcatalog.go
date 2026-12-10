@@ -82,6 +82,23 @@ type UpstreamProduct struct {
 	// UpstreamPrice.StdPrices 是否可信）。false 时所有标准价字段都是空的，
 	// 「按上游标准价定价」要拦下来报错，不能悄悄回落到成本价去打折。
 	StdPriceSupported bool `json:"std_price_supported"`
+	// ManualPrice 规格 code → 原因：上游这项配置要收钱，但渠道读不出它的价（算价结果里没有这一项、
+	// 按量价推不出单价或阶梯、付费镜像…），要运营在计价页手填。Warnings 里有同一件事给人看的那句话，
+	// 这里是给程序认的结构化标记（后台据此给规格打「要手填价格」）。上游本来就不标价的规格（区域、线路）不在这里。
+	ManualPrice map[string]string `json:"manual_price,omitempty"`
+}
+
+// MarkManualPrice 记一项要手填价格的规格（同一项只记第一次的原因）。调用方负责并发保护。
+func (u *UpstreamProduct) MarkManualPrice(code, reason string) {
+	if code == "" {
+		return
+	}
+	if u.ManualPrice == nil {
+		u.ManualPrice = map[string]string{}
+	}
+	if _, ok := u.ManualPrice[code]; !ok {
+		u.ManualPrice[code] = reason
+	}
 }
 
 // ProductCatalogSource 可选能力：读上游商品的全貌（名称、周期价、带价格的档位）。

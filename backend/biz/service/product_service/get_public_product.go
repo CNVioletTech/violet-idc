@@ -44,7 +44,12 @@ func (s *ProductService) GetPublicProduct(ctx context.Context, c *app.RequestCon
 	if p.Status != 1 {
 		return nil, code.ProductOffline
 	}
+	return s.publicDetailOf(ctx, p), code.ProductSuccess
+}
 
+// publicDetailOf 商品的用户端详情投影（公开投影 + 启用的规格模板与选项 + 启用的计价方案），不看上下架。
+// 公开详情（只给上架商品）和按实例取商品（下架 / 已删除也给实例的主人）共用。
+func (s *ProductService) publicDetailOf(ctx context.Context, p *entity.Product) *product.ProductDetailInfo {
 	detail := &product.ProductDetailInfo{
 		// 公开投影：不带 ProvisionParams（渠道落地细节，见 toPublicProductInfo）
 		Product:       toPublicProductInfo(p),
@@ -95,7 +100,7 @@ func (s *ProductService) GetPublicProduct(ctx context.Context, c *app.RequestCon
 	// 计价方案以前恒为空数组：购买页拿不到价格/周期，只能自己去猜
 	detail.PricingPlans = fillPricingPlans(s.productRepo.ListPricingPlansByProduct(ctx, p.Id), true)
 
-	return detail, code.ProductSuccess
+	return detail
 }
 
 // PublicProductDetail 用户端商品详情 + 规格组合规则。ProductDetailInfo 是 hz 生成的 proto 结构，

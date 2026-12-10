@@ -15,7 +15,7 @@
         <el-radio-button value="specs">{{ $t('规格') }}</el-radio-button>
         <el-radio-button value="rules">{{ $t('组合规则') }}</el-radio-button>
       </el-radio-group>
-      <el-button v-if="tab === 'specs'" type="primary" @click="openEdit()">{{
+      <el-button type="success" v-if="tab === 'specs'" @click="openEdit()">{{
         $t('新建规格')
       }}</el-button>
     </template>

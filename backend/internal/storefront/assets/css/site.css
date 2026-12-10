@@ -61,6 +61,7 @@ img{display:block;max-width:100%}
 .sample.out{top:-30px;right:0}
 .dark .sample{display:none;background:rgba(10,20,50,.6);color:#9fb0d6;border-color:#40507a}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:.02em;white-space:nowrap;flex:none}
+.brand .mark,.brand img.logo{flex:none}
 .mark{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--brand-2),var(--brand));color:#fff;font-weight:800;font-size:16px;box-shadow:0 6px 14px -6px var(--brand)}
 .ico-img{object-fit:contain}
 .tick{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--brand-soft-2);color:var(--brand);font-size:11px;font-weight:800;flex:none}
@@ -732,7 +733,10 @@ table.spec tr.on td{background:var(--brand-soft)}
   .nav>.sf-in{height:56px;gap:12px}
   .nav ul.menu,.nav .search,.nav .right .hide-m{display:none}
   html.sf-authed .nav .right .to-console,:host(.sf-authed) .nav .right .to-console{display:inline}
-  .nav .right{margin-left:auto;gap:12px}
+  .nav .right{margin-left:auto;gap:12px;flex:none}
+  /* 手机上站名太长时缩短、末尾省略号（全名在 title 里），不把页头撑出横向滚动；字标、Logo 和右侧按钮不缩 */
+  .brand{font-size:17px;gap:8px;flex:0 1 auto;min-width:0}
+  .brand .bn{overflow:hidden;text-overflow:ellipsis;min-width:0}
   .menu-btn{display:block}
   .slides{height:auto}
   .slide{position:relative;display:none}

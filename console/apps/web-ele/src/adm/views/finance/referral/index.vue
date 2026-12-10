@@ -8,7 +8,7 @@
         @confirm="settleNow"
       >
         <template #reference
-          ><el-button type="primary">{{ $t('立即结算') }}</el-button></template
+          ><el-button type="warning" plain>{{ $t('立即结算') }}</el-button></template
         >
       </el-popconfirm>
     </template>

@@ -219,28 +219,26 @@ func terminateOrderInstances(ctx context.Context, refundID, orderID int64) {
 		}
 		// 只置 status=4，不写 deleted_at：终止是业务状态不是删除，写了软删标记
 		// 实例会从租户端/后台/CRM 全部消失（2026-09-13 内测反馈）。
-		if _, err := globals.DB.Pool.Exec(ctx, `
+		tag, err := globals.DB.Pool.Exec(ctx, `
 			UPDATE service_instances
 			SET status = 4, terminated_at = NOW(), termination_reason = $2,
 			    updated_at = NOW()
-			WHERE id = $1 AND deleted_at IS NULL AND status <> 4`, siID, "退款终止"); err != nil {
+			WHERE id = $1 AND deleted_at IS NULL AND status <> 4`, siID, "退款终止")
+		if err != nil {
 			hlog.CtxErrorf(ctx, "[ALERT] refund %d: 实例 %d 本地置终止失败: %v", refundID, siID, err)
 			continue
 		}
-		if err := service_instance_service.DispatchProvisioner(
-			ctx, si, service_instance_service.VerbTerminate, "退款终止", nil); err != nil {
-			// 打标交给 billing_engine 的 runTerminateReconcile 重试
-			hlog.CtxErrorf(ctx, "[ALERT] refund %d: 实例 %d 远端终止失败，已打标待重试: %v", refundID, siID, err)
-			if _, uerr := globals.DB.Pool.Exec(ctx, `
-				UPDATE service_instances
-				SET extra = COALESCE(extra, '{}'::jsonb) ||
-				            jsonb_build_object('terminate_failed', true,
-				                               'terminate_failed_at', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SSOF'),
-				                               'terminate_error', $2::text),
-				    updated_at = NOW()
-				WHERE id = $1`, siID, err.Error()); uerr != nil {
-				hlog.CtxErrorf(ctx, "refund %d: 实例 %d 打标失败: %v", refundID, siID, uerr)
-			}
+		if tag.RowsAffected() != 1 {
+			// 已经终止过（客户退订 / 欠费终止在前）：上游释放由那次的退订负责，不重复下发
+			continue
+		}
+		// 上游释放：失败（含渠道用不了，以前当成功）落退订任务重试约 24 小时，主机行标 terminate_failed，
+		// 用尽转待人工并告警（见 SyncRemote）
+		out := service_instance_service.SyncRemote(ctx, si, service_instance_service.SyncRequest{
+			Verb: service_instance_service.VerbTerminate, Trigger: service_instance_service.TriggerRefund,
+			Reason: "退款终止", OrderID: orderID})
+		if !out.Done {
+			hlog.CtxErrorf(ctx, "refund %d: 实例 %d 上游释放没当场完成，已转退订任务 #%d: %v", refundID, siID, out.TaskID, out.Err)
 			continue
 		}
 		hlog.CtxInfof(ctx, "refund %d: 订单 %d 的实例 %d 已终止", refundID, orderID, siID)

@@ -6,6 +6,16 @@
     width="640px"
     @update:model-value="emit('update:modelValue', $event)"
   >
+    <!-- 线下付款（对公转账 / USDT）被驳回：订单为什么还没付上，写在最上面（2.6.0.0） -->
+    <el-alert
+      v-if="order && rejected"
+      class="od-rejected"
+      :closable="false"
+      show-icon
+      type="warning"
+      :title="rejected.title"
+      :description="rejected.detail"
+    />
     <el-descriptions v-if="order" :column="2" border size="small">
       <el-descriptions-item label="订单号" :span="2">{{
         order.order_no
@@ -24,7 +34,18 @@
         >{{ BILLING_TYPE[order.billing_type] || '-' }} ×
         {{ order.quantity || 1 }}</el-descriptions-item
       >
-      <el-descriptions-item label="资源域">{{
+      <!-- 勾了线路的商品（第三步一期）：地域 › 可用区、线路；没线路的订单照旧只写资源域 -->
+      <template v-if="order.route_name">
+        <el-descriptions-item :label="$t('地域 / 可用区')">{{
+          [order.region_name, order.domain_name]
+            .filter((x: string, i: number, all: string[]) => x && all.indexOf(x) === i)
+            .join(' › ') || '-'
+        }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('线路')">{{
+          order.route_name
+        }}</el-descriptions-item>
+      </template>
+      <el-descriptions-item v-else label="资源域">{{
         order.domain_name || '-'
       }}</el-descriptions-item>
       <el-descriptions-item label="原价"
@@ -126,6 +147,9 @@
     type SpecLabelMap
   } from '@/utils/spec-label';
   import { getLoginMode } from '@/utils/login-mode';
+  import { useI18n } from '#/admin/kit';
+
+  const { t } = useI18n();
 
   const props = defineProps<{
     modelValue: boolean;
@@ -147,6 +171,35 @@
   const adjustmentNegative = computed(
     () => Number(props.order?.adjustment_amount) < 0
   );
+
+  /**
+   * 线下付款被驳回（后端 2.6.0.0，对接说明 finance-frontend-api.md 2.4）：订单详情的 offline_payment_rejected，
+   * 这张订单最近的一张支付单是被驳回关闭的线下付款单（对公转账 / USDT）时非空；客户之后又发起了付款、
+   * 订单已经付了都是 null。老后端没有这个字段，不显示。
+   */
+  const REJECTED_METHOD: Record<string, string> = {
+    offline: '对公转账',
+    usdt: 'USDT'
+  };
+  const rejected = computed(() => {
+    const r = props.order?.offline_payment_rejected;
+    if (!r || typeof r !== 'object') return null;
+    const method = REJECTED_METHOD[String(r.payment_method ?? '')];
+    const name = [method ? t(method) : '', String(r.payment_no ?? '')]
+      .filter(Boolean)
+      .join(' · ');
+    return {
+      title: name
+        ? t('线下付款被驳回（{v1}）', { v1: name })
+        : t('线下付款被驳回'),
+      detail: [
+        r.reason ? t('驳回原因：{v1}', { v1: r.reason }) : '',
+        r.rejected_at ? t('驳回时间：{v1}', { v1: r.rejected_at }) : ''
+      ]
+        .filter(Boolean)
+        .join('　')
+    };
+  });
 
   const BILLING_TYPE: Record<number, string> = {
     1: '包周期',
@@ -200,3 +253,9 @@
     );
   };
 </script>
+
+<style lang="scss" scoped>
+  .od-rejected {
+    margin-bottom: 12px;
+  }
+</style>

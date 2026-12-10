@@ -16,6 +16,7 @@ import (
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/plugin"
+	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -350,4 +351,33 @@ func respondErr(ctx context.Context, c *app.RequestContext, ret int) {
 		}
 	}
 	utils.Error(ctx, c, ret)
+}
+
+// UpdateSuspendReason PUT /api/v1/admin/service-instances/:id/suspend-reason {"customer_reason": "…"}
+//
+// 改已暂停实例的「给客户看的说明」（#100 第 6 项）：只改说明，不碰上游、不改状态、不动内部备注；空串恢复默认文案。
+// 权限和「暂停」同一个权限点（middleware.adminAuthorityAliases），挂在管理端实例运维组，实例操作日志自动记一条
+// suspend-reason.update。回包 data.suspend_reason 是客户现在看到的说明。
+func UpdateSuspendReason(ctx context.Context, c *app.RequestContext) {
+	si := instanceOf(ctx, c)
+	if si == nil {
+		utils.Error(ctx, c, code.ServiceInstanceNotFound)
+		return
+	}
+	var req struct {
+		CustomerReason *string `json:"customer_reason"`
+	}
+	if err := sonic.Unmarshal(c.Request.Body(), &req); err != nil || req.CustomerReason == nil {
+		utils.Error(ctx, c, code.InvalidRequest)
+		return
+	}
+	if ret := service_instance_service.UpdateSuspendCustomerReason(ctx, si, *req.CustomerReason); ret != code.Success {
+		utils.Error(ctx, c, ret)
+		return
+	}
+	reason := ""
+	if fresh := repo.NewServiceInstanceRepo().FindByID(ctx, si.Id); fresh != nil {
+		reason = suspendreason.Text(fresh.Status, fresh.BillingStatus, fresh.Extra)
+	}
+	utils.Ok(ctx, c, code.Success, map[string]any{"suspend_reason": reason})
 }

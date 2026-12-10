@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"Printf/backend_template/biz/service/notify_service"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/money"
@@ -71,12 +72,25 @@ func runExpiryReminder(ctx context.Context, cfg *config.BillingConfig) {
 		}
 		rows.Close()
 
+		// 所在线路关了「续费」的实例（第三步一期）：提醒里写明「该线路已停止续费」，
+		// 客户到期前就知道手动续费、自动续费都不会成功
+		ids := make([]int64, 0, len(claimed))
+		for _, it := range claimed {
+			ids = append(ids, it.siID)
+		}
+		renewClosed := route_policy.RenewBlockedSet(ctx, ids)
+
 		sent := 0
 		for _, it := range claimed {
-			if publishBillingEvent(ctx, mq.SubjectServiceExpiring, map[string]any{
+			payload := map[string]any{
 				"service_instance_id": it.siID, "tenant_id": it.tenantID, "name": it.name,
 				"expires_at": it.expiresAt.Unix(), "days_left": it.days,
-			}) {
+			}
+			if rn := renewClosed[it.siID]; rn != "" {
+				payload["renew_disabled"] = true
+				payload["route_name"] = rn
+			}
+			if publishBillingEvent(ctx, mq.SubjectServiceExpiring, payload) {
 				sent++
 				// 开放供货 API 的下游回调（商业版，见 commercial_pro.go）
 				oemInstanceExpiring(ctx, it.tenantID, it.siID, it.name, it.expiresAt, it.days)

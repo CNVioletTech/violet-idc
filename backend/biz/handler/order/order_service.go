@@ -4,6 +4,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/order"
 	"Printf/backend_template/biz/service/order_service"
 	"Printf/backend_template/biz/utils"
+	pkgcode "Printf/backend_template/pkg/code"
 	"context"
 
 	_ "Printf/backend_template/biz/service"
@@ -28,6 +29,11 @@ func AdminListOrder(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := order_service.Get().AdminListOrder(ctx, c, &req)
+	// 每一项另加 offline_payment_rejected（同详情，不改 proto；2.6.0.0 跟进 #27）
+	if resp != nil && pkgcode.IsSuccess(code) {
+		utils.Ok(ctx, c, code, order_service.WithOfflineRejectedList(ctx, resp.List, resp.Count))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -49,6 +55,11 @@ func AdminGetOrder(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := order_service.Get().AdminGetOrder(ctx, c, &req)
+	// 原字段平铺，另加 offline_payment_rejected：最近一次线下付款被驳回时提示（不改 proto）
+	if resp != nil && pkgcode.IsSuccess(code) {
+		utils.Ok(ctx, c, code, order_service.WithOfflineRejected(ctx, resp))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -113,6 +124,12 @@ func ListOrder(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := order_service.Get().ListOrder(ctx, c, &req)
+	// 每一项另加 offline_payment_rejected（同详情，不改 proto；开放接口 /api/open/v1/orders 同一个 handler 也带；
+	// 2.6.0.0 跟进 #27：客户订单页不用再对每张待支付订单单独查详情）
+	if resp != nil && pkgcode.IsSuccess(code) {
+		utils.Ok(ctx, c, code, order_service.WithOfflineRejectedList(ctx, resp.List, resp.Count))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -134,6 +151,11 @@ func GetOrder(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := order_service.Get().GetOrder(ctx, c, &req)
+	// 原字段平铺，另加 offline_payment_rejected：最近一次线下付款被驳回时提示客户（不改 proto）
+	if resp != nil && pkgcode.IsSuccess(code) {
+		utils.Ok(ctx, c, code, order_service.WithOfflineRejected(ctx, resp))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -219,7 +241,17 @@ func AdminCreateOrder(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	resp, code := order_service.Get().AdminCreateOrder(ctx, c, &req)
+	resp, notice, routeNotice, code := order_service.Get().AdminCreateOrderWithNotices(ctx, c, &req)
+	if (notice != nil || routeNotice != nil) && resp != nil {
+		// 非阻断提示：订单字段原样平铺，另加 notice（客户未实名而可用区要求实名）/
+		// route_notice（越过了线路的新购开关、停用、可见范围或可用区售罄）；没有的那个不出现
+		utils.Ok(ctx, c, code, struct {
+			*order.OrderInfo
+			Notice      *order_service.AdminOrderNotice `json:"notice,omitempty"`
+			RouteNotice *order_service.AdminOrderNotice `json:"route_notice,omitempty"`
+		}{resp, notice, routeNotice})
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 

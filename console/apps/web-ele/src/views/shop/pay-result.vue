@@ -253,6 +253,17 @@ function chipsOf(it: OrderInstance) {
     if (sum) out.push({ k: '配置', v: sum });
     if (more) out.push({ k: '磁盘 / 带宽', v: more });
   }
+  if (it.route_name) {
+    // 勾了线路的商品（第三步一期）：地域、可用区、线路排在最前面，不被规格挤掉
+    const place = [
+      ...(it.region_name ? [{ k: '地域', v: it.region_name }] : []),
+      ...(it.domain_name && it.domain_name !== it.region_name
+        ? [{ k: '可用区', v: it.domain_name }]
+        : []),
+      { k: '线路', v: it.route_name },
+    ];
+    return [...place, ...out].slice(0, 8);
+  }
   if (it.domain_name) out.push({ k: '地域', v: it.domain_name });
   return out.slice(0, 8);
 }

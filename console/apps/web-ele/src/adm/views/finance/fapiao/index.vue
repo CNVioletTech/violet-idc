@@ -78,12 +78,20 @@
           </template>
           <template v-else-if="row.status === 2">
             <el-link
-              v-if="row.file_url"
+              v-if="fileLink(row.file_url)"
               type="primary"
               :underline="false"
-              :href="row.file_url"
+              :href="fileLink(row.file_url)"
+              rel="noopener noreferrer"
               target="_blank"
               >{{ $t('发票文件') }}</el-link
+            >
+            <!-- 库里历史的发票文件地址有不是 http(s) 的：只当文字显示，不做成能点的链接 -->
+            <span
+              v-else-if="fileText(row.file_url)"
+              class="fp-file"
+              :title="fileText(row.file_url)"
+              >{{ fileText(row.file_url) }}</span
             >
             <span v-else-if="expressOf(row)" class="fp-express">{{
               expressOf(row)
@@ -199,6 +207,7 @@
   loadCurrencies();
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
+  import { showApprovalHint } from '#/admin/approval-hint';
   import { KitMessage } from '#/admin/kit';
   import type {
     Columns,
@@ -246,6 +255,13 @@
     }
   };
   const titleOf = (row: FapiaoRequestItem) => parseTitle(row).title || '-';
+  /**
+   * 发票文件地址：只有 http:// / https:// 开头的才做成链接。现在后端写入时会校验协议，
+   * 但库里历史的地址有别的写法（别的协议、相对路径、随手填的说明），那些按纯文字显示。
+   */
+  const fileText = (url?: string) => String(url ?? '').trim();
+  const fileLink = (url?: string) =>
+    /^https?:\/\//i.test(fileText(url)) ? fileText(url) : '';
   /** 纸质票没有可下载文件，用寄送信息代替 */
   const expressOf = (row: FapiaoRequestItem) =>
     [row.express_company, row.express_no].filter(Boolean).join(' ');
@@ -330,7 +346,12 @@
         issueVisible.value = false;
         reload();
       })
-      .catch((e: Error) => KitMessage.error(e.message))
+      .catch((e: Error) => {
+        // 配成多步审核时：说明要先在审批中心审完前面的步骤，并给入口
+        if (showApprovalHint(e, 'fapiao', current.value?.id))
+          issueVisible.value = false;
+        else KitMessage.error(e.message);
+      })
       .finally(() => (submitting.value = false));
   };
   const openReject = (row: FapiaoRequestItem) => {
@@ -347,14 +368,29 @@
         rejectVisible.value = false;
         reload();
       })
-      .catch((e: Error) => KitMessage.error(e.message))
+      .catch((e: Error) => {
+        if (showApprovalHint(e, 'fapiao', current.value?.id))
+          rejectVisible.value = false;
+        else KitMessage.error(e.message);
+      })
       .finally(() => (submitting.value = false));
   };
 </script>
 
 <style lang="scss" scoped>
-  .fp-express {
+  .fp-express,
+  .fp-file {
     color: var(--el-text-color-secondary);
+  }
+
+  /* 不是链接的发票文件地址：一行放不下就截断，鼠标停上去看全文 */
+  .fp-file {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
   }
 
   .fp-muted {

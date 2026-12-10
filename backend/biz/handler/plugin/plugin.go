@@ -78,15 +78,23 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.Success, map[string]any{"list": list, "count": len(list)})
 }
 
-// ListPaymentMethods GET /v1/payment-methods
+// ListPaymentMethods GET /v1/payment-methods[?scene=pc|mobile|wechat|alipay]
 // 用户端可用支付方式：已启用的 payment 插件 + 余额。不含任何配置项。
+//
+// 分产品的渠道（支付宝、微信，需求表 #4）按设备场景（scene 参数，没带按 User-Agent 推）
+// 说清这台设备上会用哪种产品（product）；一个能用的都没有时 available=false、hint 说原因，
+// 前端置灰并显示 hint，不要让客户点了才报错（例如微信只开了 JSAPI，电脑浏览器里付不了）。
 func ListPaymentMethods(ctx context.Context, c *app.RequestContext) {
 	type method struct {
-		Name   string `json:"name"`
-		Title  string `json:"title"`
-		Manual bool   `json:"manual"` // 线下渠道：需人工/外部确认到账
+		Name      string `json:"name"`
+		Title     string `json:"title"`
+		Manual    bool   `json:"manual"`            // 线下渠道：需人工/外部确认到账
+		Product   string `json:"product,omitempty"` // 这台设备上会用的支付产品（分产品的渠道才有）
+		Available bool   `json:"available"`         // 这台设备上能不能用
+		Hint      string `json:"hint,omitempty"`    // 不能用时给客户看的原因
 	}
-	list := []method{{Name: "balance", Title: "余额支付"}}
+	scene := plugin.ResolveScene(string(c.Query("scene")), string(c.UserAgent()))
+	list := []method{{Name: "balance", Title: "余额支付", Available: true}}
 	hasOffline := false
 	for _, p := range plugin.ByType(plugin.TypePayment) {
 		mf := p.Manifest()
@@ -98,16 +106,23 @@ func ListPaymentMethods(ctx context.Context, c *app.RequestContext) {
 			continue
 		}
 		hasOffline = hasOffline || mf.Name == "offline"
-		list = append(list, method{
-			Name:   mf.Name,
-			Title:  mf.Title,
-			Manual: globals.ManualPaymentMethod(mf.Name),
-		})
+		m := method{
+			Name:      mf.Name,
+			Title:     mf.Title,
+			Manual:    globals.ManualPaymentMethod(mf.Name),
+			Available: true,
+		}
+		if pl, ok := p.(plugin.ProductLister); ok {
+			if m.Product, m.Hint = pl.ProductFor(scene); m.Product == "" {
+				m.Available = false
+			}
+		}
+		list = append(list, m)
 	}
 	// 兜底：支付宝/微信等在线网关一个都没启用时，补上对公转账，保证总有一条收款路径
 	if !hasOffline && globals.OfflineFallback() {
 		if p, ok := plugin.Get("offline"); ok {
-			list = append(list, method{Name: "offline", Title: p.Manifest().Title, Manual: true})
+			list = append(list, method{Name: "offline", Title: p.Manifest().Title, Manual: true, Available: true})
 		}
 	}
 	// 最低充值金额一并下发（充值页据此校验与提示；"0" = 不限制）

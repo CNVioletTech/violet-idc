@@ -31,8 +31,8 @@
               <el-tag size="small" effect="plain">
                 {{ tenantTypeText(tenant.tenant_type) }}
               </el-tag>
+              <!-- 实名状态两个版本都显示：后台能手工设（需求表 #12），社区版没有实名认证功能也可以记 -->
               <el-tag
-                v-if="editionHas('realname')"
                 size="small"
                 effect="plain"
                 :type="realNameStatusTag(tenant.real_name_status) as any"
@@ -57,6 +57,11 @@
                   {{ $t('天') }}</span
                 >
                 <span>{{ $t('账号') }} {{ summary.account.username }}</span>
+                <!-- 用户 ID（需求 #11）：实例列表、订单列表「租户」列名字下面的「ID n」就是它，
+                     从那边点名字过来能对上号；前面的 #n 是租户 ID，两个不一定一样 -->
+                <span v-if="summary.account.user_id" class="tenant-user-id"
+                  >{{ $t('用户 ID') }} {{ summary.account.user_id }}</span
+                >
                 <span v-if="summary.account.last_login_at">
                   {{ $t('最后登录') }} {{ summary.account.last_login_at }}
                   <template v-if="summary.account.last_login_ip"
@@ -75,7 +80,15 @@
             >
               {{ $t('以该客户登录') }}
             </el-button>
-            <el-button @click="tab = 'profile'">{{ $t('编辑资料') }}</el-button>
+            <el-button plain @click="tab = 'profile'">{{ $t('编辑资料') }}</el-button>
+            <!-- 手工设实名状态（需求表 #12，两个版本都有）：必须填原因，记操作日志 -->
+            <el-button
+              v-permission="PERM_SET_REALNAME_STATUS"
+              plain
+              @click="rnStatusVisible = true"
+            >
+              {{ $t('设置实名状态') }}
+            </el-button>
             <el-popconfirm
               v-if="tenant.status !== 2"
               :title="$t('确认冻结该租户？')"
@@ -1226,12 +1239,32 @@
             </el-tab-pane>
 
             <!-- ==================== 实名核验 / 调证 ==================== -->
-            <!-- 实名、推广、迁移只进商业版：社区版里这几个页签不出现 -->
+            <!-- 这个页签两个版本都有：实名状态、手工设置的变更记录（需求表 #12）；
+                 核验记录和调证只进商业版（社区版没有实名认证功能）。推广、迁移两个页签只进商业版 -->
+            <!-- lazy：点开这个页签才取变更记录，不是每打开一次租户详情就取一次 -->
             <el-tab-pane
-              v-if="editionHas('realname')"
-              :label="$t('实名核验')"
+              :label="realnameShown ? $t('实名核验') : $t('实名状态')"
               name="realname"
+              lazy
             >
+              <div class="rn-status">
+                <span>{{ $t('实名状态') }}</span>
+                <el-tag
+                  size="small"
+                  effect="plain"
+                  :type="realNameStatusTag(tenant.real_name_status) as any"
+                >
+                  {{ realNameStatusText(tenant.real_name_status) }}
+                </el-tag>
+                <el-button
+                  v-permission="PERM_SET_REALNAME_STATUS"
+                  size="small"
+                  @click="rnStatusVisible = true"
+                >
+                  {{ $t('设置实名状态') }}
+                </el-button>
+              </div>
+              <template v-if="realnameShown">
               <el-alert
                 type="info"
                 :closable="false"
@@ -1311,6 +1344,10 @@
                   </template>
                 </el-table-column>
               </el-table>
+              </template>
+              <!-- 手工设置的变更记录：谁、什么时候、从什么改成什么、原因 -->
+              <div class="rn-logs-title">{{ $t('实名状态变更记录') }}</div>
+              <RealnameStatusLogs :tenant-id="tenantId" :seq="rnStatusSeq" />
             </el-tab-pane>
 
             <!-- ==================== 跟进记录 ==================== -->
@@ -1578,6 +1615,12 @@
         </kit-card>
 
         <!-- 完整证件信息（调证） -->
+        <!-- 设置实名状态（需求表 #12）：设完重新取租户、变更记录，日志页签下次打开重新取 -->
+        <RealnameStatusDialog
+          v-model="rnStatusVisible"
+          :tenant="tenant"
+          @done="onRealnameStatusSet"
+        />
         <kit-modal
           v-model="fullCertVisible"
           :title="$t('完整证件信息（本次查看已记入操作日志）')"
@@ -1760,6 +1803,9 @@
   import { ref, reactive, computed, watch, onMounted } from 'vue';
   import { art, useI18n } from '#/admin/kit';
   import { editionHas } from '#/console/edition';
+  import { PERM_SET_REALNAME_STATUS } from '#/api/admin-realname';
+  import RealnameStatusDialog from '#/views/admin/customer/parts/realname-status-dialog.vue';
+  import RealnameStatusLogs from '#/views/admin/customer/parts/realname-status-logs.vue';
   import type { Component } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
@@ -1903,12 +1949,16 @@
 
   const loading = ref(false);
   const tenant = ref<any>(null);
-  /** 只进商业版的页签 → 功能键。地址里带的页签这一版没有时回到客户摘要 */
+  /**
+   * 只进商业版的页签 → 功能键。地址里带的页签这一版没有时回到客户摘要。
+   * 「实名」页签两个版本都有（实名状态和手工设置的变更记录），其中的核验记录、调证只进商业版
+   */
   const EDITION_TABS: Record<string, string> = {
     history: 'migration',
-    realname: 'realname',
     referral: 'referral'
   };
+  /** 这一版有没有实名认证功能（核验记录、调证）；社区版没有，只有手工设的实名状态 */
+  const realnameShown = editionHas('realname');
   const tabOf = (name?: string) =>
     name && editionHas(EDITION_TABS[name]) ? name : 'overview';
   const tab = ref(tabOf(route.query.tab as string));
@@ -2337,7 +2387,8 @@
       } else if (name === 'notify') {
         await loadNotify(1);
       } else if (name === 'realname') {
-        await loadVerifications();
+        // 核验记录只进商业版；变更记录由 RealnameStatusLogs 自己取
+        if (realnameShown) await loadVerifications();
       } else if (name === 'notes') {
         await loadNotes(1);
       } else if (name === 'referral') {
@@ -2581,6 +2632,29 @@
       rnLoading.value = false;
     }
   };
+  // 手工设置实名状态（需求表 #12，两个版本都有）
+  const rnStatusVisible = ref(false);
+  /** 每设一次加一：变更记录跟着重新取 */
+  const rnStatusSeq = ref(0);
+  const onRealnameStatusSet = async (result: { to_status: number } | null) => {
+    rnStatusSeq.value++;
+    // 这次设置后端也记进了操作日志：正开着「日志」页签就马上重新取，没开着的下次打开重新取
+    if (tab.value === 'logs') loadLogs(1);
+    else loadedTabs.delete('logs');
+    // 只更新实名状态，不整页重取：资料页签里可能有没保存的修改
+    if (result) {
+      if (tenant.value) tenant.value.real_name_status = result.to_status;
+      return;
+    }
+    // 没有结果 = 别人刚改过（后端说状态没有变化）：重新问一次现在是什么
+    try {
+      const fresh: any = await adminGetTenant(tenantId);
+      if (tenant.value && fresh)
+        tenant.value.real_name_status = fresh.real_name_status;
+    } catch {
+      /* 取不到就留着页面上原来的，刷新页面即可 */
+    }
+  };
   const fullCertVisible = ref(false);
   const fullCert = ref<any>(null);
   const openFullCert = async (row: any) => {
@@ -2759,7 +2833,7 @@
   .tk-cell {
     padding: 10px 4px;
     text-align: center;
-    background: #fafbfc;
+    background: var(--k-head, #fafbfc);
     border-radius: 6px;
     .tk-num {
       font-size: 22px;
@@ -2874,6 +2948,18 @@
       gap: 6px;
       align-items: flex-start;
     }
+  }
+  .rn-status {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 12px;
+    color: var(--el-text-color-regular);
+  }
+  .rn-logs-title {
+    margin: 18px 0 8px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
   }
   .rn-tip {
     margin-bottom: 10px;

@@ -6,6 +6,9 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/route_policy"
+	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/speckeys"
 
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -26,6 +29,7 @@ func enrichOrderInfo(ctx context.Context, orderRepo repo.OrderRepo, info *order.
 	}
 	applyOrderItem(info, orderRepo.FindItemsByOrderId(ctx, info.Id))
 	applyExtSummaries(ctx, []*order.OrderInfo{info}) // 纯非商品订单（域名等）的展示名
+	applyOrderPlacements(ctx, []*order.OrderInfo{info})
 }
 
 // enrichOrderInfos 批量补齐一整页订单的商品与规格，语义与 enrichOrderInfo 逐行调用完全一致。
@@ -59,6 +63,81 @@ func enrichOrderInfos(ctx context.Context, orderRepo repo.OrderRepo, infos []*or
 		applyOrderItem(info, itemsByOrder[info.Id])
 	}
 	applyExtSummaries(ctx, infos) // 纯非商品订单（域名等）的展示名
+	applyOrderPlacements(ctx, infos)
+}
+
+// applyOrderPlacements 订单上显示地域 / 可用区 / 线路（第三步一期）：首条明细快照里的 _domain_id / _route_id
+// 已由 applyOrderItem 放进 DomainId / RouteId；续费、变配单的快照里没有线路，取所属实例的线路。整页固定三四次查询。
+func applyOrderPlacements(ctx context.Context, infos []*order.OrderInfo) {
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return
+	}
+	var siIDs, zoneIDs, routeIDs []int64
+	for _, info := range infos {
+		if info == nil {
+			continue
+		}
+		if info.RouteId == 0 && info.ServiceInstanceId > 0 {
+			siIDs = append(siIDs, info.ServiceInstanceId)
+		}
+	}
+	instRoutes := route_policy.InstanceRouteIDs(ctx, siIDs)
+	for _, info := range infos {
+		if info == nil {
+			continue
+		}
+		if info.RouteId == 0 && info.ServiceInstanceId > 0 {
+			info.RouteId = instRoutes[info.ServiceInstanceId]
+		}
+		if info.RouteId > 0 {
+			routeIDs = append(routeIDs, info.RouteId)
+		}
+		if info.DomainId > 0 {
+			zoneIDs = append(zoneIDs, info.DomainId)
+		}
+	}
+	routes := route_policy.LoadMany(ctx, routeIDs)
+	type zinfo struct {
+		name, region string
+		regionID     int64
+	}
+	zones := map[int64]zinfo{}
+	if len(zoneIDs) > 0 {
+		rows, err := globals.DB.Pool.Query(ctx, `
+			SELECT z.id, z.name, COALESCE(g.id, 0), COALESCE(g.name, '')
+			  FROM resource_domains z LEFT JOIN resource_domains g ON g.id = z.parent_id
+			 WHERE z.id = ANY($1)`, zoneIDs)
+		if err == nil {
+			for rows.Next() {
+				var id, gid int64
+				var n, gn string
+				if rows.Scan(&id, &n, &gid, &gn) == nil {
+					zones[id] = zinfo{name: n, region: gn, regionID: gid}
+				}
+			}
+			rows.Close()
+		}
+	}
+	for _, info := range infos {
+		if info == nil {
+			continue
+		}
+		if r := routes[info.RouteId]; r != nil {
+			info.RouteName = r.Name
+			if info.DomainId == 0 {
+				info.DomainId = r.ZoneID
+				info.DomainName, info.RegionId, info.RegionName = r.ZoneName, r.RegionID, r.RegionName
+			}
+		}
+		if z, ok := zones[info.DomainId]; ok {
+			info.DomainName = z.name
+			if z.regionID > 0 {
+				info.RegionId, info.RegionName = z.regionID, z.region
+			} else {
+				info.RegionId, info.RegionName = info.DomainId, z.name
+			}
+		}
+	}
 }
 
 // applyOrderItem 把订单首条明细上的字段回填到 OrderInfo。
@@ -80,8 +159,15 @@ func applyOrderItem(info *order.OrderInfo, items []entity.OrderItem) {
 	info.BillingType = orderBillingTypeCode(it.BillingType)
 	info.BillingCycle = orderBillingCycleCode(string(it.BillingCycle))
 	if m, ok := any(it.SpecsSnapshot).(map[string]any); ok && len(m) > 0 {
-		if st, err := structpb.NewStruct(m); err == nil {
-			info.Specs = st
+		// 可用区、线路在快照的内部键里，取出来放进单独的字段（名字在 applyOrderPlacements 里补）
+		info.DomainId = route_policy.Int64Of(m[route_policy.SpecKeyDomain])
+		info.RouteId = route_policy.Int64Of(m[route_policy.SpecKeyRoute])
+		// 返回给外面的规格去掉 _route_id / _domain_id 等内部键，库里的快照不动；
+		// _addons（增值服务明细）是已发布开发者文档里的字段、没有替代，保留
+		if pub := speckeys.Response(m); len(pub) > 0 {
+			if st, err := structpb.NewStruct(pub); err == nil {
+				info.Specs = st
+			}
 		}
 	}
 }

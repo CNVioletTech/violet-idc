@@ -45,12 +45,12 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	// 到期实例已被 billing_cycle_check 停机，续费把 status 改回 1 之后
 	// 还要通知远端解封，否则控制台显示运行中、机器仍停着。
 	if existing.Status == repo.ServiceInstanceStatusExpired {
-		DispatchProvisionerByID(ctx, req.Id, VerbUnsuspend, "renewed")
+		SyncRemoteByID(ctx, req.Id, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerAdmin, Actor: adminTaskActor(c)})
 	}
-	// 转售上游那一份也按同样的周期和期数续上（摘自 main 5fcca2fe 的做法）：不管是线下收了钱还是送时长，
-	// 上游不续，到期照样停机。先看上游到期日、够了不续；会花上游余额；不需要续费同步的渠道直接算做完；
-	// 失败落任务重试并告警。
-	SyncRenew(ctx, existing, cycle, int(periods), time.Time(existing.ExpiresAt), 0)
+	// 转售上游那一份也按同样的周期和期数续上：不管是线下收了钱还是送时长，上游不续，到期照样停机。
+	// 会花上游余额；不需要续费同步的渠道直接算做完。失败落任务重试，响应带 notice。
+	SyncRemoteByID(ctx, req.Id, SyncRequest{Verb: VerbRenew, Trigger: TriggerAdmin, BillingCycle: cycle,
+		Periods: int(periods), PrevExpires: time.Time(existing.ExpiresAt), Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
 }

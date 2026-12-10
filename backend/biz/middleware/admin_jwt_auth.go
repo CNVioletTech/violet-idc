@@ -223,7 +223,7 @@ func authorizeAdmin(data any, ctx context.Context, c *app.RequestContext) bool {
 	}
 
 	allowed := collectAuthorities(ctx, identity.RoleID)
-	return allowed[authority]
+	return allowed[authority] || anyAlternativeAllowed(allowed, authority)
 }
 
 // isSuperAdminRole 判断角色 code 是否为 super_admin（种子/约定角色，全量放行）。

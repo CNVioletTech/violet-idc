@@ -1,197 +1,254 @@
 <!--
   工作台（管理后台首页）。
 
-  版式照客户端的总览页：问候和常用入口、等着处理的事、业务概况、收款、最近动态。
-  数字全部来自现有的管理端接口（见 api/smart/index.ts 的 getAdminDashboard，以及订单、
-  工单、实名待审的列表接口），没有接口的东西不摆。没有对应权限点的管理员看不到那一块，
-  也不发那个请求。
+  2026-12 主人要求照原来经典版后台的工作台重做：最上面是初始配置引导，然后是横幅
+  （站名、问候、时钟、三个常用入口，右边两张小统计卡），一排六张指标卡（带圆环 / 走势线），
+  下面左边一大块「业务版图」，右边是运营待办、快捷导航、平台信息。
+  版式照着经典版的样子自己写的（Element Plus 的圆环进度、我们自己的 3D 图标），没有用经典版的代码和图片；
+  「业务版图」是世界地图（./maps/BusinessMap.vue，数据来自 Natural Earth，公有领域，来源和许可见 ./maps/README.md），
+  资源域所在的国家 / 地区按个数着色；经典版用的地图数据出自它的模板，没有搬。
+
+  数字全部来自现有的管理端接口（api/smart/index.ts 的 getAdminDashboard，以及工单、实名待审的列表接口）。
+  没有对应权限点的管理员看不到那一块，也不发那个请求。
 -->
 <template>
-  <kit-page bare class="ah">
+  <kit-page bare class="wb">
     <!-- 首次部署配置引导：配完自己消失 -->
     <SetupGuide />
 
-    <section class="sc-card ah-hello">
-      <div class="ah-hello-txt">
-        <h1>{{ greetingText }}{{ $t('greeting.sep') }}{{ userName }}</h1>
-        <p class="sc-muted">{{ summary }}</p>
-        <div class="ah-act">
+    <!-- 横幅 -->
+    <section class="wb-hero">
+      <img class="wb-hero-art" :src="heroImg" alt="" />
+      <div class="wb-hero-main">
+        <div class="wb-hero-title">{{ siteName }}</div>
+        <div class="wb-hero-greet">
+          {{ greetingText }}{{ $t('greeting.sep') }}{{ userName }}
+        </div>
+        <div class="wb-hero-clock">
+          <Clock class="wb-ico" />
+          {{ clock }}
+        </div>
+        <div class="wb-acts">
           <RouterLink
-            v-for="(a, i) in actions"
+            v-for="a in actions"
             :key="a.to"
-            class="sc-btn"
-            :class="{ 'sc-btn--pri': i === 0 }"
+            class="wb-act"
             :to="a.to"
-            >{{ a.label }}</RouterLink
           >
-        </div>
-      </div>
-      <img class="ah-hello-img" :src="heroImg" alt="" />
-    </section>
-
-    <div v-if="todos.length" class="kit-stats">
-      <RouterLink v-for="c in todos" :key="c.to" class="kit-stat" :to="c.to">
-        <img :src="art(c.art)" alt="" />
-        <div class="kit-stat__main">
-          <div class="kit-stat__n" :class="{ 'is-hot': c.n > 0 }">{{
-            c.n
-          }}</div>
-          <div class="kit-stat__label">{{ c.label }}</div>
-        </div>
-        <span class="kit-stat__go">{{ c.go }}</span>
-      </RouterLink>
-    </div>
-
-    <div class="ah-two">
-      <section v-if="lines.length" class="sc-card ah-card">
-        <h2>{{ $t('业务概况') }}</h2>
-        <div class="ah-lines">
-          <RouterLink v-for="l in lines" :key="l.to" :to="l.to">
-            <img :src="art(l.art)" alt="" />
-            <b>{{ l.label }}</b>
-            <span class="ah-cnt" :class="{ zero: !l.n }">{{ l.n }}</span>
-            <span class="ah-st">{{ l.st }}</span>
-            <span class="ah-go">{{ l.go }}</span>
+            <span class="wb-act-icon" :style="{ background: a.color }">
+              <component :is="a.icon" />
+            </span>
+            <span class="wb-act-txt">
+              <b>{{ a.label }}</b>
+              <small>{{ a.desc }}</small>
+            </span>
+            <ArrowRight class="wb-act-go" />
           </RouterLink>
         </div>
-      </section>
+      </div>
+      <div class="wb-hero-side">
+        <RouterLink
+          v-for="c in heroCards"
+          :key="c.to"
+          class="wb-hero-card"
+          :to="c.to"
+        >
+          <span class="wb-hero-card-txt">
+            <small>{{ c.label }}</small>
+            <b>{{ c.n }}</b>
+            <small>{{ c.sub }}</small>
+          </span>
+          <img :src="art(c.art)" alt="" />
+        </RouterLink>
+      </div>
+    </section>
 
-      <section v-if="canPayments" class="sc-card ah-card">
-        <h2>
-          {{ $t('近 7 日收款') }}
-          <RouterLink to="/finance/payments">{{ $t('支付记录') }}</RouterLink>
-        </h2>
-        <div class="ah-pad">
-          <div class="ah-money">{{ curSymbol }}{{ money(revenue7d) }}</div>
-          <div class="sc-muted sc-small">
+    <!-- 指标卡 -->
+    <div class="wb-metrics">
+      <RouterLink
+        v-for="m in metrics"
+        :key="m.label"
+        class="wb-metric"
+        :to="m.to"
+      >
+        <div class="wb-metric-info">
+          <div class="wb-metric-label">{{ m.label }}</div>
+          <div class="wb-metric-value">
+            {{ m.value }}<small>{{ m.unit }}</small>
+          </div>
+          <div class="wb-metric-foot">
+            <template v-if="m.dots">
+              <span v-for="d in m.dots" :key="d.text" class="wb-dot-row">
+                <i :style="{ background: d.color }"></i>{{ d.text }}
+              </span>
+            </template>
+            <span v-else>{{ m.foot }}</span>
+          </div>
+        </div>
+        <el-progress
+          v-if="m.ring !== undefined"
+          class="wb-ring"
+          :color="m.ringColor"
+          :percentage="m.ring"
+          :stroke-width="9"
+          type="circle"
+          :width="76"
+        />
+      </RouterLink>
+      <RouterLink v-if="canPayments" class="wb-metric" to="/finance/payments">
+        <div class="wb-metric-info wb-grow">
+          <div class="wb-metric-label">{{ $t('近 7 日收款') }}</div>
+          <div class="wb-metric-value">
+            {{ curSymbol }}{{ money(revenue7d) }}
+          </div>
+          <svg
+            class="wb-spark"
+            preserveAspectRatio="none"
+            viewBox="0 0 100 30"
+            aria-hidden="true"
+          >
+            <polyline :points="sparkPoints" />
+          </svg>
+          <div class="wb-metric-foot">
             {{
               t('本月合计 {cur}{v1}', {
                 cur: curSymbol,
-                v1: money(biz.revenueMonth)
+                v1: money(biz.revenueMonth),
               })
             }}
           </div>
-          <!-- 每天一根柱子；鼠标移上去看当天的数，最高的那天一直标着 -->
-          <ol class="ah-cols" :aria-label="$t('近 7 日收款')">
-            <li
-              v-for="d in revenueCols"
-              :key="d.date"
-              :class="{ peak: d.peak }"
-              :aria-label="`${d.date} ${curSymbol}${money(d.amount)}`"
-            >
-              <span class="ah-col-v">{{ curSymbol }}{{ money(d.amount) }}</span>
-              <i :style="{ height: d.height }"></i>
-              <time>{{ d.date }}</time>
-            </li>
-          </ol>
         </div>
-      </section>
+      </RouterLink>
     </div>
 
-    <div class="ah-three">
-      <section v-if="canOrders" class="sc-card ah-card">
-        <h2>
-          {{ $t('最近订单') }}
-          <RouterLink to="/finance/orders">{{ $t('订单管理') }}</RouterLink>
-        </h2>
-        <ul v-if="recentOrders.length" class="ah-feed">
-          <li v-for="o in recentOrders" :key="o.id">
-            <time>{{ shortTime(o.created_at) }}</time>
-            <span class="ah-feed-main">
-              <span class="sc-mono">{{ o.order_no }}</span>
-              <span class="sc-muted">{{
-                o.tenant_name || `#${o.tenant_id}`
-              }}</span>
-            </span>
-            <b>{{ curSymbol }}{{ money(o.payable_amount) }}</b>
-            <el-tag
-              size="small"
-              :type="(ORDER_STATUS[o.status]?.type as any) || 'info'"
-              >{{
-                ORDER_STATUS[o.status] ? t(ORDER_STATUS[o.status]!.text) : o.status
-              }}</el-tag
-            >
-          </li>
-        </ul>
-        <p v-else class="ah-none">{{ $t('还没有订单') }}</p>
+    <div class="wb-row">
+      <!-- 业务版图 -->
+      <section class="wb-card wb-map">
+        <header class="wb-head">
+          <span class="wb-title">{{ $t('业务版图') }}</span>
+          <span class="wb-badge">{{
+            t('{v1} 资源域 · {v2} 区域', { v1: biz.domains.length, v2: regions })
+          }}</span>
+        </header>
+        <div class="wb-map-body">
+          <BusinessMap class="wb-map-chart" :domains="biz.domains" />
+          <div class="wb-map-nodes">
+            <div class="wb-map-nodes-title">{{ $t('资源域') }}</div>
+            <div v-for="d in biz.domains" :key="d.name" class="wb-map-node">
+              <i :class="{ on: d.online }"></i>
+              <span class="wb-map-name">{{ d.name }}</span>
+              <span class="wb-map-region">{{ d.region || '-' }}</span>
+            </div>
+            <div v-if="!biz.domains.length" class="wb-map-empty">
+              {{ $t('还没有资源域') }}
+            </div>
+          </div>
+        </div>
       </section>
 
-      <section v-if="canTickets" class="sc-card ah-card">
-        <h2>
-          {{ $t('待处理工单') }}
-          <RouterLink to="/support/tickets">{{ $t('工单管理') }}</RouterLink>
-        </h2>
-        <ul v-if="pendingTickets.length" class="ah-feed">
-          <li v-for="k in pendingTickets" :key="k.id">
-            <time>{{ shortTime(k.created_at) }}</time>
-            <RouterLink class="ah-feed-main" :to="`/support/tickets/${k.id}`">
-              <span>{{ k.title }}</span>
-              <span class="sc-muted">{{ k.user_name || k.ticket_no }}</span>
+      <div class="wb-side">
+        <!-- 运营待办 -->
+        <section class="wb-card">
+          <header class="wb-head">
+            <span class="wb-title">{{ $t('运营待办') }}</span>
+            <RouterLink v-if="todos[0]" class="wb-more" :to="todos[0].to"
+              >{{ $t('查看全部') }} →</RouterLink
+            >
+          </header>
+          <div class="wb-todos">
+            <RouterLink v-for="c in todos" :key="c.to" class="wb-todo" :to="c.to">
+              <i :style="{ background: c.color }"></i>
+              <span>{{ c.label }}</span>
+              <b :class="{ hot: c.n > 0 }">{{ c.n }}</b>
             </RouterLink>
-            <el-tag
-              v-if="TICKET_PRIORITY[k.priority]"
-              size="small"
-              effect="plain"
-              :type="(TICKET_PRIORITY[k.priority].type as any) || 'primary'"
-              >{{ t(TICKET_PRIORITY[k.priority].text) }}</el-tag
-            >
-          </li>
-        </ul>
-        <p v-else class="ah-none">{{ $t('没有待处理的工单') }}</p>
-      </section>
+          </div>
+        </section>
 
-      <section v-if="canDomains" class="sc-card ah-card">
-        <h2>
-          {{ $t('资源域') }}
-          <RouterLink v-if="canPools" to="/res/pools">{{
-            $t('资源池')
-          }}</RouterLink>
-        </h2>
-        <ul v-if="biz.domains.length" class="ah-feed">
-          <li v-for="d in biz.domains" :key="d.name">
-            <span class="ah-feed-main">
-              <span>{{ d.name }}</span>
-              <span class="sc-muted">{{ d.region }}</span>
-            </span>
-            <el-tag size="small" :type="d.online ? 'success' : 'info'">{{
-              d.online ? $t('在线') : $t('停用')
-            }}</el-tag>
-          </li>
-        </ul>
-        <p v-else class="ah-none">{{ $t('还没有资源域') }}</p>
-      </section>
+        <!-- 快捷导航 -->
+        <section class="wb-card">
+          <header class="wb-head">
+            <span class="wb-title">{{ $t('快捷导航') }}</span>
+          </header>
+          <div class="wb-navs">
+            <RouterLink v-for="n in navs" :key="n.to" class="wb-nav" :to="n.to">
+              <img :src="art(n.art)" alt="" />
+              <span>{{ n.label }}</span>
+            </RouterLink>
+          </div>
+        </section>
+
+        <!-- 平台信息 -->
+        <section class="wb-card">
+          <header class="wb-head">
+            <span class="wb-title">{{ $t('平台信息') }}</span>
+          </header>
+          <dl class="wb-info">
+            <div>
+              <dt>{{ $t('平台版本') }}</dt>
+              <dd>{{ edition.versionLabel || '-' }}</dd>
+            </div>
+            <div v-if="canInstances">
+              <dt>{{ $t('运行实例') }}</dt>
+              <dd>{{ biz.instances.running }} / {{ biz.instances.total }}</dd>
+            </div>
+            <div v-if="canTenants">
+              <dt>{{ $t('租户数') }}</dt>
+              <dd>{{ biz.tenants.total }}</dd>
+            </div>
+            <div v-if="canProducts">
+              <dt>{{ $t('在售商品') }}</dt>
+              <dd>{{ biz.products }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
     </div>
   </kit-page>
 </template>
 
 <script lang="ts" setup>
-  import { computed, onMounted, reactive, ref } from 'vue';
+  import {
+    computed,
+    markRaw,
+    onBeforeUnmount,
+    onMounted,
+    reactive,
+    ref,
+  } from 'vue';
   import { RouterLink } from 'vue-router';
+
+  import { preferences } from '@vben/preferences';
+
+  import {
+    ArrowRight,
+    Clock,
+    Connection,
+    Monitor,
+    Setting,
+  } from '@element-plus/icons-vue';
+
   import { art, hasPermission, useI18n } from '#/admin/kit';
-  import { editionHas } from '#/console/edition';
+  import { approvalCenterViewAuthorities } from '#/admin/finance-edition';
   import heroImg from '#/assets/hero-cloud.webp';
+  import { edition, editionHas, loadEdition } from '#/console/edition';
+  import { site } from '#/console/site';
   import SetupGuide from '@/components/SetupGuide/index.vue';
+  import BusinessMap from './maps/BusinessMap.vue';
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   import { useLive } from '@/utils/live';
   import { useUserStore } from '@/store/modules/user';
   import { getAdminDashboard, type AdminDashboard } from '@/api/smart';
-  import {
-    adminListPendingRealName,
-    ORDER_STATUS,
-    pageList
-  } from '@/api/smart/finance';
-  import {
-    adminListTickets,
-    TICKET_PRIORITY,
-    type TicketItem
-  } from '@/api/smart/ticket';
+  import { adminListPendingRealName } from '@/api/smart/finance';
+  import { adminListTickets } from '@/api/smart/ticket';
 
   defineOptions({ name: 'Dashboard' });
 
   loadCurrencies();
-  const { t } = useI18n();
+  loadEdition();
+  const { locale, t } = useI18n();
   const userStore = useUserStore();
   const userName = computed(() => userStore.info?.nickname || t('管理员'));
+  const siteName = computed(() => site.name || preferences.app.name);
 
   const greetingText = computed(() => {
     const h = new Date().getHours();
@@ -203,6 +260,20 @@
     return t('晚上好');
   });
 
+  /** 横幅上的时钟：年月日、时分秒、星期 */
+  const now = ref(new Date());
+  const timer = setInterval(() => (now.value = new Date()), 1000);
+  onBeforeUnmount(() => clearInterval(timer));
+  const clock = computed(() => {
+    const d = now.value;
+    const two = (n: number) => String(n).padStart(2, '0');
+    const week = d.toLocaleDateString(
+      locale.value === 'en' ? 'en-US' : 'zh-CN',
+      { weekday: 'long' },
+    );
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${week}`;
+  });
+
   // 每一块对应菜单里的一页；没有那一页权限点的管理员不显示这一块
   const canTenants = hasPermission('admin:tenants:get');
   const canProducts = hasPermission('admin:products:get');
@@ -210,9 +281,13 @@
   const canInvoices = hasPermission('admin:invoices:get');
   const canPayments = hasPermission('admin:payments:get');
   const canRefunds = hasPermission('admin:refunds:get');
+  // 审批中心：自己的查看权限点，或退款、提现、支付记录、开票任一个老查看权限点（和菜单的显示条件一样）
+  const canApprovals = approvalCenterViewAuthorities().some((a) =>
+    hasPermission(a)
+  );
   const canInstances = hasPermission('admin:service-instances:get');
-  const canPools = hasPermission('admin:resource-pools:get');
-  const canDomains = hasPermission('admin:resource-domains:get');
+  const canCoupons = hasPermission('admin:coupon-templates:get');
+  const canUsage = hasPermission('admin:usage-records:get');
   const canTickets = hasPermission('admin:tickets:get');
   // 实名只进商业版：社区版没有实名审批，也不去问待审数
   const canRealName =
@@ -228,172 +303,215 @@
     products: 0,
     revenueDays: [],
     revenueMonth: 0,
-    domains: []
+    domains: [],
   });
-  const recentOrders = ref<any[]>([]);
-  const pendingTickets = ref<TicketItem[]>([]);
   const ticketsPending = ref(0);
   const realNamePending = ref(0);
 
   const money = (v: number | string) =>
     (Number(v) || 0).toLocaleString('zh-CN', {
       maximumFractionDigits: 2,
-      minimumFractionDigits: 2
+      minimumFractionDigits: 2,
     });
-
-  /** 当天的只显示时分，更早的显示月日 */
-  const shortTime = (v?: string) => {
-    const d = v ? new Date(v) : null;
-    if (!d || isNaN(d.getTime())) return '-';
-    const two = (n: number) => String(n).padStart(2, '0');
-    return d.toDateString() === new Date().toDateString()
-      ? `${two(d.getHours())}:${two(d.getMinutes())}`
-      : `${d.getMonth() + 1}/${d.getDate()}`;
-  };
+  /** 百分比，0～100 取整；分母是 0 时算 0 */
+  const pct = (a: number, b: number) =>
+    b > 0 ? Math.max(0, Math.min(100, Math.round((a / b) * 100))) : 0;
 
   const actions = computed(() =>
     [
-      { label: t('商品管理'), on: canProducts, to: '/catalog/products' },
-      { label: t('租户管理'), on: canTenants, to: '/customer/tenants' },
-      { label: t('订单管理'), on: canOrders, to: '/finance/orders' },
-      { label: t('服务实例'), on: canInstances, to: '/res/instances' }
-    ].filter((a) => a.on)
-  );
-
-  /** 等着处理的事。数字大于 0 的标成警示色 */
-  const todos = computed(() =>
-    [
       {
-        art: 'icons-promo-2',
-        go: t('去处理'),
-        label: t('待支付订单'),
-        n: biz.orders.pending,
+        color: 'linear-gradient(135deg, #4f8cff, #2f54eb)',
+        desc: t('上架与定价配置'),
+        icon: markRaw(Monitor),
+        label: t('商品管理'),
+        on: canProducts,
+        to: '/catalog/products',
+      },
+      {
+        color: 'linear-gradient(135deg, #3ccfb4, #13a89e)',
+        desc: t('客户与资产'),
+        icon: markRaw(Connection),
+        label: t('租户管理'),
+        on: canTenants,
+        to: '/customer/tenants',
+      },
+      {
+        color: 'linear-gradient(135deg, #a78bfa, #7c3aed)',
+        desc: t('交易与账务'),
+        icon: markRaw(Setting),
+        label: t('订单管理'),
         on: canOrders,
-        to: '/finance/orders'
+        to: '/finance/orders',
       },
-      {
-        art: 'icons-promo-6',
-        go: t('去催收'),
-        label: t('逾期账单'),
-        n: biz.invoices.overdue,
-        on: canInvoices,
-        to: '/finance/invoices'
-      },
-      {
-        art: 'icons-promo-3',
-        go: t('去审批'),
-        label: t('待审退款'),
-        n: biz.refundsPending,
-        on: canRefunds,
-        to: '/finance/refunds'
-      },
-      {
-        art: 'icons-feature-4',
-        go: t('去回复'),
-        label: t('待处理工单'),
-        n: ticketsPending.value,
-        on: canTickets,
-        to: '/support/tickets'
-      },
-      {
-        art: 'icons-feature-6',
-        go: t('去审批'),
-        label: t('待审实名'),
-        n: realNamePending.value,
-        on: canRealName,
-        to: '/customer/real-name'
-      }
-    ].filter((c) => c.on)
+    ].filter((a) => a.on),
   );
 
-  const summary = computed(() => {
-    const n = todos.value.reduce((s, c) => s + (c.n > 0 ? 1 : 0), 0);
-    return n > 0
-      ? t('有 {v1} 类事情等着处理，见下面标了颜色的数字。', { v1: n })
-      : t('现在没有等着处理的事。');
-  });
-
-  const lines = computed(() =>
+  const heroCards = computed(() =>
     [
       {
         art: 'icons-feature-6',
-        go: t('进入租户管理'),
         label: t('租户'),
         n: biz.tenants.total,
         on: canTenants,
-        st: t('{v1} 个状态正常', { v1: biz.tenants.active }),
-        to: '/customer/tenants'
+        sub: t('{v1} 正常', { v1: biz.tenants.active }),
+        to: '/customer/tenants',
       },
       {
-        art: 'icons-product-1',
-        go: t('进入服务实例'),
-        label: t('服务实例'),
+        art: 'icons-product-2',
+        label: t('实例'),
         n: biz.instances.total,
         on: canInstances,
-        st: t('{v1} 个运行中，{v2} 个欠费暂停', {
-          v1: biz.instances.running,
-          v2: biz.instances.suspended
-        }),
-        to: '/res/instances'
+        sub: t('运行 {v1}', { v1: biz.instances.running }),
+        to: '/res/instances',
       },
-      {
-        art: 'icons-promo-1',
-        go: t('进入商品管理'),
-        label: t('商品'),
-        n: biz.products,
-        on: canProducts,
-        st: t('上架、定价和规格'),
-        to: '/catalog/products'
-      },
-      {
-        art: 'icons-promo-2',
-        go: t('进入订单管理'),
-        label: t('订单'),
-        n: biz.orders.total,
-        on: canOrders,
-        st: t('{v1} 笔待支付', { v1: biz.orders.pending }),
-        to: '/finance/orders'
-      },
-      {
-        art: 'icons-promo-3',
-        go: t('进入账单管理'),
-        label: t('账单'),
-        n: biz.invoices.total,
-        on: canInvoices,
-        st: t('{v1} 张待支付，{v2} 张逾期', {
-          v1: biz.invoices.pending,
-          v2: biz.invoices.overdue
-        }),
-        to: '/finance/invoices'
-      },
-      {
-        art: 'icons-product-4',
-        go: t('进入资源池'),
-        label: t('资源域'),
-        n: biz.domains.length,
-        on: canPools && canDomains,
-        st: t('{v1} 个在线', {
-          v1: biz.domains.filter((d) => d.online).length
-        }),
-        to: '/res/pools'
-      }
-    ].filter((l) => l.on)
+    ].filter((c) => c.on),
   );
+
+  const metrics = computed(() => {
+    const ins = biz.instances;
+    const inv = biz.invoices;
+    const paidInvoices = Math.max(0, inv.total - inv.pending - inv.overdue);
+    return [
+      {
+        dots: [
+          { color: '#52c41a', text: t('运行 {v1}', { v1: ins.running }) },
+          {
+            color: '#ff4d4f',
+            text: t('停止 {v1}', { v1: Math.max(0, ins.total - ins.running) }),
+          },
+        ],
+        label: t('服务实例'),
+        on: canInstances,
+        ring: pct(ins.running, ins.total),
+        ringColor: '#3b82f6',
+        to: '/res/instances',
+        unit: t('个'),
+        value: ins.total,
+      },
+      {
+        foot: t('{v1}/{v2} 正常', {
+          v1: biz.tenants.active,
+          v2: biz.tenants.total,
+        }),
+        label: t('租户'),
+        on: canTenants,
+        ring: pct(biz.tenants.active, biz.tenants.total),
+        ringColor: '#4f8cff',
+        to: '/customer/tenants',
+        unit: t('个'),
+        value: biz.tenants.total,
+      },
+      {
+        foot: t('待支付 {v1}', { v1: biz.orders.pending }),
+        label: t('订单'),
+        on: canOrders,
+        ring: pct(biz.orders.total - biz.orders.pending, biz.orders.total),
+        ringColor: '#2f54eb',
+        to: '/finance/orders',
+        unit: t('笔'),
+        value: biz.orders.total,
+      },
+      {
+        foot: t('待付 {v1} · 逾期 {v2}', { v1: inv.pending, v2: inv.overdue }),
+        label: t('账单回款'),
+        on: canInvoices,
+        ring: pct(paidInvoices, inv.total),
+        ringColor: '#13c2c2',
+        to: '/finance/invoices',
+        unit: '%',
+        value: pct(paidInvoices, inv.total),
+      },
+      {
+        foot: t('占实例 {v1}%', { v1: pct(ins.suspended, ins.total) }),
+        label: t('欠费暂停'),
+        on: canInstances,
+        ring: pct(ins.suspended, ins.total),
+        ringColor: '#fa8c16',
+        to: '/res/instances',
+        unit: t('个'),
+        value: ins.suspended,
+      },
+    ].filter((m) => m.on);
+  });
 
   const revenue7d = computed(
     () =>
-      Math.round(biz.revenueDays.reduce((s, d) => s + d.amount, 0) * 100) / 100
+      Math.round(biz.revenueDays.reduce((s, d) => s + d.amount, 0) * 100) / 100,
   );
-  /** 柱子的高度按当周最高的那天算；全是 0 时都只留一条底线 */
-  const revenueCols = computed(() => {
-    const max = Math.max(0, ...biz.revenueDays.map((d) => d.amount));
-    const peakAt = biz.revenueDays.findIndex((d) => max > 0 && d.amount === max);
-    return biz.revenueDays.map((d, i) => ({
-      ...d,
-      height: max > 0 ? `${Math.max(2, (d.amount / max) * 100)}%` : '2%',
-      peak: i === peakAt
-    }));
+  /** 近 7 日收款的走势线：按当周最高的那天归一 */
+  const sparkPoints = computed(() => {
+    const days = biz.revenueDays;
+    if (!days.length) return '0,28 100,28';
+    const max = Math.max(1, ...days.map((d) => d.amount));
+    return days
+      .map((d, i) => {
+        const x = days.length === 1 ? 50 : (i / (days.length - 1)) * 100;
+        const y = 28 - (d.amount / max) * 24;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
   });
+
+  /** 资源域分布在几个区域 */
+  const regions = computed(
+    () => new Set(biz.domains.map((d) => d.region).filter(Boolean)).size,
+  );
+
+  /** 等着处理的事 */
+  const todos = computed(() =>
+    [
+      {
+        color: '#ff4d4f',
+        label: t('逾期账单'),
+        n: biz.invoices.overdue,
+        on: canInvoices,
+        to: '/finance/invoices',
+      },
+      {
+        color: '#fa8c16',
+        label: t('待审退款'),
+        n: biz.refundsPending,
+        on: canRefunds,
+        // 退款审批并进了审批中心：直接去审批中心的退款这一类
+        to: '/finance/approvals?type=refund',
+      },
+      {
+        color: '#8c8c8c',
+        label: t('欠费暂停实例'),
+        n: biz.instances.suspended,
+        on: canInstances,
+        to: '/res/instances',
+      },
+      {
+        color: '#2f54eb',
+        label: t('待处理工单'),
+        n: ticketsPending.value,
+        on: canTickets,
+        to: '/support/tickets',
+      },
+      {
+        color: '#13c2c2',
+        label: t('待审实名'),
+        n: realNamePending.value,
+        on: canRealName,
+        to: '/customer/real-name',
+      },
+    ].filter((c) => c.on),
+  );
+
+  /** 快捷导航：八个常用页面 */
+  const navs = computed(() =>
+    [
+      { art: 'icons-product-1', label: t('商品管理'), on: canProducts, to: '/catalog/products' },
+      { art: 'icons-promo-4', label: t('优惠券'), on: canCoupons, to: '/catalog/coupons' },
+      { art: 'icons-feature-6', label: t('租户管理'), on: canTenants, to: '/customer/tenants' },
+      { art: 'icons-product-2', label: t('服务实例'), on: canInstances, to: '/res/instances' },
+      { art: 'icons-promo-2', label: t('订单管理'), on: canOrders, to: '/finance/orders' },
+      { art: 'icons-promo-3', label: t('账单管理'), on: canInvoices, to: '/finance/invoices' },
+      { art: 'icons-promo-6', label: t('审批中心'), on: canApprovals, to: '/finance/approvals' },
+      { art: 'icons-product-5', label: t('用量记录'), on: canUsage, to: '/res/usage' },
+    ].filter((n) => n.on),
+  );
 
   // 每一项各自失败各自留空，不影响别的块。没有权限点的那几项不发请求
   const loadBiz = async () => {
@@ -403,24 +521,13 @@
       /* 保持上一次的数 */
     }
   };
-  const loadOrders = async () => {
-    if (!canOrders) return;
-    try {
-      recentOrders.value = (
-        await pageList('/v1/admin/orders', { limit: 6, page: 1 })
-      ).list;
-    } catch {
-      recentOrders.value = [];
-    }
-  };
   const loadTickets = async () => {
     if (!canTickets) return;
     try {
-      const res = await adminListTickets({ limit: 6, page: 1, status: 1 });
-      pendingTickets.value = res.list;
-      ticketsPending.value = res.count;
+      ticketsPending.value = (
+        await adminListTickets({ limit: 1, page: 1, status: 1 })
+      ).count;
     } catch {
-      pendingTickets.value = [];
       ticketsPending.value = 0;
     }
   };
@@ -435,7 +542,7 @@
     }
   };
   const loadAll = () =>
-    Promise.allSettled([loadBiz(), loadOrders(), loadTickets(), loadRealName()]);
+    Promise.allSettled([loadBiz(), loadTickets(), loadRealName()]);
 
   // 订单、工单、实例、余额一变，这里的数字跟着变
   useLive(['orders', 'tickets', 'instances', 'balance'], loadAll);
@@ -443,355 +550,510 @@
 </script>
 
 <style scoped>
-  /* 尺寸和客户端总览页（views/overview/index.vue）一致，数值来自同一份原型 */
-  .ah {
+  .wb {
     font-variant-numeric: tabular-nums;
   }
 
-  .ah :deep(.setup-guide) {
-    margin-bottom: 12px;
+  .wb a {
+    color: inherit;
+    text-decoration: none;
   }
 
-  .ah a {
-    color: hsl(var(--primary));
+  .wb-ico {
+    width: 14px;
+    height: 14px;
   }
 
-  /* 问候 */
-  .ah-hello {
+  /* ---------- 横幅 ---------- */
+  .wb-hero {
     position: relative;
     display: flex;
-    align-items: center;
-    min-height: 132px;
-    padding: 22px 24px;
+    gap: 16px;
+    align-items: stretch;
+    min-height: 200px;
+    padding: 24px 28px;
     margin-bottom: 12px;
     overflow: hidden;
     background: linear-gradient(
       100deg,
-      hsl(var(--card)) 0 46%,
-      hsl(var(--primary) / 10%) 100%
+      hsl(var(--card)) 0%,
+      hsl(var(--primary) / 6%) 55%,
+      hsl(var(--primary) / 12%) 100%
     );
+    border-radius: 8px;
   }
 
-  .ah-hello-txt {
-    position: relative;
-    z-index: 1;
-  }
-
-  .ah-hello h1 {
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
-  .ah-hello-img {
+  .wb-hero-art {
     position: absolute;
-    top: 50%;
-    right: 3%;
-    height: 165%;
-    max-height: 260px;
+    top: -20px;
+    left: 36%;
+    width: 360px;
     pointer-events: none;
-    transform: translateY(-46%);
+    opacity: 0.28;
   }
 
-  .ah-act {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 14px;
+  .wb-hero-main {
+    position: relative;
+    flex: 1;
+    min-width: 0;
   }
 
-  .ah-act .sc-btn {
-    height: 34px;
-    padding: 0 16px;
+  .wb-hero-title {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.4;
     color: hsl(var(--foreground));
   }
 
-  .ah-act .sc-btn:hover {
-    color: hsl(var(--primary));
+  .wb-hero-greet {
+    margin-top: 6px;
+    font-size: 16px;
+    color: hsl(var(--foreground) / 80%);
   }
 
-  .ah-act .sc-btn--pri,
-  .ah-act .sc-btn--pri:hover {
-    color: hsl(var(--primary-foreground));
-  }
-
-  .ah .kit-stat {
-    color: hsl(var(--foreground));
-  }
-
-  /* 卡片标题 */
-  .ah-card {
+  .wb-hero-clock {
     display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 6px;
+    font-size: 14px;
+    color: hsl(var(--foreground) / 60%);
+  }
+
+  .wb-acts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    max-width: 760px;
+    margin-top: 18px;
+  }
+
+  .wb-act {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 12px 14px;
+    background: hsl(var(--card) / 85%);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgb(0 21 41 / 6%);
+    transition: transform 0.15s;
+  }
+
+  .wb-act:hover {
+    transform: translateY(-2px);
+  }
+
+  .wb-act-icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    color: #fff;
+    border-radius: 10px;
+  }
+
+  .wb-act-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .wb-act-txt {
+    display: flex;
+    flex: 1;
     flex-direction: column;
     min-width: 0;
   }
 
-  .ah-card > h2 {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    padding: 14px 16px 0;
+  .wb-act-txt b {
     font-size: 14px;
     font-weight: 600;
   }
 
-  .ah-card > h2 a {
+  .wb-act-txt small {
     font-size: 12px;
-    font-weight: 400;
+    color: hsl(var(--foreground) / 55%);
   }
 
-  .ah-pad {
-    padding: 14px 16px 16px;
+  .wb-act-go {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: hsl(var(--foreground) / 35%);
   }
 
-  .ah-none {
-    padding: 28px 16px 32px;
+  .wb-hero-side {
+    position: relative;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .wb-hero-card {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    width: 200px;
+    height: 116px;
+    padding: 16px 18px;
+    background: hsl(var(--card) / 80%);
+    border-radius: 10px;
+    box-shadow: 0 2px 10px rgb(0 21 41 / 6%);
+  }
+
+  .wb-hero-card-txt {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-hero-card-txt small {
     font-size: 13px;
-    color: hsl(var(--muted-foreground));
-    text-align: center;
+    color: hsl(var(--foreground) / 55%);
   }
 
-  /* 业务概况和收款 */
-  .ah-two {
+  .wb-hero-card-txt b {
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  .wb-hero-card img {
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
+  }
+
+  /* ---------- 指标卡 ---------- */
+  /* 宽屏一排六张（和经典版一样），窄了再折行 */
+  .wb-metrics {
     display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 12px;
     margin-bottom: 12px;
   }
 
-  .ah-two > :only-child {
-    grid-column: 1 / -1;
+  @media (max-width: 1400px) {
+    .wb-metrics {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 
-  .ah-lines {
-    display: grid;
-    flex: 1;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin-top: 12px;
-    overflow: hidden;
-    border-top: 1px solid hsl(var(--border));
-    border-radius: 0 0 8px 8px;
+  @media (max-width: 768px) {
+    .wb-metrics {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
-  .ah-lines a {
-    position: relative;
+  .wb-metric {
     display: flex;
-    flex-direction: column;
-    min-height: 132px;
-    padding: 14px 16px;
-    margin-bottom: -1px;
-    color: hsl(var(--foreground));
-    background: hsl(var(--card));
-
-    /* 用每格自己的右、下边线画分隔，空着的格子不会露出底色 */
-    border-right: 1px solid hsl(var(--border));
-    border-bottom: 1px solid hsl(var(--border));
-  }
-
-  .ah-lines a:hover {
-    background: hsl(var(--primary) / 6%);
-  }
-
-  .ah-lines img {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    width: 44px;
-    height: 44px;
-    object-fit: contain;
-  }
-
-  .ah-lines b {
-    padding-right: 52px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 13px;
-    font-weight: 500;
-    color: #4a5160;
-    white-space: nowrap;
-  }
-
-  .ah-cnt {
-    margin-top: 4px;
-    font-size: 26px;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-
-  .ah-cnt.zero {
-    color: hsl(var(--muted-foreground));
-  }
-
-  .ah-st {
-    font-size: 12px;
-    color: hsl(var(--muted-foreground));
-  }
-
-  .ah-go {
-    padding-top: 10px;
-    margin-top: auto;
-    font-size: 12px;
-    color: hsl(var(--primary));
-  }
-
-  .ah-money {
-    font-size: 28px;
-    font-weight: 600;
-    line-height: 1.2;
-  }
-
-  /* 近 7 日收款：一天一根柱子。柱宽封顶 24px，顶上 4px 圆角，底边是一条细线 */
-  .ah-cols {
-    display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    height: 150px;
-    padding: 22px 0 0;
-    margin: 12px 0 0;
-    list-style: none;
-  }
-
-  .ah-cols li {
-    position: relative;
-    display: flex;
-    flex-direction: column;
+    gap: 6px;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
+    min-width: 0;
+    min-height: 140px;
+    padding: 14px;
+    background: hsl(var(--card));
+    border-top: 2px solid hsl(var(--primary) / 25%);
+    border-radius: 8px;
+  }
+
+  .wb-metric:hover {
+    box-shadow: 0 2px 10px rgb(0 21 41 / 8%);
+  }
+
+  .wb-metric-info {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     min-width: 0;
   }
 
-  .ah-cols i {
-    display: block;
-    width: 60%;
-    max-width: 24px;
-    min-height: 2px;
-    background: hsl(var(--primary));
-    border-radius: 4px 4px 0 0;
+  .wb-grow {
+    flex: 1;
   }
 
-  .ah-cols time {
-    width: 100%;
-    padding-top: 6px;
-    font-size: 11px;
-    line-height: 1.5;
-    color: hsl(var(--muted-foreground));
-    text-align: center;
-    border-top: 1px solid hsl(var(--border));
+  .wb-metric-label {
+    font-size: 14px;
+    color: hsl(var(--foreground) / 60%);
   }
 
-  /* 当天的数：平时只标最高的那天，鼠标移到哪天显示哪天 */
-  .ah-col-v {
-    position: absolute;
-    top: -20px;
-    left: 50%;
-    z-index: 1;
-    display: none;
-    padding: 0 4px;
-    font-size: 12px;
-    line-height: 18px;
-    color: hsl(var(--foreground));
+  .wb-metric-value {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
     white-space: nowrap;
-    background: hsl(var(--card));
-    border-radius: 3px;
-    transform: translateX(-50%);
   }
 
-  .ah-cols li.peak .ah-col-v,
-  .ah-cols li:hover .ah-col-v {
-    display: block;
+  .wb-metric-value small {
+    margin-left: 2px;
+    font-size: 13px;
+    font-weight: 400;
+    color: hsl(var(--foreground) / 55%);
   }
 
-  .ah-cols:hover li.peak:not(:hover) .ah-col-v {
-    display: none;
+  .wb-metric-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: hsl(var(--foreground) / 55%);
   }
 
-  .ah-cols li:hover i {
-    filter: brightness(0.9);
+  .wb-dot-row {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
   }
 
-  /* 最近动态 */
-  .ah-three {
+  .wb-dot-row i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  .wb-ring {
+    flex: none;
+  }
+
+  .wb-ring :deep(.el-progress__text) {
+    font-size: 15px !important;
+    font-weight: 600;
+  }
+
+  .wb-spark {
+    width: 100%;
+    height: 32px;
+  }
+
+  .wb-spark polyline {
+    fill: none;
+    stroke: hsl(var(--primary));
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+
+  /* ---------- 下面两栏 ---------- */
+  .wb-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  .wb-side {
+    display: flex;
+    flex-direction: column;
     gap: 12px;
   }
 
-  .ah-feed {
-    padding: 8px 16px 12px;
-    margin: 0;
-    list-style: none;
+  .wb-card {
+    padding: 16px;
+    background: hsl(var(--card));
+    border-radius: 8px;
   }
 
-  .ah-feed li {
+  .wb-head {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
-    padding: 7px 0;
-    font-size: 13px;
-    border-top: 1px solid #eef0f4;
+    margin-bottom: 12px;
   }
 
-  .ah-feed li:first-child {
-    border-top: 0;
-  }
-
-  .ah-feed time {
-    flex: none;
-    min-width: 40px;
-    font-size: 12px;
-    color: hsl(var(--muted-foreground));
-    white-space: nowrap;
-  }
-
-  .ah-feed-main {
-    display: flex;
+  .wb-title {
     flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    color: hsl(var(--foreground)) !important;
+    padding-left: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    border-left: 3px solid hsl(var(--primary));
   }
 
-  .ah-feed-main > span {
+  .wb-badge {
+    padding: 0 6px;
+    font-size: 12px;
+    line-height: 20px;
+    color: hsl(var(--foreground) / 70%);
+    border: 1px solid hsl(var(--border));
+    border-radius: 4px;
+  }
+
+  .wb-more {
+    font-size: 13px;
+    color: hsl(var(--primary)) !important;
+  }
+
+  /* 业务版图：世界地图铺满，资源域清单浮在左下角（和经典版一样） */
+  .wb-map-body {
+    position: relative;
+    height: 460px;
+    overflow: hidden;
+    border-radius: 6px;
+  }
+
+  .wb-map-chart {
+    position: absolute;
+    inset: 0;
+  }
+
+  .wb-map-nodes {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    width: 220px;
+    max-height: 200px;
+    padding: 10px 12px;
+    overflow: auto;
+    background: hsl(var(--card) / 88%);
+    border: 1px solid hsl(var(--border));
+    border-radius: 8px;
+  }
+
+  .wb-map-nodes-title {
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .wb-map-node {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 4px 0;
+    font-size: 13px;
+  }
+
+  .wb-map-node i {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    background: #bfbfbf;
+    border-radius: 50%;
+  }
+
+  .wb-map-node i.on {
+    background: #52c41a;
+  }
+
+  .wb-map-name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .ah-feed-main > span + span {
+  .wb-map-region,
+  .wb-map-empty {
     font-size: 12px;
+    color: hsl(var(--foreground) / 50%);
   }
 
-  a.ah-feed-main:hover > span:first-child {
-    color: hsl(var(--primary));
+  /* 运营待办 */
+  .wb-todos {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
-  .ah-feed b {
-    flex: none;
+  .wb-todo {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 12px;
+    font-size: 14px;
+    background: hsl(var(--accent) / 60%);
+    border-radius: 6px;
+  }
+
+  .wb-todo i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+
+  .wb-todo span {
+    flex: 1;
+  }
+
+  .wb-todo b {
+    font-size: 15px;
+  }
+
+  .wb-todo b.hot {
+    color: #fa541c;
+  }
+
+  /* 快捷导航 */
+  .wb-navs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .wb-nav {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 12px;
+    font-size: 13px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 6px;
+  }
+
+  .wb-nav:hover {
+    color: hsl(var(--primary)) !important;
+    border-color: hsl(var(--primary));
+  }
+
+  .wb-nav img {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+  }
+
+  /* 平台信息 */
+  .wb-info {
+    margin: 0;
+  }
+
+  .wb-info > div {
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 0;
+    font-size: 14px;
+    border-bottom: 1px solid hsl(var(--border) / 70%);
+  }
+
+  .wb-info > div:last-child {
+    border-bottom: 0;
+  }
+
+  .wb-info dt {
+    color: hsl(var(--foreground) / 60%);
+  }
+
+  .wb-info dd {
+    margin: 0;
     font-weight: 600;
-    white-space: nowrap;
   }
 
-  @media (width >= 1700px) {
-    .ah-lines {
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+  @media (max-width: 1200px) {
+    .wb-hero-side {
+      display: none;
     }
 
-    .ah-two {
-      grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
-    }
-  }
-
-  @media (width <= 980px) {
-    .ah-two {
+    .wb-row {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
 
-    .ah-lines {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+  @media (max-width: 768px) {
+    .wb-hero {
+      padding: 18px;
     }
 
-    .ah-hello-img {
-      right: -10%;
-      opacity: 0.25;
+    .wb-acts {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

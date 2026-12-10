@@ -2,6 +2,7 @@ package order_service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -124,6 +125,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 	// 组合支付这一路里，本请求扣掉的余额。网关建单失败时据此决定要不要把余额退回去
 	// （见 abortCombinedPay）：只退本请求扣的，别人之前扣的那次仍挂在有效的待支付单上。
 	heldThisTime := ""
+	holdBalance := false
 	if useBalance {
 		// 网关插件没启用就别先把余额扣了：扣完只能给用户一个占位链接，钱却已经冻在订单上。
 		if _, ok := globals.PaymentPluginFor(payMethod); !ok {
@@ -135,18 +137,71 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		case avail.GreaterThanOrEqual(money.Parse(amountStr)):
 			payMethod = "balance" // 余额够，就是普通余额支付
 		case avail.IsPositive():
-			part, left, c2 := s.holdBalanceForOrder(ctx, current.Id, current.TenantId, paymentNo+"B")
-			if c2 != code.OrderSuccess {
-				return resp, c2
-			}
-			if !money.IsPositive(left) {
-				// 锁内发现已经付清（并发的另一次请求刚办完）
-				return resp, code.OrderAlreadyPaid
-			}
-			amountStr = left
-			heldThisTime = part
-			hlog.CtxInfof(ctx, "PayOrder: order_no=%s 余额抵扣 %s，剩余 %s 走 %s", current.OrderNo, part, amountStr, payMethod)
+			holdBalance = true
 		}
+	}
+
+	// 分产品的渠道（支付宝、微信）先按设备场景挑产品（需求表 #4）。放在扣余额之前：
+	// 微信 JSAPI 要先跳去公众号网页授权拿 openid，这一步不建支付单、也不该先把余额冻上。
+	scene, clientIP, pageURL := utils.PaymentClient(c, req.GetScene(), req.GetPageUrl())
+	var plan *plugin.PaymentPlan
+	if payMethod != "balance" {
+		if pp, ok := globals.PaymentPluginFor(payMethod); ok {
+			var err error
+			plan, err = plugin.PlanFor(ctx, pp, plugin.PaymentRequest{
+				ReturnURL: req.GetReturnUrl(), Scene: scene, ClientIP: clientIP, PageURL: pageURL, OAuthCode: req.GetOauthCode(),
+			})
+			if err != nil {
+				hlog.CtxWarnf(ctx, "PayOrder: plan payment via plugin %s scene=%s order_no=%s failed: %v", payMethod, scene, current.OrderNo, err)
+				rc := code.OrderPayFailed
+				if errors.Is(err, plugin.ErrPayAuthExpired) {
+					rc = code.PaymentAuthExpired // 微信授权失效：客户重新点支付就会重新授权，前端按这个码提示
+				}
+				if c != nil {
+					utils.ErrorDetail(ctx, c, rc, err.Error())
+					c.Abort()
+				}
+				return resp, rc
+			}
+			if plan != nil && plan.AuthURL != "" {
+				resp.OrderNo = current.OrderNo
+				resp.Amount = amountStr
+				resp.PayStatus = "pending"
+				resp.PayUrl = plan.AuthURL
+				resp.PayMode = plugin.PayModeOAuth
+				resp.PayProduct = plan.Product
+				hlog.CtxInfof(ctx, "PayOrder: order_no=%s method=%s scene=%s product=%s pay_mode=oauth 先去网页授权，未建支付单",
+					current.OrderNo, payMethod, scene, plan.Product)
+				return resp, code.OrderSuccess
+			}
+			if plan != nil && plan.OpenInBrowser != "" {
+				// 这个场景付不了（微信里拦支付宝页面）：不建支付单、不冻余额、不动已有的待支付单，
+				// 让客户换到浏览器里重新点付款
+				resp.OrderNo = current.OrderNo
+				resp.Amount = amountStr
+				resp.PayStatus = "pending"
+				resp.PayMode = plugin.PayModeOpenInBrowser
+				resp.PayProduct = plan.Product
+				resp.Instructions = plan.OpenInBrowser
+				hlog.CtxInfof(ctx, "PayOrder: order_no=%s method=%s scene=%s product=%s pay_mode=open_in_browser 这个场景付不了，未建支付单",
+					current.OrderNo, payMethod, scene, plan.Product)
+				return resp, code.OrderSuccess
+			}
+		}
+	}
+
+	if holdBalance {
+		part, left, c2 := s.holdBalanceForOrder(ctx, current.Id, current.TenantId, paymentNo+"B")
+		if c2 != code.OrderSuccess {
+			return resp, c2
+		}
+		if !money.IsPositive(left) {
+			// 锁内发现已经付清（并发的另一次请求刚办完）
+			return resp, code.OrderAlreadyPaid
+		}
+		amountStr = left
+		heldThisTime = part
+		hlog.CtxInfof(ctx, "PayOrder: order_no=%s 余额抵扣 %s，剩余 %s 走 %s", current.OrderNo, part, amountStr, payMethod)
 	}
 
 	switch payMethod {
@@ -181,18 +236,28 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		}
 		// 网关这次要收多少、什么币：订单结算币种按锁定汇率折算（组合支付时是差额）
 		gatewayAmount, gatewayCurrency := settledGatewayAmount(ctx, amountStr, current.Currency, current.ExchangeRate)
-		// 网关支付：同一订单 + 同一渠道已有待支付的支付单时复用它，不再新建。
+		product, payerKey := plan.Keys()
+		// 网关支付：同一订单 + 同一渠道 + 同一种支付产品（+ 同一付款人）已有待支付的支付单时复用它，不再新建。
 		//
 		// 每点一次「去支付」就建一张 pending payment，等于给同一笔钱开了 N 个
 		// 收款口子：用户在任意一个上付款，其余的仍挂在那里，运营用
 		// AdminConfirmPayment / 网关补单把第二张也确认掉就重复入账一次。
 		// 复用同一个 payment_no 还让网关侧天然幂等（out_trade_no 相同）。
-		if reused := s.findReusablePayment(ctx, current.Id, payMethod); reused != "" {
-			paymentNo = reused
-			hlog.CtxInfof(ctx, "PayOrder: reuse pending payment_no=%s order_id=%d method=%s",
-				paymentNo, current.Id, payMethod)
+		//
+		// 产品不同不复用：同一个商户单号换一种产品再下单，网关会拒（微信换交易类型、JSAPI 换 openid
+		// 报订单号重复；支付宝当面付已经建了交易，再拿同一单号走网页支付对不上）。换产品就新建一张，
+		// 旧的由下面的 closeOtherPendingPayments 关掉，和换渠道一个处理。
+		// 有的产品同一单号不能重复下单（支付宝当面付：同一单号不能重复申请二维码），每次都新建
+		reusedNo := ""
+		if plan == nil || !plan.Fresh {
+			reusedNo = s.findReusablePayment(ctx, current.Id, payMethod, product, payerKey, plan != nil && plan.Legacy)
+		}
+		if reusedNo != "" {
+			paymentNo = reusedNo
+			hlog.CtxInfof(ctx, "PayOrder: reuse pending payment_no=%s order_id=%d method=%s product=%s",
+				paymentNo, current.Id, payMethod, product)
 		} else if err := s.createPayment(ctx, current.Id, current.TenantId, amountStr, payMethod, paymentNo, "pending",
-			current.Currency, gatewayAmount); err != nil {
+			current.Currency, gatewayAmount, product, payerKey); err != nil {
 			s.abortCombinedPay(ctx, current.Id, heldThisTime)
 			return resp, code.OrderPayFailed
 		}
@@ -201,7 +266,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		// （handleGatewayPaid 只看单张支付单的 status），订单被收两次款。
 		// 本单其余渠道的待支付单一律关闭，任何时刻只留一个开着的收款口子。
 		s.closeOtherPendingPayments(ctx, current.Id, paymentNo)
-		res, err := pp.CreatePayment(ctx, plugin.PaymentRequest{
+		payReq := plugin.PaymentRequest{
 			Subject:    "订单支付 " + current.OrderNo,
 			OutTradeNo: paymentNo,
 			Amount:     gatewayAmount,
@@ -209,7 +274,30 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			BaseAmount: amountStr,
 			NotifyURL:  utils.PaymentNotifyURL(c, payMethod),
 			ReturnURL:  req.GetReturnUrl(),
-		})
+			Scene:      scene,
+			ClientIP:   clientIP,
+			PageURL:    pageURL,
+			OAuthCode:  req.GetOauthCode(),
+			Plan:       plan,
+		}
+		res, err := pp.CreatePayment(ctx, payReq)
+		if err != nil && reusedNo != "" {
+			// 复用的那张在网关那边下不了单了：最常见的是当面付 / Native 的码过了有效期，网关已经把
+			// 这笔交易关了，同一单号再下单只会报「交易已关闭」，用户怎么点都付不了。换一张新单再下一次；
+			// 旧单随后被关掉——真有人拿着旧码付了，回调会落到已关闭的单上被拦下告警，不会静默入账。
+			freshNo := fmt.Sprintf("PAY%d", time.Now().UnixNano())
+			hlog.CtxWarnf(ctx, "PayOrder: 复用的支付单 %s 网关下单失败（%v），换新单 %s 重下", reusedNo, err, freshNo)
+			if cerr := s.createPayment(ctx, current.Id, current.TenantId, amountStr, payMethod, freshNo, "pending",
+				current.Currency, gatewayAmount, product, payerKey); cerr == nil {
+				payReq.OutTradeNo = freshNo
+				if res2, err2 := pp.CreatePayment(ctx, payReq); err2 == nil {
+					paymentNo, res, err = freshNo, res2, nil
+					s.closeOtherPendingPayments(ctx, current.Id, paymentNo)
+				} else {
+					s.closeOtherPendingPayments(ctx, current.Id, reusedNo) // 新单也没下成，关掉它，留着原来那张
+				}
+			}
+		}
 		if err == nil {
 			// 网关换过币种（支付宝只收人民币）：支付单记网关实收的币种与金额，回调按它核。
 			// 插件回报的金额必须与我们按汇率算出来的对得上——回调核对时比的正是这个值，
@@ -231,12 +319,17 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		// 跳转还是画二维码由后端说清楚：微信 Native 的 pay_url 是 weixin:// 码串，跳过去付不了（需求表 #1）
 		resp.PayMode, resp.QrContent = res.Presentation()
 		resp.PaymentNo = paymentNo
+		resp.PayProduct = product
+		if res.Product != "" {
+			resp.PayProduct = res.Product
+		}
+		resp.JsapiParams = res.JSAPIParams
 	}
 
 	resp.OrderNo = current.OrderNo
 	resp.Amount = amountStr
-	hlog.CtxInfof(ctx, "PayOrder: order_no=%s tenant_id=%d method=%s payment_no=%s",
-		current.OrderNo, tenant.Id, payMethod, paymentNo)
+	hlog.CtxInfof(ctx, "PayOrder: order_no=%s tenant_id=%d method=%s payment_no=%s scene=%s product=%s pay_mode=%s",
+		current.OrderNo, tenant.Id, payMethod, paymentNo, scene, resp.PayProduct, resp.PayMode)
 	return resp, code.OrderSuccess
 }
 
@@ -445,18 +538,25 @@ func (s *OrderService) payByBalance(ctx context.Context, p balancePayment) int {
 	return code.OrderSuccess
 }
 
-// findReusablePayment 找同一订单 + 同一渠道上已存在的待支付支付单号（没有则返回空）。
+// findReusablePayment 找同一订单 + 同一渠道 + 同一支付产品 + 同一付款人上已存在的待支付支付单号（没有则返回空）。
 //
 // 只认 status=0（待支付）且金额未变的那张：金额对不上说明订单被改过，
 // 复用会让回调的金额校验以旧额通过。
-func (s *OrderService) findReusablePayment(ctx context.Context, orderID int64, method string) string {
+//
+// 产品与付款人摘要记在 extra.pay_product / extra.pay_payer（需求表 #4，不加列）。
+// 分产品之前建的单没有这两个键：legacy 为真（这次挑中的正是升级前唯一会用的那种产品，
+// 支付宝电脑网站支付 / 微信 Native）时按「同一种」算，升级前后行为不变；
+// 不分产品的渠道 product 为空，同样匹配没记产品的老单。
+func (s *OrderService) findReusablePayment(ctx context.Context, orderID int64, method, product, payerKey string, legacy bool) string {
 	var paymentNo string
 	err := globals.DB.Pool.QueryRow(ctx, `
 		SELECT payment_no FROM payments
 		WHERE related_type = 'order' AND related_id = $1
 		  AND payment_method = $2 AND status = 0
 		  AND amount = (SELECT payable_amount - COALESCE(paid_amount, 0) FROM orders WHERE id = $1)
-		ORDER BY id DESC LIMIT 1`, orderID, method).Scan(&paymentNo)
+		  AND COALESCE(extra->>'pay_product', CASE WHEN $5::bool THEN $3::text ELSE '' END) = $3::text
+		  AND COALESCE(extra->>'pay_payer', '') = $4::text
+		ORDER BY id DESC LIMIT 1`, orderID, method, product, payerKey, legacy).Scan(&paymentNo)
 	if err != nil {
 		if err != pgx.ErrNoRows {
 			hlog.CtxWarnf(ctx, "PayOrder: lookup pending payment failed order_id=%d: %v", orderID, err)
@@ -494,7 +594,9 @@ func (s *OrderService) closeOtherPendingPayments(ctx context.Context, orderID in
 //
 // amount 恒为 CNY 记账金额；payCurrency/foreignAmount 是网关实际要扣的那一笔——
 // 海外通道扣的是外币，对账时要拿这两个字段跟网关流水逐笔核。
-func (s *OrderService) createPayment(ctx context.Context, orderID, tenantID int64, amountStr, method, paymentNo, status string, payCurrency, foreignAmount string) error {
+//
+// product / payerKey 是分产品渠道这次用的支付产品与付款人摘要（plan.Keys()），记进 extra 供复用比对；空则不记。
+func (s *OrderService) createPayment(ctx context.Context, orderID, tenantID int64, amountStr, method, paymentNo, status string, payCurrency, foreignAmount, product, payerKey string) error {
 	statusInt := 0 // pending
 	if status == "success" {
 		statusInt = 1
@@ -504,10 +606,13 @@ func (s *OrderService) createPayment(ctx context.Context, orderID, tenantID int6
 		foreignAmount = amountStr
 	}
 	_, err := globals.DB.Pool.Exec(ctx,
-		`INSERT INTO payments (payment_no, tenant_id, type, amount, currency, foreign_amount, payment_method, payment_gateway, related_type, related_id, status, created_at, updated_at)
-		 VALUES ($1, $2, 'pay', $3::numeric, $7, $8::numeric, $4, $4, 'order', $5, $6, NOW(), NOW())
+		`INSERT INTO payments (payment_no, tenant_id, type, amount, currency, foreign_amount, payment_method, payment_gateway, related_type, related_id, status, extra, created_at, updated_at)
+		 VALUES ($1, $2, 'pay', $3::numeric, $7, $8::numeric, $4, $4, 'order', $5, $6,
+		         CASE WHEN $9::text = '' THEN NULL
+		              ELSE jsonb_strip_nulls(jsonb_build_object('pay_product', $9::text, 'pay_payer', NULLIF($10::text, ''))) END,
+		         NOW(), NOW())
 		 ON CONFLICT DO NOTHING`,
-		paymentNo, tenantID, amountStr, method, orderID, statusInt, payCurrency, foreignAmount)
+		paymentNo, tenantID, amountStr, method, orderID, statusInt, payCurrency, foreignAmount, product, payerKey)
 	return err
 }
 

@@ -13,6 +13,7 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/notify_service"
+	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
 	"Printf/backend_template/pkg/money"
@@ -204,6 +205,15 @@ func provisionNew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *ent
 		return fmt.Errorf("create service_instance failed for order %d item %d", ord.Id, item.Id)
 	}
 
+	// 线路（第三步一期）：订单项快照里的 _route_id 记到 service_instance_routes（不给 service_instances 加列，
+	// 原因见 entity/route.entity.go）。失败不挡开通，只记日志——这台实例会按「没归线路」处理（开关不管它）。
+	if rid := route_policy.RouteIDFromSpecs(item.SpecsSnapshot); rid > 0 {
+		if err := route_policy.RecordInstanceRoute(ctx, created.Id, rid, domainIDFromSpecs(item.SpecsSnapshot),
+			entity.InstanceRouteFromOrder); err != nil {
+			hlog.CtxErrorf(ctx, "provision: 实例 %d 记线路 %d 失败（不挡开通）: %v", created.Id, rid, err)
+		}
+	}
+
 	// 回填 order_items.service_instance_id（幂等判重依据）
 	if _, err := globals.DB.Pool.Exec(ctx,
 		`UPDATE order_items SET service_instance_id = $1 WHERE id = $2 AND service_instance_id IS NULL`,
@@ -272,7 +282,7 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 	// billing_cycle_check 停机，只把 status 改回 1 而不通知远端，
 	// 用户付了续费的钱机器还停着。
 	wasExpired := false
-	var prevExpires time.Time // 续费前的到期时间：续费同步的上限按它算（见 SyncRenew）
+	var prevExpires time.Time
 	if before := siRepo.FindByID(ctx, siID); before != nil {
 		wasExpired = before.Status == repo.ServiceInstanceStatusExpired
 		prevExpires = time.Time(before.ExpiresAt)
@@ -284,13 +294,14 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 	// 注意先应用再取实例，让快照/事件带上生效后的规格。
 	ApplyPendingSpecs(ctx, siID)
 	if existing := siRepo.FindByID(ctx, siID); existing != nil {
+		// 上游同步一律走 SyncRemote：当场试一次，失败（含渠道用不了）落任务重试、告警
 		if wasExpired && existing.Status == repo.ServiceInstanceStatusActive {
-			_ = DispatchProvisioner(ctx, existing, VerbUnsuspend, "renewed", nil)
+			SyncRemote(ctx, existing, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerRenew, OrderID: ord.Id})
 		}
-		// 转售上游（实现了续费同步的渠道）要把上游那一份也续上，
-		// 否则客户在这边续了费，上游到期照样停机；其他渠道静默跳过。
-		// 先看上游到期日、够了不续；失败落任务重试 + 告警（以前只记日志：客户付了一年，上游一个月没续，没人知道）
-		SyncRenew(ctx, existing, string(item.BillingCycle), int(periods), prevExpires, ord.Id)
+		// 转售上游（实现了 plugin.Renewer 的渠道）要把上游那一份也续上，
+		// 否则客户在这边续了费，上游到期照样停机；不需要续费同步的渠道直接算做完。
+		SyncRemote(ctx, existing, SyncRequest{Verb: VerbRenew, Trigger: TriggerRenew, OrderID: ord.Id,
+			BillingCycle: string(item.BillingCycle), Periods: int(periods), PrevExpires: prevExpires})
 		snapshotChange(ctx, existing, "renew", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
 		publishServiceEvent(ctx, existing, ord.Id, "renew")
 	}
@@ -310,7 +321,7 @@ func provisionUpgrade(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord 
 		snapshotChange(ctx, existing, "upgrade", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
 		// 远端同步变配：用户已付升配差价，远端不变配等于收钱不给货——失败落任务重试 + 告警
 		if specs, ok := any(item.SpecsSnapshot).(map[string]any); ok && len(specs) > 0 {
-			syncRemoteOrRetry(ctx, existing, VerbChangePlan, entity.TaskVerbChangePlan, "", specs, ord.Id, map[string]any{"specs": specs})
+			SyncRemote(ctx, existing, SyncRequest{Verb: VerbChangePlan, Trigger: TriggerUpgrade, Specs: specs, OrderID: ord.Id})
 		}
 		publishServiceEvent(ctx, existing, ord.Id, "upgrade")
 	}

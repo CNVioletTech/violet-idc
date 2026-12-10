@@ -17,9 +17,13 @@ import (
 // 后台若为该事件配了邮件/短信模板则由 Dispatch 覆盖外发内容，站内信始终用这里的文案。
 // 所有函数都 SkipNoRcp：这些事件没有联系方式就是没有，不值得每次记一条失败。
 
-// build 组装一条业务通知。
+// build 组装一条业务通知（按租户语言）。
 func build(ctx context.Context, tenantID int64, event, key string, vars map[string]string) *Notice {
-	lang := localeOfTenant(ctx, tenantID)
+	return buildIn(localeOfTenant(ctx, tenantID), tenantID, event, key, vars)
+}
+
+// buildIn 同 build，语言由调用方给。
+func buildIn(lang string, tenantID int64, event, key string, vars map[string]string) *Notice {
 	return &Notice{
 		TenantID:  tenantID,
 		Event:     event,
@@ -130,4 +134,35 @@ func NotifyRealNameReviewed(ctx context.Context, tenantID int64, approved bool, 
 	Dispatch(ctx, build(ctx, tenantID, EventRealNameRejected, "realname_rejected", map[string]string{
 		"reason": strings.TrimSpace(reason),
 	}))
+}
+
+// realNameStatusLabels 手工设置实名状态后通知里的新状态（模板变量 {status}；后台出厂模板是中文，这里同为中文）。
+var realNameStatusLabels = map[int16]string{0: "未实名", 1: "已实名"}
+
+// NotifyRealNameStatusSet 管理员在后台手工设置了客户的实名状态（2.6.0.0 跟进 #10）：告诉客户新状态是什么。
+// 只有已实名（1）/ 未实名（0）两种，其它值不发。
+//
+// 不带管理员填的原因：它是写进实名状态变更记录和操作日志的内部备注（后台弹窗写的是「会记入操作日志和变更记录」，
+// 对接说明的例子是「线下核对过营业执照原件」），管理员填的时候没想过客户会看到。给客户的只有新状态和
+// 「有疑问联系客服」。站内信按客户语言；邮件 / 短信走后台「通知模板」（可改）和「发送设置」（可关）。
+func NotifyRealNameStatusSet(ctx context.Context, tenantID int64, status int16) {
+	if _, ok := realNameStatusLabels[status]; !ok || tenantID <= 0 {
+		return
+	}
+	if n := realNameStatusSetNotice(localeOfTenant(ctx, tenantID), tenantID, status); n != nil {
+		Dispatch(ctx, n)
+	}
+}
+
+// realNameStatusSetNotice 组装上面那条通知（不查库，便于单测）。站内信文案按新状态分两套（未实名时多一句「买要求实名的产品前要重新认证」）。
+func realNameStatusSetNotice(lang string, tenantID int64, status int16) *Notice {
+	label, ok := realNameStatusLabels[status]
+	if !ok || tenantID <= 0 {
+		return nil
+	}
+	key := "realname_set_unverified"
+	if status == 1 {
+		key = "realname_set_verified"
+	}
+	return buildIn(lang, tenantID, EventRealNameStatusSet, key, map[string]string{"status": label})
 }

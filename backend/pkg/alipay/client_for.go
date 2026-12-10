@@ -4,11 +4,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	alipaysdk "github.com/smartwalle/alipay/v3"
 )
+
+// HTTPClient 支付宝客户端发请求用的 HTTP 客户端。
+//
+// SDK 默认用 http.DefaultClient，没有超时：当面付下单（precreate）、换授权令牌这类服务端调用
+// 就在客户点「去支付」的请求里同步发，支付宝那边卡住，客户的请求就跟着一直挂着。这里给 20 秒上限。
+// 测试把它换成模拟网关（RoundTripper 进程内应答，不连支付宝）；只影响之后新建的客户端。
+var HTTPClient = &http.Client{Timeout: 20 * time.Second}
 
 // Config 构建支付宝客户端所需配置（插件按此传入，实现配置驱动）。
 type Config struct {
@@ -38,7 +47,8 @@ func ClientFor(cfg Config) (*alipaysdk.Client, error) {
 		strings.TrimSpace(cfg.AlipayPublicKey) == "" {
 		return nil, fmt.Errorf("alipay: app_id/private_key/alipay_public_key 为空")
 	}
-	key := cfg.hash()
+	// 换了 HTTPClient（测试注入模拟网关）的客户端不能和之前缓存的混用
+	key := cfg.hash() + fmt.Sprintf("|%p", HTTPClient)
 
 	cacheMu.RLock()
 	if c, ok := clientCache[key]; ok {
@@ -51,7 +61,7 @@ func ClientFor(cfg Config) (*alipaysdk.Client, error) {
 	lower := strings.ToLower(gatewayURL)
 	isProduction := !strings.Contains(lower, "alipaydev") && !strings.Contains(lower, "sandbox")
 
-	var opts []alipaysdk.OptionFunc
+	opts := []alipaysdk.OptionFunc{alipaysdk.WithHTTPClient(HTTPClient)}
 	if gatewayURL != "" {
 		if isProduction {
 			opts = append(opts, alipaysdk.WithProductionGateway(gatewayURL))

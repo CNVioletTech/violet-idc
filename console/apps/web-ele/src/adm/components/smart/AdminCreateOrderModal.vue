@@ -3,6 +3,8 @@
   tenantId 传了就锁定客户（租户详情页进来），不传则显示租户远程搜索（订单列表进来）。
   商品/规格/周期的口径与用户端选购页（views/market/buy）保持一致：
   周期只出该商品真的在卖的档，规格按 spec_templates 渲染、带 when 条件的只在命中时显示。
+  商品勾了线路时（第三步一期）选线路、不再选资源域（可用区由线路推出来）；代客下单不受线路的新购开关、停用、
+  可见范围、可用区售罄限制，下单前二次确认，后端回 route_notice 时把越过了哪几条显示出来（不当成报错）。
 -->
 <template>
   <kit-modal
@@ -107,6 +109,58 @@
             >
           </el-form-item>
 
+          <!-- 线路（商品勾了线路时必选，第三步一期；放在规格前面：魔方 V10 按线路拆开的带宽档跟着线路变）：代客下单也会被拒的置灰写原因；客户自己买会被拦的能选，先标出来 -->
+          <el-form-item v-if="routesEnabled" :label="$t('线路')" required>
+            <el-select
+              v-model="form.route_id"
+              filterable
+              style="width: 100%"
+              :placeholder="routeOptions.length ? $t('选线路') : $t('这个商品勾的线路都删了')"
+            >
+              <el-option
+                v-for="r in routeOptions"
+                :key="r.id"
+                class="aco-route-item"
+                :disabled="!r.admin_allowed"
+                :label="`${r.region_name} › ${r.zone_name} › ${r.name}`"
+                :value="r.id"
+              >
+                <div class="aco-route-opt">
+                  <span>{{ r.region_name }} › {{ r.zone_name }} › {{ r.name }}</span>
+                  <el-tag
+                    v-if="!r.admin_allowed"
+                    size="small"
+                    effect="plain"
+                    type="danger"
+                    >{{ $t('代客下单也会被拒') }}</el-tag
+                  >
+                  <el-tag
+                    v-else-if="r.customer_blocked"
+                    size="small"
+                    effect="plain"
+                    type="warning"
+                    >{{ $t('客户自己买会被拦') }}</el-tag
+                  >
+                </div>
+                <div
+                  v-if="!r.admin_allowed || r.customer_blocked"
+                  class="aco-route-why"
+                  :class="{ 'is-bad': !r.admin_allowed }"
+                >
+                  {{ r.admin_allowed ? r.customer_block_reason : r.admin_reason }}
+                </div>
+              </el-option>
+            </el-select>
+            <div v-if="pickedRoute?.customer_blocked" class="aco-route-hint">
+              {{
+                t(
+                  '客户自己买会被拦：{v1}。代客下单不受这个限制，提交前会再确认一次。',
+                  { v1: pickedRoute.customer_block_reason }
+                )
+              }}
+            </div>
+          </el-form-item>
+
           <!-- 规格 -->
           <el-form-item
             v-for="tpl in visibleSpecTemplates"
@@ -142,8 +196,11 @@
             }}</kit-text>
           </el-form-item>
 
-          <!-- 资源域（云商品选部署区域；不选由后端按默认分配） -->
-          <el-form-item v-if="domainOptions.length" :label="$t('资源域')">
+          <!-- 资源域（云商品选部署区域；不选由后端按默认分配）。勾了线路的商品由线路推出来，不选 -->
+          <el-form-item
+            v-if="domainOptions.length && !routesEnabled"
+            :label="$t('资源域')"
+          >
             <el-select
               v-model="form.domain_id"
               clearable
@@ -275,8 +332,13 @@
 
 <script setup lang="ts">
   import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue';
+  import { ElMessageBox } from 'element-plus';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import {
+    getOrderRouteOptions,
+    type OrderRouteOption
+  } from '#/api/admin-routes';
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   import {
     adminCreateOrder,
@@ -323,6 +385,7 @@
     tenant_id?: number;
     product_id?: number;
     domain_id?: number;
+    route_id?: number;
     billing_type: number;
     billing_cycle?: number;
     quantity: number;
@@ -333,6 +396,7 @@
     tenant_id: undefined,
     product_id: undefined,
     domain_id: undefined,
+    route_id: undefined,
     billing_type: 1,
     billing_cycle: 1,
     quantity: 1,
@@ -348,6 +412,7 @@
     form.tenant_id = props.tenantId || undefined;
     form.product_id = undefined;
     form.domain_id = undefined;
+    resetRoutes();
     form.billing_type = 1;
     form.billing_cycle = 1;
     form.quantity = 1;
@@ -458,8 +523,105 @@
     }
   };
 
+  // ==================== 线路（第三步一期） ====================
+  /**
+   * 商品勾的线路：GET /admin/orders/route-options（后端 6524a75 起，有代客下单权限就能取，不用可售范围的查看权限）。
+   * routesEnabled=false（商品没勾线路）时照旧选资源域。
+   */
+  const routesEnabled = ref(false);
+  const routeOptions = ref<OrderRouteOption[]>([]);
+  /** 由线路决定、不再让操作员选的规格 code（同选购页的 hidden_specs） */
+  const routeHidden = ref<Set<string>>(new Set());
+  const pickedRoute = computed(() =>
+    routeOptions.value.find((r) => r.id === form.route_id)
+  );
+  let routeSeq = 0;
+  /** 线路还在取（最后发的那次还没回来） */
+  let routesLoading = false;
+  /** 取这个商品的线路；客户变了要重取（可见范围按客户算，「客户自己买会不会被拦」跟着变） */
+  const loadRoutes = async (productId: number) => {
+    const mine = ++routeSeq;
+    routesLoading = true;
+    try {
+      const d = await getOrderRouteOptions(productId, form.tenant_id);
+      if (mine !== routeSeq || form.product_id !== productId) return;
+      routesEnabled.value = d.enabled;
+      routeOptions.value = d.list ?? [];
+      routeHidden.value = new Set(d.enabled ? (d.hidden_specs ?? []) : []);
+      // 原来选的还在、还能选就留着；否则默认第一条客户自己也能买的，再不行第一条能选的
+      if (!pickedRoute.value?.admin_allowed) {
+        form.route_id =
+          routeOptions.value.find((r) => r.admin_allowed && !r.customer_blocked)
+            ?.id ?? routeOptions.value.find((r) => r.admin_allowed)?.id;
+      }
+    } catch {
+      if (mine !== routeSeq) return;
+      // 取不到就不选线路：提交时后端按规格推断，推断不了回「请选择线路」
+      routesEnabled.value = false;
+      routeOptions.value = [];
+      routeHidden.value = new Set();
+    } finally {
+      if (mine === routeSeq) routesLoading = false;
+    }
+  };
+  const resetRoutes = () => {
+    routeSeq++;
+    routesLoading = false;
+    routesEnabled.value = false;
+    routeOptions.value = [];
+    routeHidden.value = new Set();
+    form.route_id = undefined;
+  };
+  /**
+   * 所选线路决定的规格值（spec_values，如 line_id）写进规格：显示条件和组合规则按它算（魔方 V10 按线路拆开的带宽档），
+   * 这些规格不出现、也不提交，由后端按线路注入。
+   * routeHidden 是商品所有线路决定的规格的并集：所选线路没给值的回到规格模板的默认值，不沿用上一条线路的
+   * （同选购页 use-configure.ts 的 applyRouteSpecs）。
+   */
+  const applyRouteSpecs = () => {
+    const sv = pickedRoute.value?.spec_values ?? {};
+    for (const k of routeHidden.value) {
+      const tpl = specTemplates.value.find((x) => x.code === k);
+      if (!tpl) continue;
+      const raw = sv[k];
+      let v: number | string;
+      if (raw === undefined || raw === null || raw === '') {
+        v = initSpecs([tpl])[k]!;
+      } else {
+        v =
+          !(tpl.options && tpl.options.length) && !isNaN(Number(raw))
+            ? Number(raw)
+            : String(raw);
+      }
+      if (String(specs[k] ?? '') !== String(v)) specs[k] = v;
+    }
+  };
+  watch(
+    () =>
+      [
+        form.route_id,
+        specTemplates.value.length,
+        ...[...routeHidden.value].map((k) => String(specs[k] ?? ''))
+      ].join('|'),
+    applyRouteSpecs
+  );
+  watch(
+    () => form.tenant_id,
+    () => {
+      // 线路还在取的时候换了客户也要重取：在途的那次是按上一个客户算的（序号保护会丢掉它的响应）。
+      // 已经取到、商品没勾线路的不用重取（勾没勾线路和客户无关）
+      if (
+        props.modelValue &&
+        form.product_id &&
+        (routesEnabled.value || routesLoading)
+      )
+        loadRoutes(form.product_id);
+    }
+  );
+
   /** 带 when 条件的规格只在其它规格取到指定值时显示（如选了 2 号线路才显示那档带宽） */
   const specVisible = (tpl: SpecTemplate) => {
+    if (routeHidden.value.has(tpl.code)) return false;
     const w = tpl.when;
     if (!w) return true;
     return Object.keys(w).every((k) => String(specs[k] ?? '') === String(w[k]));
@@ -497,6 +659,18 @@
     return out;
   };
 
+  /**
+   * 试算用的 specs = 操作员选的规格 + 所选线路决定的规格值（spec_values，魔方 V10 的 line_id 等）。
+   * 试算不带 route_id：公开的试算接口不认管理端令牌、按访客算，后端 cad6e814 起带了 route_id 就按调用方身份走和下单
+   * 同一个线路判定——「仅会员 / 仅代理商」、停用、停止新购、可用区暂不能买的线路会被拒，弹窗上就没有参考价了
+   * （代客下单本身不受这些限制）。把 spec_values 并进 specs 和后端按 route_id 注入是同一个效果（对接说明 3.2）；
+   * 线路没给值的规格不带，后端注入时也不会有它。
+   */
+  const quoteSpecs = () => ({
+    ...activeSpecs(),
+    ...(pickedRoute.value?.spec_values ?? {})
+  });
+
   /** 下单用的 specs = 规格 + 已填的客户级参数；试算只用规格，这些字段不影响价格 */
   const orderSpecs = () => {
     const out = activeSpecs();
@@ -514,7 +688,9 @@
     preview.value = null;
     loadSpecRules([]);
     resetCustomerParams();
+    resetRoutes();
     if (!id) return;
+    loadRoutes(id);
     // 读不到就不显示这一段；后端仍会校验必填项并给出具体提示
     getProductCustomerParams(id)
       .then((fields) => {
@@ -557,6 +733,7 @@
   // ==================== 试算 ====================
   // /v1/pricing/calculate 是可选登录的公开试算；管理端令牌会被当作匿名，
   // 算出来的是公开牌价，仅供参考——真正的应付以提交后后端返回为准。
+  // 因为按匿名算，试算不能带 route_id（匿名看不到、买不了的线路会被拒），见 quoteSpecs。
   const quoting = ref(false);
   const preview = ref<{
     original_price: string;
@@ -575,7 +752,8 @@
     try {
       const d = await calculatePrice({
         product_id: form.product_id,
-        specs: activeSpecs(),
+        // 不带 route_id，线路决定的规格值并在 specs 里（见 quoteSpecs）
+        specs: quoteSpecs(),
         billing_type: form.billing_type,
         billing_cycle: form.billing_type === 1 ? form.billing_cycle : undefined,
         quantity: form.quantity
@@ -602,6 +780,7 @@
       form.billing_type,
       form.billing_cycle,
       form.quantity,
+      form.route_id,
       { ...specs }
     ],
     () => {
@@ -674,12 +853,41 @@
         return;
       }
     }
+    if (routesEnabled.value && !form.route_id) {
+      KitMessage.warning(t('请选择线路'));
+      return;
+    }
+    // 客户自己买会被拦（停用、停止新购、可见范围、可用区不能买）：代客下单不受限，先确认一次
+    if (pickedRoute.value?.customer_blocked) {
+      try {
+        await ElMessageBox.confirm(
+          t(
+            '线路「{v1}」客户自己买会被拦：{v2}。代客下单不受这些限制，订单照常创建，并在订单的管理员备注里留一行记录。确定下单？',
+            {
+              v1: pickedRoute.value.name,
+              v2: pickedRoute.value.customer_block_reason
+            }
+          ),
+          t('代客下单越过线路限制'),
+          {
+            type: 'warning',
+            confirmButtonText: t('确定下单'),
+            cancelButtonText: t('取消')
+          }
+        );
+      } catch {
+        return;
+      }
+    }
     submitting.value = true;
     try {
       const order = await adminCreateOrder({
         tenant_id: tenantId,
         product_id: form.product_id,
-        domain_id: form.domain_id || undefined,
+        // 勾了线路的商品：可用区由线路推出来，不传资源域
+        ...(form.route_id
+          ? { route_id: form.route_id }
+          : { domain_id: form.domain_id || undefined }),
         specs: orderSpecs(),
         billing_type: form.billing_type,
         billing_cycle: form.billing_type === 1 ? form.billing_cycle : undefined,
@@ -693,6 +901,14 @@
           ? t('订单已创建：{v1}', { v1: order.order_no })
           : t('订单已创建')
       );
+      // 越过了线路的限制：后端回 route_notice（固定 73133）说明越过了哪几条，这是提示不是报错
+      const notice = (order as any)?.route_notice;
+      if (notice?.message) {
+        ElMessageBox.alert(notice.message, t('订单已创建'), {
+          type: 'warning',
+          confirmButtonText: t('知道了')
+        }).catch(() => {});
+      }
       emit('done', order);
       emit('update:modelValue', false);
     } catch (e: any) {
@@ -713,6 +929,32 @@
     color: var(--el-color-danger);
     font-size: 16px;
     font-variant-numeric: tabular-nums;
+  }
+  .aco-route-opt {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .aco-route-item {
+    height: auto;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: 1.6;
+  }
+  .aco-route-why {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-color-warning);
+    white-space: normal;
+  }
+  .aco-route-why.is-bad {
+    color: var(--el-color-danger);
+  }
+  .aco-route-hint {
+    width: 100%;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--el-color-warning);
   }
   .aco-price-hint {
     width: 100%;

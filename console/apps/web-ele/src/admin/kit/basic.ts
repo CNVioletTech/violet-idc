@@ -2,7 +2,7 @@
  * 管理后台页面用的一组基础组件：页面容器、卡片、文字、弹窗、抽屉等。
  * 大多是 Element Plus 组件加上后台页面统一的默认值，样式在 kit.css。
  */
-import type { Component, PropType } from 'vue';
+import type { Component, InjectionKey, PropType } from 'vue';
 
 import type { AvatarItem, DropdownItem, TabItem } from './types';
 
@@ -12,6 +12,7 @@ import {
   h,
   onBeforeUnmount,
   onMounted,
+  provide,
   ref,
   resolveDynamicComponent,
   watch,
@@ -27,10 +28,15 @@ import {
   ElDropdownItem,
   ElDropdownMenu,
   ElIcon,
+  ElOption,
+  ElRadioButton,
+  ElRadioGroup,
+  ElSelect,
   ElTooltip,
 } from 'element-plus';
 import QRCode from 'qrcode';
 
+import { adminLookActive } from '#/admin/shell/look';
 import { isAdminMode } from '#/console/mode';
 
 import { t } from './i18n';
@@ -60,6 +66,18 @@ function renderIcon(icon: unknown, style?: unknown) {
  * 自己画页头的页面（工作台、详情页）加 bare，不要这条标题。
  * 客户端沿用的那几页外面已经套了标题栏（views/_shared/legacy-page.vue），这里不再画。
  */
+/**
+ * 经典版样式的后台（src/admin/shell）里，页面右上角的按钮（新建订单之类）挪进表格工具栏，
+ * 跟在「查询 / 重置」后面，和原来的经典版一样。KitPage 把按钮交出来，页面里第一张 KitProTable 认领。
+ */
+export interface KitPageActions {
+  /** 认领成功返回 true；一页只有第一张表格能认领 */
+  claim: () => boolean;
+  render: () => any;
+}
+export const KIT_PAGE_ACTIONS: InjectionKey<KitPageActions> =
+  Symbol('kit-page-actions');
+
 export const KitPage = defineComponent({
   name: 'KitPage',
   props: {
@@ -77,23 +95,40 @@ export const KitPage = defineComponent({
     let release: (() => void) | undefined;
     onMounted(() => (release = holdAdminLook()));
     onBeforeUnmount(() => release?.());
+    // 经典版样式：没有页面大标题（顶栏有面包屑、下面有页签），按钮进表格工具栏
+    const classic = adminLookActive();
+    const claimed = ref(false);
+    provide(KIT_PAGE_ACTIONS, {
+      claim: () => {
+        if (!classic || !slots.actions || claimed.value) return false;
+        claimed.value = true;
+        return true;
+      },
+      render: () => slots.actions?.(),
+    });
     const title = computed(() => {
-      if (props.bare || !isAdminMode()) return '';
+      if (props.bare || !isAdminMode() || classic) return '';
       return props.title ?? t(String(route.meta.title ?? ''));
     });
-    return () =>
-      h('div', { class: ['kit-page', { 'is-flex-table': props.flexTable }] }, [
-        slots.crumb ? h('nav', { class: 'kit-crumb' }, slots.crumb()) : null,
-        title.value || slots.actions
-          ? h('header', { class: 'pg-head kit-page__head' }, [
-              title.value ? h('h1', title.value) : null,
-              slots.title?.(),
-              h('span', { class: 'sp' }),
-              slots.actions?.(),
-            ])
-          : null,
-        slots.default?.(),
-      ]);
+    return () => {
+      const actions = claimed.value ? null : slots.actions;
+      return h(
+        'div',
+        { class: ['kit-page', { 'is-flex-table': props.flexTable }] },
+        [
+          slots.crumb ? h('nav', { class: 'kit-crumb' }, slots.crumb()) : null,
+          title.value || actions
+            ? h('header', { class: 'pg-head kit-page__head' }, [
+                title.value ? h('h1', title.value) : null,
+                slots.title?.(),
+                h('span', { class: 'sp' }),
+                actions?.(),
+              ])
+            : null,
+          slots.default?.(),
+        ],
+      );
+    };
   },
 });
 
@@ -394,6 +429,11 @@ export const KitStatusTabs = defineComponent({
   props: {
     /** 「全部」这一项显示的字 */
     allText: { default: '全部', type: String },
+    /**
+     * 经典版样式下画成一排按钮（插件管理的「全部 / 支付 / 资源开通…」），不画成下拉框。
+     * 经典版里只有这种分类筛选是按钮，状态筛选都是下拉框
+     */
+    chips: Boolean,
     /** 选「全部」时交回去的值：筛选条件是字符串的页面给空串 */
     emptyValue: { default: undefined, type: String },
     modelValue: {
@@ -436,6 +476,60 @@ export const KitStatusTabs = defineComponent({
         text,
       );
     };
+    // 经典版样式的后台：分类筛选是一排按钮
+    if (adminLookActive() && props.chips) {
+      return () =>
+        h(
+          ElRadioGroup,
+          {
+            class: 'kit-status-chips',
+            modelValue: isAll() ? '__all' : props.modelValue,
+            'onUpdate:modelValue': (v: any) =>
+              pick(v === '__all' ? props.emptyValue : v),
+          },
+          () => [
+            h(ElRadioButton, { key: '__all', value: '__all' }, () =>
+              t(props.allText),
+            ),
+            ...Object.entries(props.options).map(([k, o]) =>
+              h(
+                ElRadioButton,
+                { key: k, value: props.numeric ? Number(k) : k },
+                () => t(typeof o === 'string' ? o : o.text),
+              ),
+            ),
+          ],
+        );
+    }
+    // 经典版样式的后台：状态是筛选栏里的一个下拉框（「状态」，清空就是全部），不是一排页签
+    if (adminLookActive()) {
+      return () =>
+        h(
+          ElSelect,
+          {
+            class: 'kit-status-select',
+            clearable: true,
+            modelValue: isAll() ? undefined : props.modelValue,
+            placeholder:
+              props.allText === '全部' ? t('状态') : t(props.allText),
+            style: { width: '120px' },
+            'onUpdate:modelValue': (v: any) =>
+              pick(
+                v === undefined || v === null || v === ''
+                  ? props.emptyValue
+                  : v,
+              ),
+          },
+          () =>
+            Object.entries(props.options).map(([k, o]) =>
+              h(ElOption, {
+                key: k,
+                label: t(typeof o === 'string' ? o : o.text),
+                value: props.numeric ? Number(k) : k,
+              }),
+            ),
+        );
+    }
     return () =>
       h('div', { class: 'pg-tabs kit-status-tabs', role: 'tablist' }, [
         h(

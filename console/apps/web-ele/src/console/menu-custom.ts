@@ -52,7 +52,7 @@ export interface MenuCustomScope {
 /**
  * 旧控制台客户端的菜单路径 → 新控制台的路由。
  * null 表示新控制台里没有对应的菜单项（比如「订购中心」这个分组：选购和购物车现在在顶栏，不在菜单里）。
- * 旧菜单见 code_eleadmim/src/utils/menu-util.ts 的 TENANT_MENUS。
+ * 旧菜单见旧控制台 src/utils/menu-util.ts 的 TENANT_MENUS。
  */
 export const LEGACY_CLIENT_PATHS: Record<string, null | string> = {
   '/dashboard': '/overview',

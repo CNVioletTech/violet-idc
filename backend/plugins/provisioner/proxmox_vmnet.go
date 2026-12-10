@@ -134,6 +134,20 @@ func (p *proxmoxPlugin) Reinstall(ctx context.Context, ref plugin.ResourceRef, i
 			template, node, err)
 	}
 
+	// 0.5 确认这个 VMID 上的虚拟机还是这个实例的（与 Terminate 同一个理由：PVE 会复用删掉的 VMID，
+	// 机器在 PVE 里被人手工删过之后，这个号可能已经是另一个客户的机器）。对不上就不动手。
+	cur, found, err := p.locateVM(ctx, vmid)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox reinstall: 核对虚拟机 %s 失败，已取消重装（原实例未做任何改动）: %w", vmid, err)
+	}
+	if !found {
+		return nil, fmt.Errorf("proxmox reinstall: 集群里找不到虚拟机 %s，已取消重装；请到 PVE 核对", vmid)
+	}
+	if cur.template || ref.InstanceNo == "" || cur.name != ref.InstanceNo || (cur.node != "" && cur.node != node) {
+		return nil, fmt.Errorf("proxmox reinstall: 虚拟机 %s 现在是节点 %s 上的「%s」，不是本实例（%s@%s），已取消重装（原实例未做任何改动）；请到 PVE 核对",
+			vmid, cur.node, cur.name, ref.InstanceNo, node)
+	}
+
 	// 1. 停机（已经是关机状态时 PVE 也会返回任务，等它结束即可）
 	if data, err := p.pveDo(ctx, http.MethodPost, "nodes/"+node+"/qemu/"+vmid+"/status/stop", url.Values{}); err == nil {
 		_ = p.waitTaskFromData(ctx, node, data)

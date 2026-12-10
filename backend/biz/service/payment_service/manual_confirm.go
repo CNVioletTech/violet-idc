@@ -105,36 +105,46 @@ func AdminConfirmPayment(ctx context.Context, c *app.RequestContext) {
 	}
 	_ = sonic.Unmarshal(c.Request.Body(), &body)
 
+	ret := ConfirmPaymentReceived(ctx, id, utils.CurrentAdminID(c), body.TradeNo, body.Remark)
+	if !code.IsSuccess(ret) {
+		utils.Error(ctx, c, ret)
+		return
+	}
+	utils.Ok(ctx, c, ret, nil)
+}
+
+// ConfirmPaymentReceived 人工确认一张待支付单已到账：以本地金额入账，复用网关回调的入账/开通链路。
+//
+// 管理端「确认收款」（AdminConfirmPayment）和审批中心「线下入款」最后一步通过共用这一段，
+// 不另写入账逻辑。返回业务码：PaymentModSuccess；重复确认回 PaymentModAlreadyConfirmed
+// （也是成功码，但没有重复入账）；其余为错误码。
+func ConfirmPaymentReceived(ctx context.Context, id, operatorID int64, tradeNo, remark string) int {
+	if id <= 0 {
+		return code.PaymentModNotFound
+	}
 	var paymentNo, method string
 	var status int16
 	if err := globals.DB.Pool.QueryRow(ctx,
 		`SELECT payment_no, payment_method, status FROM payments WHERE id = $1`, id).
 		Scan(&paymentNo, &method, &status); err != nil {
-		utils.Error(ctx, c, code.PaymentModNotFound)
-		return
+		return code.PaymentModNotFound
 	}
 	if status == 1 {
 		// 幂等：不重复入账，但要让点第二次的人看到"已确认"而不是又一次"成功"
-		utils.Ok(ctx, c, code.PaymentModAlreadyConfirmed, nil)
-		return
+		return code.PaymentModAlreadyConfirmed
 	}
 	if status != 0 {
-		utils.Error(ctx, c, code.PaymentModInvalidStatus)
-		return
+		return code.PaymentModInvalidStatus
 	}
 
-	tradeNo := body.TradeNo
 	if tradeNo == "" {
 		tradeNo = "manual-" + paymentNo
 	}
 	if !confirmByPaymentNo(ctx, method, paymentNo, tradeNo, "") {
-		utils.Error(ctx, c, code.PaymentConfirmFailed)
-		return
+		return code.PaymentConfirmFailed
 	}
 	// 记录确认操作者与备注（不影响主流程）
-	operatorID := utils.CurrentAdminID(c)
-	if body.Remark != "" || operatorID > 0 {
-		remark := body.Remark
+	if remark != "" || operatorID > 0 {
 		if remark == "" {
 			remark = "管理员确认收款"
 		}
@@ -149,7 +159,7 @@ func AdminConfirmPayment(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	hlog.CtxInfof(ctx, "AdminConfirmPayment: payment_no=%s method=%s confirmed by admin %d", paymentNo, method, operatorID)
-	utils.Ok(ctx, c, code.PaymentModSuccess, nil)
+	return code.PaymentModSuccess
 }
 
 // SubmitPaymentVoucher 用户提交付款凭证（水单截图 URL + 说明），供财务核对。
@@ -193,13 +203,39 @@ func SubmitPaymentVoucher(ctx context.Context, c *app.RequestContext) {
 		"voucher_url": body.VoucherURL,
 		"note":        body.Note,
 	})
+	// 审批中心已经开始审这张单（有审批进度）：不再接受新凭证（安全检查第 7 条）。审到一半换掉凭证，前面步骤核对的
+	// 就不是同一张了，最后一步确认的却是新凭证。先查一次给明确提示；UPDATE 里再带上同一个条件，免得查完到写入之间
+	// 正好有人开始审。审批中心的表没迁移（读失败）时照旧接受——那时也不可能有审批进度。
+	locked, checked := voucherLocked(ctx, paymentNo, tenantID)
+	if locked {
+		utils.Error(ctx, c, code.PaymentVoucherLocked)
+		return
+	}
+	cond := ""
+	if checked {
+		cond = ` AND NOT EXISTS (SELECT 1 FROM approval_progress ap WHERE ap.biz_type = 'offline_payment' AND ap.biz_id = payments.id)`
+	}
 	tag, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE payments
 		SET callback_data = COALESCE(callback_data, '{}'::jsonb) || $3::jsonb, updated_at = NOW()
-		WHERE payment_no = $1 AND tenant_id = $2 AND status = 0`, paymentNo, tenantID, voucher)
+		WHERE payment_no = $1 AND tenant_id = $2 AND status = 0`+cond, paymentNo, tenantID, voucher)
 	if err != nil || tag.RowsAffected() == 0 {
+		if l, _ := voucherLocked(ctx, paymentNo, tenantID); l {
+			utils.Error(ctx, c, code.PaymentVoucherLocked)
+			return
+		}
 		utils.Error(ctx, c, code.PaymentModNotFound)
 		return
 	}
 	utils.Ok(ctx, c, code.PaymentModSuccess, nil)
+}
+
+// voucherLocked 这张支付单在审批中心是不是已经开始审了（有「线下入款」的审批进度）。checked=false 表示没查成
+// （审批中心的表还没迁移之类），调用方按没开始审处理。
+func voucherLocked(ctx context.Context, paymentNo string, tenantID int64) (locked, checked bool) {
+	err := globals.DB.Pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM approval_progress ap JOIN payments p ON p.id = ap.biz_id
+		                WHERE ap.biz_type = 'offline_payment' AND p.payment_no = $1 AND p.tenant_id = $2)`,
+		paymentNo, tenantID).Scan(&locked)
+	return locked, err == nil
 }

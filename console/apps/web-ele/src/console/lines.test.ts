@@ -41,7 +41,7 @@ const line = (p: Partial<ProductLine>): ProductLine => ({
   ...p,
 });
 
-/** 念冬云式的结构：两个魔方云接入点 + 一个老财务上游归到云服务器，托管是自建线，手动开通在其他 */
+/** 典型站点的结构：两个魔方云接入点 + 一个老财务上游归到云服务器，托管是自建线，手动开通在其他 */
 const NEW_LINES: ProductLine[] = [
   line({
     instance_count: 3,

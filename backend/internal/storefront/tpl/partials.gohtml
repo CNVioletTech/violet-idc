@@ -36,7 +36,7 @@
      data-auth   只给访客看（登录 / 注册入口，以及写给访客的文案，如页脚上方 CTA 的标题），根元素（<html> 或 Shadow DOM 宿主）带 sf-authed 时隐藏；
      data-authed 只给已登录客户看（进入控制台），不带 sf-authed 时隐藏。 */}}
 {{define "shell-header"}}<header class="nav" id="nav"><div class="sf-in">
-  <a class="brand" href="/">{{if .Site.Logo}}<img class="logo" src="{{.Site.Logo}}" alt="{{.Site.Name}}">{{else}}<span class="mark">{{.Site.Initial}}</span>{{end}}{{if not (and .Site.Logo .Site.LogoOnly)}}{{.Site.Name}}{{end}}</a>
+  <a class="brand" href="/" title="{{.Site.Name}}">{{if .Site.Logo}}<img class="logo" src="{{.Site.Logo}}" alt="{{.Site.Name}}">{{else}}<span class="mark">{{.Site.Initial}}</span>{{end}}{{if not (and .Site.Logo .Site.LogoOnly)}}<span class="bn">{{.Site.Name}}</span>{{end}}</a>
   <ul class="menu">
   {{- range .Nav}}
     <li class="{{if .Mega}}has-mega{{end}}{{if .Groups}} has-drop{{end}}{{if .Active}} cur{{end}}"><a href="{{url .Link}}"{{if .Blank}} target="_blank" rel="noopener"{{end}}>{{.Label}}{{with .Badge}}<span class="hot">{{.}}</span>{{end}}</a>

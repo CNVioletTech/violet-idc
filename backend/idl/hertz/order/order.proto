@@ -48,6 +48,10 @@ message OrderInfo {
   string adjustment_amount = 34; // 管理员调整额：payable = original - discount + adjustment（可负）
   string admin_notes = 35; // 管理员备注（代客下单 / 调价 / 后台扣款留痕）
   string fulfillment = 36; // 付款后的开通结果（orders.extra.fulfillment）：processing 开通中 / done 已完成 / partial 部分完成 / failed 开通失败 / suspended 待人工处理；没有时为空串
+  int64 route_id = 37; // 线路ID（首条明细下单时选的线路；续费/变配单取实例的线路；没有为 0）
+  string route_name = 38; // 线路名称
+  int64 region_id = 39; // 地域ID（domain_id 是可用区，地域是它的上级）
+  string region_name = 40; // 地域名称
 }
 
 // ==================== 管理端请求 ====================
@@ -109,6 +113,7 @@ message AdminCreateOrderReq {
   optional string override_amount = 10 [(api.body) = "override_amount"]; // 管理员成交价（本位币，可选；覆盖应付金额）
   optional string remark = 11 [(api.body) = "remark"]; // 备注（写入 admin_notes）
   optional string currency = 12 [(api.body) = "currency"]; // 结算币种（可选，缺省本位币）
+  optional int64 route_id = 13 [(api.body) = "route_id"]; // 线路ID（商品勾了可售线路时必选；代客下单不受线路新购开关与可见范围限制，响应带 route_notice）
 }
 
 // AdminAdjustOrderReq 管理端编辑待支付订单（改应付金额 / 换计费周期）
@@ -169,6 +174,7 @@ message CreateOrderReq {
   optional int32 quantity = 6 [(api.body) = "quantity"]; // 数量（可选，默认1）
   optional string coupon_code = 7 [(api.body) = "coupon_code"]; // 优惠券码（可选）
   repeated int64 addon_ids = 8 [(api.body) = "addon_ids"]; // 增值服务ID（可选，必选项无需传、服务端强制计入）
+  optional int64 route_id = 9 [(api.body) = "route_id"]; // 线路ID（商品勾了可售线路时必选；可用区由线路推出，domain_id 可不传）
 }
 
 // CancelOrderReq 用户端取消订单请求
@@ -182,6 +188,9 @@ message PayOrderReq {
   int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 订单ID（路径参数）
   string pay_method = 2 [(api.body) = "pay_method", (api.vd) = "len($)>0"]; // 支付方式（必填: balance/alipay/wechat）
   optional string return_url = 3 [(api.body) = "return_url"]; // 支付回调URL（可选）
+  optional string scene = 4 [(api.body) = "scene"]; // 设备场景（可选）：pc 电脑 / mobile 手机浏览器 / wechat 微信内 / alipay 支付宝内；不带按 User-Agent 推。后端按它在后台勾选的支付产品里挑
+  optional string page_url = 5 [(api.body) = "page_url"]; // 发起付款的页面地址（可选，须是本站地址）：JSAPI 网页授权完跳回这里；支付宝手机网站支付中途退出回这里
+  optional string oauth_code = 6 [(api.body) = "oauth_code"]; // 网页授权回跳带回的 code（微信 code / 支付宝 auth_code），pay_mode=oauth 跳回来后带上再调一次
 }
 
 // PayOrderResp 支付订单响应
@@ -191,10 +200,12 @@ message PayOrderResp {
   string pay_status = 3; // 支付状态
   string amount = 4; // 支付金额
   string payment_no = 5; // 支付单号（线下渠道上传凭证时用）
-  string instructions = 6; // 付款指引（对公转账/USDT 等线下渠道）
+  string instructions = 6; // 付款指引（对公转账/USDT 等线下渠道）；pay_mode=open_in_browser 时是给客户的提示
   bool manual = 7; // 需人工/外部确认到账
-  string pay_mode = 8; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native 等，不要跳 pay_url）/ manual 显示付款指引 / paid 已用余额付清
+  string pay_mode = 8; // 前端怎么展示：redirect 整页跳 pay_url / qrcode 把 qr_content 画成二维码（微信 Native、支付宝当面付，不要跳 pay_url）/ manual 显示付款指引 / paid 已用余额付清 / jsapi 用 jsapi_params 调起收银台 / oauth 先整页跳 pay_url 做网页授权 / open_in_browser 这里付不了（微信里拦支付宝页面），显示 instructions 让客户换到浏览器，未建支付单
   string qr_content = 9; // 二维码内容（pay_mode=qrcode 时必有；manual 渠道如 USDT 为收款地址）
+  string pay_product = 10; // 实际用的支付产品：支付宝 page 电脑网站 / wap 手机网站 / precreate 当面付 / jsapi 支付宝内；微信 native / h5 / jsapi；其它渠道为空
+  map<string, string> jsapi_params = 11; // pay_mode=jsapi 时调起收银台的参数（微信交给 getBrandWCPayRequest；支付宝是 tradeNO，交给 tradePay）
 }
 
 // ==================== 响应消息 ====================

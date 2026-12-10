@@ -12,6 +12,7 @@ import (
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/plugin"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -87,31 +88,82 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 		return &resp, code.AccountClosed
 	}
 
-	// 4. 两步式充值 (architecture §5.6)：先创建 pending payment，入账由网关回调驱动
+	// 4. 分产品的渠道（支付宝、微信）先按设备场景挑产品（需求表 #4）。微信 JSAPI 要先跳去
+	// 公众号网页授权拿 openid：这一步只把授权地址交给前端，不建支付单，回来带着 code 再调一次。
+	pp, hasPlugin := globals.PaymentPluginFor(req.PayMethod)
+	scene, clientIP, pageURL := utils.PaymentClient(c, req.GetScene(), req.GetPageUrl())
+	payReq := plugin.PaymentRequest{
+		Amount:     money.Format(amt),
+		Currency:   currency.Base(),
+		BaseAmount: money.Format(amt),
+		NotifyURL:  utils.PaymentNotifyURL(c, req.PayMethod),
+		ReturnURL:  req.GetReturnUrl(),
+		Scene:      scene,
+		ClientIP:   clientIP,
+		PageURL:    pageURL,
+		OAuthCode:  req.GetOauthCode(),
+	}
+	if hasPlugin {
+		plan, err := plugin.PlanFor(ctx, pp, payReq)
+		if err != nil {
+			hlog.CtxWarnf(ctx, "Recharge: plan payment via plugin %s scene=%s failed: %v", req.PayMethod, scene, err)
+			rc := code.RechargeFailed
+			if errors.Is(err, plugin.ErrPayAuthExpired) {
+				rc = code.PaymentAuthExpired // 微信授权失效：客户重新点支付就会重新授权，前端按这个码提示
+			}
+			if c != nil {
+				utils.ErrorDetail(ctx, c, rc, err.Error())
+				c.Abort()
+			}
+			return &resp, rc
+		}
+		if plan != nil && plan.AuthURL != "" {
+			resp.Amount = money.Format(amt)
+			resp.PayUrl = plan.AuthURL
+			resp.PayMode = plugin.PayModeOAuth
+			resp.PayProduct = plan.Product
+			hlog.CtxInfof(ctx, "Recharge: tenant_id=%d method=%s scene=%s product=%s pay_mode=oauth 先去网页授权，未建支付单",
+				tenantID, req.PayMethod, scene, plan.Product)
+			return &resp, code.RechargeSuccess
+		}
+		if plan != nil && plan.OpenInBrowser != "" {
+			// 这个场景付不了（微信里拦支付宝页面）：不建支付单，让客户换到浏览器里重新点付款
+			resp.Amount = money.Format(amt)
+			resp.PayMode = plugin.PayModeOpenInBrowser
+			resp.PayProduct = plan.Product
+			resp.Instructions = plan.OpenInBrowser
+			hlog.CtxInfof(ctx, "Recharge: tenant_id=%d method=%s scene=%s product=%s pay_mode=open_in_browser 这个场景付不了，未建支付单",
+				tenantID, req.PayMethod, scene, plan.Product)
+			return &resp, code.RechargeSuccess
+		}
+		payReq.Plan = plan
+	}
+	product, payerKey := payReq.Plan.Keys()
+
+	// 5. 两步式充值 (architecture §5.6)：先创建 pending payment，入账由网关回调驱动。
+	// 用的哪种支付产品记在 extra.pay_product（不加列），对账、排查时看得到走的是当面付还是网页支付。
 	paymentNo := fmt.Sprintf("RCG%d%d", time.Now().UnixNano(), acc.Id)
 	if _, err := globals.DB.Pool.Exec(ctx,
-		`INSERT INTO payments (payment_no, tenant_id, type, amount, payment_method, related_type, related_id, status, created_at, updated_at)
-		 VALUES ($1, $2, 'recharge', $3::numeric, $4, 'asset_account', $5, 0, NOW(), NOW())`,
-		paymentNo, tenantID, money.Format(amt), req.PayMethod, acc.Id); err != nil {
+		`INSERT INTO payments (payment_no, tenant_id, type, amount, payment_method, related_type, related_id, status, extra, created_at, updated_at)
+		 VALUES ($1, $2, 'recharge', $3::numeric, $4, 'asset_account', $5, 0,
+		         CASE WHEN $6::text = '' THEN NULL
+		              ELSE jsonb_strip_nulls(jsonb_build_object('pay_product', $6::text, 'pay_payer', NULLIF($7::text, ''))) END,
+		         NOW(), NOW())`,
+		paymentNo, tenantID, money.Format(amt), req.PayMethod, acc.Id, product, payerKey); err != nil {
 		hlog.CtxErrorf(ctx, "Recharge: create payment failed account=%d: %v", acc.Id, err)
 		return &resp, code.RechargeFailed
 	}
 
-	// 5. 生成支付链接：走支付插件（registry 分发，见 pkg/plugin）
+	// 6. 生成支付链接：走支付插件（registry 分发，见 pkg/plugin）
 	payURL := ""
 	instructions := ""
 	manual := false
 	payMode, qrContent := "", ""
-	if pp, ok := globals.PaymentPluginFor(req.PayMethod); ok {
-		res, err := pp.CreatePayment(ctx, plugin.PaymentRequest{
-			Subject:    "账户充值 " + paymentNo,
-			OutTradeNo: paymentNo,
-			Amount:     money.Format(amt),
-			Currency:   currency.Base(),
-			BaseAmount: money.Format(amt),
-			NotifyURL:  utils.PaymentNotifyURL(c, req.PayMethod),
-			ReturnURL:  req.GetReturnUrl(),
-		})
+	var jsapiParams map[string]string
+	if hasPlugin {
+		payReq.Subject = "账户充值 " + paymentNo
+		payReq.OutTradeNo = paymentNo
+		res, err := pp.CreatePayment(ctx, payReq)
 		if err == nil {
 			err = recordRechargeCharged(ctx, paymentNo, money.Format(amt), res)
 		}
@@ -132,6 +184,10 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 		manual = res.Manual
 		// 跳转还是画二维码由后端说清楚：微信 Native 的 pay_url 是 weixin:// 码串，跳过去付不了（需求表 #1）
 		payMode, qrContent = res.Presentation()
+		jsapiParams = res.JSAPIParams
+		if res.Product != "" {
+			product = res.Product
+		}
 	} else {
 		// 未启用/未接入的支付方式：pending payment 已创建，返回占位链接
 		payURL = fmt.Sprintf("https://gateway.placeholder/%s/%s", req.PayMethod, paymentNo)
@@ -145,6 +201,11 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 	resp.Manual = manual
 	resp.PayMode = payMode
 	resp.QrContent = qrContent
+	resp.PayProduct = product
+	resp.JsapiParams = jsapiParams
+	if product != "" {
+		hlog.CtxInfof(ctx, "Recharge: payment_no=%s method=%s scene=%s product=%s pay_mode=%s", paymentNo, req.PayMethod, scene, product, payMode)
+	}
 
 	return &resp, code.RechargeSuccess
 }

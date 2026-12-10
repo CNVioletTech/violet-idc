@@ -264,7 +264,9 @@ func AdminChangeSpecs(ctx context.Context, si *entity.ServiceInstance, specs map
 		fresh = si
 	}
 	merged, _ := any(fresh.Specs).(map[string]any)
-	id, err := EnqueueTask(ctx, fresh, entity.TaskVerbChangePlan, 0, actor, map[string]any{"specs": merged}, 3)
+	// 走同一套排队规则：这台机器上还没做完的旧变配并进来（同一项以这次为准），旧任务作废
+	id, err := EnqueueRemote(ctx, fresh, SyncRequest{Verb: VerbChangePlan, Trigger: TriggerAdminSpecs, Specs: merged,
+		Actor: actor, MaxAttempts: 3})
 	if err != nil {
 		hlog.CtxErrorf(ctx, "admin change specs enqueue si=%d: %v", si.Id, err)
 		return 0, code.ServiceInstanceUpdateFailed
@@ -465,60 +467,4 @@ type HostFilter struct {
 	ExternalID      string
 	Provisioner     string
 	ProvisionStatus string
-	TenantID        int64
-	Status          *int32
-}
-
-// AdminListByHost 带主机筛选的实例列表（JOIN service_instance_hosts）。
-func AdminListByHost(ctx context.Context, f HostFilter, page, limit int) ([]entity.ServiceInstance, int64) {
-	where := []string{"si.deleted_at IS NULL"}
-	args := []any{}
-	add := func(cond string, v any) {
-		args = append(args, v)
-		where = append(where, strings.Replace(cond, "?", "$"+itoa(len(args)), 1))
-	}
-	if f.IP != "" {
-		add("(h.main_ip ILIKE ? OR h.extra_ips::text ILIKE ? OR h.ipv6::text ILIKE ?)", "%"+f.IP+"%")
-		// 同一个参数复用三次
-		last := "$" + itoa(len(args))
-		where[len(where)-1] = "(h.main_ip ILIKE " + last + " OR h.extra_ips::text ILIKE " + last + " OR h.ipv6::text ILIKE " + last + ")"
-	}
-	if f.ExternalID != "" {
-		add("h.external_id ILIKE ?", "%"+f.ExternalID+"%")
-	}
-	if f.Provisioner != "" {
-		add("h.provisioner = ?", f.Provisioner)
-	}
-	if f.ProvisionStatus != "" {
-		add("h.provision_status = ?", f.ProvisionStatus)
-	}
-	if f.TenantID > 0 {
-		add("si.tenant_id = ?", f.TenantID)
-	}
-	if f.Status != nil {
-		add("si.status = ?", *f.Status)
-	}
-	base := ` FROM service_instances si JOIN service_instance_hosts h ON h.service_instance_id = si.id WHERE ` + strings.Join(where, " AND ")
-	var total int64
-	if err := globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*)`+base, args...).Scan(&total); err != nil {
-		hlog.CtxWarnf(ctx, "admin list by host count: %v", err)
-		return nil, 0
-	}
-	if page <= 0 {
-		page = 1
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 20
-	}
-	args = append(args, limit, (page-1)*limit)
-	rows, err := globals.DB.Pool.Query(ctx, `SELECT si.*`+base+` ORDER BY si.id DESC LIMIT $`+itoa(len(args)-1)+` OFFSET $`+itoa(len(args)), args...)
-	if err != nil {
-		hlog.CtxWarnf(ctx, "admin list by host: %v", err)
-		return nil, total
-	}
-	list, err := pgx.CollectRows(rows, postgres.RowToStructByNameLax[entity.ServiceInstance])
-	if err != nil {
-		return nil, total
-	}
-	return list, total
 }

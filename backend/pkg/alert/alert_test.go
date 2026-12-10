@@ -22,7 +22,8 @@ func TestMoneyfIncrementsCounter(t *testing.T) {
 // 场景标签不得重复/为空，否则告警无法区分来源
 func TestScenariosDistinct(t *testing.T) {
 	all := []string{ScenarioProvisionFailed, ScenarioGatewayOrderFailed, ScenarioCouponRedeemFailed,
-		ScenarioCommissionSettle, ScenarioRechargeCreditFail, ScenarioWithdrawPayoutFail}
+		ScenarioCommissionSettle, ScenarioRechargeCreditFail, ScenarioWithdrawPayoutFail,
+		ScenarioReferralIndexMissing, ScenarioCommissionReverseShort, ScenarioMQConnectionLost, ScenarioRemoteSyncFailed}
 	seen := map[string]bool{}
 	for _, s := range all {
 		if strings.TrimSpace(s) == "" {
