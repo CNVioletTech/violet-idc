@@ -17,7 +17,7 @@ import { installTopNav } from './top-nav';
  */
 const { refresh } = useRefresh();
 
-// 混合菜单里点顶栏入口直接进页面（top-nav.ts）。这个组件只在管理后台的外壳里挂
+// 混合菜单里点顶栏上的菜单组直接进页面（top-nav.ts）。这个组件只在管理后台的外壳里挂
 const router = useRouter();
 let uninstall: (() => void) | undefined;
 onMounted(() => (uninstall = installTopNav(router)));

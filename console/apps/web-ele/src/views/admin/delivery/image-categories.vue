@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 /**
- * 镜像 › 系统类别（交付 › 资源布局 › 镜像的第二个页签）：Debian、Ubuntu、Windows……
+ * 镜像 › 系统类别（资源与实例 › 镜像的第二个页签）：Debian、Ubuntu、Windows……
  * 导入镜像时按名称自动归类（没有就新建），这里改名称、图标、排序、显示隐藏。
  * 类别没有删除接口（镜像会引用它），不要的隐藏即可。接口见 docs/delivery-frontend-api.md 3.4。
  */

@@ -9,8 +9,8 @@ import { listApprovals } from '#/api/admin-finance';
 
 /**
  * 侧栏菜单上的数字：
- *  - 「交付 › 开通任务」：待人工的开通任务（自动重试用尽、还没人处理的）；
- *  - 「财务 › 审批中心」：待我审批的单据（当前这一步我能审的）。
+ *  - 「资源与实例 › 开通任务」：待人工的开通任务（自动重试用尽、还没人处理的）；
+ *  - 「交易与账务 › 审批中心」：待我审批的单据（当前这一步我能审的）。
  * 登录后生成菜单时取一次（router/guard.ts），之后每 5 分钟取一次；对应的页面加载、操作后用列表接口带回来的数直接更新。
  * 没有对应查看权限的管理员不取。
  */
@@ -20,7 +20,7 @@ export const APPROVALS_PATH = '/finance/approvals';
 export function setMenuBadge(path: string, count: number) {
   const access = useAccessStore();
   const badge = count > 0 ? String(count) : '';
-  // 就地改菜单项：混合菜单的侧栏拿的是切换入口那一刻的子菜单数组，整份换掉的话要等下次换页面才看得到
+  // 就地改菜单项：混合菜单的侧栏拿的是切换菜单组那一刻的子菜单数组，整份换掉的话要等下次换页面才看得到
   const find = (list: MenuRecordRaw[]): MenuRecordRaw | undefined => {
     for (const m of list) {
       if (m.path === path) return m;

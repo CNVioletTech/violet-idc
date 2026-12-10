@@ -10,7 +10,7 @@ import { useAccessStore, useUserStore } from '@vben/stores';
 import { User } from '@element-plus/icons-vue';
 
 import { t } from '#/admin/kit/i18n';
-import { adminNav } from '#/admin/menu';
+import { adminGroups } from '#/admin/menu';
 import { getCartCount } from '#/api/console';
 import { ADMIN_HOME, ADMIN_PROFILE, isAdminMode } from '#/console/mode';
 import { loadSite, site, siteInitial } from '#/console/site';
@@ -70,8 +70,8 @@ const brandName = computed(() => site.name || preferences.app.name);
 /** 当前在哪条产品线：取一级菜单的标题，总览页显示「控制台」 */
 const section = computed(() => {
   if (admin) {
-    // 页面挂在顶栏哪个入口下看路由（「资源池」的地址是 /res/… 但挂在交付下），
-    // 不在任何入口里的（工作台、个人中心）再看地址的第一段
+    // 页面挂在哪个菜单组下看路由（「开通任务」的地址是 /deliver/… 但挂在资源与实例下），
+    // 不在任何组里的（工作台、个人中心）再看地址的第一段
     const group = route.matched.find((r) =>
       String(r.name ?? '').startsWith('admin-group:'),
     );
@@ -80,7 +80,7 @@ const section = computed(() => {
       : route.path.split('/')[1];
     // 管理后台可以切成英文，标题过一遍词表
     return t(
-      adminNav.find((g) => g.key === key)?.title ??
+      adminGroups.find((g) => g.key === key)?.title ??
         (key === 'dashboard' ? '工作台' : ''),
     );
   }

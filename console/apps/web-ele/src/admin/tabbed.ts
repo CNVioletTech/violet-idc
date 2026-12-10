@@ -2,7 +2,7 @@ import type { AdminTab } from '#/admin/menu';
 import type { TabMeta } from '#/router/routes/modules/admin';
 
 /**
- * 合并页外壳（views/admin/tabbed.vue）挑页签的规则，拆出来好写单测（admin-access.test.ts）：
+ * 分页签的页面的外壳（views/admin/tabbed.vue）挑页签的规则，拆出来好写单测（admin-access.test.ts）：
  * 只给这一版有的（路由 meta.tabs 里还留着的，router/admin-access.ts 已去掉这一版没有的）、
  * 这个管理员有权限点的页签，顺序按菜单表。
  */

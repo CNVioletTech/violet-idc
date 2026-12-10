@@ -9,9 +9,8 @@ vi.mock('#/console/edition', () => ({ editionHas: () => true }));
 
 const { default: adminRoutes } = await import('./routes/modules/admin');
 const { keepAdminRoutes, pruneAdminGroups } = await import('./admin-access');
-const { applyAdminMenuCustom, migrateLegacyAdmin } =
-  await import('#/admin/menu-custom');
-const { adminNav } = await import('#/admin/menu');
+const { applyAdminMenuCustom } = await import('#/admin/menu-custom');
+const { adminGroups } = await import('#/admin/menu');
 const { activeTab, visibleTabs } = await import('#/admin/tabbed');
 const { showApprove, showReject } = await import('#/admin/approval-buttons');
 
@@ -19,6 +18,8 @@ const { showApprove, showReject } = await import('#/admin/approval-buttons');
 const PRO = { edition: () => true, line: () => true };
 const CE = { edition: (f?: string) => !f, line: () => true };
 const SUPER = ['super_admin'];
+/** 登录后放进 roles 的：管理员身份标记 + 角色的权限点 */
+const admin = (...authorities: string[]) => ['admin', ...authorities];
 
 /** 守卫里真正的顺序：先按版本裁，再套菜单定制，再按权限点裁 */
 function build(
@@ -35,45 +36,109 @@ function build(
     roles,
   );
 }
-const top = (routes: RouteRecordRaw[], key: string) =>
+const group = (routes: RouteRecordRaw[], key: string) =>
   routes.find((r) => r.name === `admin-group:${key}`);
 const child = (r: RouteRecordRaw | undefined, path: string) =>
   r?.children?.find((c) => c.path === path);
-/** 顶栏上显示出来的入口 */
-const shownTops = (routes: RouteRecordRaw[]) =>
+/** 菜单上显示出来的菜单组 */
+const shownGroups = (routes: RouteRecordRaw[]) =>
   routes
     .filter(
       (r) => String(r.name).startsWith('admin-group:') && !r.meta?.hideInMenu,
     )
     .map((r) => r.path);
+/** 一个菜单组里显示出来的页面 */
+const shownPages = (routes: RouteRecordRaw[], key: string) =>
+  (group(routes, key)?.children ?? [])
+    .filter((c) => !c.meta?.hideInMenu)
+    .map((c) => c.path);
+const ALL_GROUPS = adminGroups.map((g) => `/${g.key}`);
+/** 点菜单组进哪一页（/logs 的跳转是个函数：还要认 2.6.0.0 的 ?tab=） */
+const enter = (routes: RouteRecordRaw[], key: string) => {
+  const redirect = group(routes, key)!.redirect;
+  return typeof redirect === 'function'
+    ? (redirect({ query: {} } as any, {} as any) as { path: string }).path
+    : redirect;
+};
 
-describe('按版本裁路由（router/admin-access.ts 的 keepAdminRoutes）', () => {
-  it('社区版：日志中心去掉「API 日志」页签，权限点也只剩还在的页签', () => {
-    const logs = child(
-      top(keepAdminRoutes(adminRoutes, CE), 'system'),
-      '/logs',
+describe('后台路由（router/routes/modules/admin.ts）：菜单组 → 页面两层', () => {
+  it('工作台在最前面，后面 13 个菜单组照菜单表的先后，每组下面直接是页面', () => {
+    const tops = adminRoutes.filter(
+      (r) =>
+        r.name === 'admin:dashboard' ||
+        String(r.name).startsWith('admin-group:'),
     );
-    const tabs = (logs!.meta!.tabs as { key: string }[]).map((t) => t.key);
-    expect(tabs).not.toContain('api');
-    expect(logs!.meta!.authority).not.toContain('admin:logs:api-calls:get');
-    expect(logs!.meta!.authority).toContain('super_admin');
-    const pro = child(
-      top(keepAdminRoutes(adminRoutes, PRO), 'system'),
-      '/logs',
-    );
-    expect((pro!.meta!.tabs as { key: string }[]).map((t) => t.key)).toContain(
-      'api',
-    );
-    expect(pro!.meta!.authority).toContain('admin:logs:api-calls:get');
+    expect(tops.map((r) => r.path)).toEqual(['/dashboard', ...ALL_GROUPS]);
+    expect(tops.map((r) => r.meta!.order)).toEqual(tops.map((_, i) => 100 + i));
+    expect(tops.map((r) => r.meta!.title).slice(0, 4)).toEqual([
+      '工作台',
+      '客户管理',
+      '商品与定价',
+      '交易与账务',
+    ]);
+    for (const g of tops.slice(1)) {
+      expect([g.name, !!g.meta!.icon]).toEqual([g.name, true]);
+      // 没有 2.6.0.0 那种小组标题、三层菜单
+      for (const c of g.children!) {
+        expect(c.children).toBeUndefined();
+        expect(c.meta!.heading).toBeUndefined();
+      }
+    }
   });
 
-  it('社区版：商业版才有的页面去掉（访问密钥、开票、审批流程），商业版都在', () => {
+  it('拆回来的页面各是各的路由，不再套页签外壳；只有实名认证、镜像还分页签', () => {
+    const all = adminRoutes.flatMap((r) => r.children ?? []);
+    const tabbed = all.filter((c) => c.meta?.tabs).map((c) => c.path);
+    expect(tabbed).toEqual(['/customer/realname', '/deliver/images']);
+    for (const path of [
+      '/customer/tenants',
+      '/customer/users',
+      '/ops/announcements',
+      '/site/announcements',
+      '/platform/status',
+      '/platform/monitor',
+      '/logs/operations',
+    ]) {
+      const route = all.find((c) => c.path === path)!;
+      expect(route.name).toBe(`admin:${path}`);
+      expect([path, route.redirect]).toEqual([path, undefined]);
+      expect([path, !!route.meta!.hideInMenu]).toEqual([path, false]);
+    }
+  });
+
+  it('详情页不进菜单，菜单高亮落在它的列表页上', () => {
+    const all = adminRoutes.flatMap((r) => r.children ?? []);
+    const detail = (path: string) => all.find((c) => c.path.startsWith(path))!;
+    expect(detail('/customer/tenants/:id').meta).toMatchObject({
+      activePath: '/customer/tenants',
+      hideInMenu: true,
+    });
+    expect(detail('/finance/approval-flows').meta).toMatchObject({
+      activePath: '/finance/approvals',
+      hideInMenu: true,
+    });
+  });
+});
+
+describe('按版本裁路由（router/admin-access.ts 的 keepAdminRoutes）', () => {
+  it('社区版：日志中心里没有「API 日志」，商业版有', () => {
+    const paths = (has: typeof PRO) =>
+      group(keepAdminRoutes(adminRoutes, has), 'logs')!.children!.map(
+        (c) => c.path,
+      );
+    expect(paths(CE)).not.toContain('/logs/api');
+    expect(paths(CE)).toHaveLength(9);
+    expect(paths(PRO)).toContain('/logs/api');
+    expect(paths(PRO)).toHaveLength(10);
+  });
+
+  it('社区版：商业版才有的页面去掉（访问密钥、开票管理、审批流程……），商业版都在', () => {
     const paths = (routes: RouteRecordRaw[]) =>
       routes.flatMap((r) => (r.children ?? []).map((c) => c.path));
     const ce = paths(keepAdminRoutes(adminRoutes, CE));
     const pro = paths(keepAdminRoutes(adminRoutes, PRO));
-    const commercial = adminNav
-      .flatMap((t) => t.sections.flatMap((s) => s.pages))
+    const commercial = adminGroups
+      .flatMap((g) => g.pages)
       .filter((p) => p.edition)
       .map((p) => p.path);
     expect(commercial.length).toBeGreaterThan(5);
@@ -81,25 +146,34 @@ describe('按版本裁路由（router/admin-access.ts 的 keepAdminRoutes）', (
       expect(ce).not.toContain(p);
       expect(pro).toContain(p);
     }
+    // 实名认证两个页签都只在商业版：社区版整个菜单项不出现
+    expect(ce).not.toContain('/customer/realname');
+    expect(pro).toContain('/customer/realname');
   });
 
-  it('固定业务线没装（域名）：那一组的标题和页面都去掉', () => {
+  it('社区版：「经营分析」三项都只在商业版，整组不出现；其余 12 组都在', () => {
+    const ce = keepAdminRoutes(adminRoutes, CE);
+    expect(group(ce, 'analytics')).toBeUndefined();
+    expect(shownGroups(ce)).toEqual(
+      ALL_GROUPS.filter((g) => g !== '/analytics'),
+    );
+    expect(group(keepAdminRoutes(adminRoutes, PRO), 'analytics')).toBeDefined();
+  });
+
+  it('固定业务线没装（域名）：那一组整个去掉，别的组不受影响', () => {
     const out = keepAdminRoutes(adminRoutes, {
       ...PRO,
       line: (l?: string) => l !== 'domain',
     });
-    const goods = top(out, 'goods')!;
-    expect(goods.children!.some((c) => c.meta?.line === 'domain')).toBe(false);
-    expect(goods.children!.length).toBeGreaterThan(0);
+    expect(group(out, 'domain')).toBeUndefined();
+    expect(group(out, 'mail')).toBeDefined();
+    expect(shownGroups(out)).toEqual(ALL_GROUPS.filter((g) => g !== '/domain'));
   });
 
-  it('一个入口里的页面都不在这一版：整个入口不出现', () => {
+  it('一组里的页面都不在这一版：整组不出现', () => {
     const routes = [
       {
-        children: [
-          { meta: { heading: true }, path: '/x/_a', redirect: '/x/1' },
-          { meta: { edition: 'contract' }, path: '/x/1' },
-        ],
+        children: [{ meta: { edition: 'contract' }, path: '/x/1' }],
         name: 'admin-group:x',
         path: '/x',
       },
@@ -109,71 +183,143 @@ describe('按版本裁路由（router/admin-access.ts 的 keepAdminRoutes）', (
   });
 });
 
-describe('按权限点裁入口（pruneAdminGroups），版本 × 角色 × 菜单定制', () => {
-  it('超级管理员：两版的入口都全，入口跳到各自第一页', () => {
-    for (const has of [PRO, CE]) {
-      const out = build(has, SUPER);
-      expect(shownTops(out)).toEqual(adminNav.map((t) => `/${t.key}`));
-      expect(top(out, 'fin')!.redirect).toBe('/finance/orders');
+describe('按权限点裁菜单组（pruneAdminGroups），版本 × 角色 × 菜单定制', () => {
+  it('超级管理员：商业版 13 组都在，社区版少「经营分析」一组；点菜单组进各自第一页', () => {
+    const pro = build(PRO, SUPER);
+    expect(shownGroups(pro)).toEqual(ALL_GROUPS);
+    expect(shownPages(pro, 'customer')).toHaveLength(10);
+    expect(ALL_GROUPS.flatMap((g) => shownPages(pro, g.slice(1)))).toHaveLength(
+      87,
+    );
+    const ce = build(CE, SUPER);
+    expect(shownGroups(ce)).toEqual(
+      ALL_GROUPS.filter((g) => g !== '/analytics'),
+    );
+    for (const out of [pro, ce]) {
+      expect(group(out, 'finance')!.redirect).toBe('/finance/orders');
+      expect(enter(out, 'logs')).toBe('/logs/email');
     }
-  });
-
-  it('只勾了退款查看的角色：只剩财务入口，跳到审批中心；看不到页面的小组标题藏起来', () => {
-    for (const has of [PRO, CE]) {
-      const out = build(has, ['admin:refunds:get']);
-      expect(shownTops(out)).toEqual(['/fin']);
-      const fin = top(out, 'fin')!;
-      expect(fin.redirect).toBe('/finance/approvals');
-      expect(child(fin, '/fin/_trade')!.redirect).toBe('/finance/approvals');
-      expect(child(fin, '/fin/_trade')!.meta!.hideInMenu).toBeFalsy();
-      expect(child(fin, '/fin/_ledger')!.meta!.hideInMenu).toBe(true);
-      // 进不去的页面不在路由里（地址直接打开落到无权限页）
-      expect(child(fin, '/finance/orders')).toBeUndefined();
-    }
-  });
-
-  it('合并页按页签算：只有登录日志权限也进得去日志中心，系统入口跳过去', () => {
-    const out = build(CE, ['admin:login-records:get']);
-    expect(shownTops(out)).toEqual(['/system']);
-    expect(top(out, 'system')!.redirect).toBe('/logs');
-  });
-
-  it('社区版没有 API 日志：只有 API 日志权限的角色在社区版看不到系统入口，商业版看得到', () => {
-    expect(shownTops(build(CE, ['admin:logs:api-calls:get']))).toEqual([]);
-    expect(shownTops(build(PRO, ['admin:logs:api-calls:get']))).toEqual([
-      '/system',
+    // 社区版的客户管理：商业版的那几项不出现
+    expect(shownPages(ce, 'customer')).toEqual([
+      '/customer/tenants',
+      '/customer/users',
+      '/customer/groups',
+      '/customer/icp',
     ]);
   });
 
-  it('菜单定制藏了第一页：入口和小组标题跳到下一页显示的页面', () => {
+  it('一组里只要有一项有权限就显示这一组，里面只有有权限的那几项；一项都没有的组整组隐藏', () => {
+    // 只有部分权限的角色：订单、支付记录、工单、操作日志
+    const out = build(
+      PRO,
+      admin(
+        'admin:orders:get',
+        'admin:payments:get',
+        'admin:tickets:get',
+        'admin:operation-records:get',
+      ),
+    );
+    expect(shownGroups(out)).toEqual(['/finance', '/support', '/logs']);
+    // 支付记录的查看权限点也能进审批中心（看线下入款），和 2.6.0.0 一样
+    expect(shownPages(out, 'finance')).toEqual([
+      '/finance/orders',
+      '/finance/payments',
+      '/finance/approvals',
+    ]);
+    expect(shownPages(out, 'support')).toEqual(['/support/tickets']);
+    expect(shownPages(out, 'logs')).toEqual(['/logs/operations']);
+    // 进不去的页面不在路由里（地址直接打开落到无权限页）
+    expect(child(group(out, 'finance'), '/finance/invoices')).toBeUndefined();
+    // 工单处理（详情页）跟着工单管理的权限点
+    expect(group(out, 'support')!.children!.map((c) => c.path)).toHaveLength(2);
+    // 点菜单组进的是他进得去的第一页
+    expect(enter(out, 'logs')).toBe('/logs/operations');
+    expect(group(out, 'finance')!.redirect).toBe('/finance/orders');
+  });
+
+  it('只勾了退款查看的角色：只剩「交易与账务」一组、只有审批中心一项，点菜单组进审批中心', () => {
+    for (const has of [PRO, CE]) {
+      const out = build(has, admin('admin:refunds:get'));
+      expect(shownGroups(out)).toEqual(['/finance']);
+      expect(shownPages(out, 'finance')).toEqual(['/finance/approvals']);
+      expect(group(out, 'finance')!.redirect).toBe('/finance/approvals');
+      expect(child(group(out, 'finance'), '/finance/orders')).toBeUndefined();
+    }
+  });
+
+  it('拆回来的页面各按各的权限点：只有登录日志权限，只看得到「日志中心 › 登录日志」', () => {
+    const out = build(CE, admin('admin:login-records:get'));
+    expect(shownGroups(out)).toEqual(['/logs']);
+    expect(shownPages(out, 'logs')).toEqual(['/logs/logins']);
+    expect(enter(out, 'logs')).toBe('/logs/logins');
+    // 只有用户查看：客户管理里只有用户管理（2.6.0.0 是客户列表里的「用户」页签）
+    const users = build(PRO, admin('admin:users:get'));
+    expect(shownGroups(users)).toEqual(['/customer']);
+    expect(shownPages(users, 'customer')).toEqual(['/customer/users']);
+    // 站内消息、网站公告现在分在两个组里
+    const notices = build(
+      PRO,
+      admin('admin:messages:get', 'admin:announcements:get'),
+    );
+    expect(shownGroups(notices)).toEqual(['/ops', '/site']);
+    expect(shownPages(notices, 'ops')).toEqual(['/ops/announcements']);
+    expect(shownPages(notices, 'site')).toEqual(['/site/announcements']);
+  });
+
+  it('社区版没有 API 日志：只有 API 日志权限的角色在社区版一个菜单组都看不到，商业版看得到日志中心', () => {
+    expect(shownGroups(build(CE, admin('admin:logs:api-calls:get')))).toEqual(
+      [],
+    );
+    expect(shownGroups(build(PRO, admin('admin:logs:api-calls:get')))).toEqual([
+      '/logs',
+    ]);
+  });
+
+  it('没有任何权限点的管理员：一个菜单组都没有，工作台还在', () => {
+    const out = build(PRO, admin());
+    expect(shownGroups(out)).toEqual([]);
+    expect(out.some((r) => r.name === 'admin:dashboard')).toBe(true);
+    expect(out.some((r) => String(r.name).startsWith('admin-group:'))).toBe(
+      false,
+    );
+  });
+
+  it('菜单定制藏了第一页：点菜单组进下一页显示的页面，藏起来的页面照样进得去', () => {
     const out = build(PRO, SUPER, { '/finance/orders': { hidden: true } });
-    const fin = top(out, 'fin')!;
-    expect(fin.redirect).not.toBe('/finance/orders');
-    expect(child(fin, '/fin/_trade')!.redirect).toBe(fin.redirect);
-    // 藏起来只是不显示入口，页面照样进得去
+    const fin = group(out, 'finance')!;
+    expect(fin.redirect).toBe('/finance/invoices');
     expect(child(fin, '/finance/orders')).toBeDefined();
   });
 
-  it('菜单定制把这个角色能看的页都藏了：入口不显示，页面照样进得去', () => {
-    const out = build(PRO, ['admin:refunds:get'], {
+  it('菜单定制把这个角色能看的页都藏了：菜单组不显示，页面照样进得去', () => {
+    const out = build(PRO, admin('admin:refunds:get'), {
       '/finance/approvals': { hidden: true },
     });
-    expect(shownTops(out)).toEqual([]);
-    const fin = top(out, 'fin')!;
+    expect(shownGroups(out)).toEqual([]);
+    const fin = group(out, 'finance')!;
     expect(fin.meta!.hideInMenu).toBe(true);
     expect(child(fin, '/finance/approvals')).toBeDefined();
   });
 
   it('菜单定制限了角色：别的角色看不到那一页，超级管理员照样看得到', () => {
     const custom = { '/finance/approvals': { roles: ['boss'] } };
-    expect(shownTops(build(PRO, ['admin:refunds:get'], custom))).toEqual([]);
-    expect(
-      child(top(build(PRO, SUPER, custom), 'fin'), '/finance/approvals'),
-    ).toBeDefined();
+    expect(shownGroups(build(PRO, admin('admin:refunds:get'), custom))).toEqual(
+      [],
+    );
+    expect(shownPages(build(PRO, SUPER, custom), 'finance')).toContain(
+      '/finance/approvals',
+    );
+  });
+
+  it('菜单定制藏起整个菜单组：这一组不显示，别的组不受影响', () => {
+    const out = build(PRO, SUPER, { '/logs': { hidden: true } });
+    expect(shownGroups(out)).toEqual(ALL_GROUPS.filter((g) => g !== '/logs'));
+    // 页面照样进得去
+    expect(child(group(out, 'logs'), '/logs/operations')).toBeDefined();
   });
 });
 
-describe('改造前的地址跳到新地址（router/routes/modules/admin.ts）', () => {
+describe('写在菜单表上的老地址跳到新地址（router/routes/modules/admin.ts）', () => {
   const moved = (from: string) =>
     adminRoutes.find((r) => r.name === `admin-moved:${from}`)!;
   const go = (from: string, query: Record<string, string> = {}) =>
@@ -188,29 +334,36 @@ describe('改造前的地址跳到新地址（router/routes/modules/admin.ts）'
       path: '/finance/approvals',
       query: { status: 'pending', type: 'refund' },
     });
-  });
-
-  it('并进合并页的 → 合并页带 ?tab=；客户分组的「查看客户」带的 group_id 不丢', () => {
-    expect(go('/platform/status')).toMatchObject({
-      path: '/platform/runtime',
-      query: { tab: 'status' },
-    });
-    expect(go('/customer/tenants', { group_id: '3' })).toMatchObject({
-      path: '/customer/list',
-      query: { group_id: '3', tab: 'tenants' },
+    expect(go('/finance/withdrawals')).toMatchObject({
+      path: '/finance/approvals',
+      query: { type: 'withdrawal' },
     });
   });
 
-  it('只挪了地址的：参数原样带过去', () => {
+  it('只挪了地址的（2.5 的资金流水）：参数原样带过去', () => {
     expect(go('/analytics/transactions', { page: '2' })).toEqual({
       hash: '#x',
       path: '/finance/transactions',
       query: { page: '2' },
     });
   });
+
+  it('2.5 就有的页面地址（租户管理、服务状态、各个日志页）现在是页面本身，不再跳走', () => {
+    for (const path of [
+      '/customer/tenants',
+      '/customer/users',
+      '/platform/status',
+      '/platform/monitor',
+      '/ops/announcements',
+      '/site/announcements',
+      '/logs/operations',
+    ]) {
+      expect([path, moved(path)]).toEqual([path, undefined]);
+    }
+  });
 });
 
-describe('合并页外壳挑页签（admin/tabbed.ts）', () => {
+describe('分页签的页面挑页签（admin/tabbed.ts）', () => {
   const tabs = [
     { authority: 'a:get', key: 'a', title: 'A' },
     { authority: 'b:get', key: 'b', title: 'B' },
@@ -244,11 +397,11 @@ describe('实名认证（2.6.0.0 需求表 #12）：原「实名审批」扩成�
   const PATH = '/customer/realname';
   const PENDING = 'admin:real-name:pending:get';
   const RECORDS = 'admin:real-name:records:get';
-  const page = adminNav
-    .flatMap((t) => t.sections.flatMap((s) => s.pages))
+  const page = adminGroups
+    .flatMap((g) => g.pages)
     .find((p) => p.path === PATH)!;
   const route = (has: typeof PRO) =>
-    child(top(keepAdminRoutes(adminRoutes, has), 'cust'), PATH);
+    child(group(keepAdminRoutes(adminRoutes, has), 'customer'), PATH);
   const tabsOf = (roles: string[]) =>
     visibleTabs(page.tabs, route(PRO)!.meta!.tabs as any, (a) =>
       roles.includes(a),
@@ -281,23 +434,6 @@ describe('实名认证（2.6.0.0 需求表 #12）：原「实名审批」扩成�
     expect(to.query).toEqual({ keyword: '示例', tab: 'pending' });
   });
 
-  it('菜单定制的老配置（经典版那一份）里藏了「实名审批」、或限了角色：换算到「实名认证」上', () => {
-    const hidden = migrateLegacyAdmin({
-      links: [],
-      overrides: { '/customer/real-name': { hidden: true } },
-    });
-    expect(hidden.overrides?.[PATH]).toEqual({ hidden: true });
-    const limited = migrateLegacyAdmin({
-      links: [],
-      overrides: { '/customer/real-name': { roles: ['kyc_clerk'] } },
-    });
-    expect(limited.overrides?.[PATH]).toEqual({ roles: ['kyc_clerk'] });
-    // 没动过的不多出配置
-    expect(
-      migrateLegacyAdmin({ links: [], overrides: {} }).overrides?.[PATH],
-    ).toBeUndefined();
-  });
-
   it('社区版：整个菜单项不出现；商业版在，有其中一个权限点就进得去', () => {
     expect(route(CE)).toBeUndefined();
     const pro = route(PRO)!;
@@ -309,15 +445,15 @@ describe('实名认证（2.6.0.0 需求表 #12）：原「实名审批」扩成�
   });
 
   it('只有「实名待审-查看」的老角色：菜单还在，只看得到「待审批」；补了「实名记录-查看」两个都看得到', () => {
-    const cust = top(build(PRO, [PENDING]), 'cust');
+    const cust = group(build(PRO, [PENDING]), 'customer');
     expect(child(cust, PATH)).toBeDefined();
     expect(tabsOf([PENDING])).toEqual(['pending']);
     expect(tabsOf([PENDING, RECORDS])).toEqual(['pending', 'records']);
     expect(tabsOf([RECORDS])).toEqual(['records']);
-    // 两个都没有：客户入口里没有这一页
-    expect(child(top(build(PRO, ['admin:tenants:get']), 'cust'), PATH)).toBe(
-      undefined,
-    );
+    // 两个都没有：客户管理里没有这一页
+    expect(
+      child(group(build(PRO, ['admin:tenants:get']), 'customer'), PATH),
+    ).toBe(undefined);
   });
 
   it('进这一页不带 ?tab=：落在「待审批」；只有记录权限的落在「全部记录」', () => {

@@ -124,7 +124,7 @@ export const enConsole: Record<string, string> = {
   推送日志: 'Push logs',
   'API 日志': 'API logs',
   定时任务日志: 'Scheduled task logs',
-  实例操作日志: 'Instance operation logs',
+  实例操作日志: 'Instance logs',
   系统日志: 'System logs',
   系统授权: 'License',
   在线更新: 'Online update',
@@ -483,7 +483,7 @@ export const enConsole: Record<string, string> = {
   域名业务: 'Domains',
   后缀与价格: 'TLDs & pricing',
   全部域名: 'All domains',
-  订单与上游任务: 'Orders & upstream tasks',
+  订单与上游任务: 'Orders & tasks',
   信息模板审核: 'Contact verification',
   域名注册商: 'Domain registrars',
   '启用后，客户提交域名实名资料时，证件照片会发送到这个插件的服务器，再由它转交注册商。请确认你信任这个插件的提供方。':
@@ -1097,37 +1097,85 @@ export const enConsole: Record<string, string> = {
   '最多 {v1} 用户': 'Up to {v1} users',
   用户数不限: 'Any number of users',
 
+  // ---- 2.6.0.1 后台菜单回到经典版排法（左侧一列 13 组）：菜单定制的换算提示 ----
+  '后台菜单已改回经典版的排法（左侧一列）。你之前做的菜单定制已经自动换算到现在的菜单上，下面就是换算后的样子：不点保存也照这样显示；核对、调整后点「保存」，以后就以这里为准。':
+    'The admin menu is back to the classic layout (one column on the left). Your earlier menu customization has been converted to the current menu automatically, and what you see below is the converted result: it is shown this way even if you do not save. Review and adjust it, then click Save to make this the version used from now on.',
+
+  // ---- 2.6.0.1 左侧一列的菜单：英文名太长、220 宽的侧栏放不下的缩短（旧词表 en-biz.ts 不动，这里的优先） ----
+  消息与通知: 'Notifications',
+  资源与实例: 'Resources',
+  分类与资源类型: 'Categories & types',
+  返佣结算: 'Commissions',
+  登录注册设置: 'Login & sign-up',
+  '平台只读 API': 'Read-only API',
+
+  // ---- 2.6.0.1 设置总览（原设置中心改成只查不改）、系统配置页补的两句 ----
+  设置总览: 'Settings overview',
+  '搜配置项，比如：实名、滞纳金、汇率、模板':
+    'Search settings, e.g. real-name, late fee, exchange rate, template',
+  '这一页只告诉你每项配置在哪里改、现在是什么值，点「去修改」过去；这里不改配置。':
+    'This page only tells you where each setting is changed and what its current value is. Click Edit to go there; nothing is changed on this page.',
+  '搜到 {v1} 项': '{v1} found',
+  '留空（用默认值）': 'Empty (uses the default)',
+  还没填: 'Not filled in',
+  没有上传: 'Not uploaded',
+  不在这里显示: 'Not shown here',
+  '写死在程序里，暂不能改': 'Built in, cannot be changed yet',
+  去修改: 'Edit',
+  你的角色进不去这一页: 'Your role cannot open that page',
+  '没有搜到，换个词试试': 'Nothing found. Try another word.',
+  '官网管理 › 内容管理（站点信息页签）': 'Website › Content (Site info tab)',
+  '系统管理 › 登录注册设置': 'System › Login & sign-up',
+  '系统管理 › 系统配置': 'System › Settings',
+  '客户管理 / 平台运维 / 系统管理': 'Customers / Platform Ops / System',
+  '界面上改不了的（只能改环境变量或写死在程序里）':
+    'Cannot be changed here (environment variables or built in)',
+  公司信息: 'Company',
+  页脚与备案: 'Footer & filing',
+  计费催收: 'Billing & dunning',
+  日志保留: 'Log retention',
+  后台入口码: 'Admin entry code',
+  '基准币种、汇率、汇率自动同步':
+    'Base currency, exchange rates, automatic rate sync',
+  发票申请怎么处理: 'How fapiao requests are handled',
+  '哪个事件发哪些通道（事件 × 通道）':
+    'Which event goes to which channels (event × channel)',
+  邮件的内容模板: 'Email content templates',
+  短信的内容模板: 'SMS content templates',
+  '支付方式（支付宝、微信、对公转账……）':
+    'Payment methods (Alipay, WeChat Pay, bank transfer…)',
+  人机验证用哪个服务: 'Which service does the human verification',
+  '在哪些地方要验证，在「登录注册设置」里':
+    'Where verification is required is set in Login & sign-up',
+  '后台和用户端菜单的改名、隐藏、排序、自定义链接':
+    'Renaming, hiding, ordering and custom links of the admin and client menus',
+  '单个可用区的实名、备案、IP 白名单':
+    'Real-name, ICP filing and IP allowlist of a single zone',
+  '没单独设置的可用区跟着全站默认（上面「功能开关」里的三项）':
+    'Zones without their own setting follow the site-wide default (the three items under Feature switches above)',
+  '代理商供货 API 的密钥和风控': 'Reseller supply API keys and risk control',
+  客户的访问密钥: 'Customer access keys',
+  '每个客户最多能建几把，在「系统配置」的「客户访问密钥上限」':
+    'How many keys each customer may create is the "Customer access key limit" in System › Settings',
+  '平台只读 API 的密钥': 'Platform read-only API keys',
+  '可以留空：说明里写着「留空」的配置，留空就是用默认值':
+    'May be left empty: for settings whose description mentions leaving it empty, empty means the default is used',
+  '没有找到配置「{v1}」': 'Setting "{v1}" was not found',
+
   // ---- 2026-12 后台导航改造：顶栏入口、侧栏小组、合并页、设置中心 ----
   服务: 'Service',
   营销: 'Marketing',
   站点: 'Website',
-  客户列表: 'Customer list',
-  洞察: 'Insight',
   交易: 'Transactions',
   账务: 'Accounting',
   发票: 'Fapiao',
-  选购分类: 'Shop categories',
-  在用服务: 'Active services',
-  上游对接: 'Upstream',
-  自有资源: 'Own resources',
-  公告与站内信: 'Announcements & inbox',
-  设置中心: 'Settings center',
-  分项设置: 'Individual settings',
   权限: 'Access',
   权限点: 'Permission points',
-  运行状态: 'Runtime status',
   没有可以查看的内容: 'Nothing you can view here',
-  '这里把常用的设置排在一页里，改的还是原来的那些配置；原来的设置页照旧能进（系统 › 分项设置、站点 › 内容管理）。插件类的设置给直达链接；只能改环境变量的项标出来了，暂不能在界面修改。':
-    'Common settings on one page. They edit the same configuration as before; the original settings pages are still available (System › Individual settings, Website › Content). Plugin settings link to the plugin page; items that can only be changed through environment variables are marked and cannot be edited here yet.',
-  原来的位置: 'Previously at',
-  保存这一组: 'Save this group',
-  留空用默认值: 'Leave empty for the default',
   还没有启用的插件: 'No plugin enabled yet',
-  暂不能修改: 'Not editable yet',
   暂不能在界面修改: 'Not editable in the console yet',
   改环境变量后重启服务: 'Change the environment variable and restart the service',
   没有可以查看的设置: 'No settings you can view',
-  '站点 › 内容管理 › 站点信息': 'Website › Content › Site info',
   站点名称: 'Site name',
   站点标语: 'Site slogan',
   公司全称: 'Company name',
@@ -1140,8 +1188,6 @@ export const enConsole: Record<string, string> = {
   在内容管理里修改: 'Edit in Content',
   '图片、颜色和 JSON 类的项在原页面里改':
     'Images, colors and JSON items are edited on the original page',
-  '系统 › 分项设置 › 登录注册设置；社交登录原来只能改环境变量':
-    'System › Individual settings › Sign-in & sign-up; social login was environment-only',
   注册与登录: 'Sign-up & sign-in',
   开放注册: 'Open sign-up',
   注册强制绑定: 'Required binding on sign-up',
@@ -1159,8 +1205,6 @@ export const enConsole: Record<string, string> = {
     'Social sign-in (GitHub, QQ, Discord, Bilibili)',
   '各家的 CLIENT_ID / CLIENT_SECRET / CALLBACK_URL 也在环境变量里':
     'Each provider’s CLIENT_ID / CLIENT_SECRET / CALLBACK_URL are environment variables too',
-  '站点 › 内容管理 › 功能开关；系统 › 插件管理':
-    'Website › Content › Feature switches; System › Plugins',
   实名与合规: 'Real-name & compliance',
   '实名认证（全站默认）': 'Real-name verification (site default)',
   '以后可在可用区单独设置（交付模块的可用区做好后接上，这里会显示哪些可用区单独设置了）':
@@ -1171,8 +1215,6 @@ export const enConsole: Record<string, string> = {
     'Free attempts and the fee beyond them are set in the real-name plugin',
   '备案申请（全站默认）': 'ICP filing (site default)',
   '以后可在可用区单独设置（同上）': 'Zones will be able to override this later (as above)',
-  '系统 › 分项设置 › 系统配置（计费催收）':
-    'System › Individual settings › System config (billing & dunning)',
   计费与到期: 'Billing & expiry',
   未支付订单自动关闭: 'Close unpaid orders after',
   分钟: 'min',
@@ -1190,15 +1232,11 @@ export const enConsole: Record<string, string> = {
     'Fixed: amount in yuan (e.g. 5.00); percent: a number (5 means 5%)',
   '提前 7 / 3 / 1 天': '7 / 3 / 1 days ahead',
   '账单付款期限（默认 7 天）': 'Bill payment term (7 days by default)',
-  '系统 › 插件管理（支付插件）；系统配置（财务）；分项设置 › 币种与汇率':
-    'System › Plugins (payment); System config (finance); Individual settings › Currencies',
   已启用的支付方式: 'Enabled payment methods',
   管理支付插件: 'Manage payment plugins',
   最低充值金额: 'Minimum top-up',
   '留空或 0 表示不限制': 'Empty or 0 means no limit',
   基准币种: 'Base currency',
-  '系统 › 分项设置 › 发送设置；系统 › 插件管理（通知插件）；系统配置（通知）':
-    'System › Individual settings › Delivery settings; System › Plugins (notification); System config (notification)',
   '发送通道（邮件、短信、钉钉、企微……）':
     'Channels (email, SMS, DingTalk, WeCom…)',
   管理通道插件: 'Manage channel plugins',
@@ -1209,14 +1247,10 @@ export const enConsole: Record<string, string> = {
   运营渠道推送的事件: 'Events pushed to ops channels',
   '钉钉 / 企微 / Webhook 只推这些事件，逗号分隔':
     'DingTalk / WeCom / Webhook only receive these events, comma separated',
-  '站点 › 内容管理 › 站点信息里的一组开关':
-    'Website › Content › switches under Site info',
   合同管理: 'Contracts',
   实例过户: 'Instance transfer',
   '实名认证、备案申请': 'Real-name verification, ICP filing',
   '这两个开关在上面的「实名与合规」里': 'These two switches are under “Real-name & compliance” above',
-  '系统 › 分项设置 › 税率设置；交易与账务 › 开票管理':
-    'System › Individual settings › Tax rates; Orders & Billing › Fapiao',
   财务规则: 'Finance rules',
   发票申请: 'Fapiao requests',
   '访问密钥、开放供货 API、平台只读 API 三个页面各自设置；系统配置（开放接口）':
@@ -1226,16 +1260,12 @@ export const enConsole: Record<string, string> = {
   '每个客户最多能建几把（含代理商供货密钥），1–1000':
     'Maximum keys per customer (including reseller supply keys), 1–1000',
   '代理商供货 API': 'Reseller supply API',
-  '系统 › 分项设置 › 系统配置（日志保留）':
-    'System › Individual settings › System config (log retention)',
   日志与保留: 'Logs & retention',
   操作日志保留: 'Keep operation logs for',
   '最少 30 天': 'At least 30 days',
   登录日志保留: 'Keep sign-in logs for',
   '最少 7 天': 'At least 7 days',
   通知发送记录保留: 'Keep notification records for',
-  '系统 › 分项设置 › 系统配置（其余各项）':
-    'System › Individual settings › System config (other items)',
 
   // ---- 2026-12 后台改造批次 B：交付模块（接入点、地域与可用区、镜像、开通任务） ----
   'API 地址': 'API URL',
@@ -1271,7 +1301,7 @@ export const enConsole: Record<string, string> = {
   先选所属地域: 'Choose a region first',
   先选接入点: 'Choose an endpoint first',
   先选插件: 'Choose a plugin first',
-  '全局开关在「系统 › 设置中心 › 实名与合规」里改。': 'Global switches are in System › Settings center › Real-name & compliance.',
+  '全站默认的开关在「官网管理 › 内容管理 › 站点信息」的功能开关里改。': 'The site-wide defaults are changed under Feature switches in Website › Content › Site info.',
   全部测试连接: 'Test all connections',
   关: 'Off',
   关闭任务: 'Close task',
@@ -1374,7 +1404,6 @@ export const enConsole: Record<string, string> = {
   '确认导入 {v1} 个': 'Import {v1}',
   '第 {v1} / {v2} 次': 'Attempt {v1} / {v2}',
   类别: 'Category',
-  '系统 › 分项设置 › 系统配置（交付）；交付 › 接入点': 'System › Individual settings › System config (delivery); Delivery › Endpoints',
   系统盘: 'System disk',
   系统类别: 'OS categories',
   绑定可用区: 'Bound zones',
@@ -1389,7 +1418,6 @@ export const enConsole: Record<string, string> = {
   '订单 ID': 'Order ID',
   请填写关闭原因: 'Enter a reason',
   请求: 'Request',
-  资源布局: 'Resource layout',
   超时: 'Timed out',
   '跟随全局（{v1}）': 'Follow global ({v1})',
   还没有可用区: 'No zones yet',
@@ -1406,7 +1434,7 @@ export const enConsole: Record<string, string> = {
   选开通插件: 'Choose a provisioning plugin',
   选支持导入镜像的接入点: 'Choose an endpoint that supports image import',
   通讯状态: 'Status',
-  '通讯状态由后台定时探测（间隔在设置中心改），也可以手动测试连接；探测都是只读调用，不会在上游开机器。': 'Status comes from scheduled probes (interval in Settings center) or a manual test. Probes are read-only and never create servers upstream.',
+  '通讯状态由后台定时探测（间隔在「系统管理 › 系统配置」里改），也可以手动测试连接；探测都是只读调用，不会在上游开机器。': 'Status comes from scheduled probes (interval in System › Settings) or a manual test. Probes are read-only and never create servers upstream.',
   配了渠道却被直接激活: 'Activated without its channel',
   重试中: 'Retrying',
   重试失败: 'Retry failed',
@@ -1538,13 +1566,12 @@ export const enConsole: Record<string, string> = {
   '去审批中心': 'Go to Approvals',
   '线下入款': 'Offline payment',
   '对账': 'Reconciliation',
-  '系统 › 分项设置 › 税率设置；交易与账务 › 开票管理；财务 › 审批中心': 'System › Settings › Tax rates; Billing › Invoicing; Finance › Approvals',
   '审批流程（退款、提现、线下入款、开票各审几步、谁来审）': 'Approval flows (how many steps and who reviews refunds, withdrawals, offline payments and invoices)',
   '改配置只影响还没开始审的单据': 'Changes only affect items not yet under review',
   '把 5 项对账检查跑一遍，只读，不改数据': 'Run the 5 reconciliation checks; read-only, changes no data',
   // 后台改造收尾：审批中心跟着后端调整
-  '这一步配了你的角色，但你的角色既没勾审批中心的「通过」「驳回」，也没有这一类原来的审批权限：请管理员到「系统 › 权限 › 角色」里给这个角色勾上「审批中心-通过」和「审批中心-驳回」。':
-    'This step is assigned to your role, but your role has neither "Approvals - Approve / Reject" nor the original approval permission for this type. Ask an administrator to tick "Approvals - Approve" and "Approvals - Reject" for this role under System › Permissions › Roles.',
+  '这一步配了你的角色，但你的角色既没勾审批中心的「通过」「驳回」，也没有这一类原来的审批权限：请管理员到「系统管理 › 角色管理」里给这个角色勾上「审批中心-通过」和「审批中心-驳回」。':
+    'This step is assigned to your role, but your role has neither "Approvals - Approve / Reject" nor the original approval permission for this type. Ask an administrator to tick "Approvals - Approve" and "Approvals - Reject" for this role under System › Roles.',
   '驳回会关闭这张待支付单：钱没到账，余额不动；客户要付款得重新发起。订单的付款单只关支付单，订单仍是待支付。':
     'Rejecting closes this pending payment: no money was received and the balance does not change; the customer must start a new payment. For an order payment only the payment is closed and the order stays unpaid.',
   // 后台改造收尾：对账页用白话
@@ -1633,7 +1660,7 @@ export const enConsole: Record<string, string> = {
   '重试会按机器编号去上游释放这台机器：请先在上游确认这台机器还在、确实是这个实例的。': 'Retrying releases the machine upstream by its ID. First confirm upstream that the machine still exists and belongs to this instance.',
   // 后台改造：强制实名说明按 1cb5fce 对接说明重写
   '全站已打开强制实名：所有客户（含开放 API 和下游代理商）自助下单都要先实名，跟随全局或设成「开」都拦；单独设成「关」则这个可用区不拦。管理员代客下单不拦，只提示。': 'Site-wide real-name verification is on: every customer (including Open API and downstream resellers) must verify before ordering on their own. Zones that follow the global setting or are set to On are blocked; a zone set to Off is not. Orders placed by admins are not blocked; they only show a notice.',
-  '全站没开强制实名时，这里设成「开」只对选了这个可用区的订单生效：客户不选它、或者选别的可用区照样能下单，后续版本做完之前拦不严。要全站都拦，请打开设置中心里的「下单必须实名（全站默认）」。管理员代客下单不拦，只提示。': 'While site-wide real-name verification is off, setting this to On only affects orders that choose this zone: customers can still order by not choosing it or choosing another zone, so it is not airtight until a later version. To block everywhere, turn on "Real-name required to order (site default)" in Settings. Orders placed by admins are not blocked; they only show a notice.',
+  '全站没开强制实名时，这里设成「开」只对选了这个可用区的订单生效：客户不选它、或者选别的可用区照样能下单，后续版本做完之前拦不严。要全站都拦，请打开全站默认的强制实名（在「官网管理 › 内容管理 › 站点信息」的功能开关里）。管理员代客下单不拦，只提示。': 'While site-wide real-name verification is off, setting this to On only affects orders that choose this zone: customers can still order by not choosing it or choosing another zone, so it is not airtight until a later version. To block everywhere, turn on the site-wide real-name requirement (under Feature switches in Website › Content › Site info). Orders placed by admins are not blocked; they only show a notice.',
   '打开后，所有客户自助下单都要先实名（开放 API 和下游代理商也一样），不选可用区的下单、购物车结算也拦；单独设成「关」的可用区不拦。关着时，只把某个可用区单独设成「开」拦不严（客户不选那个区照样能下单），后续版本才能堵上。管理员代客下单不拦，只提示': 'When on, every customer must verify their real name before ordering on their own (Open API and downstream resellers too), including orders without a zone and cart checkout; zones set to Off are not blocked. When off, setting a single zone to On is not airtight (customers can order without choosing that zone) until a later version. Orders placed by admins are not blocked; they only show a notice',
   // 后台改造：老魔方财务不做定时探测
   '老魔方财务的接入点不做定时探测': 'Old Mofang Finance endpoints are not probed on schedule',
@@ -1745,7 +1772,7 @@ export const enConsole: Record<string, string> = {
   "销售控制": "Sales control",
   "这一版没有，谁都看不到": "not in this edition, nobody can see it",
   "单独设置": "Custom",
-  "欠费暂停或到期未续费后，过多少天终止回收。只管归在这条线路上的实例，没归线路的照旧按全站（设置中心「计费规则」）。": "Days after suspension for non-payment or expiry before the instance is terminated. Applies only to instances on this route; others follow the site-wide value (Settings > Billing rules).",
+  "欠费暂停或到期未续费后，过多少天终止回收。只管归在这条线路上的实例，没归线路的照旧按全站（「系统管理 › 系统配置」里的停机保留期）。": "Days after suspension for non-payment or expiry before the instance is terminated. Applies only to instances on this route; others follow the site-wide value (the retention period in System › Settings).",
   "键": "Key",
   "值": "Value",
   "键，如 line_id": "Key, e.g. line_id",

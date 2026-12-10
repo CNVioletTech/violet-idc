@@ -80,6 +80,10 @@
             type="textarea"
             :autosize="{ minRows: 2, maxRows: 8 }"
           />
+          <!-- 改已有的配置时值可以清空：很多配置是「留空 = 用默认值」 -->
+          <div v-if="!isNew" class="sc-tip">{{
+            $t('可以留空：说明里写着「留空」的配置，留空就是用默认值')
+          }}</div>
         </el-form-item>
         <el-form-item :label="$t('值类型')" prop="type">
           <el-input v-model="f.type" :placeholder="$t('如 string/number/bool')" />
@@ -104,9 +108,11 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, reactive, computed } from 'vue';
+  import { ref, reactive, computed, onMounted, watch } from 'vue';
+  import { useRoute, useRouter } from 'vue-router';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { findConfigRow, sysConfigRequired } from '#/admin/sys-config-form';
   import { Plus } from '@element-plus/icons-vue';
   import type { FormInstance, FormRules } from 'element-plus';
   import type {
@@ -138,13 +144,19 @@
     description: '',
     user_visible: true
   });
-  const rules: FormRules = {
-    key: [{ required: true, message: tr('请输入配置键'), trigger: 'blur' }],
-    title: [{ required: true, message: tr('请输入名称'), trigger: 'blur' }],
-    value: [{ required: true, message: tr('请输入配置值'), trigger: 'blur' }],
-    type: [{ required: true, message: tr('请输入值类型'), trigger: 'blur' }],
-    description: [{ required: true, message: tr('请输入说明'), trigger: 'blur' }]
-  };
+  // 新建时都必填；改已有的一行时值、说明可以留空（admin/sys-config-form.ts）
+  const rules = computed<FormRules>(() => {
+    const must = sysConfigRequired(isNew.value);
+    const rule = (required: boolean, message: string) =>
+      required ? [{ required: true, message, trigger: 'blur' }] : [];
+    return {
+      key: rule(must.key, tr('请输入配置键')),
+      title: rule(must.title, tr('请输入名称')),
+      value: rule(must.value, tr('请输入配置值')),
+      type: rule(must.type, tr('请输入值类型')),
+      description: rule(must.description, tr('请输入说明'))
+    };
+  });
   const columns = computed<Columns>(() => [
     { prop: 'key', label: tr('配置键'), minWidth: 180, className: 'sc-code' },
     { prop: 'title', label: tr('名称'), minWidth: 140 },
@@ -231,6 +243,31 @@
         .catch((e: Error) => KitMessage.error(e.message))
         .finally(() => (sv.value = false));
     });
+  /**
+   * 从「设置总览」点「去修改」带着 ?key=配置键 过来：直接打开那一行的编辑框。
+   * 打开以后把 key 从地址上抹掉，免得刷新、切回这个页签时又弹一次
+   * （这一页在菜单表里标了 fullPathKey: false，改地址上的参数不会重新挂载页面）。
+   * 页面已经开着（开了「页面切换缓存」）时再带一个键过来也认，所以是盯着地址上的 key。
+   */
+  const route = useRoute();
+  const router = useRouter();
+  const openByKey = async (key: unknown) => {
+    if (!key || route.path !== '/sys/configs') return;
+    try {
+      const { list } = await listConfigs({ page: 1, limit: 500 });
+      const row = findConfigRow(list as { key: string }[], key);
+      if (row) openEdit(row);
+      else KitMessage.warning(tr('没有找到配置「{v1}」', { v1: String(key) }));
+    } catch (e: any) {
+      KitMessage.error(e.message);
+    }
+    router.replace({ query: { ...route.query, key: undefined } });
+  };
+  onMounted(() => openByKey(route.query.key));
+  watch(
+    () => route.query.key,
+    (key) => openByKey(key)
+  );
   const rm = (row: any) =>
     deleteConfig(row.key)
       .then(() => {

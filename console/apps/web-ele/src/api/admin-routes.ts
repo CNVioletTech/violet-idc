@@ -1,7 +1,7 @@
 import { call } from '#/api/admin-delivery';
 
 /**
- * 线路（交付 › 线路）、商品的可售范围的后台接口（后台改造第三步一期）。
+ * 线路（资源与实例 › 线路）、商品的可售范围的后台接口（后台改造第三步一期）。
  * 照 smart 仓库 docs/route-frontend-api.md（f569c5d）写，字段名与后端一致；代码和接口里线路叫 route，
  * 界面上叫「线路」，别和业务线（line）混。两个版本都有这些接口；只在商业版的两个迁移小工具在
  * api/admin-route-tools.ts（开源导出时整份删掉）。

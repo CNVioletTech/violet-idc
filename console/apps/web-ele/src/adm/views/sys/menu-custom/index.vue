@@ -8,6 +8,20 @@
         <el-tab-pane :label="$t('后台菜单')" name="admin" />
         <el-tab-pane :label="$t('用户端菜单')" name="user" />
       </el-tabs>
+      <!-- 2.6.0.1 菜单改回经典版排法：2.6.0.0 里保存的定制是换算过来的，说一声 -->
+      <el-alert
+        v-if="scope === 'admin' && adminSource === 'nav260'"
+        type="info"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      >
+        {{
+          $t(
+            '后台菜单已改回经典版的排法（左侧一列）。你之前做的菜单定制已经自动换算到现在的菜单上，下面就是换算后的样子：不点保存也照这样显示；核对、调整后点「保存」，以后就以这里为准。'
+          )
+        }}
+      </el-alert>
       <el-space wrap style="margin-bottom: 12px">
         <el-button type="primary" :loading="saving" @click="save">{{
           $t('保存')
@@ -219,6 +233,7 @@
   import { KitMessage } from '#/admin/kit';
   import {
     rawMenusOf,
+    adminCustomSource,
     loadClientMenuSource,
     migrateMenuCustom,
     scopeKey,
@@ -257,25 +272,16 @@
   /** 两端的定制都在一份 JSON 里；切页签只重画当前端 */
   const custom = reactive<MenuCustom>({});
   const roleOptions = ref<{ code: string; name: string }[]>([]);
-  /**
-   * 当前端的分组（可挂链接的父级）。后台菜单还有一层侧栏小组：
-   * 挂在小组下的链接排在那一组里，挂在顶栏入口上的排在所有小组后面
-   */
+  /** 后台菜单这一份是从哪来的：从 2.6.0.0 存的那份换算来的要提示一句（保存、恢复默认以后就是自己的了） */
+  const adminSource = ref<ReturnType<typeof adminCustomSource>>('none');
+  /** 当前端的分组（可挂链接的父级）：后台是菜单组，用户端是各产品线 / 各中心 */
   const groups = computed(() =>
     tree.value
       .filter((n) => n.children?.length && !n.link)
-      .flatMap((n) => [
-        { path: n.path, title: n.title || n.defaultTitle },
-        ...(n.children ?? [])
-          .filter((c) => c.children?.length && !c.link)
-          .map((c) => ({
-            path: c.path,
-            title: `${n.title || n.defaultTitle} › ${c.title || c.defaultTitle}`
-          }))
-      ])
+      .map((n) => ({ path: n.path, title: n.title || n.defaultTitle }))
   );
 
-  /** 两端各存在哪一份：后台菜单存 adminNav（经典版控制台用的 admin 那份不动），用户端存 user */
+  /** 两端各存在哪一份：后台菜单存 adminMenu（经典版控制台用的 admin、2.6.0.0 存的 adminNav 都不动），用户端存 user */
   const curOf = (s: 'admin' | 'user'): MenuCustomScope => {
     const k = scopeKey(s);
     if (!custom[k]) custom[k] = { overrides: {}, links: [] };
@@ -495,7 +501,9 @@
     ).trim();
     // migrateMenuCustom：老配置里指着已撤销菜单（如 2026-09-14 合并掉的「云市场」
     // /market）的改名与自定义链接，先迁到现在的分组上再画树，否则编辑器里看不到
-    return raw ? migrateMenuCustom(JSON.parse(raw)) : {};
+    const stored: MenuCustom = raw ? JSON.parse(raw) : {};
+    adminSource.value = adminCustomSource(stored);
+    return raw ? migrateMenuCustom(stored) : {};
   };
 
   const save = async () => {
@@ -503,6 +511,7 @@
     saving.value = true;
     try {
       await persist(custom);
+      if (custom.adminMenu) adminSource.value = 'own';
       KitMessage.success(t('已保存，菜单已刷新'));
     } catch (e: any) {
       KitMessage.error(e?.message || t('保存失败'));
@@ -524,6 +533,7 @@
       stored[scopeKey(s)] = { overrides: {}, links: [] };
       await persist(stored);
       custom[scopeKey(s)] = { overrides: {}, links: [] };
+      if (s === 'admin') adminSource.value = 'own';
       build();
       KitMessage.success(t('已恢复默认菜单'));
     } catch (e: any) {

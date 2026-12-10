@@ -20,7 +20,8 @@ import './shell.css';
  * 管理后台的外观（经典版样式）。
  *
  * 2026-12 起后台沿用经典版的版式（「相似就行」，不求一模一样）：一列侧栏、顶栏折叠 / 刷新 / 面包屑、
- * 多页签、右上角的「主题风格设置」面板。这里只用 Vben 自带的布局和组件加我们自己的样式实现，
+ * 多页签、右上角的「主题风格设置」面板。菜单也是经典版的排法（左侧一列 13 组，admin/menu.ts）；
+ * 面板里还能换成顶部菜单、混合菜单、双排菜单，换的只是外壳，菜单还是这一套。这里只用 Vben 自带的布局和组件加我们自己的样式实现，
  * 不引入经典版用的组件库，也不拷它的代码、样式和图标——开源版用的也是这一套。
  *
  * 管理员在设置面板里改的东西存在浏览器本地（smart-adm-look），只作用于管理后台：
@@ -94,8 +95,8 @@ export interface AdminLook {
 }
 
 /**
- * 默认值：经典版后台装好以后的样子（亮色侧栏、亮色顶栏、默认页签）。
- * 2026-12 起导航默认是「混合菜单」：顶栏放 9 个入口，侧栏放这个入口下的页面（admin/menu.ts）。
+ * 默认值：经典版后台装好以后的样子（左侧一列菜单、亮色侧栏、亮色顶栏、默认页签）。
+ * 2.6.0.0 那一版默认是「混合菜单」（顶栏放 9 个入口），2.6.0.1 起回到左侧一列。
  */
 export const DEFAULT_LOOK: AdminLook = {
   collapsed: false,
@@ -105,7 +106,7 @@ export const DEFAULT_LOOK: AdminLook = {
   fluid: true,
   footer: true,
   header: 'light',
-  layout: 'mix',
+  layout: 'side',
   rounded: true,
   sidebar: 'light',
   subDark: false,
@@ -127,11 +128,13 @@ export const DEFAULT_LOOK: AdminLook = {
 const KEY = 'smart-adm-look';
 
 /**
- * 存下来的外观是第几版。第 2 版（2026-12）导航改成顶栏入口 + 侧栏页面：
- * 之前存的设置里都带着当时的默认「左侧菜单」（面板一改就整份存下来），读到老版本时
- * 导航模式回到新的默认，其余选择（颜色、页签风格……）照旧。
+ * 存下来的外观是第几版。面板一改就整份存下来，所以存的东西里总带着当时的默认导航模式：
+ *  - 第 2 版（2.6.0.0）默认「混合菜单」，顶栏放 9 个入口；
+ *  - 第 3 版（2.6.0.1）菜单回到经典版排法，默认「左侧菜单」。
+ * 读到老版本时导航模式回到现在的默认（左侧一列），其余选择（颜色、页签风格……）照旧；
+ * 升级以后再在面板里选的导航模式照常记着。
  */
-const LOOK_VERSION = 2;
+const LOOK_VERSION = 3;
 
 function readSaved(): Partial<AdminLook> {
   try {
@@ -283,7 +286,8 @@ export function currentColor() {
   );
 }
 
-function layoutOf(l: AdminLook) {
+/** 外观对应 Vben 的哪种布局 */
+export function layoutOf(l: AdminLook) {
   if (l.layout !== 'side') return LAYOUTS[l.layout];
   if (l.double) return 'sidebar-mixed-nav';
   return l.logoInHeader ? 'header-sidebar-nav' : 'sidebar-nav';
@@ -300,8 +304,8 @@ function lookPreferences(l: AdminLook): DeepPartial<Preferences> {
     footer: { enable: l.footer, fixed: false },
     header: { mode: l.fixedHeader ? 'fixed' : 'static' },
     navigation: { accordion: l.unique, split: l.split },
-    // 混合菜单里点顶栏入口要直接进页面，由 top-nav.ts 处理；不用 Vben 的 autoActivateChild：
-    // 它在侧栏里把一级菜单项也当子菜单「展开」，展开时跳到这一项的地址，地址上的参数（?tab=…）会被冲掉
+    // 混合菜单里点顶栏上的菜单组要直接进页面，由 top-nav.ts 处理；不用 Vben 的 autoActivateChild：
+    // 它在侧栏里把菜单组也当成「展开就跳」，左侧一列时点开一组会被带到这一组的第一页，地址上的参数也会被冲掉
     sidebar: { collapsed: l.collapsed },
     tabbar: {
       enable: l.tabs,
@@ -429,7 +433,15 @@ export function saveLook(patch: Partial<AdminLook> = {}) {
   Object.assign(look, patch);
   localStorage.setItem(KEY, JSON.stringify({ ...look, v: LOOK_VERSION }));
   if (!adminLookOn) return;
-  updatePreferences({ ...lookPreferences(look), ...identityPreferences() });
+  // 两份要一层层合在一起（都有 app、copyright）：原来是平着摊开，站名那一份的 app 把导航模式那一份的 app 整个盖掉，
+  // 在面板里换导航模式、点布局预设、关内容铺满 / 页脚、开色弱模式，都要刷新页面才生效
+  updatePreferences(
+    merge(
+      {},
+      lookPreferences(look),
+      identityPreferences(),
+    ) as DeepPartial<Preferences>,
+  );
   syncClasses(true);
 }
 

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 /**
- * 对账（财务 › 账务 › 对账）：把 make reconcile（docs/finance_reconcile.sql）的 5 项检查做成页面。
+ * 对账（交易与账务 › 对账）：把 make reconcile（docs/finance_reconcile.sql）的 5 项检查做成页面。
  * 发起一轮 → 后台异步跑（同一时刻只会有一轮）→ 看每项各有多少条不一致、点开看差异明细。
  * 只读：整轮在只读事务里跑，只把问题列出来，不修数据、不冲正——页面上不放修复类按钮。
  * 每项的标题和说明用后端给的白话（title / description）；表名、判定规则这些在 technical 里，默认折叠。

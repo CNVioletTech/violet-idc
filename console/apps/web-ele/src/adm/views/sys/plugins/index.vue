@@ -1246,7 +1246,7 @@
 
   const loading = ref(false);
   /**
-   * 一进来就只看某一类：设置中心的「管理支付插件」之类带 ?type=payment；
+   * 一进来就只看某一类：「设置总览」里支付方式、发送通道这几行的「去修改」带 ?type=payment 之类；
    * 路由 meta.pluginType 也认（批次 A 的临时「接入点」入口用过，现在接入点有了独立页）
    */
   const initialType = (() => {

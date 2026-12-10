@@ -915,3 +915,22 @@ button.kit-stat:hover,
     flex-wrap: wrap;
   }
 }
+
+/* 从「设置总览」点「去修改」带着 ?key= 过来：那一项亮一下（admin/config-focus.ts） */
+.cfg-focus {
+  border-radius: 6px;
+  animation: cfg-focus 2.4s ease-out;
+}
+
+@keyframes cfg-focus {
+  0%,
+  60% {
+    background: var(--el-color-primary-light-8);
+    box-shadow: 0 0 0 6px var(--el-color-primary-light-8);
+  }
+
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}

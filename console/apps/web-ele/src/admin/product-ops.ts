@@ -18,7 +18,7 @@ import type {
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
-/** 实例列表（后台 › 在用服务 › 服务实例） */
+/** 实例列表（后台 › 资源与实例 › 服务实例） */
 export const INSTANCES_PATH = '/res/instances';
 /** 要看实例列表得有这个权限点：没有的管理员「在用」只显示数字，不给链接 */
 export const INSTANCES_AUTHORITY = 'admin:service-instances:get';

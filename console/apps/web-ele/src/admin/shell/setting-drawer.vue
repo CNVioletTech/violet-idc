@@ -12,7 +12,8 @@ import { Check } from '@vben/icons';
 
 import { t } from '#/admin/kit/i18n';
 
-import { currentColor, DEFAULT_LOOK, look, resetLook, saveLook } from './look';
+import { currentColor, look, resetLook, saveLook } from './look';
+import { applyPreset, presetActive, PRESETS } from './presets';
 import { settingsOpen } from './settings';
 
 /**
@@ -50,26 +51,6 @@ const TRANSITIONS: { label: string; value: AdminTransition }[] = [
   { label: '无', value: 'none' },
 ];
 
-/** 常用布局：几组常用的组合，点一下全套换上 */
-const PRESETS: { label: string; patch: Partial<AdminLook>; thumb: string }[] = [
-  { label: '常规布局', patch: {}, thumb: 'side' },
-  { label: '暗色侧栏', patch: { sidebar: 'dark' }, thumb: 'side dark' },
-  { label: '双侧栏布局', patch: { double: true }, thumb: 'double' },
-  {
-    label: '暗色双侧栏',
-    patch: { double: true, sidebar: 'dark' },
-    thumb: 'double dark',
-  },
-  { label: '紧凑侧栏布局', patch: { collapsed: true }, thumb: 'side slim' },
-  { label: '侧栏彩色图标', patch: { colorful: true }, thumb: 'side colorful' },
-  { label: '主色顶栏', patch: { header: 'primary' }, thumb: 'side primary' },
-  { label: '卡片页签', patch: { tabStyle: 'card' }, thumb: 'side cards' },
-  { label: '上下布局', patch: { logoInHeader: true }, thumb: 'mix' },
-  { label: '顶部菜单', patch: { layout: 'top' }, thumb: 'top' },
-  { label: '混合菜单', patch: { layout: 'mix' }, thumb: 'mix dark' },
-  { label: '内容固定宽度', patch: { fluid: false }, thumb: 'side narrow' },
-];
-
 /** 皮肤：自己配的几套颜色 */
 const SKINS: { label: string; value: AdminSkin }[] = [
   { label: '经典主题', value: 'classic' },
@@ -79,18 +60,6 @@ const SKINS: { label: string; value: AdminSkin }[] = [
   { label: '深蓝科技', value: 'tech' },
 ];
 
-const PRESET_KEYS = [
-  'layout',
-  'double',
-  'sidebar',
-  'header',
-  'tabStyle',
-  'fluid',
-  'collapsed',
-  'colorful',
-  'logoInHeader',
-] as const;
-
 function set<K extends keyof AdminLook>(key: K, value: AdminLook[K]) {
   saveLook({ [key]: value } as Partial<AdminLook>);
 }
@@ -98,22 +67,6 @@ function set<K extends keyof AdminLook>(key: K, value: AdminLook[K]) {
 function setCustomColor(v: null | string) {
   saveLook({ color: v || '' });
 }
-
-function applyPreset(patch: Partial<AdminLook>) {
-  // 预设只管布局和配色，主题色、暗黑模式、皮肤这些个人习惯保留
-  const keep = {
-    color: look.color,
-    dark: look.dark,
-    skin: look.skin,
-    weak: look.weak,
-  };
-  saveLook({ ...DEFAULT_LOOK, ...keep, ...patch });
-}
-
-const presetActive = (patch: Partial<AdminLook>) => {
-  const want = { ...DEFAULT_LOOK, ...patch };
-  return PRESET_KEYS.every((k) => look[k] === want[k]);
-};
 
 const isPreset = (c: string) => COLORS.some((x) => x.color === c);
 </script>

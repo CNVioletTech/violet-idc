@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { enBiz } from '#/adm/i18n/lang/en-biz';
 import { enConsole } from '#/adm/i18n/lang/en-console';
 import enRealname from '#/adm/i18n/lang/en-realname';
-import { adminNav } from '#/admin/menu';
+import { adminGroups } from '#/admin/menu';
 import {
   checkSetStatus,
   realNameStatusText,
@@ -86,8 +86,8 @@ function usedKeys(): Map<string, string> {
     }
   }
   // 菜单表里「实名认证」那一页和它的页签
-  const page = adminNav
-    .flatMap((t) => t.sections.flatMap((s) => s.pages))
+  const page = adminGroups
+    .flatMap((g) => g.pages)
     .find((p) => p.path === '/customer/realname')!;
   add(page.title, 'admin/menu.ts');
   for (const tab of page.tabs ?? []) add(tab.title, 'admin/menu.ts');

@@ -3,8 +3,9 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 点顶栏入口回到「上次看的那一页」时，不把「打开某一条的详情」带回来（前端复查「以后再说」第 7 条）：
- * 从实例操作的提示点进某条任务（/deliver/tasks?task=N）以后，再点顶栏「交付」不该又弹出这条任务的详情。
+ * 混合菜单（顶栏放菜单组、侧栏放这一组的页面）里，点顶栏上的菜单组回到「上次看的那一页」时，
+ * 不把「打开某一条的详情」带回来（前端复查「以后再说」第 7 条）：
+ * 从实例操作的提示点进某条任务（/deliver/tasks?task=N）以后，再点顶栏「资源与实例」不该又弹出这条任务的详情。
  * 审批中心直达单据的 ?id= 同理。筛选、选中了哪一项（?tab=、?zone=、?type=）照记。
  */
 const prefs = vi.hoisted(() => ({
@@ -32,8 +33,8 @@ function makeRouter() {
             path: String.raw`/res/instances/:id(\d+)`,
           },
         ],
-        name: 'admin-group:deliver',
-        path: '/deliver',
+        name: 'admin-group:res',
+        path: '/res',
         redirect: '/deliver/endpoints',
       },
       {
@@ -41,15 +42,15 @@ function makeRouter() {
           { component: page, path: '/finance/orders' },
           { component: page, path: '/finance/approvals' },
         ],
-        name: 'admin-group:fin',
-        path: '/fin',
+        name: 'admin-group:finance',
+        path: '/finance',
         redirect: '/finance/orders',
       },
     ],
   });
 }
 
-describe('pathToRemember：顶栏入口记哪个地址', () => {
+describe('pathToRemember：一个菜单组记哪个地址', () => {
   const router = makeRouter();
   const remember = (to: string) =>
     pathToRemember(router, router.resolve(to) as any);
@@ -83,30 +84,30 @@ describe('pathToRemember：顶栏入口记哪个地址', () => {
   });
 });
 
-describe('installTopNav：点顶栏「交付」回到上次那一页，但不带任务号', () => {
+describe('installTopNav：点顶栏「资源与实例」回到上次那一页，但不带任务号', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
   });
 
-  /** 顶栏上的入口：和 Vben 混合菜单画出来的结构一样（header 里横排菜单的一项） */
+  /** 顶栏上的菜单组：和 Vben 混合菜单画出来的结构一样（header 里横排菜单的一项） */
   function topItem(router: ReturnType<typeof makeRouter>, path: string) {
     const header = document.createElement('header');
     header.innerHTML = `<ul class="vben-menu is-horizontal"><a class="vben-menu-item" href="${
       router.resolve(path).href
-    }">入口</a></ul>`;
+    }">菜单组</a></ul>`;
     document.body.append(header);
     return header.querySelector('a') as HTMLElement;
   }
 
-  it('从提示链进任务详情，去别的入口转一圈，再点「交付」：回到任务页，地址上没有 task', async () => {
+  it('从提示链进任务详情，去别的菜单组转一圈，再点「资源与实例」：回到任务页，地址上没有 task', async () => {
     const router = makeRouter();
     await router.push('/dashboard');
     const uninstall = installTopNav(router);
     // 提示里的链接：/deliver/tasks?task=123（admin/sync-notice.ts）
     await router.push({ path: '/deliver/tasks', query: { task: '123' } });
-    // 详情还开着就去了财务
+    // 详情还开着就去了交易与账务
     await router.push('/finance/orders');
-    topItem(router, '/deliver').click();
+    topItem(router, '/res').click();
     await new Promise((r) => setTimeout(r, 0));
     await router.isReady();
     expect(router.currentRoute.value.fullPath).toBe('/deliver/tasks');
@@ -114,18 +115,18 @@ describe('installTopNav：点顶栏「交付」回到上次那一页，但不带
     uninstall();
   });
 
-  it('筛选条件照旧带回来：在待人工那一页离开，点「交付」回到待人工', async () => {
+  it('筛选条件照旧带回来：在待人工那一页离开，点「资源与实例」回到待人工', async () => {
     const router = makeRouter();
     await router.push('/dashboard');
     const uninstall = installTopNav(router);
     await router.push('/deliver/tasks?stage=manual&task=5');
     await router.push('/finance/approvals?type=refund&id=3');
-    topItem(router, '/deliver').click();
+    topItem(router, '/res').click();
     await new Promise((r) => setTimeout(r, 0));
     expect(router.currentRoute.value.fullPath).toBe(
       '/deliver/tasks?stage=manual',
     );
-    topItem(router, '/fin').click();
+    topItem(router, '/finance').click();
     await new Promise((r) => setTimeout(r, 0));
     expect(router.currentRoute.value.fullPath).toBe(
       '/finance/approvals?type=refund',

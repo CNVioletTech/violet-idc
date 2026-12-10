@@ -1,11 +1,12 @@
 <script lang="ts" setup>
 /**
- * 合并页：几个原来各自成菜单的页面并成一个入口（客户列表、日志中心、运行状态、公告与站内信），
- * 上面一排页签，下面是当前页签对应的原页面，原页面本身不改。
+ * 分页签的页面（实名认证：待审批 / 全部记录；镜像：镜像版本 / 系统类别）：
+ * 上面一排页签，下面是当前页签对应的页面。
+ * 2.6.0.0 里并成一页的客户列表、日志中心、运行状态、公告与站内信，2.6.0.1 起拆回一项一页，不再用这个外壳。
  *
- * 页签写在菜单表（admin/menu.ts）里，每个页签带原来那一页的权限点和功能键：
+ * 页签写在菜单表（admin/menu.ts）里，每个页签带自己的权限点和功能键：
  * 管理员只看得到自己有权限、这一版也有的页签（这一版没有的页签 router/guard.ts 已经从 meta.tabs 里去掉了）。
- * 当前页签记在地址的 ?tab= 上，改造前的地址跳过来时带着它（router/routes/modules/admin.ts）。
+ * 当前页签记在地址的 ?tab= 上，老地址跳过来时带着它（router/routes/modules/admin.ts）。
  */
 import type { AdminTab } from '#/admin/menu';
 import type { TabMeta } from '#/router/routes/modules/admin';

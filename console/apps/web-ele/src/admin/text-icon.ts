@@ -9,7 +9,8 @@ import { defineComponent, h } from 'vue';
  *
  * 做法：给没有图标的页面配一个「字标」组件当图标。它平时不显示（admin/shell/shell.css 里
  * `.adm-text-icon` 默认 display: none），只在收起的菜单（.vben-menu.is-collapse）里显示；
- * 页签、面包屑这些也读路由图标的地方因此不受影响。已经有图标的（工作台、各入口）照用原来的。
+ * 页签、面包屑这些也读路由图标的地方因此不受影响。已经有图标的（工作台、各菜单组）照用原来的。
+ * 左侧一列的菜单收起时只剩菜单组的图标；混合菜单、双排菜单时侧栏上排的是页面，收起后靠它分辨。
  * 名字取菜单定制改过以后的（router/guard.ts 在套完菜单定制后调）。
  */
 const cache = new Map<string, Component>();
@@ -30,7 +31,7 @@ export function textIcon(title: string): Component {
   return comp;
 }
 
-/** 顶栏入口下面没有图标的页面、自定义链接配上字标（小组标题不配：收起时不显示） */
+/** 菜单组下面没有图标的页面、自定义链接配上字标 */
 export function withTextIcons(routes: RouteRecordRaw[]): RouteRecordRaw[] {
   return routes.map((r) => {
     if (!String(r.name ?? '').startsWith('admin-group:') || !r.children) {
@@ -39,7 +40,7 @@ export function withTextIcons(routes: RouteRecordRaw[]): RouteRecordRaw[] {
     return {
       ...r,
       children: r.children.map((c) =>
-        c.meta?.icon || c.meta?.heading || c.meta?.hideInMenu
+        c.meta?.icon || c.meta?.hideInMenu
           ? c
           : ({
               ...c,

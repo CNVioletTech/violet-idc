@@ -1632,92 +1632,22 @@ html.adm-shell.dark .markdown-body a {
   color: hsl(var(--primary));
 }
 
-/* ---------- 2026-12 导航：顶栏 9 个入口 + 侧栏按小组分段（admin/menu.ts） ---------- */
-
-/* 侧栏小组标题：菜单里的一项（地址是 /<入口>/_<小组>，见 router/routes/modules/admin.ts），画成一行灰字，点不了 */
-html.adm-shell .vben-menu.is-vertical a.vben-menu-item[href*='/_'] {
-  height: auto;
-  min-height: 0;
-  padding-top: 14px;
-  padding-bottom: 4px;
-  margin-bottom: 0;
-  font-size: 12px !important;
-  color: hsl(var(--foreground) / 45%);
-  pointer-events: none;
-  cursor: default;
-  background: transparent !important;
+/*
+ * 页面里有要「滚动时固定在顶栏下面」的条时（设置总览的搜索栏，admin/pin-under-header.ts 给 <html> 加这个类）：
+ * 外壳包着内容区的那一层本来是 overflow: hidden，position: sticky 会把它当滚动容器、永远不触发。
+ * 改成 clip：照样裁掉溢出，但不算滚动容器。它是弹性布局里的一项，不是滚动容器以后最小宽度要自己写成 0，
+ * 不然宽表格会把整页撑出横向滚动条。
+ */
+html.adm-shell.adm-pin-page :has(> [id='__vben_main_content']) {
+  min-width: 0;
+  overflow: clip;
 }
 
-html.adm-shell .vben-menu.is-vertical a.vben-menu-item[href*='/_'] span {
-  font-size: 12px;
-  font-weight: 400;
-}
+/* ---------- 顶部菜单、混合菜单：顶栏上排的是菜单组（admin/menu.ts 的 13 组） ---------- */
 
-/* 第一组的标题紧贴侧栏顶上 */
-html.adm-shell
-  .vben-menu.is-vertical
-  > a.vben-menu-item[href*='/_']:first-child {
-  padding-top: 6px;
-}
-
-/* 暗色侧栏上的小组标题 */
-html.adm-shell.adm-sidebar-dark
-  .vben-menu.is-vertical
-  a.vben-menu-item[href*='/_'] {
-  color: rgb(255 255 255 / 45%);
-}
-
-/* 侧栏收起成一列图标时不放小组标题 */
-html.adm-shell .vben-menu.is-collapse a.vben-menu-item[href*='/_'] {
-  display: none;
-}
-
-/* 顶栏上的入口只放字，不放图标（图标留给左侧菜单布局） */
+/* 顶栏上的菜单组只放字，不放图标（组多，省地方；图标留给左侧菜单） */
 html.adm-shell header .vben-menu.is-horizontal .vben-menu__icon {
   display: none;
-}
-
-/*
- * 顶栏入口两两一组：工作台｜客户 财务｜商品 交付｜服务 营销｜站点 系统。
- * 在每组最后一个入口后面画一条竖线（入口的地址见 admin/menu.ts）
- */
-html.adm-shell
-  header
-  .vben-menu.is-horizontal
-  :is(
-    a.vben-menu-item[href$='/dashboard'],
-    a.vben-menu-item[href$='/fin'],
-    a.vben-menu-item[href$='/deliver'],
-    a.vben-menu-item[href$='/mkt']
-  ) {
-  margin-right: 14px;
-  overflow: visible;
-}
-
-html.adm-shell
-  header
-  .vben-menu.is-horizontal
-  :is(
-    a.vben-menu-item[href$='/dashboard'],
-    a.vben-menu-item[href$='/fin'],
-    a.vben-menu-item[href$='/deliver'],
-    a.vben-menu-item[href$='/mkt']
-  )::after {
-  position: absolute;
-  top: 50%;
-  right: -8px;
-  width: 1px;
-  height: 14px;
-  content: '';
-  background: hsl(var(--foreground) / 18%);
-  transform: translateY(-50%);
-}
-
-html.adm-shell.adm-header-primary
-  header
-  .vben-menu.is-horizontal
-  a.vben-menu-item::after {
-  background: rgb(255 255 255 / 35%);
 }
 
 /*

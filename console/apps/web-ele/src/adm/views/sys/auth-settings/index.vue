@@ -16,6 +16,7 @@
                 v-for="c in g.items"
                 :key="c.config_key"
                 :label="c.label || c.config_key"
+                :data-cfg-key="c.config_key"
               >
                 <!-- 开了验证码登录自动注册：未注册的号码也会真的收到短信，发码人机验证被强制打开 -->
                 <template
@@ -229,8 +230,11 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, computed, watch, onMounted } from 'vue';
+  import { ref, computed, nextTick, watch, onMounted } from 'vue';
+  import { useRoute } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
+  import { focusConfigField } from '#/admin/config-focus';
+  import { siteConfigHome } from '#/admin/site-config-home';
   import CaptchaBox from '@/components/smart/captcha/CaptchaBox.vue';
   import {
     listSiteConfigs,
@@ -375,8 +379,9 @@
         listPlugins('captcha').catch(() => [] as PluginItem[]),
         getAuthOptions()
       ]);
+      // 哪一项归这一页是 admin/site-config-home.ts 定的，「设置总览」也按它指路
       configs.value = (cfg.list ?? [])
-        .filter((c) => c.config_group === 'auth')
+        .filter((c) => siteConfigHome(c.config_group) === 'auth')
         .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
       captchaPlugins.value = plugins;
       effective.value = eff;
@@ -426,7 +431,19 @@
     }
   };
 
-  onMounted(reload);
+  // 从「设置总览」点「去修改」带着 ?key=配置键 过来：取到以后把那一项滚到眼前、亮一下。
+  // 页面已经开着时再带一个键过来也认（这一页在菜单表里标了 fullPathKey: false，不会重新挂载）
+  const route = useRoute();
+  const focusByKey = async () => {
+    if (!route.query.key || route.path !== '/sys/auth-settings') return;
+    await nextTick();
+    focusConfigField(route.query.key);
+  };
+  onMounted(async () => {
+    await reload();
+    await focusByKey();
+  });
+  watch(() => route.query.key, focusByKey);
 </script>
 
 <style lang="scss" scoped>

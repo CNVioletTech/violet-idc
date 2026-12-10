@@ -31,7 +31,7 @@ export const approvalKindEnabled = (type: ApprovalType | string) =>
   approvalKinds().some((k) => k.key === type);
 
 /**
- * 能进审批中心（菜单、侧栏数字、设置中心的链接都按它）：有审批中心的查看权限点，或者有退款、提现、支付记录、
+ * 能进审批中心（菜单、侧栏数字都按它）：有审批中心的查看权限点，或者有退款、提现、支付记录、
  * 开票任一个老查看权限点（后端登记的替代权限点）。有其中任一个即可。
  */
 export const approvalCenterViewAuthorities = (): string[] => {

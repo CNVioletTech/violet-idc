@@ -31,6 +31,7 @@
                   v-for="c in g.items"
                   :key="c.config_key"
                   :label="c.label || c.config_key"
+                  :data-cfg-key="c.config_key"
                 >
                   <!-- 品牌主色：预设色 + 自定义 + 预览 + 对比度提醒 -->
                   <BrandColorField
@@ -75,11 +76,11 @@
                     {{ c.config_key }}{{ c.remark ? ' · ' + c.remark : '' }}
                   </div>
                   <div
-                    v-if="CONFIG_HINTS[c.config_key]"
+                    v-if="hintOf(c.config_key)"
                     class="config-hint"
                     :class="{ 'is-warn': c.config_key === 'login.background' }"
                   >
-                    {{ $t(CONFIG_HINTS[c.config_key]) }}
+                    {{ $t(hintOf(c.config_key)) }}
                   </div>
                 </el-form-item>
                 </div>
@@ -554,8 +555,12 @@
 
 <script lang="ts" setup>
   import { useI18n } from '#/admin/kit';
-  import { ref, reactive, computed, onMounted, watch } from 'vue';
+  import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
+  import { useRoute } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
+  import { focusConfigField } from '#/admin/config-focus';
+  import { siteConfigHome } from '#/admin/site-config-home';
+  import { siteConfigHint } from '#/admin/settings-overview';
   import { adminListProducts } from '@/api/smart/admin-catalog';
   import { ElMessageBox } from 'element-plus';
   import {
@@ -658,7 +663,23 @@
     }
   }
   watch(tab, reload);
-  onMounted(reload);
+  // 从「设置总览」点「去修改」带着 ?key=配置键 过来：站点信息取到以后把那一项滚到眼前、亮一下。
+  // 页面已经开着时再带一个键过来也认（这一页在菜单表里标了 fullPathKey: false，不会重新挂载）
+  const route = useRoute();
+  const focusByKey = async () => {
+    if (!route.query.key || route.path !== '/site/content') return;
+    if (tab.value !== 'config') {
+      tab.value = 'config';
+      await reload();
+    }
+    await nextTick();
+    focusConfigField(route.query.key);
+  };
+  onMounted(async () => {
+    await reload();
+    await focusByKey();
+  });
+  watch(() => route.query.key, focusByKey);
 
   /* ---------- 站点配置 ---------- */
   /** 后端 config_group 的取值与中文名；未知分组兜底成「其它」，不会被吞掉 */
@@ -685,6 +706,9 @@
       '客户之间自助转移实例。关掉后不能再发起和接受，已有的记录照常能看；过户记录和强制取消在「资源与实例 › 过户记录」。'
   };
 
+  /** 一项下面的说明：这一页自己写的优先，没有的用「设置总览」里那一句（下单必须实名这几个开关拦什么、不拦什么） */
+  const hintOf = (key: string) => CONFIG_HINTS[key] || siteConfigHint(key);
+
   const configGroups = computed(() => {
     const known = CONFIG_GROUPS.map((g) => ({
       ...g,
@@ -696,8 +720,9 @@
       items: [] as SiteConfigItem[]
     };
     configs.value.forEach((c) => {
-      // auth 分组有专门的「登录注册设置」页（带开关/下拉），这里不重复显示成文本框
-      if (c.config_group === 'auth' || c.config_group === 'menu') return;
+      // auth 分组有专门的「登录注册设置」页（带开关/下拉），menu 分组由「菜单定制」页维护，
+      // 这里不重复显示成文本框。哪一项归哪一页是 admin/site-config-home.ts 定的，「设置总览」也按它指路
+      if (siteConfigHome(c.config_group) !== 'content') return;
       const g = known.find((x) => x.key === (c.config_group || 'basic'));
       (g ?? other).items.push(c);
     });
@@ -944,6 +969,18 @@
 
   .cfg-pad {
     padding: 16px 16px 0;
+  }
+
+  // 显示名长的（「强制实名（全站默认，可在可用区覆盖）」这三个全站默认开关）会折成两三行：
+  // 标签按内容长高，不然折下来的字压在下一项上。2.6.0.1 起这些开关只在这一页改，要看得清
+  .cfg-pad :deep(.el-form-item__label) {
+    height: auto;
+    min-height: 32px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .cfg-foot {
