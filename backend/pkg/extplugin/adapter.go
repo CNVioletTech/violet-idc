@@ -187,8 +187,15 @@ func (p *paymentAdapter) Refund(ctx context.Context, req plugin.RefundRequest) (
 	return out.GatewayRefundNo, nil
 }
 
+var _ plugin.QueryCapability = (*paymentAdapter)(nil)
+
+// CanQuery 清单声明了 query 才能真的查单。没声明时下面的 Query 回的「没付」只是「不知道」，
+// 订单服务据此不拿它决定关单、换单（cr-1210 pay-01）。
+func (p *paymentAdapter) CanQuery() bool { return p.mf.Has("query") }
+
 func (p *paymentAdapter) Query(ctx context.Context, outTradeNo string) (*plugin.PaymentQueryResult, error) {
 	if !p.mf.Has("query") {
+		// 「不知道」：补单接口靠它保持原来的应答；订单服务先看 CanQuery，不会把它当成「没付」
 		return &plugin.PaymentQueryResult{Paid: false}, nil
 	}
 	var out struct {

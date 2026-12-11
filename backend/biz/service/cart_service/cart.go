@@ -380,7 +380,7 @@ func (s *CartService) List(ctx context.Context, c *app.RequestContext) (map[stri
 		lines = append(lines, *line)
 	}
 	// 不能结算的车行也带上线路名、可用区名
-	fillLinePlacementNames(ctx, lines)
+	fillLinePlacementNames(ctx, tid, lines)
 	// 返回的规格去掉 _route_id / _domain_id 等内部键（线路和可用区另有字段）；库里的车行不动。
 	// 与订单、实例同一个出口函数（保留 _addons；车行的增值服务本来在 addons 字段里，规格里没有它）
 	for i := range lines {

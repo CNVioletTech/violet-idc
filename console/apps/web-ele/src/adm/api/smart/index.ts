@@ -5,6 +5,7 @@
 import request from '@/utils/request';
 import { getLoginMode } from '@/utils/login-mode';
 import type { ApiResult } from '@/api';
+import { editionHas } from '#/console/edition';
 
 /** 查询列表 count（page=1&limit=1 仅取总数） */
 async function fetchCount(url: string, params?: Record<string, unknown>) {
@@ -75,6 +76,32 @@ export async function getAdminDashboard(
     }
     return [] as any[];
   };
+  /**
+   * 经营报表接口（只在商业版）：有这个接口的查看权限点才问；没权限、社区版、失败都返回 null，
+   * 那一半退回下面「最近 200 笔支付里算」的老算法
+   */
+  const reportOf = async <T>(
+    url: string,
+    params?: Record<string, unknown>
+  ): Promise<T | null> => {
+    if (!editionHas('analytics') || !allowed(url)) return null;
+    try {
+      const res = await request.get<ApiResult<T>>(url, { params });
+      if (res.data.code === 0 && res.data.data) return res.data.data;
+    } catch {
+      // 单项失败不影响工作台
+    }
+    return null;
+  };
+  const DAILY = '/v1/admin/reports/daily';
+  const SUMMARY = '/v1/admin/reports/summary';
+  const PAYMENTS = '/v1/admin/payments';
+  // 两个报表都问得到时不用拉 200 笔支付；问了没取到再补拉
+  const reportsAskable =
+    editionHas('analytics') && allowed(DAILY) && allowed(SUMMARY);
+  const paymentsAsked = reportsAskable
+    ? null
+    : listOf(PAYMENTS, { status: 1 });
 
   const [
     instTotal,
@@ -89,7 +116,8 @@ export async function getAdminDashboard(
     invOverdue,
     refundsPending,
     products,
-    payments,
+    daily,
+    summary,
     domains
   ] = await Promise.all([
     count('/v1/admin/service-instances'),
@@ -104,11 +132,17 @@ export async function getAdminDashboard(
     count('/v1/admin/invoices', { status: 2 }),
     count('/v1/admin/refunds', { status: 0 }),
     count('/v1/admin/products'),
-    listOf('/v1/admin/payments', { status: 1 }),
+    reportOf<{ list: { amount: string; date: string }[] }>(DAILY, { days: 7 }),
+    reportOf<{ month_income: string }>(SUMMARY),
     listOf('/v1/admin/resource-domains', { limit: 100 })
   ]);
+  const payments =
+    daily?.list?.length && summary
+      ? []
+      : await (paymentsAsked ?? listOf(PAYMENTS, { status: 1 }));
 
-  // 近 7 日收款按日聚合 + 本月合计（在最近 200 笔成功支付内统计）
+  // 近 7 日收款按日聚合 + 本月合计（老算法：在最近 200 笔成功支付内统计，支付多了会少算；
+  // 只给没有经营报表权限点、或报表没取到的那一半用）
   const dayKey = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
   const days: { date: string; amount: number }[] = [];
   const now = new Date();
@@ -132,6 +166,14 @@ export async function getAdminDashboard(
     const daysDiff = (now.getTime() - t.getTime()) / 86400000;
     if (slot && daysDiff <= 7) slot.amount += amt;
   }
+  // 报表接口按全部成功支付聚合（日期 YYYY-MM-DD，换成和上面一样的「月/日」）
+  const reportDays = daily?.list?.length
+    ? daily.list.map((r) => {
+        const [, m, d] = r.date.split('-').map(Number);
+        return { amount: Number(r.amount) || 0, date: `${m}/${d}` };
+      })
+    : null;
+  if (summary) revenueMonth = Number(summary.month_income) || 0;
 
   return {
     instances: {
@@ -144,7 +186,7 @@ export async function getAdminDashboard(
     invoices: { total: invTotal, pending: invPending, overdue: invOverdue },
     refundsPending,
     products,
-    revenueDays: days,
+    revenueDays: reportDays ?? days,
     revenueMonth: Math.round(revenueMonth * 100) / 100,
     domains: (domains || []).map((d: any) => ({
       name: d.name,

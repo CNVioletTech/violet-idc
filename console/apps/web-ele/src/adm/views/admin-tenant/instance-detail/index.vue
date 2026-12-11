@@ -1876,7 +1876,10 @@
   // ==================== 商务操作 ====================
   const renewVisible = ref(false);
   const renewForm = reactive({ billing_cycle: 1, periods: 1, reason: '' });
+  /** 打开续费弹窗时这台实例的到期时间（接口给的原样）：提交时带上，到期日已经变了（刚刚有人续过）后端会拒绝 */
+  let renewExpected: string | undefined;
   const openRenew = () => {
+    renewExpected = inst.value?.expire_at || undefined;
     renewForm.billing_cycle =
       typeof inst.value?.billing_cycle === 'number'
         ? inst.value.billing_cycle
@@ -1889,6 +1892,7 @@
     acting.value = true;
     adminRenewInstance(instanceId, {
       billing_cycle: renewForm.billing_cycle,
+      expected_expire_at: renewExpected,
       periods: renewForm.periods,
       reason: renewForm.reason || undefined
     })
@@ -1899,7 +1903,11 @@
         load();
         loadRelated();
       })
-      .catch((e: Error) => KitMessage.error(e.message || t('续费失败')))
+      .catch((e: Error) => {
+        // 后端的话原样提示（到期日变了、上一次还在续……不认错误码），重新取这台实例，看得到最新的到期时间
+        KitMessage.error(e.message || t('续费失败'));
+        load();
+      })
       .finally(() => (acting.value = false));
   };
 

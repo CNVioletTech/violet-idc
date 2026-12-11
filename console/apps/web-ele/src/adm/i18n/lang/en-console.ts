@@ -1092,6 +1092,8 @@ export const enConsole: Record<string, string> = {
   '在菜单里显示「{v1}」': 'Show “{v1}” in the menu',
   已恢复默认菜单: 'Default menu restored',
   恢复失败: 'Restore failed',
+  '读取已有的菜单定制失败（{v1}）。为免覆盖已有定制，现在不能保存，请刷新页面重试。':
+    'Failed to load the saved menu customization ({v1}). Saving is disabled so it is not overwritten; refresh the page to try again.',
 
   // ---- 企业邮箱、访问密钥 ----
   '最多 {v1} 用户': 'Up to {v1} users',
@@ -1980,6 +1982,12 @@ export const enConsole: Record<string, string> = {
   "商品：{v1}": "Product: {v1}",
   "商品 #{v1}": "Product #{v1}",
   "只显示这个商品的实例，点 × 取消": "Only instances of this product are shown; click × to clear",
+  // ---- 2.6.0.2 修审查（cr-1210）：菜单定制、在线更新、升级提醒弹窗、工作台 ----
+  "检查更新失败": "Update check failed",
+  "数据库备份、回滚照常可用；稍后点右上角「检查更新」重试。": "Database backups and rollback still work. Click “Check for updates” at the top right to try again later.",
+  "从 {v1} 直接升到 {v2}，中间跳过了 {v3}。这些版本的「升级注意事项」不在下面，升级前请先点「查看完整更新日志」看完。": "Upgrading from {v1} straight to {v2} skips {v3}. Their “Before / after you upgrade” notes are not shown below; click “View full changelog” and read them before you upgrade.",
+  "跨版本回滚（如从 2.6 回到 2.5）要先照升级说明跑回滚 SQL，再手工换程序，不能在这里一键回滚。": "Rolling back across versions (e.g. from 2.6 to 2.5) requires running the rollback SQL from the release notes first and then replacing the binary by hand; it cannot be done with this button.",
+  "没有回滚": "Not rolled back",
 };
 
 /**

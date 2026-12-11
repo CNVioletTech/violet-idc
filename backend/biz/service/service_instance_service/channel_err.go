@@ -71,6 +71,11 @@ func (e *ChannelErr) TextFor(ctx context.Context) string {
 	if t == "" || IsAdminOps(ctx) {
 		return t
 	}
+	return scrubChannelText(t)
+}
+
+// scrubChannelText 去掉渠道原话里的请求动词、地址和 IP（给终端用户看的版本）。
+func scrubChannelText(t string) string {
 	t = verbRe.ReplaceAllString(t, "")
 	t = urlRe.ReplaceAllString(t, "[渠道地址]")
 	t = ipRe.ReplaceAllString(t, "[内网地址]")

@@ -61,6 +61,26 @@
           :title="$t('开发版本不参与在线更新')"
         />
 
+        <!-- 检查更新直接报错（商业版连不上更新 / 授权服务器）：说出原因；
+             下面的上次升级（回滚）、数据库备份照常能用，右上角「检查更新」能重试 -->
+        <el-alert
+          v-else-if="checkFailed"
+          type="error"
+          :closable="false"
+          show-icon
+          style="margin-top: 14px"
+          :title="$t('检查更新失败')"
+        >
+          <div style="line-height: 1.8">
+            {{ checkFailed }}<br />
+            {{
+              $t(
+                '数据库备份、回滚照常可用；稍后点右上角「检查更新」重试。'
+              )
+            }}
+          </div>
+        </el-alert>
+
         <!-- 社区版被更新服务器拒绝：说清楚是什么情况、该去哪儿办。
              没激活不是故障；领取 / 换绑的地址由服务端给，不写死 -->
         <div v-else-if="checkError" class="up-reject">
@@ -284,8 +304,17 @@
           </div>
         </el-alert>
         <div v-if="last.backup" style="margin-top: 12px">
+          <!-- 跨版本（2.6 回到 2.5.x）不能只换程序：旧版一起来就会执行新版留下的任务，
+               要先停服务、照升级说明跑回滚 SQL 再换程序（后端会拒绝，报错原样显示） -->
           <el-popconfirm
-            :title="$t('确认回滚到升级前的版本？')"
+            :title="
+              $t('确认回滚到升级前的版本？') +
+              ' ' +
+              $t(
+                '跨版本回滚（如从 2.6 回到 2.5）要先照升级说明跑回滚 SQL，再手工换程序，不能在这里一键回滚。'
+              )
+            "
+            width="320"
             @confirm="doRollback"
           >
             <template #reference>
@@ -446,7 +475,7 @@
 </template>
 
 <script setup lang="ts">
-  import { ElLoading } from 'element-plus';
+  import { ElLoading, ElMessageBox } from 'element-plus';
   import {
     ref,
     computed,
@@ -493,6 +522,12 @@
 
   const data = ref<UpdateCheck | null>(null);
   const checking = ref(true);
+  /**
+   * 检查更新失败的原因（商业版连不上更新 / 授权服务器时后端直接报错）。
+   * 一次都没检查成功过时，页面照样画出来（版本号从 /site/version 取），不然只剩一张空卡片，
+   * 连「检查更新」重试、上次升级的回滚、数据库备份都没有了
+   */
+  const checkFailed = ref('');
   const switching = ref(false);
 
   /** 切通道：存库即生效，然后按新通道重新检查一次 */
@@ -608,6 +643,7 @@
     checking.value = true;
     return checkUpdate()
       .then((d) => {
+        checkFailed.value = '';
         data.value = d;
         running.value = !!d.running;
         if (d.last?.at) last.value = d.last;
@@ -615,7 +651,29 @@
         // 后端的角标缓存已随这次检查更新，让菜单角标同步
         updateStore.refresh();
       })
-      .catch((e: Error) => KitMessage.error(e.message))
+      .catch(async (e: Error) => {
+        KitMessage.error(e.message);
+        // 以前检查成功过的：照旧留着上次的结果
+        if (data.value && !checkFailed.value) return;
+        checkFailed.value = e.message || t('检查更新失败');
+        // 上次升级（回滚要用）、是不是正在升级：问本机的进度接口，不经过更新服务器
+        const [, p] = await Promise.all([
+          loadEdition(),
+          getUpdateProgress().catch(() => null)
+        ]);
+        data.value = {
+          edition: edition.edition,
+          enabled: true,
+          info: null,
+          package: edition.packageName,
+          running: !!p?.running,
+          version: edition.version,
+          version_label: edition.versionLabel
+        };
+        running.value = !!p?.running;
+        if (p?.last?.at) last.value = p.last;
+        if (running.value) startPolling();
+      })
       .finally(() => (checking.value = false));
   };
 
@@ -761,7 +819,14 @@
         KitMessage.success(t('已回滚，服务正在重启'));
         waitForRestart(currentBuild());
       })
-      .catch((e: Error) => KitMessage.error(e.message));
+      .catch((e: Error) => {
+        // 后端拒绝（跨版本回滚要先跑回滚 SQL、正在升级、没有备份）：原话放进弹框，看完点了才关，
+        // 不用一闪而过的提示——跨版本那句是要照着做的步骤
+        ElMessageBox.alert(e?.message || t('回滚失败'), t('没有回滚'), {
+          confirmButtonText: t('知道了'),
+          type: 'error'
+        }).catch(() => undefined);
+      });
 
   /** 现在能不能点「立即升级」：和上面那个按钮的判断一样 */
   const canUpgradeNow = computed(
@@ -776,11 +841,13 @@
   /**
    * 从「新版本发布」弹窗点进来（admin/update/notice-host.vue，交代的事在 updateIntent 里，取一次就清掉）：
    *  - upgrade：检查完直接弹出下面原来的「确认升级」。升级会重启服务，确认这一步不能省；
-   *    版本过低、正在升级这些情况照页面自己的判断，不弹；
+   *    版本过低、正在升级这些情况照页面自己的判断，不弹；更新日志里的历史也展开——
+   *    跨版本升级（2.5.x 直接升 2.6.0.1）时中间版本的升级注意事项在历史里，收着就看不到；
    *  - log：把更新日志里的历史展开，滚到那里。
    */
   const takeIntent = async () => {
     const intent = takeUpdateIntent();
+    if (intent === 'upgrade') logOpen.value = true;
     if (intent === 'upgrade' && canUpgradeNow.value) upgradeVisible.value = true;
     if (intent === 'log') {
       logOpen.value = true;

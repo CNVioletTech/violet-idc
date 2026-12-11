@@ -100,6 +100,10 @@ func ValidateOutboundIPs(ctx context.Context, raw, allowEnv string) ([]net.IP, e
 // SSRF：填 http://100.100.100.200/latest/meta-data/ 能读走云主机的临时凭据。
 var pluginURLKeys = []string{"base_url", "api_url"}
 
+// PluginURLKeys 承载出站请求地址的配置字段名（副本）。插件配置保存时据此判断「地址改了」，
+// 改了就不能沿用库里的密钥（cr-1210 sec-05）。
+func PluginURLKeys() []string { return append([]string(nil), pluginURLKeys...) }
+
 // ValidatePluginConfigURLs 在**写入侧**校验插件配置里的出站地址。
 //
 // 放在写入侧而不是每个插件的请求路径上：插件有五六个、请求点更多，

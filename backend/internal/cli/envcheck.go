@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/config"
 )
 
@@ -118,6 +119,7 @@ func EnvCheck(files []string) int {
 
 	var unknown []string
 	seen := map[string]bool{}
+	values := map[string]string{}
 
 	for _, path := range files {
 		f, err := os.Open(path)
@@ -133,11 +135,12 @@ func EnvCheck(files []string) int {
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
-			key, _, ok := strings.Cut(line, "=")
+			key, val, ok := strings.Cut(line, "=")
 			if !ok {
 				continue
 			}
 			key = strings.TrimSpace(key)
+			values[key] = strings.Trim(strings.TrimSpace(val), `"'`)
 			// 只管 APP_ 开头的。别的（DB_PASSWORD 之类）是 compose 用的，
 			// 不该在这里判死。
 			if !strings.HasPrefix(key, "APP_") {
@@ -187,6 +190,18 @@ func EnvCheck(files []string) int {
 		}
 		fmt.Fprintln(os.Stderr, "\n缺 APP_PROJECT_ENV=production 的话，密钥强度校验和启动自检全部不生效。")
 		return 1
+	}
+
+	// 本站域名没填只提醒、不算失败：支付插件里填了「异步回调地址」就用不上它（cr-1210 pay-N2）。
+	// 回调地址不再按请求的 Host 推导，两处都空的渠道下单会被拒绝。
+	if raw := strings.TrimSpace(values["APP_LICENSE_DOMAIN"]); utils.SiteDomainForNotify(raw) == "" {
+		if raw == "" {
+			fmt.Fprintln(os.Stderr, "提醒：没填 APP_LICENSE_DOMAIN（本站域名）。支付回调地址按它拼：https://本站域名/api/v1/payments/<渠道>/notify。")
+		} else {
+			fmt.Fprintf(os.Stderr, "提醒：APP_LICENSE_DOMAIN=%s 是通配或写了多个域名，拼不出支付回调地址（https://本站域名/api/v1/payments/<渠道>/notify），和没填一样。\n", raw)
+		}
+		fmt.Fprintln(os.Stderr, "  没填的话，微信支付 / 支付宝 / 易支付要在后台「插件管理」里各自填上「异步回调地址」，否则这些渠道下单会被拒绝。")
+		fmt.Fprintln(os.Stderr, "  二选一：这个文件里写 APP_LICENSE_DOMAIN=你的域名（只写本站对外访问的那一个，不带 http://、端口和 *）后重启；或者去插件里填回调地址。")
 	}
 
 	fmt.Printf("✓ 检查通过：%d 个变量，全部能被识别\n", len(seen))

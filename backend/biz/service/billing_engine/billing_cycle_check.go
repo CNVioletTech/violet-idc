@@ -2,6 +2,7 @@ package billing_engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -71,18 +72,50 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 	renewClosed := route_policy.RenewBlockedSet(ctx, ids)
 
 	for _, e := range list {
+		// 逐台处理前重读这一台（upgrade-02）：开头一次读出的到期日可能早就旧了——2.6 起排在前面的转售机器
+		// 每台都要当场去上游续费同步（最长 10 分钟），这段时间里客户付了续费单、管理员手工续了费的，
+		// 到期日已经在未来，不能再扣一期、不能再按旧到期日写回，也不能再置过期停机。
+		// 下面两句写回也带上这里读到的到期日做条件更新，重读之后才续上的也跳过。
+		if err := globals.DB.Pool.QueryRow(ctx, `
+			SELECT expires_at, status, COALESCE(billing_status, 'normal')
+			FROM service_instances
+			WHERE id = $1 AND billing_type = 'prepaid' AND status IN (1, 2) AND deleted_at IS NULL
+			  AND expires_at IS NOT NULL AND expires_at <= $2`, e.id, now).Scan(&e.expiresAt, &e.status, &e.billingSt); err != nil {
+			if !errors.Is(err, pgx.ErrNoRows) {
+				hlog.CtxErrorf(ctx, "billing_cycle_check: reload si=%d failed: %v", e.id, err)
+			} else {
+				hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 这一轮开始以后已续费（或已不在到期名单里），跳过", e.id)
+			}
+			continue
+		}
 		if e.autoRenew && renewClosed[e.id] != "" {
 			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 开着自动续费，但所在线路「%s」已停止续费，不扣费，按到期处理",
 				e.id, renewClosed[e.id])
 		}
 		if !e.autoRenew || renewClosed[e.id] != "" {
-			// 暂停中的实例到期也变成已过期（客户看到「已过期」），给客户看的暂停原因（#100）跟着清掉
+			// 暂停中的实例到期也变成已过期（客户看到「已过期」），给客户看的暂停原因（#100）跟着清掉。
+			// 管理员暂停（违规 / 风控）的标记留着（renew-05）：客户之后自己续费时据此回到「已暂停」、不解封（见 repo renewExtend）。
+			// 暂停原因只在已暂停时给客户看，过期期间留着这个键客户看不到。三种情况：
+			//   - 已暂停、标记是 admin：原样留着；
+			//   - 已暂停、账单正常、没有暂停标记、不是流量停机：补一份 admin 标记。标记是 2.6.0.0 才有的、升级没回填，
+			//     从 2.5.x 升上来的站挂着的违规暂停都没有；欠费停机有 billing_status、流量停机有 traffic_over_action_done，
+			//     剩下的只可能是后台（或对接系统）暂停的——宁可多当成管理员暂停（客户续费后停在已暂停，管理员恢复即可），也别漏；
+			//   - 其余一律清掉标记：包括运行中却带着旧 admin 标记的（同版本线回滚、新老进程混跑时老进程续费没清），
+			//     不清的话这台下次正常到期、客户正常续费会被停在已暂停。
 			tag, err := globals.DB.Pool.Exec(ctx, `
 				UPDATE service_instances
 				SET status = 3,
-				    extra = CASE WHEN status = 2 THEN COALESCE(extra, '{}'::jsonb) - $2::text ELSE extra END,
+				    extra = CASE
+				        WHEN status = 2 AND COALESCE(extra->$2::text->>'code', '') = $4::text THEN extra
+				        WHEN status = 2 AND COALESCE(billing_status, 'normal') = 'normal'
+				             AND NOT (COALESCE(extra, '{}'::jsonb) ? $2::text)
+				             AND COALESCE(extra->>'traffic_over_action_done', '') <> 'suspend'
+				          THEN jsonb_set(COALESCE(extra, '{}'::jsonb), ARRAY[$2::text], $5::jsonb)
+				        WHEN extra ? $2::text THEN extra - $2::text
+				        ELSE extra END,
 				    updated_at = NOW()
-				WHERE id = $1 AND deleted_at IS NULL AND status <> 3`, e.id, suspendreason.ExtraKey)
+				WHERE id = $1 AND deleted_at IS NULL AND status <> 3 AND expires_at = $3`,
+				e.id, suspendreason.ExtraKey, e.expiresAt, suspendreason.CodeAdmin, suspendreason.JSON(suspendreason.CodeAdmin, ""))
 			switch {
 			case err != nil:
 				hlog.CtxErrorf(ctx, "billing_cycle_check: expire si=%d failed: %v", e.id, err)
@@ -140,7 +173,7 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 			// billing_status 仍是 normal)的实例，会被下一次自动续费静默解封。
 			// 只解除"因欠费而停"和"因过期而停"这两种由计费自己造成的停机。
 			// 从暂停改回运行中的，给客户看的暂停原因（#100）同一句清掉；管理员暂停的照旧留着。
-			_, err := tx.Exec(ctx, `
+			tag, err := tx.Exec(ctx, `
 				UPDATE service_instances
 				SET expires_at = $2, next_billing_at = $2,
 				    current_cycle_start = $3, current_cycle_end = $2,
@@ -152,7 +185,10 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 				            CASE WHEN status = 2 AND billing_status IN ('overdue', 'grace_period')
 				                 THEN ARRAY['overdue_since', $4::text] ELSE ARRAY['overdue_since'] END,
 				    updated_at = NOW()
-				WHERE id = $1 AND deleted_at IS NULL`, e.id, newExpire, base, suspendreason.ExtraKey)
+				WHERE id = $1 AND deleted_at IS NULL AND expires_at = $5`, e.id, newExpire, base, suspendreason.ExtraKey, e.expiresAt)
+			if err == nil && tag.RowsAffected() == 0 {
+				return errExpiryChanged // 到期日刚被别的续费改过：连同上面的扣款一起回滚
+			}
 			return err
 		})
 		switch {
@@ -173,6 +209,8 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 				BillingCycle: e.cycle, Periods: 1, PrevExpires: e.expiresAt})
 			// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）
 			service_instance_service.ApplyPendingSpecs(ctx, e.id)
+		case errors.Is(err, errExpiryChanged):
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 处理期间到期日已被续费改过，不再自动续费", e.id)
 		case err == errInsufficientBalance:
 			hlog.CtxWarnf(ctx, "billing_cycle_check: si=%d tenant=%d auto renew insufficient balance, enter overdue",
 				e.id, e.tenantID)
@@ -184,6 +222,9 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 
 	reapExpiredInstances(ctx, cfg, now)
 }
+
+// errExpiryChanged 自动续费写回时到期日已不是重读到的那个值（期间客户 / 管理员续过费），这一台跳过。
+var errExpiryChanged = errors.New("billing_cycle_check: expires_at changed meanwhile")
 
 // resumedFromBillingSuspend 判断自动续费是否把实例从「计费原因停机」拉回了运行中。
 // 与上面 UPDATE 里 status 的 CASE 条件一一对应：只有 overdue/grace_period 欠费停机

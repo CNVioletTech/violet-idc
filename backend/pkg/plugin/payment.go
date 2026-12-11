@@ -192,3 +192,11 @@ type PaymentQueryResult struct {
 	Paid           bool
 	TotalAmount    string // 网关侧金额（元）
 }
+
+// QueryCapability 支付插件能不能真的向网关查单（可选接口，没实现的当作能查）。
+//
+// 外部插件没声明 query 能力时 Query 照旧回「没付」（补单接口靠它保持原来的应答），但那只是「不知道」：
+// 订单服务要拿查单结果决定关单、换单时，先看这个，不能查就当状态不清楚处理（cr-1210 pay-01）。
+type QueryCapability interface {
+	CanQuery() bool
+}

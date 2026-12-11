@@ -48,7 +48,7 @@ func TestPollingProvisionRequeuedAfterChannelRecovers(t *testing.T) {
 	if n := RequeueRecoveredChannelTasks(ctx); n != 1 {
 		t.Fatalf("渠道恢复后轮询中的开通任务应被自动重排，得到 %d", n)
 	}
-	waitSettled(f, id)
+	runUntilSettled(f, id) // 重排只放回队列，由执行器取走执行
 	if tk = f.task(id); tk.Status != entity.TaskStatusSucceeded {
 		t.Fatalf("重排后应查到就绪并成功: %s %s", tk.Status, tk.LastError)
 	}

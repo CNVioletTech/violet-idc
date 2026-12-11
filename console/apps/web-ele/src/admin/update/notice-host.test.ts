@@ -181,6 +181,26 @@ describe('「新版本发布」弹窗', () => {
     expect(dlg.querySelector('.un-head__tag')).toBeNull();
   });
 
+  it('跨版本升级（中间跳过了别的版本）：提示先看完整更新日志，点名跳过的版本', async () => {
+    // 2.5.0.1 直接升 2.5.0.3：说明里分隔线后面的 2.5.0.2 是跳过的；2.5.0.0、2.5.0.1 不算（不比当前新）
+    api.badge.mockImplementation(async () => badge({ version: '2.5.0.1' }));
+    api.check.mockImplementation(async () =>
+      check({}, { version: '2.5.0.1', version_label: '2.5.0.1' }),
+    );
+    const dlg = (await enter())()!;
+    const hint = dlg.querySelector('.un-skip');
+    expect(hint).not.toBeNull();
+    const words = hint!.textContent!.replaceAll(/\s+/g, ' ');
+    expect(words).toContain('2.5.0.2');
+    expect(words).not.toContain('2.5.0.0');
+    expect(words).toContain('查看完整更新日志');
+  });
+
+  it('从上一版升（没有跳过的版本）：不加这句提示', async () => {
+    const dlg = (await enter())()!;
+    expect(dlg.querySelector('.un-skip')).toBeNull();
+  });
+
   it('安全补发：标题旁「安全更新」标签，副标题说明是安全更新', async () => {
     api.check.mockImplementation(async () => check({ security: true }));
     const dlg = (await enter())()!;
@@ -216,7 +236,7 @@ describe('「新版本发布」弹窗', () => {
     });
   });
 
-  it('「查看完整更新日志」：去在线更新页，交代它把完整日志展开；地址上不带参数，不记稍后', async () => {
+  it('「查看完整更新日志」：去在线更新页，交代它把完整日志展开；地址上不带参数；也算今天看过，再进后台不弹', async () => {
     const find = await enter();
     button(find()!, '查看完整更新日志').click();
     await settle();
@@ -224,7 +244,14 @@ describe('「新版本发布」弹窗', () => {
     // 不带查询参数：后台按完整地址给页面组件当 key，带参数进去再拿掉页面会整个重新挂载
     expect(env.push).toHaveBeenCalledWith('/sys/update');
     expect(takeUpdateIntent()).toBe('log');
-    expect(localStorage.getItem(LATER_KEY)).toBeNull();
+    // 看过了：和「稍后处理」一样记下这个版本今天看过，整页刷新、重新登录都不再弹，也不再去问检查接口
+    expect(JSON.parse(localStorage.getItem(LATER_KEY)!)).toEqual({
+      '2.5.0.3': localDay(),
+    });
+    api.check.mockClear();
+    const again = await enter();
+    expect(again()).toBeNull();
+    expect(api.check).not.toHaveBeenCalled();
   });
 
   it('「立即升级」：不在这里升，去在线更新页弹原来的升级确认（交代在线更新页，地址上不带参数）', async () => {
@@ -236,6 +263,17 @@ describe('「新版本发布」弹窗', () => {
     // 只交代一次：取过就没了
     expect(takeUpdateIntent()).toBe('');
     expect(api.start).not.toHaveBeenCalled();
+  });
+
+  it('「立即升级」以后在确认框里点了取消：也算今天看过，再进后台不弹', async () => {
+    const find = await enter();
+    button(find()!, '立即升级').click();
+    await settle();
+    expect(JSON.parse(localStorage.getItem(LATER_KEY)!)).toEqual({
+      '2.5.0.3': localDay(),
+    });
+    const again = await enter();
+    expect(again()).toBeNull();
   });
 
   it('只有「在线更新-查看」、没有「在线更新-开始」的管理员：不弹，也不去问', async () => {

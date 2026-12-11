@@ -197,6 +197,7 @@ const { default: ProductsPage } = await import('./index.vue');
 /**
  * 表格的替身：挂上去取第一页；页面调 reload 时再取一次（带了页码就换页，没带留在当前页）；工具栏照样画出来。
  * 每一行画出名称、在用、操作三个格子；取完一次数发 done；table.select 替表格发「勾选变了」。
+ * 和真的表格（admin/kit/pro-table.vue）一样，同时发出的几次取数只认最后一次，先发的后到就丢掉。
  */
 const table = {
   /** 列里有没有勾选框 */
@@ -214,10 +215,13 @@ const ProTable = defineComponent({
   setup(props, { emit, expose, slots }) {
     const rows = ref<any[]>([]);
     let page = 1;
+    let ticket = 0;
     const load = async (o?: { page?: number }) => {
       if (o?.page) page = o.page;
       table.page = page;
+      const mine = ++ticket;
       const r = await props.datasource({ limit: 20, page });
+      if (mine !== ticket) return;
       rows.value = r?.list ?? [];
       emit('done', { data: rows.value, page, total: r?.count ?? 0 });
     };
@@ -938,6 +942,85 @@ describe('商品管理列表 · 多选和批量操作（需求表 #16）', () =>
     await tick();
     expect(text()).not.toContain('已选');
     expect(button('批量上架')).toBeUndefined();
+    p.unmount();
+  });
+});
+
+describe('商品管理列表 ·「选中筛选出的全部」按表格当前的筛选取', () => {
+  it('连着查了两次、先发的那次后回来：表格显示后一次的，「选中筛选出的全部」也按后一次的筛选取，批量删除不带别的商品', async () => {
+    env.perms = new Set([
+      'admin:products:batch-delete:post',
+      'admin:products:batch-status:post'
+    ]);
+    // 名称含「云」：230 个（先查的，回来得慢）；名称含「云服务器-测试」：30 个（后查的，先回来）
+    const broad = Array.from({ length: 230 }, (_, i) => ({
+      id: 1000 + i,
+      in_use_count: 0,
+      name: `云 ${i + 1}`,
+      status: 1
+    }));
+    const narrow = Array.from({ length: 30 }, (_, i) => ({
+      id: 5000 + i,
+      in_use_count: 0,
+      name: `云服务器-测试 ${i + 1}`,
+      status: 3
+    }));
+    let releaseSlow: () => void = () => {};
+    catalog.adminListProducts.mockImplementation(async (q: any) => {
+      const src =
+        q.name === '云服务器-测试' ? narrow : q.name === '云' ? broad : [];
+      const out = {
+        count: src.length,
+        list: src.slice((q.page - 1) * q.limit, q.page * q.limit)
+      };
+      // 表格那一路（每页 20）查「云」的这次回来得慢
+      if (q.name === '云' && q.limit === 20)
+        await new Promise<void>((r) => (releaseSlow = r));
+      return out;
+    });
+    const p = await open();
+    const input = document.querySelector(
+      'input[placeholder="商品名称"]'
+    ) as HTMLInputElement;
+    const typeAndQuery = async (v: string) => {
+      input.value = v;
+      input.dispatchEvent(new Event('input'));
+      await nextTick();
+      button('查询')!.click();
+    };
+    await typeAndQuery('云');
+    await tick();
+    await typeAndQuery('云服务器-测试');
+    await tick();
+    // 先查的那次这时才回来：表格丢掉它
+    releaseSlow();
+    await tick();
+    expect(document.querySelectorAll('.row').length).toBe(20);
+    expect(document.querySelector('.row')!.getAttribute('data-id')).toBe(
+      '5000'
+    );
+    await pick(narrow.slice(0, 20).map((r) => r.id));
+    const link = [...document.querySelectorAll('.prod-picked .el-link')].find(
+      (a) => (a.textContent || '').includes('选中筛选出的全部 30 个')
+    ) as HTMLElement;
+    expect(link).toBeTruthy();
+    link.click();
+    await tick();
+    // 取全用的是表格现在的筛选
+    expect(
+      queries()
+        .filter((q) => q.limit === 100)
+        .map((q) => q.name)
+    ).toEqual(['云服务器-测试']);
+    expect(text()).toContain('已选中筛选出的全部 30 个商品');
+    ops.batchDeleteProducts.mockResolvedValue({ done: [], skipped: [] });
+    button('批量删除')!.click();
+    await tick();
+    expect(boxText()).toContain('确认删除选中的 30 个商品？');
+    await boxClick('删除');
+    const ids: number[] = ops.batchDeleteProducts.mock.calls[0]![0];
+    expect(ids).toHaveLength(30);
+    expect(ids.every((id) => id >= 5000)).toBe(true);
     p.unmount();
   });
 });

@@ -7,9 +7,13 @@ package service_instance_service
 //
 //   - 只管最近一次失败是「开通渠道不可用」、7 天内转待人工、没被管理员关闭、还没被自动重排过的任务；
 //   - 渠道现在能用了（只看本地配置：插件启用、接入点存在且启用、插件一致，不连上游）才重排，
-//     重排 = 次数清零、马上执行一次，之后照原退避走；每条任务最多自动重排一次；
+//     重排 = 次数清零、放回队列，由执行器每分钟按批取走一条一条做（代码审查 upgrade-11：以前每条起一个协程
+//     马上执行，攒了几百条的接入点一恢复就几百个请求同时打上去），之后照原退避走；每条任务最多自动重排一次；
 //   - **续费同步不自动重排**：它在上游是「下单 + 付款」，管理员可能已经在上游手工续过了，
 //     再自动做一次就多花一期上游的钱——只能管理员在任务页手动重试；
+//   - **已经发到过上游的不自动重排**（result.upstream_called，代码审查 upgrade-10）：前几次上游报错或超时，
+//     动作其实可能已经生效，转售渠道的变配再做一遍可能再下一张上游单——留在待人工，由管理员核对后
+//     手动重试或关闭（任务页照样标着「已发到上游」）；
 //   - 重排过的任务在 result 里记 auto_requeued_at，任务页据此标出「系统自动重排过」。
 //
 // 暂停 / 解除暂停重排后执行前照样核对本地状态（规则 1），本地已经不想要了会自己作废。
@@ -80,6 +84,7 @@ func RequeueRecoveredChannelTasks(ctx context.Context) int {
 			   AND t.last_error LIKE '开通渠道不可用%'
 			   AND t.finished_at > NOW() - make_interval(days => $2)
 			   AND NOT (COALESCE(t.result, '{}'::jsonb) ? 'auto_requeued_at')
+			   AND COALESCE(t.result->>'upstream_called', '') <> 'true'
 			   AND t.id > $3 AND t.id <= $4
 			 ORDER BY t.id
 			 LIMIT `+strconv.Itoa(requeueBatch), autoRequeueVerbs, requeueWindowDays, cursor, upper)
@@ -150,7 +155,7 @@ func taskChannel(ctx context.Context, si *entity.ServiceInstance, verb string, p
 	return name, endpointID
 }
 
-// requeueRecovered 条件重排一条待人工任务并马上执行一次。开通任务另加一道：同一实例已有开通任务
+// requeueRecovered 条件重排一条待人工任务（放回队列，交给执行器）。开通任务另加一道：同一实例已有开通任务
 // 在排队 / 执行 / 轮询时不重排（与任务页手动重试同一规则，免得开出两台）。
 func requeueRecovered(ctx context.Context, id int64, verb string, siID int64) bool {
 	tag, err := globals.DB.Pool.Exec(ctx, `
@@ -160,6 +165,7 @@ func requeueRecovered(ctx context.Context, id int64, verb string, siID int64) bo
 		                                                            'auto_requeue_reason', '开通渠道已恢复，系统自动重排'),
 		       updated_at = NOW()
 		 WHERE t.id = $1 AND t.status = 'failed' AND t.attempts >= t.max_attempts
+		   AND COALESCE(t.result->>'upstream_called', '') <> 'true'
 		   AND NOT EXISTS (SELECT 1 FROM provision_task_reviews r WHERE r.task_id = t.id AND r.closed_at IS NOT NULL)
 		   AND NOT (t.verb = 'provision' AND EXISTS (
 		        SELECT 1 FROM provision_tasks o
@@ -176,6 +182,5 @@ func requeueRecovered(ctx context.Context, id int64, verb string, siID int64) bo
 		setHostProvision(ctx, siID, entity.ProvisionStatusQueued, "")
 	}
 	hlog.CtxInfof(ctx, "task requeue: 任务 %d（%s，实例 %d）的开通渠道已恢复，自动重排", id, verb, siID)
-	kickTask(id)
 	return true
 }

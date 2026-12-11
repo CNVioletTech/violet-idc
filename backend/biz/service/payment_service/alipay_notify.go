@@ -63,6 +63,9 @@ const (
 	paymentStatusClosed  int16 = 3
 )
 
+// 订单付款时复用的待支付单在网关那边下单失败、查单已付：订单服务当场按回调同一条链路入账（cr-1210 pay-01）。
+func init() { order_service.SettleGatewayPaid = handleGatewayPaid }
+
 // handleGatewayPaid 处理网关已支付回调（支付宝/微信共用），返回是否处理成功
 // （false 时网关会按各自策略重试）。
 func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, totalAmount string) bool {

@@ -45,6 +45,7 @@ func TestRecharge_PluginChargedAmountIsVerified(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
+	withSiteDomain(t, "idc.example.com") // 回调地址按本站域名拼；测试渠道是外部插件，拼不出会拒绝下单
 	// t.Cleanup 在 defer 之后跑：连接池要留到下面注册的清理都做完再关
 	t.Cleanup(globals.Close)
 	ctx := context.Background()

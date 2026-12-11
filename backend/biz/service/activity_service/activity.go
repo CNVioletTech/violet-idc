@@ -120,6 +120,10 @@ type InstanceRef struct {
 	Owned bool `json:"owned"`
 }
 
+// systemParamKeys 系统行（过户、上游回调）给客户看的参数：过户单号、作废的账单、实例状态、计费状态、公网 IP。
+// 上游原话（reason）、回调投递号、上游实例 / 任务编号不给。
+var systemParamKeys = map[string]bool{"transfer_no": true, "voided_invoice_ids": true, "status": true, "billing_state": true, "public_ip": true}
+
 // Actor 操作人（平台管理员不暴露姓名与来源 IP）。
 type Actor struct {
 	Type string `json:"type"`
@@ -267,18 +271,29 @@ func List(ctx context.Context, q Query) ([]Item, int64, int) {
 			it.ActionLabel = it.Action
 		}
 		it.Actor = Actor{Type: actorType, Name: actorName}
+		it.Params = map[string]any{}
+		_ = sonic.UnmarshalString(params, &it.Params)
+		// 失败原因：管理员的只留业务文案，其它去掉地址和 IP（和实例详情 /logs 同一口径）
+		it.Error = service_instance_service.ClientErrorText(actorType, it.Error)
 		switch actorType {
 		case entity.ActorAdmin:
-			// 客户看得到"平台做过什么"，看不到是哪位员工、从哪个 IP 做的
-			it.Actor.Name, it.Ip = "平台管理员", ""
+			// 客户看得到"平台做过什么"，看不到是哪位员工、从哪个 IP 做的，也不给请求参数（后台改配的 reason 等只做审计用）
+			it.Actor.Name, it.Ip = service_instance_service.AdminActorLabel, ""
+			it.Params = map[string]any{}
 		case entity.ActorSystem:
 			if it.Actor.Name == "" {
 				it.Actor.Name = "系统"
 			}
 			it.Ip = ""
+			// 系统 / 上游回调的参数只给白名单：pvecloud 回调把上游原话放在 reason 里（渠道地址、节点名）
+			kept := map[string]any{}
+			for k, v := range it.Params {
+				if systemParamKeys[k] {
+					kept[k] = v
+				}
+			}
+			it.Params = kept
 		}
-		it.Params = map[string]any{}
-		_ = sonic.UnmarshalString(params, &it.Params)
 		it.Instance = InstanceRef{Id: siID, Owned: owner == q.TenantID}
 		if it.Instance.Owned {
 			it.Instance.Name = siName

@@ -93,12 +93,17 @@ func toProductInfo(p *entity.Product) *product.ProductInfo {
 // 落地细节（PVE 的 node/storage/bridge、上游模板 ID、账号标识…），
 // 有的还直接是凭据性质的值。这些只服务于后台开通流程，
 // 泄露出去等于把对接渠道的内部拓扑白送。
+//
+// 也**不带 Extra**：里面是跟随上游商品的加价规则（方式 / 幅度 / 基准），
+// 和同一响应里的售价一起，一步就能反推出进货价。买家侧前端用不到它，
+// 以后真要给买家看 extra 里的东西，按白名单挑键。
 func toPublicProductInfo(p *entity.Product) *product.ProductInfo {
 	info := toProductInfo(p)
 	if info == nil {
 		return nil
 	}
 	info.ProvisionParams = nil
+	info.Extra = nil
 	return info
 }
 

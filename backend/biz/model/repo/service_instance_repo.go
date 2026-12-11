@@ -236,8 +236,9 @@ func addCycle(base time.Time, billingCycle string, periods int32) time.Time {
 	}
 }
 
-// renewExtend 在 expires_at / next_billing_at 之上叠加新的周期
-func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string) bool {
+// renewExtend 在 expires_at / next_billing_at 之上叠加新的周期。
+// keepAdminSuspend：客户自己续费时为 true——管理员暂停（违规 / 风控）期间到期的实例续费后回到「已暂停」，不解封（renew-05）。
+func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string, keepAdminSuspend bool) bool {
 	existing := r.FindByID(ctx, id)
 	if existing == nil {
 		return false
@@ -259,18 +260,33 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 
 	// 续费只负责延长到期时间。只有"因过期而停"的实例才因续费回到运行中；
 	// 无条件置 1 会把管理员刚暂停（欠费/违规）的实例静默解封，也会把待开通(0)当成已开通。
+	// 管理员暂停期间到期的（到期时留着 extra.suspension.code=admin，见 billing_cycle_check）：客户自己续费只延长到期、
+	// 回到「已暂停」（renew-05）——以前回到运行中，provisionRenew 还会去上游解除暂停，客户付一次续费就绕过了管理员的暂停。
+	// 回到运行中的，留着的暂停标记一起清掉。
+	clearSuspension := false
 	if existing.Status == ServiceInstanceStatusExpired {
-		ub = ub.Set("status", ServiceInstanceStatusActive)
+		if keepAdminSuspend && suspendedByAdmin(existing.Extra) {
+			ub = ub.Set("status", ServiceInstanceStatusSuspended)
+		} else {
+			ub = ub.Set("status", ServiceInstanceStatusActive)
+			clearSuspension = true
+		}
 	}
 
 	// 续费原因写进 extra.last_renew，不能写 admin_notes ——
 	// admin_notes 是编辑弹窗那个"备注"字段，写进去等于每次续费都顶掉运营填的备注。
+	extraExpr, extraArgs := `COALESCE(extra, '{}'::jsonb)`, []any{}
+	if clearSuspension {
+		extraExpr, extraArgs = `(`+extraExpr+` - ?::text)`, append(extraArgs, suspendreason.ExtraKey)
+	}
 	if reason != "" {
-		ub = ub.Set("extra", pgq.Expr(
-			`COALESCE(extra, '{}'::jsonb) || jsonb_build_object('last_renew',
+		extraExpr += ` || jsonb_build_object('last_renew',
 			     jsonb_build_object('at', NOW(), 'reason', ?::text,
-			                        'billing_cycle', ?::text, 'periods', ?::int))`,
-			reason, billingCycle, periods))
+			                        'billing_cycle', ?::text, 'periods', ?::int))`
+		extraArgs = append(extraArgs, reason, billingCycle, periods)
+	}
+	if len(extraArgs) > 0 {
+		ub = ub.Set("extra", pgq.Expr(extraExpr, extraArgs...))
 	}
 	return postgres.Update(globals.DB.Pool, ctx, ub)
 }
@@ -279,7 +295,15 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 func (r *ServiceInstanceRepoImpl) RenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	// TODO: integrate with pricing_service/order_service: 通过 pricing_snapshot 计算金额并生成续费订单
-	return r.renewExtend(ctx, id, billingCycle, periods, "")
+	return r.renewExtend(ctx, id, billingCycle, periods, "", true)
+}
+
+// suspendedByAdmin extra.suspension.code 是不是管理员暂停（违规 / 风控）。
+func suspendedByAdmin(extra any) bool {
+	m, _ := extra.(map[string]any)
+	s, _ := m[suspendreason.ExtraKey].(map[string]any)
+	c, _ := s["code"].(string)
+	return c == suspendreason.CodeAdmin
 }
 
 // UpgradeServiceInstance 用户端立即升配
@@ -482,5 +506,5 @@ func (r *ServiceInstanceRepoImpl) SetAutoRenew(ctx context.Context, id int64, te
 // AdminRenewServiceInstance 管理端续费
 func (r *ServiceInstanceRepoImpl) AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
-	return r.renewExtend(ctx, id, billingCycle, periods, reason)
+	return r.renewExtend(ctx, id, billingCycle, periods, reason, false)
 }

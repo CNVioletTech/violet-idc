@@ -22,10 +22,29 @@
           )
         }}
       </el-alert>
+      <!-- 读已有定制失败时不能当成「没有定制」：这时保存会把库里几份定制（经典版、新后台、用户端）整份盖掉 -->
+      <el-alert
+        v-if="loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+      >
+        {{
+          $t(
+            '读取已有的菜单定制失败（{v1}）。为免覆盖已有定制，现在不能保存，请刷新页面重试。',
+            { v1: loadError }
+          )
+        }}
+      </el-alert>
       <el-space wrap style="margin-bottom: 12px">
-        <el-button type="primary" :loading="saving" @click="save">{{
-          $t('保存')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="!!loadError"
+          @click="save"
+          >{{ $t('保存') }}</el-button
+        >
         <el-button @click="openLink()">{{ $t('添加链接') }}</el-button>
         <el-popconfirm
           :title="
@@ -37,7 +56,7 @@
           @confirm="resetAll"
         >
           <template #reference>
-            <el-button>{{ $t('恢复默认') }}</el-button>
+            <el-button :disabled="!!loadError">{{ $t('恢复默认') }}</el-button>
           </template>
         </el-popconfirm>
         <kit-text type="placeholder" size="xs">
@@ -274,6 +293,8 @@
   const roleOptions = ref<{ code: string; name: string }[]>([]);
   /** 后台菜单这一份是从哪来的：从 2.6.0.0 存的那份换算来的要提示一句（保存、恢复默认以后就是自己的了） */
   const adminSource = ref<ReturnType<typeof adminCustomSource>>('none');
+  /** 打开时读已有定制失败的原因；有值时不让保存、恢复默认（不然会拿默认菜单盖掉库里的定制） */
+  const loadError = ref('');
   /** 当前端的分组（可挂链接的父级）：后台是菜单组，用户端是各产品线 / 各中心 */
   const groups = computed(() =>
     tree.value
@@ -507,6 +528,7 @@
   };
 
   const save = async () => {
+    if (loadError.value) return;
     syncOverridesFromTree();
     saving.value = true;
     try {
@@ -556,8 +578,15 @@
       // 客户端菜单里的产品线来自后端，先取到再换算旧配置、画树
       await loadClientMenuSource();
       Object.assign(custom, await loadStored());
-    } catch {
-      /* 没有定制就是默认 */
+    } catch (e: any) {
+      // 没有定制时 loadStored 返回空对象，走不到这里；到这里是读失败（网络、没有「站点配置-查看」权限）
+      loadError.value = e?.message || t('加载失败');
+      KitMessage.error(
+        t(
+          '读取已有的菜单定制失败（{v1}）。为免覆盖已有定制，现在不能保存，请刷新页面重试。',
+          { v1: loadError.value }
+        )
+      );
     }
     build();
   });

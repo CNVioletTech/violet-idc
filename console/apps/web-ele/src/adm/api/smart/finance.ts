@@ -637,9 +637,18 @@ export const adminListAccountTransactions = (
 ) => pageList(`/v1/admin/asset-accounts/${id}/transactions`, params);
 
 // ============ 管理端：实例续费 ============
+/**
+ * expected_expire_at：打开续费弹窗时拿到的实例到期时间（接口给什么就原样传回去）。
+ * 后端按它核对库里当前的到期日，不一致（比如刚刚已经续过）就拒绝并给中文报错，免得重复续费；不带照旧。
+ */
 export const adminRenewInstance = (
   id: number,
-  data: { billing_cycle: number; periods?: number; reason?: string }
+  data: {
+    billing_cycle: number;
+    expected_expire_at?: string;
+    periods?: number;
+    reason?: string;
+  }
 ) => doActionNotice(`/v1/admin/service-instances/${id}/renew`, data);
 
 /** 管理端：实例信息修改（备注/自动续费/到期时间） */

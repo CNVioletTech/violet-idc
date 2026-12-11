@@ -147,6 +147,15 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 	var plan *plugin.PaymentPlan
 	if payMethod != "balance" {
 		if pp, ok := globals.PaymentPluginFor(payMethod); ok {
+			// 外部支付插件拼不出回调地址就不建单（它没有自己的回调地址配置项，cr-1210 pay-N2）。放在冻余额、建单之前
+			if why := utils.ExternalPluginNotifyURLMissing(payMethod, utils.PaymentNotifyURL(c, payMethod)); why != "" {
+				hlog.CtxWarnf(ctx, "PayOrder: %s order_no=%s", why, current.OrderNo)
+				if c != nil {
+					utils.ErrorDetail(ctx, c, code.OrderPayFailed, why)
+					c.Abort()
+				}
+				return resp, code.OrderPayFailed
+			}
 			var err error
 			plan, err = plugin.PlanFor(ctx, pp, plugin.PaymentRequest{
 				ReturnURL: req.GetReturnUrl(), Scene: scene, ClientIP: clientIP, PageURL: pageURL, OAuthCode: req.GetOauthCode(),
@@ -186,6 +195,48 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 				hlog.CtxInfof(ctx, "PayOrder: order_no=%s method=%s scene=%s product=%s pay_mode=open_in_browser 这个场景付不了，未建支付单",
 					current.OrderNo, payMethod, scene, plan.Product)
 				return resp, code.OrderSuccess
+			}
+			if plan != nil && plan.Fresh {
+				// 当面付这类同一单号只能申请一次码的产品：码还在有效期、支付单还待支付，同一订单再点就回同一张码，
+				// 不申请新码、不关旧码——客户拿着哪张码付都是同一张单（cr-1210 pay-02）。放在冻余额之前。
+				if fc := s.findFreshCode(ctx, current.Id, payMethod, plan.Product); fc != nil {
+					s.closeOtherPendingPayments(ctx, current.Id, fc.paymentNo)
+					resp.OrderNo = current.OrderNo
+					resp.Amount = amountStr
+					resp.PayStatus = "pending"
+					resp.PayUrl = fc.payURL
+					resp.PayMode = fc.mode
+					resp.QrContent = fc.qr
+					resp.PaymentNo = fc.paymentNo
+					resp.PayProduct = plan.Product
+					hlog.CtxInfof(ctx, "PayOrder: order_no=%s method=%s product=%s 码还有效，回同一张 payment_no=%s",
+						current.OrderNo, payMethod, plan.Product, fc.paymentNo)
+					return resp, code.OrderSuccess
+				}
+			}
+			// 这次要新建支付单、替换本单在这个渠道上还开着的旧单时——当面付码过期或已关、微信 H5 换了网络
+			// （付款人是 IP）、换了产品、组合支付差额变了……——先问网关旧单是不是已经付了（cr-1210 pay-02）：
+			// 客户付了旧单、回调还没到又点一次时，旧单一关回调就入不了账，还会再拿到一张新单。
+			// 能复用旧单就不查（复用的单下单失败另有 pay-01 那条）；要冻余额的话差额会变、不会复用，照样查。
+			// 放在冻余额之前：已付的话这次什么都不用扣。
+			planProduct, planPayer := plan.Keys()
+			if (plan != nil && plan.Fresh) || holdBalance ||
+				s.findReusablePayment(ctx, current.Id, payMethod, planProduct, planPayer, plan != nil && plan.Legacy) == "" {
+				if no, paid, settled := s.settlePaidPredecessor(ctx, pp, current.Id, payMethod); settled {
+					resp.OrderNo = current.OrderNo
+					resp.Amount = amountStr
+					resp.PayStatus = "paid"
+					resp.PayMode = plugin.PayModePaid
+					resp.PaymentNo = no
+					resp.PayProduct = planProduct
+					return resp, code.OrderSuccess
+				} else if paid {
+					if c != nil {
+						utils.ErrorDetail(ctx, c, code.OrderPayFailed, "这笔订单在网关那边已经付过款了，正在入账，请稍后刷新页面查看，不要重复付款")
+						c.Abort()
+					}
+					return resp, code.OrderPayFailed
+				}
 			}
 		}
 	}
@@ -282,19 +333,43 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 		}
 		res, err := pp.CreatePayment(ctx, payReq)
 		if err != nil && reusedNo != "" {
-			// 复用的那张在网关那边下不了单了：最常见的是当面付 / Native 的码过了有效期，网关已经把
-			// 这笔交易关了，同一单号再下单只会报「交易已关闭」，用户怎么点都付不了。换一张新单再下一次；
-			// 旧单随后被关掉——真有人拿着旧码付了，回调会落到已关闭的单上被拦下告警，不会静默入账。
-			freshNo := fmt.Sprintf("PAY%d", time.Now().UnixNano())
-			hlog.CtxWarnf(ctx, "PayOrder: 复用的支付单 %s 网关下单失败（%v），换新单 %s 重下", reusedNo, err, freshNo)
-			if cerr := s.createPayment(ctx, current.Id, current.TenantId, amountStr, payMethod, freshNo, "pending",
-				current.Currency, gatewayAmount, product, payerKey); cerr == nil {
-				payReq.OutTradeNo = freshNo
-				if res2, err2 := pp.CreatePayment(ctx, payReq); err2 == nil {
-					paymentNo, res, err = freshNo, res2, nil
-					s.closeOtherPendingPayments(ctx, current.Id, paymentNo)
-				} else {
-					s.closeOtherPendingPayments(ctx, current.Id, reusedNo) // 新单也没下成，关掉它，留着原来那张
+			// 复用的那张在网关那边下不了单了，先问网关这张单现在什么状态再决定（cr-1210 pay-01）：
+			// 客户可能已经付了、回调还没到（微信对已付的单回 ORDERPAID），这时换新单、关旧单就是
+			// 把客户付过的单关掉（回调再来会被拒），还发一张新码让他再付一次。
+			paid, settled, qerr := settleIfPaidAtGateway(ctx, pp, payMethod, reusedNo)
+			switch {
+			case settled:
+				// 已付：当场入账（和回调同一条链路），订单已付清，不发新码、不关它
+				hlog.CtxWarnf(ctx, "PayOrder: 复用的支付单 %s 网关下单失败（%v），查单已付，当场入账", reusedNo, err)
+				resp.OrderNo = current.OrderNo
+				resp.Amount = amountStr
+				resp.PayStatus = "paid"
+				resp.PayMode = plugin.PayModePaid
+				resp.PaymentNo = reusedNo
+				resp.PayProduct = product
+				return resp, code.OrderSuccess
+			case paid:
+				// 已付但当场没入成账：不换新单、不关它，回调重推或补单会再入账
+				hlog.CtxErrorf(ctx, "PayOrder: 复用的支付单 %s 网关查单已付，但当场入账没成功", reusedNo)
+				err = errors.New("这笔订单在网关那边已经付过款了，正在入账，请稍后刷新页面查看，不要重复付款")
+			case qerr != nil:
+				// 查不清：照 2.5.0.3 报错带原话，不换新单、不关它——之后回调或补单照常入账
+				hlog.CtxWarnf(ctx, "PayOrder: 复用的支付单 %s 网关下单失败（%v），查单也失败（%v），不换新单", reusedNo, err, qerr)
+			default:
+				// 网关明说没付：最常见的是当面付 / Native 的码过了有效期，网关已经把这笔交易关了，
+				// 同一单号再下单只会报「交易已关闭」，用户怎么点都付不了。换一张新单再下一次；
+				// 旧单随后被关掉——真有人拿着旧码付了，回调会落到已关闭的单上被拦下告警，不会静默入账。
+				freshNo := fmt.Sprintf("PAY%d", time.Now().UnixNano())
+				hlog.CtxWarnf(ctx, "PayOrder: 复用的支付单 %s 网关下单失败（%v），查单未付，换新单 %s 重下", reusedNo, err, freshNo)
+				if cerr := s.createPayment(ctx, current.Id, current.TenantId, amountStr, payMethod, freshNo, "pending",
+					current.Currency, gatewayAmount, product, payerKey); cerr == nil {
+					payReq.OutTradeNo = freshNo
+					if res2, err2 := pp.CreatePayment(ctx, payReq); err2 == nil {
+						paymentNo, res, err = freshNo, res2, nil
+						s.closeOtherPendingPayments(ctx, current.Id, paymentNo)
+					} else {
+						s.closeOtherPendingPayments(ctx, current.Id, reusedNo) // 新单也没下成，关掉它，留着原来那张
+					}
 				}
 			}
 		}
@@ -311,6 +386,11 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			utils.ErrorDetail(ctx, c, code.OrderPayFailed, err.Error())
 			c.Abort() // handler 里的 utils.Ok 看到 aborted 不再写第二段响应体
 			return resp, code.OrderPayFailed
+		}
+		if plan != nil && plan.Fresh {
+			// 记下这次的码：有效期内同一订单再点回同一张（cr-1210 pay-02）
+			mode, qr := res.Presentation()
+			s.rememberFreshCode(ctx, paymentNo, mode, qr, res.PayURL)
 		}
 		resp.PayStatus = "pending"
 		resp.PayUrl = res.PayURL
@@ -331,6 +411,116 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 	hlog.CtxInfof(ctx, "PayOrder: order_no=%s tenant_id=%d method=%s payment_no=%s scene=%s product=%s pay_mode=%s",
 		current.OrderNo, tenant.Id, payMethod, paymentNo, scene, resp.PayProduct, resp.PayMode)
 	return resp, code.OrderSuccess
+}
+
+// SettleGatewayPaid 网关说已付的支付单入账，和网关回调同一条链路（payment_service.handleGatewayPaid，
+// 由 payment_service 在 init 里填上：它依赖本包，这里不能反过来 import）。返回是否入账成功。
+// 没填（只编了本包的测试）时为 nil，查到已付也只报错、不入账。
+var SettleGatewayPaid func(ctx context.Context, gateway, paymentNo, gatewayTradeNo, totalAmount string) bool
+
+// settleIfPaidAtGateway 向网关查这张待支付单：网关说已付就当场入账。
+// paid = 网关说已付；settled = 当场入账成功；err = 查单失败（状态不清楚）。
+func settleIfPaidAtGateway(ctx context.Context, pp plugin.PaymentPlugin, method, paymentNo string) (paid, settled bool, err error) {
+	// 插件查不了单（外部插件没声明 query）：它回的「没付」只是「不知道」，按查单失败处理（cr-1210 pay-01）
+	if qc, ok := pp.(plugin.QueryCapability); ok && !qc.CanQuery() {
+		return false, false, errors.New("这个支付插件不支持查单，查不清这张单在网关那边的状态")
+	}
+	res, err := pp.Query(ctx, paymentNo)
+	if err != nil {
+		return false, false, err
+	}
+	if res == nil || !res.Paid {
+		return false, false, nil
+	}
+	if SettleGatewayPaid == nil {
+		return true, false, nil
+	}
+	return true, SettleGatewayPaid(ctx, method, paymentNo, res.GatewayTradeNo, res.TotalAmount), nil
+}
+
+// freshCode 记在支付单 extra 里的一张 Fresh 产品的码。
+type freshCode struct {
+	paymentNo, qr, payURL, mode string
+}
+
+// findFreshCode 本订单在这个渠道、这种产品上还能接着用的码：支付单待支付、金额没变（订单没被改过）、
+// 码还没过期（extra.pay_qr_expires_at，按 plugin.FreshCodeTTL 记，和网关那边同时到期）。没有返回 nil。
+func (s *OrderService) findFreshCode(ctx context.Context, orderID int64, method, product string) *freshCode {
+	var fc freshCode
+	err := globals.DB.Pool.QueryRow(ctx, `
+		SELECT payment_no, extra->>'pay_qr', COALESCE(extra->>'pay_url', ''), COALESCE(extra->>'pay_mode', '')
+		FROM payments
+		WHERE related_type = 'order' AND related_id = $1
+		  AND payment_method = $2 AND status = 0
+		  AND amount = (SELECT payable_amount - COALESCE(paid_amount, 0) FROM orders WHERE id = $1)
+		  AND extra->>'pay_product' = $3::text
+		  AND COALESCE(extra->>'pay_qr', '') <> ''
+		  AND (extra->>'pay_qr_expires_at')::timestamptz > NOW()
+		ORDER BY id DESC LIMIT 1`, orderID, method, product).Scan(&fc.paymentNo, &fc.qr, &fc.payURL, &fc.mode)
+	if err != nil {
+		if err != pgx.ErrNoRows {
+			hlog.CtxWarnf(ctx, "PayOrder: lookup fresh code failed order_id=%d: %v", orderID, err)
+		}
+		return nil
+	}
+	if fc.mode == "" {
+		fc.mode = plugin.PayModeQRCode
+	}
+	return &fc
+}
+
+// rememberFreshCode 把这次申请到的码记进支付单 extra（不加列），到期时间 = 现在 + plugin.FreshCodeTTL。
+// 在网关下单成功之后才记，记下的到期时间不早于网关那边的，过了它再换新码时旧码在网关那边已经关了。
+func (s *OrderService) rememberFreshCode(ctx context.Context, paymentNo, mode, qr, payURL string) {
+	if strings.TrimSpace(qr) == "" {
+		return
+	}
+	if _, err := globals.DB.Pool.Exec(ctx, `
+		UPDATE payments SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+		        'pay_qr', $2::text, 'pay_url', $3::text, 'pay_mode', $4::text,
+		        'pay_qr_expires_at', NOW() + make_interval(secs => $5::double precision)),
+		    updated_at = NOW()
+		WHERE payment_no = $1`, paymentNo, qr, payURL, mode, plugin.FreshCodeTTL.Seconds()); err != nil {
+		hlog.CtxWarnf(ctx, "PayOrder: 记当面付码失败 payment_no=%s: %v（下次点会申请新码）", paymentNo, err)
+	}
+}
+
+// settlePaidPredecessor 本订单在这个渠道上还开着的待支付单（要被这次新建的单替换、关掉的那些，正常只有上一张），
+// 逐张向网关查：有已付的就当场入账，返回它的单号。查单报错（当面付的码还没人扫，支付宝回交易不存在）
+// 当作没付，照旧新建。最多查最近 3 张，免得一次付款请求里查个没完。
+func (s *OrderService) settlePaidPredecessor(ctx context.Context, pp plugin.PaymentPlugin, orderID int64, method string) (paymentNo string, paid, settled bool) {
+	rows, err := globals.DB.Pool.Query(ctx, `
+		SELECT payment_no FROM payments
+		WHERE related_type = 'order' AND related_id = $1 AND payment_method = $2 AND status = 0
+		ORDER BY id DESC LIMIT 3`, orderID, method)
+	if err != nil {
+		hlog.CtxWarnf(ctx, "PayOrder: 查本单待支付单失败 order_id=%d: %v", orderID, err)
+		return "", false, false
+	}
+	var nos []string
+	for rows.Next() {
+		var no string
+		if rows.Scan(&no) == nil {
+			nos = append(nos, no)
+		}
+	}
+	rows.Close()
+	for _, no := range nos {
+		p, ok, qerr := settleIfPaidAtGateway(ctx, pp, method, no)
+		if qerr != nil {
+			hlog.CtxInfof(ctx, "PayOrder: 换单前查旧单 %s 没查到（%v），按没付处理", no, qerr)
+			continue
+		}
+		if p {
+			if ok {
+				hlog.CtxWarnf(ctx, "PayOrder: 换单前查旧单 %s 已付，当场入账，不再新建", no)
+			} else {
+				hlog.CtxErrorf(ctx, "PayOrder: 换单前查旧单 %s 已付，但当场入账没成功，不再新建", no)
+			}
+			return no, true, ok
+		}
+	}
+	return "", false, false
 }
 
 // balancePayment 一次余额扣款的入参。

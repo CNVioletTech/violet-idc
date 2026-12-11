@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // 一个支付渠道下往往有好几种「支付产品」，商户各自签约、各自开通：
@@ -116,10 +117,16 @@ type PaymentPlan struct {
 	// 调用方不建支付单，回 pay_mode=open_in_browser，把这段给客户看的提示放进 instructions。
 	// 插件只在请求带了 PageURL（新前端，认得这个 pay_mode）时才标。
 	OpenInBrowser string
-	// Fresh 这种产品同一个商户单号不能重复下单，每次发起都要新建支付单（不复用待支付单）。
+	// Fresh 这种产品同一个商户单号不能重复下单（不能拿待支付单的单号再申请一次）。
 	// 支付宝当面付 / 订单码：官方错误码说明「同样的订单号不能重复多次申请二维码」，码被扫过一次交易就建了。
+	// 订单服务把这次的码记进支付单的 extra，FreshCodeTTL 之内同一订单再点直接回同一张码；过期或已关才新建。
 	Fresh bool
 }
+
+// FreshCodeTTL Fresh 产品一张码的有效期（cr-1210 pay-02）。插件下单时要让网关在这之后关掉这张码
+// （支付宝 timeout_express），订单服务在这之内同一订单再点就回同一张码、不申请新码也不关旧码——
+// 两边对齐，才不会出现「本地已经换了新码，旧码在网关那边还能付」。
+const FreshCodeTTL = 2 * time.Hour
 
 // ErrPayAuthExpired 网页授权回来带的 code 换不到付款人标识：code 无效、已经用过、过期（微信 5 分钟），
 // 或者一时连不上微信。客户重新点一次付款就会重新授权，所以调用方回单独的业务码（code.PaymentAuthExpired），

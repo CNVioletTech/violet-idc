@@ -402,3 +402,95 @@ describe('审批中心：带着单据 ID 直达进来（?type=&id=）', () => {
     unmount();
   });
 });
+
+describe('审批中心：申请日期点 × 清空以后照常查', () => {
+  /** 在组件树里找页面上那个日期范围框（ElDatePicker） */
+  function findPicker(vnode: any): any {
+    if (!vnode || typeof vnode !== 'object') return null;
+    const props = vnode.props;
+    if (
+      vnode.component &&
+      props?.type === 'daterange' &&
+      typeof props['onUpdate:modelValue'] === 'function'
+    ) {
+      return vnode;
+    }
+    const kids: any[] = [];
+    if (vnode.component?.subTree) kids.push(vnode.component.subTree);
+    if (Array.isArray(vnode.children)) kids.push(...vnode.children);
+    if (Array.isArray(vnode.dynamicChildren)) {
+      kids.push(...vnode.dynamicChildren);
+    }
+    for (const k of kids) {
+      const hit = findPicker(k);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  async function mountWithRoot() {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const app = createApp({ render: () => h(ApprovalsPage as any) });
+    app.directive('loading', {});
+    app.mount(el);
+    await tick();
+    return {
+      root: (app as any)._instance,
+      unmount: () => {
+        app.unmount();
+        el.remove();
+      },
+    };
+  }
+  /** 选一个日期范围：日期框选好就是向页面发 update:modelValue（按 value-format 是两个字符串）再发 change */
+  async function pickRange(root: any, start: string, end: string) {
+    const picker = findPicker(root.subTree);
+    expect(picker).toBeTruthy();
+    picker.props['onUpdate:modelValue']([start, end]);
+    await nextTick();
+    picker.props.onChange?.([start, end]);
+    await tick();
+  }
+  /** 鼠标移到日期框上，点 ×（Element Plus 清空时发的是 null） */
+  async function clearRange() {
+    const editor = document.body.querySelector(
+      '.el-date-editor',
+    ) as HTMLElement;
+    editor.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+    await nextTick();
+    const x = editor.querySelector('.el-range__close-icon') as HTMLElement;
+    expect(x).toBeTruthy();
+    x.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await tick();
+  }
+  /** 最后一次取列表发出的参数（假接口的签名不带参数，这里按发出去的看） */
+  const lastParams = () =>
+    (
+      api.listApprovals.mock.calls.at(-1) as undefined | unknown[]
+    )?.[0] as Record<string, unknown>;
+  const rows = () => document.body.querySelectorAll('tr[data-id]').length;
+
+  it('选了日期按日期查；点 × 清空后按「不限日期」再查一次，不报错，列表还在', async () => {
+    api.listApprovals.mockClear();
+    const { root, unmount } = await mountWithRoot();
+    await pickRange(root, '2026-12-01', '2026-12-05');
+    expect(lastParams().start_time).toBe('2026-12-01');
+    expect(lastParams().end_time).toBe('2026-12-05');
+    const before = api.listApprovals.mock.calls.length;
+    await clearRange();
+    expect(kit.error).not.toHaveBeenCalled();
+    expect(api.listApprovals.mock.calls.length).toBe(before + 1);
+    expect(lastParams().start_time).toBeUndefined();
+    expect(lastParams().end_time).toBeUndefined();
+    expect(rows()).toBe(2);
+    // 之后点「查询」也照常
+    const query = [...document.body.querySelectorAll('button')].find(
+      (b) => text(b) === '查询',
+    ) as HTMLButtonElement;
+    query.click();
+    await tick();
+    expect(kit.error).not.toHaveBeenCalled();
+    expect(rows()).toBe(2);
+    unmount();
+  });
+});

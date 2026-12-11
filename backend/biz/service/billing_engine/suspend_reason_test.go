@@ -3,7 +3,8 @@ package billing_engine
 // #100 第 2 项：计费引擎自己暂停的实例记一份给客户看的暂停原因（extra.suspension），恢复时一起清。
 //   - 欠费过了宽限期暂停 → overdue；结清恢复 → 清掉；
 //   - 流量超额暂停 → traffic_over；月初恢复 → 清掉；
-//   - 暂停中的实例到期置过期 → 清掉（客户看到「已过期」）；
+//   - 暂停中的实例到期置过期 → 清掉（客户看到「已过期」）；管理员暂停的标记留着（客户照样看到「已过期」），
+//     客户之后自己续费据此回到已暂停、不解封（代码审查 renew-05，见 admin_suspend_expire_renew_test.go）；
 //   - 欠费暂停的实例自动续费成功恢复 → 清掉；管理员暂停的自动续费不解封，原因也留着。
 // 实例都不挂开通渠道（没有主机行），不连任何上游。需要真实 PostgreSQL（APP_DATABASE_URL）；连不上就跳过。
 
@@ -123,10 +124,12 @@ func TestSuspendReasonRecordedAndCleared(t *testing.T) {
 
 	// 到期：暂停中的置过期；欠费暂停的自动续费成功恢复；管理员暂停的自动续费不解封、原因留着
 	expiring := inst("expiring", 2, "normal", adminSus, now.Add(-time.Hour), false)
+	expiringOverdue := inst("expiring-overdue", 2, "grace_period", overdueSus, now.Add(-time.Hour), false)
 	renewOverdue := inst("renew-overdue", 2, "grace_period", overdueSus, now.Add(-time.Hour), true)
 	renewAdmin := inst("renew-admin", 2, "normal", adminSus, now.Add(-time.Hour), true)
 	runBillingCycleCheck(ctx, cfg)
-	expect("暂停中到期置过期", expiring, 3, "", "")
+	expect("管理员暂停中到期置过期（标记留着）", expiring, 3, suspendreason.CodeAdmin, "")
+	expect("欠费暂停中到期置过期", expiringOverdue, 3, "", "")
 	expect("欠费暂停自动续费恢复", renewOverdue, 1, "", "")
 	expect("管理员暂停自动续费不解封", renewAdmin, 2, suspendreason.CodeAdmin, "管理员给客户的说明")
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { linkParts, parseReleaseNotes } from './release-notes';
+import { linkParts, parseReleaseNotes, skippedVersions } from './release-notes';
 
 /**
  * 授权服务器检查更新返回的 notes（纯文本）按四块拆开：
@@ -134,6 +134,34 @@ describe('更新说明按四块解析', () => {
     ]);
   });
 
+  it('顿号后面紧跟数字的条目（「3、2.6 新增…」「4、8 个菜单名…」）照样是一条；只有半角点后面紧跟数字的（2.5.0.3）不算', () => {
+    // 2.6.0.1 发版原稿（reports/release-2.6.0.1/NOTES-2.6.0.1-pro.head.txt）就是这样写的
+    const draft = [
+      '【新增功能】',
+      '1、管理后台菜单改回左侧一列。',
+      '2、把 2.6.0.0 合并的页面拆回一项一页。',
+      '3、2.6 新增页面归入原有菜单组。',
+      '4、8 个菜单名改回经典版叫法。',
+      '5、「设置中心」改为「设置总览」。',
+      '',
+      '【问题修复】',
+      '6、修复系统配置里值不能留空的问题。',
+    ].join('\n');
+    const items = parseReleaseNotes(draft).current.sections.flatMap(
+      (s) => s.items,
+    );
+    expect(items.map((i) => i.no)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(items[2]!.text).toBe('2.6 新增页面归入原有菜单组。');
+    expect(items[3]!.text).toBe('8 个菜单名改回经典版叫法。');
+    // 块里第一条就是数字开头：这一版照样分块，不整段退回原文
+    const first = parseReleaseNotes(
+      '【升级注意事项】\n1、7 天内的订单会自动关闭。\n2、别的。',
+    ).current.sections;
+    expect(first.map((s) => s.items.map((i) => i.text))).toEqual([
+      ['7 天内的订单会自动关闭。', '别的。'],
+    ]);
+  });
+
   it.each([
     ['块标题前面有开场白', '这一版修了几个问题：\n【问题修复】\n1. 修好了。'],
     [
@@ -170,6 +198,66 @@ describe('更新说明按四块解析', () => {
     expect(r.history[0]!.sections.map((s) => s.title)).toEqual(['问题修复']);
     expect(r.history[1]!.sections).toEqual([]);
     expect(r.history[1]!.raw).toBe('老格式的字');
+  });
+});
+
+describe('跨版本升级时中间跳过的版本（分隔线上写的、比当前版本新的）', () => {
+  // 2.6.0.1 的说明：分隔线后面依次是 2.6.0.0、2.5.0.5、2.5.0.4……
+  const notes = [
+    '【问题修复】',
+    '1、这一版的修复。',
+    '2、从 2.5.x 或更早版本直接升级的，请一并查看下方 2.6.0.0 的升级注意事项。',
+    '',
+    '—— 以下是 2.6.0.0 的内容 ——',
+    '【升级注意事项】',
+    '1、升级后第一个 10 分钟整点会关掉放了 7 天以上的线下充值单。',
+    '',
+    '—— 以下是 2.5.0.5 的内容 ——',
+    '【问题修复】',
+    '1、甲。',
+    '',
+    '—— 以下是 2.5.0.4 的内容 ——',
+    '【问题修复】',
+    '1、乙。',
+    '',
+    '—— 以下是 2.5.0.0、2.5.0.1 的内容，从 2.4 直接升上来的请一并看 ——',
+    '【2.5.0.1 新增】',
+    '- 丙',
+  ].join('\n');
+
+  it('2.5.0.3 直接升：跳过了 2.6.0.0、2.5.0.5、2.5.0.4（按说明里的先后）', () => {
+    expect(skippedVersions(notes, '2.5.0.3')).toEqual([
+      '2.6.0.0',
+      '2.5.0.5',
+      '2.5.0.4',
+    ]);
+  });
+
+  it('从上一版升（2.6.0.0 → 2.6.0.1）：没有跳过的', () => {
+    expect(skippedVersions(notes, '2.6.0.0')).toEqual([]);
+  });
+
+  it('一条分隔线上写了几个版本的，比当前版本新的都算；按数字比（2.5.0.10 比 2.5.0.9 新）', () => {
+    expect(skippedVersions(notes, '2.4.3')).toEqual([
+      '2.6.0.0',
+      '2.5.0.5',
+      '2.5.0.4',
+      '2.5.0.0',
+      '2.5.0.1',
+    ]);
+    expect(
+      skippedVersions(
+        '【优化】\n1、甲\n\n—— 以下是 2.5.0.10 的内容 ——\n乙',
+        '2.5.0.9',
+      ),
+    ).toEqual(['2.5.0.10']);
+  });
+
+  it('没有历史、当前版本认不出来（dev）、空说明：没有跳过的', () => {
+    expect(skippedVersions('【优化】\n1、甲', '2.5.0.3')).toEqual([]);
+    expect(skippedVersions(notes, 'dev')).toEqual([]);
+    expect(skippedVersions('', '2.5.0.3')).toEqual([]);
+    expect(skippedVersions(null, '2.5.0.3')).toEqual([]);
   });
 });
 

@@ -133,7 +133,8 @@ function knownType(v: unknown) {
   return approvalKindEnabled(s) ? s : '';
 }
 const where = reactive({
-  dates: [] as string[],
+  // 日期框点 × 清空时 Element Plus 给的是 null，不是空数组
+  dates: [] as null | string[],
   keyword: '',
   mine: route.query.mine === '1',
   status: (route.query.status as string) ?? 'pending',
@@ -159,14 +160,15 @@ const columns = computed<Columns>(() => [
 ]);
 
 const datasource: DatasourceFunction = async ({ limit, page }) => {
+  const dates = where.dates ?? [];
   try {
     const d = await listApprovals({
-      end_time: where.dates[1],
+      end_time: dates[1],
       keyword: where.keyword.trim(),
       limit,
       mine: where.mine ? 1 : undefined,
       page,
-      start_time: where.dates[0],
+      start_time: dates[0],
       status: where.mine ? undefined : where.status,
       tenant_id: Number(where.tenant_id) || undefined,
       type: where.type || undefined,
@@ -184,7 +186,7 @@ const datasource: DatasourceFunction = async ({ limit, page }) => {
       !where.type &&
       !where.keyword &&
       !where.tenant_id &&
-      where.dates.length === 0
+      dates.length === 0
     ) {
       setApprovalBadge(d.count);
     }

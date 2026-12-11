@@ -13,8 +13,10 @@
 package httpx
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -110,4 +112,17 @@ func ReadLimited(r io.Reader, max int64) ([]byte, error) {
 		max = DefaultMaxRespBytes
 	}
 	return io.ReadAll(io.LimitReader(r, max))
+}
+
+// StripURLError 剥掉 *url.Error 外壳，只留底层原因（超时、连接被重置、DNS 出错……）。
+//
+// *url.Error.Error() 会把完整请求地址拼进文本，查询串原样保留。协议规定凭据只能放在查询串里的
+// （公众号网页授权的 AppSecret、易支付查单的商户 key），这条错误一旦被包装往上抛，就会进日志、
+// 甚至回给客户（cr-1210 pay-04 / pay-07）。传输层出错时先过一遍这个再包装。
+func StripURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err
+	}
+	return err
 }

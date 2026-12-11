@@ -29,4 +29,6 @@ const (
 	ServiceInstanceNotSuspended  = 60524 // 服务实例未处于暂停状态
 	VMSpecsNotConfigurable       = 60525 // 该商品未配置可变更的规格
 	SpecComboNotAllowed          = 60526 // 所选配置组合不可用（违反商品的组合规则）
+	AdminRenewInProgress         = 60527 // 这台机器上一次手工续费还没做完（防重复提交）
+	AdminRenewExpiryChanged      = 60528 // 后台手工续费带的到期日和库里不一致（可能刚刚已经续过）
 )

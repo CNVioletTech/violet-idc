@@ -938,11 +938,17 @@
   };
   /** 现在这一页是按什么筛出来的（「选中筛选出的全部」照它取，不看筛选框里后来又改了什么） */
   let loadedQuery: Record<string, unknown> = {};
+  /**
+   * 第几次取数。表格同时发出的几次取数只认最后一次（先发的后到就丢掉），
+   * loadedQuery 也只认最后一次的，不然晚到的旧结果会把它改回旧筛选，「选中筛选出的全部」就按旧筛选取了
+   */
+  let listSeq = 0;
   const datasource: DatasourceFunction = async ({ page, limit }) => {
     const query = listQuery();
+    const seq = ++listSeq;
     try {
       const d = await adminListProducts({ page, limit, ...query });
-      loadedQuery = query;
+      if (seq === listSeq) loadedQuery = query;
       return d;
     } catch (e: any) {
       KitMessage.error(e.message);

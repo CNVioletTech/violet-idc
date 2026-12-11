@@ -71,8 +71,11 @@ const SEPARATOR = /^\s*(?:[—–-]{2,}|—)\s*(以下是.*?)\s*[—–-]*\s*$/;
 const HEADING = /^【(新增功能|问题修复|优化|升级注意事项)】$/;
 /** 别的【…】开头的行：老格式的块标题（【2.5.0.2 新增】），见到就整段按原文 */
 const OTHER_HEADING = /^【[^】]*】/;
-/** 条目：「1、」（推荐）「1. 」「1．」，点后面紧跟数字的（2.5.0.3）不算 */
-const ITEM = /^(\d{1,3})\s*[.．、](?!\d)\s*(.*)$/;
+/**
+ * 条目：「1、」（推荐）「1. 」「1．」。只有半角点后面紧跟数字的（2.5.0.3 开头的一行）不算；
+ * 顿号、全角点后面紧跟数字的照样是条目（「3、2.6 新增的页面…」「4、8 个菜单名…」）
+ */
+const ITEM = /^(\d{1,3})\s*(?:[．、]|\.(?!\d))\s*(.*)$/;
 
 const KIND_OF: Record<string, NoteKind> = Object.fromEntries(
   NOTE_KINDS.map((k) => [k.title, k.kind]),
@@ -135,6 +138,44 @@ export function parseReleaseNotes(notes?: null | string): ParsedNotes {
   }
   const [first, ...rest] = parts.map((p) => segment(p.lines, p.title));
   return { current: first!, history: rest.filter((s) => s.raw) };
+}
+
+/** 版本号开头的数字段（2.5.0.3 → [2, 5, 0, 3]）；开头不是数字的（dev）认不出，返回 null */
+function versionParts(v: string): null | number[] {
+  const m = /^\s*v?(\d+(?:\.\d+)*)/.exec(v);
+  return m ? m[1]!.split('.').map(Number) : null;
+}
+
+/** a 比 b 新吗：按点分的数字逐段比（2.5.0.10 比 2.5.0.9 新），短的后面补 0 */
+function newerThan(a: number[], b: number[]): boolean {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+/**
+ * 跨版本升级时中间跳过的版本：更新说明里分隔线上写的版本号（「以下是 2.6.0.0 的内容」
+ * 「以下是 2.5.0.0、2.5.0.1 的内容…」，至少三段的才算版本号），比当前版本新的那些，按说明里的先后。
+ * 这些版本的「升级注意事项」只在完整更新日志里（弹窗只放这一版的）。当前版本认不出来（dev）时返回空。
+ */
+export function skippedVersions(
+  notes: null | string | undefined,
+  current: string,
+): string[] {
+  const cur = versionParts(current ?? '');
+  if (!cur) return [];
+  const out: string[] = [];
+  for (const seg of parseReleaseNotes(notes).history) {
+    for (const m of seg.title.matchAll(/\d+(?:\.\d+){2,}/g)) {
+      const v = m[0];
+      if (!out.includes(v) && newerThan(v.split('.').map(Number), cur)) {
+        out.push(v);
+      }
+    }
+  }
+  return out;
 }
 
 /** 条目文字拆成「普通字 / 网址」几段，网址做成链接（只认 http、https） */

@@ -179,6 +179,13 @@ func Logs(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	page, limit := pageArgs(c)
+	// 用户端（/api/v1/service-instances/:id/logs）：只给当前主人名下的记录、白名单字段，
+	// 管理员的名字、IP、请求参数、渠道原话都不给。instanceOf 已校验 si 归当前租户。
+	if !service_instance_service.IsAdminOps(ctx) {
+		list, total := service_instance_service.ListClientActionLogs(ctx, si.Id, si.TenantId, page, limit)
+		utils.SuccessPage(ctx, c, code.Success, total, list)
+		return
+	}
 	list, total := service_instance_service.ListActionLogs(ctx, si.Id, page, limit)
 	if list == nil {
 		list = []entity.InstanceActionLog{}

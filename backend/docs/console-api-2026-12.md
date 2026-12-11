@@ -242,9 +242,9 @@ multipart，字段 `file`。返回附件对象。只有能回复工单的角色�
 | 字段 | 说明 |
 |---|---|
 | `action` | 原始动作名（`资源.动词`）；`action_label` 是中文名，没有对应中文时等于 `action` |
-| `result` | `ok` / `fail`；失败时 `error` 是原因 |
+| `result` | `ok` / `fail`；失败时 `error` 是原因（平台管理员的操作只给业务文案，比如「操作执行失败」，不给渠道原话；其它的去掉了地址和 IP） |
 | `actor` | 平台管理员显示为「平台管理员」、`ip` 为空；系统动作显示「系统」或渠道名称 |
-| `params` | 请求参数（密码类字段已打码为 `***`） |
+| `params` | 请求参数（密码类字段已打码为 `***`）；平台管理员的操作为空对象；系统动作只给 `transfer_no`、`voided_invoice_ids`、`status`、`billing_state`、`public_ip` |
 | `instance.owned` | 实例现在还在本客户名下。已转走的只留 `id`，`name` / `instance_no` 为空 |
 
 ### 3.2 `GET /api/v1/instance-activities/groups` 操作类型
@@ -276,7 +276,9 @@ multipart，字段 `file`。返回附件对象。只有能回复工单的角色�
 
 ### 3.3 单台实例的日志
 
-`GET /api/v1/service-instances/:id/logs` 仍可用（返回原始记录）。本次修了它的越权：此前不校验实例归属。
+`GET /api/v1/service-instances/:id/logs` 仍可用。本次修了它的越权：此前不校验实例归属。
+
+2.6.0.2 起只返回这台实例在当前主人名下的记录（过户前原主人的记录不给），字段只有 `id`、`created_at`、`action`、`result`、`error`、`actor_type`、`actor_id`、`actor_name`、`ip`、`duration_ms`。平台管理员的操作 `actor_name` 为「平台管理员」、`actor_id` 为 0、`ip` 为空，`error` 只给业务文案；不再返回 `params`、`tenant_id`、`task_id`、`service_instance_id`。
 
 ### 3.4 错误码
 

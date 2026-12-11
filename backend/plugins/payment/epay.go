@@ -54,7 +54,7 @@ func (epayPlugin) Manifest() plugin.Manifest {
 					{Value: "wxpay", Label: "微信"},
 					{Value: "qqpay", Label: "QQ 钱包"},
 				}},
-			{Key: "notify_url", Label: "异步回调地址", Type: plugin.FieldText, Help: "留空用平台默认 /api/v1/payments/epay/notify（需公网可达）"},
+			{Key: "notify_url", Label: "异步回调地址", Type: plugin.FieldText, Help: "留空用 https://本站域名/api/v1/payments/epay/notify（本站域名取配置文件的 APP_LICENSE_DOMAIN，没配就必须在这里填；需公网可达）"},
 			{Key: "return_url", Label: "同步跳转地址", Type: plugin.FieldText},
 		},
 	}
@@ -102,7 +102,10 @@ func (p epayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentRequest
 	}
 	notify := strings.TrimSpace(c["notify_url"])
 	if notify == "" {
-		notify = req.NotifyURL // 插件配置优先，调用方推导的地址兜底
+		notify = strings.TrimSpace(req.NotifyURL) // 插件配置优先，调用方按本站域名拼的地址兜底
+	}
+	if notify == "" {
+		return nil, errNoNotifyURL("易支付：", "epay")
 	}
 	amount, err := chargeIn(ctx, req, "CNY", "易支付")
 	if err != nil {
@@ -130,12 +133,8 @@ func (p epayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentRequest
 		}
 	}
 	// 回调地址落日志：付了钱不到账时，第一件事就是看易支付会往哪儿回调
-	// （按请求域名推导的地址在反代没传 Host / 协议头时会是内网地址或 http）
-	if notify == "" {
-		hlog.CtxWarnf(ctx, "epay: 建单 out_trade_no=%s 没有回调地址（插件配置和请求域名都推不出来），付款后不会自动到账", req.OutTradeNo)
-	} else {
-		hlog.CtxInfof(ctx, "epay: 建单 out_trade_no=%s money=%s notify_url=%s", req.OutTradeNo, amount, notify)
-	}
+	// （按本站域名拼的地址，协议取反代头，反代没传协议头时会是 http）
+	hlog.CtxInfof(ctx, "epay: 建单 out_trade_no=%s money=%s notify_url=%s", req.OutTradeNo, amount, notify)
 	return fill(&plugin.PaymentResult{PayURL: base + "/submit.php?" + q.Encode()}, amount, "CNY"), nil
 }
 
@@ -215,12 +214,13 @@ func (p epayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.Payme
 	reqURL := base + "/api.php?" + q.Encode()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("epay query: %w", httpx.StripURLError(err))
 	}
 	// 不跟随重定向：查询 URL 的 query 里带着商户 key，302 会把整条 URL 送走
 	resp, err := (&http.Client{Timeout: 15 * time.Second, CheckRedirect: httpx.NoRedirect}).Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("epay query: %w", err)
+		// 只留底层原因：*url.Error 带着完整地址，查询串里有商户 key（cr-1210 pay-07）
+		return nil, fmt.Errorf("epay query: %w", httpx.StripURLError(err))
 	}
 	defer resp.Body.Close()
 	data, _ := httpx.ReadLimited(resp.Body, httpx.DefaultMaxRespBytes)

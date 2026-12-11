@@ -18,6 +18,8 @@ package service_instance_service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -34,6 +36,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -62,6 +65,18 @@ var taskWorkerID = func() string {
 	h, _ := os.Hostname()
 	return h + "#" + strconv.Itoa(os.Getpid())
 }()
+
+// newClaimToken 一次认领独有的令牌（写进 locked_by）：进程标识 + 随机串。
+// 只用进程标识不够：同一进程里各轮执行器、各次立即执行都是同一个值，认不出「这条任务还归不归这一次认领」。
+func newClaimToken() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	id := taskWorkerID
+	if len(id) > 100 { // locked_by 是 varchar(128)
+		id = id[:100]
+	}
+	return id + "#" + hex.EncodeToString(b[:])
+}
 
 // TaskActor 任务/日志的操作人。
 type TaskActor struct {
@@ -121,9 +136,75 @@ const noOtherRunningSQL = `NOT EXISTS (SELECT 1 FROM provision_tasks o
 	                WHERE o.service_instance_id = provision_tasks.service_instance_id
 	                  AND o.status = 'running' AND o.id <> provision_tasks.id)`
 
+// taskClaimLockSQL 所有认领（立即执行的 kickTask、每分钟的执行器、各副本）排队用的事务级咨询锁（upgrade-01）。
+// 规则 4 靠认领语句里的 noOtherRunningSQL，但两条认领语句同时执行时，NOT EXISTS 看到的都是对方提交之前的数据，
+// 同一台机器的两条任务会被同时认领、并发执行（两条续费同步各按同一个上游到期日补差额，上游被多续）。
+// 认领语句在拿到这把锁之后才开始（READ COMMITTED 下每条语句重新取快照），一定看得见前一个认领已提交的 running。
+// 认领只是一条 UPDATE，排队的代价很小；执行不在锁里。
+const taskClaimLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('provision_task_claim', 0))`
+
+var (
+	// taskClaimLockTimeout 认领事务等锁的上限（测试会调短）。
+	taskClaimLockTimeout = 5 * time.Second
+	// taskClaimIdleTimeout 认领事务空闲的上限：拿着认领锁的事务卡住时由服务端断开（测试会调短）。
+	taskClaimIdleTimeout = 30 * time.Second
+)
+
+// lockTaskClaims 认领事务的开头：先给这个事务设两个超时，再排队拿认领锁。
+//
+// 认领锁是全站一把（所有副本、每分钟的执行器、每次立即执行都排在它后面），不设超时的话，持锁的事务一旦卡住
+// （连接静默断开：跨机网络抖断、虚拟机暂停，服务端收不到 FIN，要等 TCP 保活约 2 小时才释放），全站认领停摆，
+// 每分钟的执行器各占一个连接排队，约 20 分钟占满连接池，整个进程都卡住（2.6.0.2 exec 路复核）。
+//   - lock_timeout：等锁（以及认领语句等行锁）最多 taskClaimLockTimeout，拿不到这一轮就放弃、把连接还回去；
+//     正常的认领只是一条 UPDATE，排队是毫秒级，碰不到这个上限；立即执行放弃了也有每分钟的执行器兜底。
+//   - idle_in_transaction_session_timeout：这个事务拿着锁空闲超过 taskClaimIdleTimeout，服务端直接断开会话、释放锁，
+//     不用等 TCP 保活。
+//
+// 不用 pg_try_advisory_xact_lock「拿不到就跳过」：各副本的执行器都在每分钟第 0 秒触发，正常情况下也常撞在一起，
+// 一撞就整轮跳过、立即执行也落空，任务要多等一分钟；等几秒的上限既不丢轮次，也不会一直挂着。
+// 两个设置都是 set_config(..., true)，只在这个事务里生效。
+func lockTaskClaims(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $2, true)`,
+		strconv.FormatInt(taskClaimLockTimeout.Milliseconds(), 10)+"ms", strconv.FormatInt(taskClaimIdleTimeout.Milliseconds(), 10)+"ms"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, taskClaimLockSQL); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" { // lock_not_available
+			return fmt.Errorf("认领锁 %v 内没拿到（有别的认领事务卡住了），这一轮先不认领: %w", taskClaimLockTimeout, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// claimTx 在认领锁下执行一条认领语句（UPDATE … RETURNING *），提交以后返回认领到的任务。
+func claimTx(ctx context.Context, sql string, args ...any) ([]entity.ProvisionTask, error) {
+	tx, err := globals.DB.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockTaskClaims(ctx, tx); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := pgx.CollectRows(rows, postgres.RowToStructByNameLax[entity.ProvisionTask])
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
 // claimTask 认领一条到期任务（按 id）；抢不到返回 nil。
 func claimTask(ctx context.Context, id int64) *entity.ProvisionTask {
-	rows, err := globals.DB.Pool.Query(ctx, `
+	tasks, err := claimTx(ctx, `
 		UPDATE provision_tasks
 		   SET status = 'running', locked_by = $2, locked_at = NOW(),
 		       started_at = COALESCE(started_at, NOW()), updated_at = NOW()
@@ -132,25 +213,25 @@ func claimTask(ctx context.Context, id int64) *entity.ProvisionTask {
 		   AND (next_run_at IS NULL OR next_run_at <= NOW())
 		   AND attempts < max_attempts
 		   AND `+noOtherRunningSQL+`
-		 RETURNING *`, id, taskWorkerID)
+		 RETURNING *`, id, newClaimToken())
 	if err != nil {
 		hlog.CtxWarnf(ctx, "task: claim %d: %v", id, err)
 		return nil
 	}
-	t, err := pgx.CollectOneRow(rows, postgres.RowToStructByNameLax[entity.ProvisionTask])
-	if err != nil {
+	if len(tasks) == 0 {
 		return nil
 	}
-	return &t
+	return &tasks[0]
 }
 
 // RunProvisionTasks 认领一批到期任务并执行（cron 每分钟调用）。
-// 返回处理条数。多副本安全：SKIP LOCKED + 状态 CAS。
+// 返回处理条数。多副本安全：认领在认领锁下排队（同一台机器不会被两个认领同时拿走，upgrade-01）+ SKIP LOCKED + 状态 CAS；认领写本次独有的令牌，每条执行前按令牌续租，
+// 排在批尾、轮到时已被回收（又被别的一轮接手）的不再执行（renew-01）。
 func RunProvisionTasks(ctx context.Context) int {
 	if globals.DB == nil || globals.DB.Pool == nil {
 		return 0
 	}
-	rows, err := globals.DB.Pool.Query(ctx, `
+	tasks, err := claimTx(ctx, `
 		WITH due AS (
 		    SELECT id FROM provision_tasks
 		     WHERE status IN ('queued', 'failed', 'polling')
@@ -164,14 +245,9 @@ func RunProvisionTasks(ctx context.Context) int {
 		   SET status = 'running', locked_by = $1, locked_at = NOW(),
 		       started_at = COALESCE(t.started_at, NOW()), updated_at = NOW()
 		  FROM due WHERE t.id = due.id
-		RETURNING t.*`, taskWorkerID)
+		RETURNING t.*`, newClaimToken())
 	if err != nil {
 		hlog.CtxErrorf(ctx, "task runner: claim batch: %v", err)
-		return 0
-	}
-	tasks, err := pgx.CollectRows(rows, postgres.RowToStructByNameLax[entity.ProvisionTask])
-	if err != nil {
-		hlog.CtxErrorf(ctx, "task runner: scan batch: %v", err)
 		return 0
 	}
 	// 顺带回收：running 超过执行上限仍未结束的（进程中途死了），放回队列
@@ -191,6 +267,9 @@ func RunProvisionTasks(ctx context.Context) int {
 func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), taskExecTimeout)
 	defer cancel()
+	if !renewTaskLease(ctx, t) {
+		return
+	}
 
 	si := loadInstanceAnyState(ctx, t.ServiceInstanceId)
 	if si == nil {
@@ -263,11 +342,13 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	switch {
 	case err == nil && poll:
 		// 渠道异步执行中：不计失败次数，固定间隔再来
-		if _, e := globals.DB.Pool.Exec(ctx, `
+		if tag, e := globals.DB.Pool.Exec(ctx, `
 			UPDATE provision_tasks SET status = 'polling', next_run_at = NOW() + make_interval(secs => $2),
 			       result = COALESCE(result,'{}'::jsonb) || $3::jsonb, locked_by = '', updated_at = NOW()
-			 WHERE id = $1`, t.Id, int(taskPollInterval.Seconds()), jsonOrEmpty(result)); e != nil {
+			 WHERE id = $1 AND status = 'running' AND locked_by = $4`, t.Id, int(taskPollInterval.Seconds()), jsonOrEmpty(result), t.LockedBy); e != nil {
 			hlog.CtxWarnf(ctx, "task %d: mark polling: %v", t.Id, e)
+		} else if tag.RowsAffected() != 1 {
+			hlog.CtxWarnf(ctx, "task %d: mark polling: 认领已失效，结果没写回", t.Id)
 		}
 	case err == nil:
 		finishTask(ctx, t, entity.TaskStatusSucceeded, result, "")
@@ -283,13 +364,17 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		final := attempts >= t.MaxAttempts
 		next := time.Now().Add(taskBackoff(attempts))
 		// result 只合并不覆盖：轮询超时时要留下本轮的查询时间，phase / external_id 保持原样
-		if _, e := globals.DB.Pool.Exec(ctx, `
+		if tag, e := globals.DB.Pool.Exec(ctx, `
 			UPDATE provision_tasks
 			   SET status = 'failed', attempts = $2, last_error = $3, next_run_at = $4,
 			       finished_at = CASE WHEN $5 THEN NOW() ELSE NULL END,
 			       result = COALESCE(result,'{}'::jsonb) || $6::jsonb, locked_by = '', updated_at = NOW()
-			 WHERE id = $1`, t.Id, attempts, truncateErr(err.Error()), next, final, jsonOrEmpty(result)); e != nil {
+			 WHERE id = $1 AND status = 'running' AND locked_by = $7`, t.Id, attempts, truncateErr(err.Error()), next, final, jsonOrEmpty(result), t.LockedBy); e != nil {
 			hlog.CtxWarnf(ctx, "task %d: mark failed: %v", t.Id, e)
+		} else if tag.RowsAffected() != 1 {
+			// 认领已失效（被回收后由别的执行者接手）：结果以接手的那次为准，这里不再记次数、不告警
+			hlog.CtxWarnf(ctx, "task %d (%s si=%d): 认领已失效，这次的失败没写回: %v", t.Id, t.Verb, si.Id, err)
+			return
 		}
 		hlog.CtxErrorf(ctx, "task %d (%s si=%d) attempt %d/%d failed: %v", t.Id, t.Verb, si.Id, attempts, t.MaxAttempts, err)
 		switch t.Verb {
@@ -360,15 +445,39 @@ func onProvisionFinalFailure(ctx context.Context, si *entity.ServiceInstance, t 
 		si.Id, t.OrderId, t.Id, reason)
 }
 
+// finishTask 按认领令牌写回结束状态（renew-01）：认领已失效的不写，结果以接手的那次为准。
 func finishTask(ctx context.Context, t *entity.ProvisionTask, status string, result map[string]any, errMsg string) {
-	if _, err := globals.DB.Pool.Exec(ctx, `
+	tag, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE provision_tasks
 		   SET status = $2::text, attempts = attempts + CASE WHEN $2::text = 'succeeded' THEN 1 ELSE 0 END,
 		       result = COALESCE(result,'{}'::jsonb) || $3::jsonb, last_error = $4,
 		       finished_at = NOW(), locked_by = '', updated_at = NOW()
-		 WHERE id = $1`, t.Id, status, jsonOrEmpty(result), truncateErr(errMsg)); err != nil {
+		 WHERE id = $1 AND status = 'running' AND locked_by = $5`, t.Id, status, jsonOrEmpty(result), truncateErr(errMsg), t.LockedBy)
+	if err != nil {
 		hlog.CtxWarnf(ctx, "task %d: finish(%s): %v", t.Id, status, err)
+	} else if tag.RowsAffected() != 1 {
+		hlog.CtxWarnf(ctx, "task %d: finish(%s): 认领已失效，结果没写回", t.Id, status)
 	}
+}
+
+// renewTaskLease 执行前按认领令牌续一次租：locked_at 改成开始执行的时刻（renew-01）。
+// 执行器整批认领、一条一条执行，排在后面的任务轮到时可能已被当成残留回收（认领超过 12 分钟）、
+// 又被别的一轮认领执行；这时库里的 locked_by 已不是这次认领的令牌，续不上就不执行——
+// 以前照样执行，续费同步两边并发、上游被续两期，开通在通用上游开出第二台。
+// 续上以后回收阈值从开始执行算起，「执行上限 10 分钟 < 回收阈值 12 分钟」才成立。
+func renewTaskLease(ctx context.Context, t *entity.ProvisionTask) bool {
+	tag, err := globals.DB.Pool.Exec(ctx, `
+		UPDATE provision_tasks SET locked_at = NOW(), updated_at = NOW()
+		 WHERE id = $1 AND status = 'running' AND locked_by = $2`, t.Id, t.LockedBy)
+	if err != nil {
+		hlog.CtxWarnf(ctx, "task %d: renew lease: %v", t.Id, err)
+		return false
+	}
+	if tag.RowsAffected() != 1 {
+		hlog.CtxInfof(ctx, "task %d (%s si=%d): 认领已失效（已被回收或由别的执行者接手），这次不执行", t.Id, t.Verb, t.ServiceInstanceId)
+		return false
+	}
+	return true
 }
 
 func jsonOrEmpty(m map[string]any) string {

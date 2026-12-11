@@ -46,8 +46,13 @@ vi.mock('@vben/stores', () => ({
   useUserStore: () => ({ userInfo: { roles: ['super_admin'] } }),
 }));
 vi.mock('#/console/edition', () => ({
-  edition: { versionLabel: '' },
-  loadEdition: vi.fn(),
+  edition: {
+    edition: 'pro',
+    packageName: 'smart-pro-2.5.0.2',
+    version: '2.5.0.2',
+    versionLabel: '',
+  },
+  loadEdition: vi.fn(async () => {}),
 }));
 vi.mock('@/store/modules/update', () => ({
   useUpdateStore: () => ({ refresh: vi.fn(), stale: false }),
@@ -65,15 +70,17 @@ vi.mock('@/api/smart/backup', () => ({
 }));
 const api = vi.hoisted(() => ({
   check: vi.fn(),
+  progress: vi.fn(),
+  rollback: vi.fn(),
   start: vi.fn(async () => ({ started: true })),
 }));
 vi.mock('@/api/smart/update', () => ({
   CHANNEL_LABELS: { beta: '开发版', stable: '稳定版' },
   checkUpdate: api.check,
   getServerBuild: vi.fn(),
-  getUpdateProgress: vi.fn(),
+  getUpdateProgress: api.progress,
   humanSize: (n: number) => String(n),
-  rollbackUpdate: vi.fn(),
+  rollbackUpdate: api.rollback,
   setUpdateChannel: vi.fn(),
   startUpdate: api.start,
 }));
@@ -231,6 +238,15 @@ describe('从「新版本发布」弹窗点进来', () => {
     expect(api.start).toHaveBeenCalledWith({ backup: true, upload_oss: false });
   });
 
+  it('点了「立即升级」：更新日志里的历史也直接展开（跨版本升级时中间版本的升级注意事项要看得到）', async () => {
+    setUpdateIntent('upgrade');
+    const el = await open();
+    expect(confirmDialog()).not.toBeNull();
+    const card = el.querySelector('#update-log')!;
+    expect(card.querySelectorAll('.rn-seg--history').length).toBe(2);
+    expect(card.textContent).toContain('【2.5.0.2 新增】');
+  });
+
   it('只弹一次：再打开（刷新）这一页不再弹确认', async () => {
     setUpdateIntent('upgrade');
     await open();
@@ -269,5 +285,138 @@ describe('从「新版本发布」弹窗点进来', () => {
     expect(card.querySelectorAll('.rn-seg--history').length).toBe(2);
     expect(card.textContent).toContain('【2.5.0.2 新增】');
     expect(confirmDialog()).toBeNull();
+  });
+});
+
+describe('检查更新失败（商业版连不上更新 / 授权服务器时后端直接报错）', () => {
+  const lastOk = {
+    at: '2026-12-10 21:00:00',
+    backup: '/opt/smart/smart.bak-2.5.0.1',
+    message: '已升级到当前版本，可回滚到备份',
+    ok: true,
+    version: '2.5.0.2',
+  };
+  const buttons = (el: Element) =>
+    [...el.querySelectorAll('button')].map((b) => b.textContent!.trim());
+
+  it('页面不是一张空卡片：说明检查失败，「检查更新」能重试，上次升级（回滚）和数据库备份照常在', async () => {
+    api.check.mockReset();
+    api.check.mockRejectedValue(new Error('连接更新服务器失败'));
+    api.progress.mockResolvedValue({
+      last: lastOk,
+      phase: '',
+      progress: { downloaded: 0, message: '', stage: '', total: 0 },
+      running: false,
+    });
+    const el = await open();
+    const text = el.textContent!;
+    expect(text).toContain('检查更新失败');
+    expect(text).toContain('连接更新服务器失败');
+    expect(text).not.toContain('已是最新版本');
+    // 当前版本照样写出来（从 /site/version 来）
+    expect(text).toContain('2.5.0.2');
+    expect(buttons(el)).toContain('检查更新');
+    // 上次升级、回滚
+    expect(text).toContain('上次升级');
+    expect(buttons(el)).toContain('回滚');
+    // 当前跑的就是上次升到的版本：不该提示「需要重启」
+    expect(text).not.toContain('需要重启服务才能生效');
+    // 数据库备份
+    expect(text).toContain('数据库备份');
+    expect(buttons(el).some((b) => b.includes('立即备份'))).toBe(true);
+  });
+
+  it('点「检查更新」重试，这次成功了：照常显示新版本，失败的说明不见了', async () => {
+    api.check.mockReset();
+    api.check.mockRejectedValueOnce(new Error('连接更新服务器失败'));
+    api.check.mockImplementation(async () => check());
+    api.progress.mockResolvedValue({
+      last: lastOk,
+      phase: '',
+      progress: { downloaded: 0, message: '', stage: '', total: 0 },
+      running: false,
+    });
+    const el = await open();
+    expect(el.textContent).toContain('检查更新失败');
+    (
+      [...el.querySelectorAll('button')].find(
+        (b) => b.textContent!.trim() === '检查更新',
+      ) as HTMLElement
+    ).click();
+    await settle();
+    expect(el.textContent).not.toContain('检查更新失败');
+    expect(el.textContent).toContain('发现新版本');
+  });
+
+  it('以前检查成功过、这次重试失败：照旧留着上次的结果，只弹一条错', async () => {
+    const el = await open();
+    expect(el.textContent).toContain('发现新版本');
+    api.check.mockRejectedValueOnce(new Error('连接更新服务器失败'));
+    (
+      [...el.querySelectorAll('button')].find(
+        (b) => b.textContent!.trim() === '检查更新',
+      ) as HTMLElement
+    ).click();
+    await settle();
+    expect(el.textContent).toContain('发现新版本');
+    expect(el.textContent).not.toContain('检查更新失败');
+  });
+});
+
+describe('回滚（上次升级卡片里）', () => {
+  const withBackup = () =>
+    api.check.mockImplementation(async () =>
+      check(release({ has_update: false }), {
+        info: { has_update: false },
+        last: {
+          at: '2026-12-10 21:00:00',
+          backup: '/opt/smart/smart.bak-2.5.0.1',
+          message: '已升级到当前版本，可回滚到备份',
+          ok: true,
+          version: '2.5.0.2',
+        },
+      }),
+    );
+  const rollbackButton = (el: Element) =>
+    [...el.querySelectorAll('button')].find(
+      (b) => b.textContent!.trim() === '回滚',
+    ) as HTMLElement;
+  /** 点「回滚」弹出的确认框（el-popconfirm 挂在 body 上） */
+  const popconfirm = () =>
+    [...document.querySelectorAll<HTMLElement>('.el-popconfirm')].find((p) =>
+      p.textContent!.includes('确认回滚到升级前的版本'),
+    ) ?? null;
+
+  it('确认框写明：跨版本回滚要先照升级说明跑回滚 SQL', async () => {
+    withBackup();
+    const el = await open();
+    rollbackButton(el).click();
+    await settle();
+    const box = popconfirm();
+    expect(box).not.toBeNull();
+    expect(box!.textContent).toContain('跨版本回滚');
+    expect(box!.textContent).toContain('先照升级说明跑回滚 SQL');
+  });
+
+  it('后端拒绝（比如跨版本回滚）：后端的报错原样显示在弹框里，要点「知道了」才关，不是一闪而过', async () => {
+    withBackup();
+    const reason =
+      '不能在线回滚到 2.5.0.1：跨版本回滚要先停服务、照升级说明跑回滚 SQL（docs/lifecycle_rollback.sql），再手工换回旧程序。';
+    api.rollback.mockRejectedValue(new Error(reason));
+    const el = await open();
+    rollbackButton(el).click();
+    await settle();
+    (
+      [...popconfirm()!.querySelectorAll('button')].find(
+        (b) => b.textContent!.trim() === '确定' || b.textContent!.trim() === 'Yes',
+      ) as HTMLElement
+    ).click();
+    await settle();
+    expect(api.rollback).toHaveBeenCalledTimes(1);
+    const box = document.querySelector('.el-message-box') as HTMLElement;
+    expect(box).not.toBeNull();
+    expect(box.querySelector('.el-message-box__message')!.textContent).toBe(
+      reason,
+    );
   });
 });

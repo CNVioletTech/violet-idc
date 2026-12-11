@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alipay"
@@ -66,6 +67,9 @@ func (o alipayOrder) precreate(ctx context.Context) (*plugin.PaymentResult, erro
 	pc.TotalAmount = o.amount
 	pc.ProductCode = o.precreateProductCode
 	pc.AppAuthToken = o.token
+	// 码的有效期定死成 FreshCodeTTL：订单服务在这之内同一订单再点回同一张码，过了才申请新码、关旧码；
+	// 网关这边同时到期，旧码就不会在本地换了新码以后还能付（cr-1210 pay-02）
+	pc.TimeoutExpress = fmt.Sprintf("%dm", int(plugin.FreshCodeTTL/time.Minute))
 	rsp, err := o.c.TradePreCreate(ctx, pc)
 	if err != nil {
 		return nil, fmt.Errorf("支付宝扫码下单失败：%w", err)
@@ -116,7 +120,7 @@ func (alipayPlugin) Manifest() plugin.Manifest {
 		{Key: "private_key", Label: "应用私钥", Type: plugin.FieldTextarea, Required: true, Secret: true},
 		{Key: "alipay_public_key", Label: "支付宝公钥", Type: plugin.FieldTextarea, Required: true, Secret: true},
 		{Key: "gateway_url", Label: "网关地址", Type: plugin.FieldText, Default: "https://openapi.alipay.com/gateway.do"},
-		{Key: "notify_url", Label: "异步回调地址", Type: plugin.FieldText, Help: "须公网可达，如 https://域名/api/v1/payments/alipay/notify"},
+		{Key: "notify_url", Label: "异步回调地址", Type: plugin.FieldText, Help: "须公网可达，如 https://域名/api/v1/payments/alipay/notify；留空用配置文件里的本站域名（APP_LICENSE_DOMAIN）拼，没配就必须在这里填"},
 		{Key: "return_url", Label: "同步跳转地址", Type: plugin.FieldText},
 	}
 	for _, d := range alipayProducts {
@@ -167,7 +171,7 @@ func precreateProductCode(cfg map[string]string) string {
 const alipayInWechatHint = "微信里打不开支付宝付款页面。请点右上角「···」，选择「在浏览器打开」，在浏览器里重新点付款。"
 
 // PlanPayment 按设备场景在勾选的产品里挑一个（plugin.PaymentPlanner）。
-// 当面付同一单号不能重复申请二维码：标 Fresh，订单每次发起都新建支付单。
+// 当面付同一单号不能重复申请二维码：标 Fresh，订单服务记下这次的码，有效期内同一订单再点回同一张，过期或已关才新建支付单。
 //
 // 微信里挑到的是跳转类产品（电脑网站 / 手机网站支付，说明没勾当面付）：微信会把支付宝页面拦下来，
 // 跳过去付不了。标 OpenInBrowser，调用方不建支付单、回 pay_mode=open_in_browser，
@@ -229,10 +233,13 @@ func (p alipayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentReque
 	if err != nil {
 		return nil, err
 	}
-	// 插件配置优先；没配才用调用方按请求域名推导的地址。两处都空 = 支付宝
-	// 收不到回调地址，用户付完钱订单永远待支付 —— 首次部署最容易踩的坑。
+	// 插件配置优先；没配才用调用方按本站域名拼的地址。两处都空 = 支付宝
+	// 收不到回调地址，用户付完钱订单永远待支付 —— 首次部署最容易踩的坑，直接拒绝下单。
 	if notifyURL == "" {
 		notifyURL = req.NotifyURL
+	}
+	if strings.TrimSpace(notifyURL) == "" {
+		return nil, errNoNotifyURL("支付宝：", "alipay")
 	}
 	if req.ReturnURL != "" {
 		returnURL = req.ReturnURL

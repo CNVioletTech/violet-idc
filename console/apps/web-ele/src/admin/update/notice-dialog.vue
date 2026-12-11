@@ -4,11 +4,12 @@ import type { UpdateCheck } from '#/adm/api/smart/update';
 import { computed } from 'vue';
 
 import { Close } from '@element-plus/icons-vue';
-import { ElButton, ElDialog, ElTag } from 'element-plus';
+import { ElAlert, ElButton, ElDialog, ElTag } from 'element-plus';
 
 import { art } from '#/admin/kit/art';
 import { t } from '#/admin/kit/i18n';
 
+import { skippedVersions } from './release-notes';
 import ReleaseNotes from './release-notes.vue';
 
 /**
@@ -38,6 +39,13 @@ const latestEdition = computed(() => {
   if (info.value?.switch_edition) return t('商业版');
   return info.value?.edition === 'community' ? t('社区版') : '';
 });
+/**
+ * 跨版本升级（2.5.x 直接升 2.6.0.1）时中间跳过的版本：它们的「升级注意事项」（升级后行为会变的地方）
+ * 只在完整更新日志里，弹窗里点名提醒先去看
+ */
+const skipped = computed(() =>
+  skippedVersions(info.value?.notes, props.data.version),
+);
 </script>
 
 <template>
@@ -160,6 +168,21 @@ const latestEdition = computed(() => {
       <div v-if="data.switch_notice" class="un-switch">
         {{ data.switch_notice }}
       </div>
+
+      <ElAlert
+        v-if="skipped.length > 0"
+        :closable="false"
+        class="un-skip"
+        show-icon
+        style="margin-top: 12px"
+        type="warning"
+        :title="
+          t(
+            '从 {v1} 直接升到 {v2}，中间跳过了 {v3}。这些版本的「升级注意事项」不在下面，升级前请先点「查看完整更新日志」看完。',
+            { v1: data.version, v2: info?.version, v3: skipped.join('、') },
+          )
+        "
+      />
 
       <div class="un-title">{{ t('更新内容') }}</div>
       <ReleaseNotes :notes="info?.notes" />

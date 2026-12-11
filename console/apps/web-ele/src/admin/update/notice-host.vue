@@ -22,6 +22,7 @@ import NoticeDialog from './notice-dialog.vue';
  *  - 稍后处理 / 右上角关闭 / Esc：这个版本今天不再弹；
  *  - 查看完整更新日志：去在线更新页，完整的更新说明（含历史）直接展开；
  *  - 立即升级：去在线更新页并弹出原来的升级确认——升级会重启服务，确认这一步不能省。
+ *  后两个也算今天看过，这个版本今天不再弹（不然确认框里点了取消，之后每次刷新都再弹一次）。
  * 要在线更新页做的事交代在 updateIntent 里（见 notice.ts），不放在地址上。
  */
 const route = useRoute();
@@ -47,6 +48,7 @@ function later() {
   open.value = false;
 }
 function go(intent: 'log' | 'upgrade') {
+  if (data.value?.info?.version) rememberLater(data.value.info.version);
   open.value = false;
   setUpdateIntent(intent);
   router.push(UPDATE_PATH);

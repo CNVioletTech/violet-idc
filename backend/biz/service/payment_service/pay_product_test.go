@@ -98,8 +98,10 @@ func (p *planPay) VerifyCallback(context.Context, plugin.CallbackData) (*plugin.
 func (p *planPay) Refund(context.Context, plugin.RefundRequest) (string, error) {
 	return "", errors.New("unused")
 }
+
+// Query 网关那边一律没付（码过期 / 交易已关）：复用的单下单失败时订单服务先查单，没付才换新单。
 func (p *planPay) Query(context.Context, string) (*plugin.PaymentQueryResult, error) {
-	return nil, errors.New("unused")
+	return &plugin.PaymentQueryResult{Paid: false}, nil
 }
 
 // browserPay 假的「微信里只能跳转」渠道（像没勾当面付的支付宝）：微信里标 OpenInBrowser，别处给跳转地址。
@@ -129,6 +131,7 @@ func TestPayProducts_SceneOAuthReuse(t *testing.T) {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
 	t.Cleanup(globals.Close)
+	withSiteDomain(t, "idc.example.com") // 回调地址按本站域名拼；测试渠道是外部插件，拼不出会拒绝下单
 	ctx := context.Background()
 	pool := globals.DB.Pool
 	prevPM := globals.PluginManager
@@ -328,15 +331,15 @@ func TestPayProducts_SceneOAuthReuse(t *testing.T) {
 		}
 	})
 
-	t.Run("订单·Fresh 产品（当面付）每次都新建支付单，旧的关掉", func(t *testing.T) {
+	t.Run("订单·Fresh 产品（当面付）码有效期内再点回同一张码，不再申请新码", func(t *testing.T) {
 		oid := newOrder()
 		r1 := pay(oid, "", "", "alipay", "")
 		r2 := pay(oid, "", "", "alipay", "")
-		if r1.PayMode != plugin.PayModeQRCode || r1.PaymentNo == r2.PaymentNo {
-			t.Fatalf("当面付不复用：%s / %s", r1.PaymentNo, r2.PaymentNo)
+		if r1.PayMode != plugin.PayModeQRCode || r1.PaymentNo != r2.PaymentNo || r1.QrContent != r2.QrContent {
+			t.Fatalf("当面付码还有效时应回同一张：%s / %s", r1.PaymentNo, r2.PaymentNo)
 		}
-		if statusOf(r1.PaymentNo) != 3 || statusOf(r2.PaymentNo) != 0 {
-			t.Fatalf("旧单关、新单待支付：%d %d", statusOf(r1.PaymentNo), statusOf(r2.PaymentNo))
+		if statusOf(r1.PaymentNo) != 0 {
+			t.Fatalf("同一张码应仍待支付：%d", statusOf(r1.PaymentNo))
 		}
 	})
 

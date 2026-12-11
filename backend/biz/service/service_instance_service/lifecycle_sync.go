@@ -21,7 +21,7 @@ package service_instance_service
 //     被作废的那条一次都没发到上游时，新的这条也不用做（两条抵消）；
 //  3. 变配合并：新的变配进来，把还没做完的旧变配并进来（同一项以新的为准），旧任务作废——
 //     变配传的是目标值，乱序执行会退回旧配置；
-//  4. 同一台机器同一时刻只跑一条任务（claimTask / RunProvisionTasks 的认领条件）。
+//  4. 同一台机器同一时刻只跑一条任务（claimTask / RunProvisionTasks 的认领条件，认领在同一把认领锁下排队）。
 // 续费同步不合并（每条是一笔钱，期数累加，先后无所谓）；退订已有没做完的就不再新建。
 
 import (
@@ -763,7 +763,7 @@ func alertFinalFailure(ctx context.Context, si *entity.ServiceInstance, t *entit
 	case VerbChangePlan, VerbRenew:
 		// 续费 / 变配在上游都是要花钱的动作：客户已付款、上游没动，重试耗尽必须有人知道
 		syncAlert(ctx, scenarioOf(t.Verb), key,
-			"实例 %d (order=%d) %s 同步任务 %d 重试耗尽，本地已生效而上游未变更，需人工在上游补做: %s",
+			"实例 %d (order=%d) %s 同步任务 %d 重试耗尽，本地已生效而上游未变更，需人工在上游补做；处理后请在开通任务页关闭这条任务: %s",
 			si.Id, t.OrderId, t.Verb, t.Id, reason(err))
 	}
 }

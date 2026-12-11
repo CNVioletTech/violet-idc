@@ -13,7 +13,8 @@ const (
 
 // Update 在线更新错误码 71101-71199
 const (
-	UpdateInProgress    = 71101 // 升级正在进行中
-	UpdateNotConfigured = 71102 // 未配置更新服务器
-	UpdateNoBackup      = 71103 // 没有可回滚的备份
+	UpdateInProgress           = 71101 // 升级正在进行中
+	UpdateNotConfigured        = 71102 // 未配置更新服务器
+	UpdateNoBackup             = 71103 // 没有可回滚的备份
+	UpdateRollbackCrossVersion = 71104 // 备份程序和当前不是同一个版本线（如 2.6 回 2.5），不能在线一键回滚
 )

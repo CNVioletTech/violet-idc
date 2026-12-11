@@ -75,7 +75,9 @@ func TestAlipayPrecreate_CreateNotifyQueryRefund(t *testing.T) {
 	}
 	biz := bizOf(t, form)
 	for k, v := range map[string]string{"out_trade_no": "RCG-PRE-1", "total_amount": "100.00",
-		"subject": "账户充值 RCG-PRE-1", "product_code": "FACE_TO_FACE_PAYMENT"} {
+		"subject": "账户充值 RCG-PRE-1", "product_code": "FACE_TO_FACE_PAYMENT",
+		// 码的有效期定死成 plugin.FreshCodeTTL：订单服务在这之内同一订单再点回同一张码，过了才申请新码、关旧码
+		"timeout_express": "120m"} {
 		if biz[k] != v {
 			t.Errorf("biz_content.%s=%v，应为 %q", k, biz[k], v)
 		}

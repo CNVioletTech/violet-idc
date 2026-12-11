@@ -98,6 +98,8 @@ HTTP 非 2xx 也当失败。插件应是无状态的：不要把 `config` 存下
 
 回调链路：网关 → 主程序 `/api/v1/payments/<你的 name>/notify` → 原样转给 `/payment/verify-callback`
 验签并解析 → 主程序核金额、入账、应答网关。你的服务不需要公网回调地址。
+`notify_url` 由主程序按配置文件里的本站域名（`APP_LICENSE_DOMAIN`）拼出来；拼不出来时主程序不会调
+`/payment/create`，直接拒绝下单并提示站长去填本站域名（2.6.0.2 起，不再按请求的 Host 推导）。
 `amount` 是两位小数字符串，`currency` 是订单结算币种；网关只收某一币种时自己换算并回填 `charged_*`。
 `/payment/create` 会重试，以 `out_trade_no` 判重。
 

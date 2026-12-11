@@ -8,6 +8,7 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -78,11 +79,19 @@ func (s *ProductService) CloneProduct(ctx context.Context, sourceID int64) (int6
 			bySpec[ni.SpecCode+"\x00"+ni.SpecValue] = ni.Id
 		}
 		for _, it := range items {
+			nid := bySpec[it.SpecCode+"\x00"+it.SpecValue]
+			// 元数据一并带上（BatchSave 不写它）：按上游生成的计价项靠 metadata.source=upstream 和运营手工加的区分，
+			// 丢了的话副本的自动项以后同步上游时会被当成手工项留着，不再跟上游变价
+			if nid != 0 && it.Metadata != nil {
+				if _, err := globals.DB.Pool.Exec(ctx, `UPDATE pricing_items n SET metadata = o.metadata FROM pricing_items o
+					WHERE n.id = $1 AND o.id = $2`, nid, it.Id); err != nil {
+					return rollback("pricing item metadata of "+it.SpecCode, err)
+				}
+			}
 			tiers := tiersByItem[it.Id]
 			if len(tiers) == 0 {
 				continue
 			}
-			nid := bySpec[it.SpecCode+"\x00"+it.SpecValue]
 			if nid == 0 {
 				continue
 			}

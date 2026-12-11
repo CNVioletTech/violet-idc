@@ -164,9 +164,14 @@ func cartZoneRealNameGate(ctx context.Context, tid, productID, zoneID int64) int
 }
 
 // fillLinePlacementNames 车行上有线路 / 可用区编号、却没有名字的（不能结算的车行走 unpricedLine，没经过线路判定），
-// 按编号补上线路名和可用区名。线路停用、关了前台显示、可见范围不含这个客户、甚至被删了，也照样给名字：
-// 客户当初是看得到并选了它的，购物车里要能说清「哪一行、哪条线路」不能买了。整车两次查询。
-func fillLinePlacementNames(ctx context.Context, lines []CartLine) {
+// 按编号补上线路名和可用区名。线路停用、关了前台显示、甚至被删了，也照样给名字：
+// 客户当初是看得到并选了它的，购物车里要能说清「哪一行、哪条线路」不能买了。
+//
+// 但车行上的 _route_id 不一定是服务端写的：2.5.0.x 的加购会原样存客户传上来的 _ 键，升级前塞进车里的行
+// 可以带任意线路编号。所以只给「这个商品勾着（被删了的线路勾选关系跟着删了，按删除前算）、可见范围含这个客户」
+// 的线路补名字；别的商品的线路、客户看不到的线路，线路名和可用区名都不补（编号是车行里本来就有的，照旧返回）。
+// 整车最多三次查询。
+func fillLinePlacementNames(ctx context.Context, tid int64, lines []CartLine) {
 	var rids, zids []int64
 	for _, l := range lines {
 		if l.RouteId > 0 && l.RouteName == "" {
@@ -180,6 +185,12 @@ func fillLinePlacementNames(ctx context.Context, lines []CartLine) {
 		return
 	}
 	routes := route_policy.LoadMany(ctx, rids)
+	ticked := tickedRoutePairs(ctx, rids)
+	viewer := route_policy.Viewer{TenantID: tid, LoggedIn: tid > 0}
+	shown := map[int64]bool{} // 线路 id → 对这个客户可见（同一条线路只判一次）
+	for id, r := range routes {
+		shown[id] = route_policy.Visible(ctx, r, viewer)
+	}
 	zones := map[int64]string{}
 	if len(zids) > 0 && globals.DB != nil && globals.DB.Pool != nil {
 		if rows, err := globals.DB.Pool.Query(ctx, `SELECT id, name FROM resource_domains WHERE id = ANY($1)`, zids); err == nil {
@@ -195,7 +206,12 @@ func fillLinePlacementNames(ctx context.Context, lines []CartLine) {
 	}
 	for i := range lines {
 		l := &lines[i]
-		if r := routes[l.RouteId]; r != nil && l.RouteName == "" {
+		if l.RouteId > 0 && l.RouteName == "" {
+			r := routes[l.RouteId]
+			if r == nil || !shown[r.ID] || !(r.Deleted || ticked[[2]int64{l.ProductId, r.ID}]) {
+				// 不是这个商品的线路、或者客户看不到：线路名不补，车行上的可用区也不补名字（多半就是那条线路的可用区）
+				continue
+			}
 			l.RouteName = r.Name
 			if l.DomainId == 0 {
 				l.DomainId = r.ZoneID
@@ -208,4 +224,27 @@ func fillLinePlacementNames(ctx context.Context, lines []CartLine) {
 			l.DomainName = zones[l.DomainId]
 		}
 	}
+}
+
+// tickedRoutePairs 这些线路被哪些商品勾着：返回 (商品 id, 线路 id) 的集合。读库失败按「都没勾」处理（只影响补不补名字）。
+func tickedRoutePairs(ctx context.Context, routeIDs []int64) map[[2]int64]bool {
+	out := map[[2]int64]bool{}
+	if len(routeIDs) == 0 || globals.DB == nil || globals.DB.Pool == nil {
+		return out
+	}
+	rows, err := globals.DB.Pool.Query(ctx, `SELECT product_id, route_id FROM product_routes WHERE route_id = ANY($1)`, routeIDs)
+	if err != nil {
+		if !route_policy.IsUndefinedTable(err) {
+			hlog.CtxWarnf(ctx, "cart: 读线路勾选关系失败，车行不补线路名: %v", err)
+		}
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pid, rid int64
+		if rows.Scan(&pid, &rid) == nil {
+			out[[2]int64{pid, rid}] = true
+		}
+	}
+	return out
 }

@@ -6,7 +6,10 @@ import (
 	"Printf/backend_template/biz/service/extplugin_service"
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 
 	"Printf/backend_template/biz/service/asset_service"
 	"Printf/backend_template/biz/utils"
@@ -326,9 +329,35 @@ func SaveConfig(ctx context.Context, c *app.RequestContext) {
 	// 合并：密钥字段收到占位符则保留原值
 	old := globals.PluginManager.Config(name)
 	secret := map[string]bool{}
+	secretLabel := map[string]string{}
 	for _, f := range p.Manifest().ConfigSchema {
 		if f.Secret {
 			secret[f.Key] = true
+			secretLabel[f.Key] = f.Label
+		}
+	}
+	// 出站地址（base_url / api_url）改了，库里的密钥就不能沿用：密钥回传掩码、或者干脆没传而库里存着的，
+	// 要求重新填写，什么都不改（cr-1210 sec-05，与接入点安全检查第 4 条同一条规则）。否则把易支付 base_url
+	// 换成别人的服务器、密钥留掩码，之后一次查单就会带着库里的商户 key 去连新地址。只按地址类的键判断：
+	// 改开关、商户号之类不逼着重填密钥。地址类的键：出站地址 base_url / api_url，再加邮件插件的 SMTP 主机 host
+	// （改了主机、密码留掩码，下一封通知邮件就拿库里的 SMTP 密码去登录新主机；全库只有邮件插件用这个键，没有默认值）。
+	for _, uk := range append(netguard.PluginURLKeys(), "host") {
+		v, sent := body.Config[uk]
+		if !sent || strings.TrimSpace(v) == strings.TrimSpace(old[uk]) {
+			continue
+		}
+		var reenter []string
+		for k := range secret {
+			sv, sentSecret := body.Config[k]
+			if (sentSecret && sv == "******") || (!sentSecret && old[k] != "") {
+				reenter = append(reenter, secretLabel[k])
+			}
+		}
+		if len(reenter) > 0 {
+			sort.Strings(reenter)
+			utils.ErrorDetail(ctx, c, code.EndpointSecretReentry,
+				fmt.Sprintf("插件 %s 的 %s 改了，请重新填写：%s", name, uk, strings.Join(reenter, "、")))
+			return
 		}
 	}
 	// 以旧配置为基底做合并，而不是拿请求里的 config 整份覆盖。

@@ -74,10 +74,13 @@ func snapshotResult() updateResult {
 	return r
 }
 
+// selfPath 当前程序的路径（找备份、回滚用；测试换成临时目录里的假程序）。
+var selfPath = os.Executable
+
 // latestBackup 返回当前二进制旁最新的备份文件路径，没有则返回空串。
 // 备份名带 20060102-150405 时间戳，按名字排序即按时间排序。
 func latestBackup() string {
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		return ""
 	}
@@ -473,9 +476,14 @@ func Rollback(ctx context.Context, c *app.RequestContext) {
 		utils.Ok(ctx, c, code.UpdateNoBackup, nil)
 		return
 	}
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
 		utils.BadRequest(ctx, c, err)
+		return
+	}
+	if detail := crossLineRollback(version(), backup); detail != "" {
+		hlog.Warnf("[UPDATE] 拒绝在线回滚到 %s：%s", backup, detail)
+		utils.ErrorDetail(ctx, c, code.UpdateRollbackCrossVersion, detail)
 		return
 	}
 	if err := selfupdate.Rollback(backup, self); err != nil {
@@ -492,6 +500,24 @@ func Rollback(ctx context.Context, c *app.RequestContext) {
 	mu.Unlock()
 	utils.Ok(ctx, c, code.Success, nil)
 	scheduleRestart()
+}
+
+// crossLineRollback 回滚到这份备份是不是跨版本（代码审查 upgrade-03）：按备份程序自己报的版本号判断，
+// 和当前不是同一个版本线（代.功能，比如 2.6 回 2.5）就返回给站长看的原因，同一个版本线里的返回空串（照旧回滚）。
+//
+// 跨版本回滚不能一键完成：升级说明要求先停新版进程、按顺序跑回滚 SQL（lifecycle_rollback.sql 必须在旧版启动前跑），
+// 再启动旧版。按钮这条路只换程序、马上自动重启，SQL 没机会跑，旧版一起来就照常执行新版留下的暂停 / 解除暂停 /
+// 变配任务——付了钱的机器会在上游被停掉。读不出备份的版本号时也拒绝：拿不准的时候不能当成同一个版本。
+func crossLineRollback(current, backup string) string {
+	bv, err := selfupdate.BinaryVersion(backup)
+	if err != nil {
+		hlog.Warnf("[UPDATE] 读备份 %s 的版本号失败: %v", backup, err)
+		return "读不出备份程序的版本号，无法确认和当前 " + current + " 是不是同一个版本线"
+	}
+	if selfupdate.SameLine(bv, current) {
+		return ""
+	}
+	return fmt.Sprintf("备份程序是 %s，当前是 %s", bv, current)
 }
 
 // scheduleRestart 在 AutoRestart 开启时，稍后给自己发 SIGTERM。

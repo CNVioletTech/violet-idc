@@ -103,6 +103,15 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 		PageURL:    pageURL,
 		OAuthCode:  req.GetOauthCode(),
 	}
+	// 外部支付插件拼不出回调地址就不建单（它没有自己的回调地址配置项，cr-1210 pay-N2）
+	if why := utils.ExternalPluginNotifyURLMissing(req.PayMethod, payReq.NotifyURL); hasPlugin && why != "" {
+		hlog.CtxWarnf(ctx, "Recharge: %s tenant_id=%d", why, tenantID)
+		if c != nil {
+			utils.ErrorDetail(ctx, c, code.RechargeFailed, why)
+			c.Abort()
+		}
+		return &resp, code.RechargeFailed
+	}
 	if hasPlugin {
 		plan, err := plugin.PlanFor(ctx, pp, payReq)
 		if err != nil {

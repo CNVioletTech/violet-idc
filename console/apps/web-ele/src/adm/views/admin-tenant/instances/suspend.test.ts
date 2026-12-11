@@ -390,3 +390,76 @@ describe('后台实例列表：暂停改成弹窗，不再固定传「管理员�
     });
   });
 });
+
+describe('后台实例列表：手工续费带上打开弹窗时看到的到期时间（cr-1210 renew-02）', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    rows = [row()];
+    perm.denied.clear();
+    reloads.length = 0;
+    for (const m of Object.values(kit)) m.mockClear();
+    showSyncResult.mockClear();
+    request.get.mockReset();
+    request.get.mockImplementation(async (url: string) =>
+      url === '/v1/admin/service-instances'
+        ? ok({ count: rows.length, list: rows.map((r) => ({ ...r })) })
+        : ok({})
+    );
+    request.post.mockReset();
+    request.post.mockResolvedValue(ok({}));
+  });
+
+  it('提交时带 expected_expire_at：打开弹窗时这一行的 expire_at，原样传', async () => {
+    rows = [row({ expire_at: '2027-01-01T08:30:15+08:00' })];
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(posted()).toEqual([
+      [
+        '/v1/admin/service-instances/7/renew',
+        {
+          billing_cycle: 1,
+          expected_expire_at: '2027-01-01T08:30:15+08:00',
+          periods: 1
+        }
+      ]
+    ]);
+    expect(showSyncResult).toHaveBeenCalledWith(undefined, '已续费');
+    unmount();
+  });
+
+  it('后端拒绝（到期日已经变了）：后端的话原样提示，重新取列表刷新这台实例（留在当前页）', async () => {
+    const reason =
+      '这台机器的到期日已经变了（可能刚刚已经续过），请刷新看清楚再决定要不要续';
+    // 错误码随便给一个：页面不认码，只显示后端的话
+    request.post.mockResolvedValue({ data: { code: 69_999, message: reason } });
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    const before = listCalls();
+    button('确认续费').click();
+    await tick();
+    expect(kit.error).toHaveBeenCalledWith(reason);
+    expect(showSyncResult).not.toHaveBeenCalled();
+    expect(listCalls()).toBe(before + 1);
+    expect(reloads).toEqual([undefined]);
+    unmount();
+  });
+
+  it('这一行没有到期时间：不带这个字段', async () => {
+    rows = [row({ expire_at: null })];
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    // 发出去的是 JSON：值为 undefined 的字段不会出现在请求体里
+    expect(JSON.parse(JSON.stringify(posted()[0]![1]))).toEqual({
+      billing_cycle: 1,
+      periods: 1
+    });
+    unmount();
+  });
+});

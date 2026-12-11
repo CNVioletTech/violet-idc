@@ -58,6 +58,7 @@ func TestPayResponses_CarryPayModeAndQRContent(t *testing.T) {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
 	t.Cleanup(globals.Close)
+	withSiteDomain(t, "idc.example.com") // 回调地址按本站域名拼；测试渠道是外部插件，拼不出会拒绝下单
 	ctx := context.Background()
 	pool := globals.DB.Pool
 	// 插件启停放在进程内：不写测试库的 plugins 表，也不把绑着本用例连接池的管理器留给后面的用例

@@ -4,7 +4,9 @@ package service_instance_service
 // 续费同步、已关闭的、超过 7 天的、上游报错（不是渠道不可用）的都不动；每条最多自动重排一次。
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
@@ -71,9 +73,7 @@ func TestRequeueRecoveredChannelTasks(t *testing.T) {
 	if n := RequeueRecoveredChannelTasks(ctx); n != 4 {
 		t.Fatalf("应自动重排暂停、退订、变配、开通共 4 条，得到 %d", n)
 	}
-	for _, id := range []int64{tSusp, tTerm, tPlan, tProv} {
-		waitSettled(f, id)
-	}
+	runUntilSettled(f, tSusp, tTerm, tPlan, tProv) // 重排只放回队列，由执行器取走执行
 	for name, id := range map[string]int64{"暂停": tSusp, "退订": tTerm, "变配": tPlan, "开通": tProv} {
 		tk := f.task(id)
 		if tk.Status != entity.TaskStatusSucceeded {
@@ -145,7 +145,7 @@ func TestRequeueNotStarvedByDeadChannel(t *testing.T) {
 	if n := RequeueRecoveredChannelTasks(ctx); n != 1 {
 		t.Fatalf("恢复了的渠道上的任务应被重排（候选要翻页看完），得到 %d", n)
 	}
-	waitSettled(f, tGood)
+	runUntilSettled(f, tGood)
 	if tk := f.task(tGood); tk.Status != entity.TaskStatusSucceeded || anyToMap(tk.Result)["auto_requeued_at"] == nil {
 		t.Fatalf("恢复了的渠道上的任务应自动重排并执行成功: %s %s", tk.Status, tk.LastError)
 	}
@@ -195,7 +195,7 @@ func TestRequeueResumesAcrossRounds(t *testing.T) {
 	if n := RequeueRecoveredChannelTasks(ctx); n != 1 {
 		t.Fatalf("第 2 轮应接着往后看、重排渠道已恢复的任务，得到 %d", n)
 	}
-	waitSettled(f, tGood)
+	runUntilSettled(f, tGood)
 	if tk := f.task(tGood); tk.Status != entity.TaskStatusSucceeded || anyToMap(tk.Result)["auto_requeued_at"] == nil {
 		t.Fatalf("渠道已恢复的任务应自动重排并执行成功: %s %s", tk.Status, tk.LastError)
 	}
@@ -204,4 +204,119 @@ func TestRequeueResumesAcrossRounds(t *testing.T) {
 			t.Fatalf("渠道还用不了的任务不应重排: %+v", tk)
 		}
 	}
+}
+
+// 已经发到过上游的任务不自动重排（代码审查 2026-12-10 upgrade-10）：一条变配前面几次已经发到上游
+// （上游报错或超时，其实可能已经生效），后来接入点被停用、最后一次失败记成「开通渠道不可用」转待人工。
+// 渠道恢复后不能再自动做一遍（转售渠道可能再下一张上游单），只能管理员核对后手动重试或关闭。
+// 一次都没发到上游的照旧自动重排。
+func TestRequeueSkipsTasksSentUpstream(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := f.ctx
+	f.enablePlugin(syncFakeName)
+	syncFakeFail.Store(false)
+	t.Cleanup(func() { syncFakeFail.Store(false) })
+
+	ep := f.endpoint(syncFakeName, true)
+	pid := f.product(syncFakeName, ep)
+	sent, unsent := f.buyActive(pid), f.buyActive(pid)
+	plan := func(si *entity.ServiceInstance) int64 {
+		t.Helper()
+		o := SyncRemote(ctx, loadInstanceAnyState(ctx, si.Id), SyncRequest{Verb: VerbChangePlan, Trigger: TriggerUpgrade, Specs: map[string]any{"cpu": 4}})
+		if o.TaskID == 0 {
+			t.Fatalf("变配应落任务: %+v", o)
+		}
+		return o.TaskID
+	}
+	// sent：当场发到上游，上游报错，落成重试任务（记下 upstream_called）
+	syncFakeFail.Store(true)
+	tSent := plan(sent)
+	syncFakeFail.Store(false)
+	// 之后接入点被停用：sent 的重试、unsent 的当场同步都是「开通渠道不可用」
+	f.exec(`UPDATE provisioner_endpoints SET enabled = false, updated_at = NOW() WHERE id = $1`, ep)
+	f.exec(`UPDATE provision_tasks SET next_run_at = NOW() WHERE id = $1`, tSent)
+	f.runTaskNow(tSent)
+	tUnsent := plan(unsent)
+	for _, id := range []int64{tSent, tUnsent} { // 重试用尽转待人工（省掉 1.5 小时的退避）
+		f.exec(`UPDATE provision_tasks SET attempts = max_attempts, finished_at = NOW() WHERE id = $1`, id)
+	}
+	if tk := f.task(tSent); !strings.HasPrefix(tk.LastError, "开通渠道不可用") || anyToMap(tk.Result)["upstream_called"] != true {
+		t.Fatalf("前置条件：sent 的任务应发到过上游、最后一次失败是渠道不可用，得到 %q %v", tk.LastError, tk.Result)
+	}
+
+	f.exec(`UPDATE provisioner_endpoints SET enabled = true, updated_at = NOW() WHERE id = $1`, ep)
+	RequeueRecoveredChannelTasks(ctx)
+	if tk := f.task(tSent); tk.Status != entity.TaskStatusFailed || tk.Attempts != tk.MaxAttempts || anyToMap(tk.Result)["auto_requeued_at"] != nil {
+		t.Fatalf("发到过上游的变配不应自动重排，得到 %s attempts=%d result=%v", tk.Status, tk.Attempts, tk.Result)
+	}
+	if tk := f.task(tUnsent); anyToMap(tk.Result)["auto_requeued_at"] == nil {
+		t.Fatalf("一次都没发到上游的变配应自动重排，得到 %s %v", tk.Status, tk.Result)
+	}
+}
+
+// 渠道恢复后的自动重排只改状态、不立刻执行（代码审查 2026-12-10 upgrade-11）：以前每重排一条就起一个协程
+// 立即执行，一个接入点攒了几百条待人工任务时，恢复后第一轮几百个请求同时打到刚恢复的上游，
+// 同一台机器上被一起重排的几条也会被几个协程同时认领。现在交给执行器每分钟按批取，一条一条做。
+func TestRequeueLeavesExecutionToRunner(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := f.ctx
+	f.enablePlugin(syncFakeName)
+	syncFakeFail.Store(false)
+
+	ep := f.endpoint(syncFakeName, true)
+	pid := f.product(syncFakeName, ep)
+	var sis []*entity.ServiceInstance
+	for i := 0; i < 3; i++ {
+		sis = append(sis, f.buyActive(pid))
+	}
+	f.exec(`UPDATE provisioner_endpoints SET enabled = false, updated_at = NOW() WHERE id = $1`, ep)
+	var ids []int64
+	for _, si := range sis { // 欠费暂停：渠道用不了，落成任务，重试用尽转待人工
+		f.exec(`UPDATE service_instances SET status = $2 WHERE id = $1`, si.Id, repo.ServiceInstanceStatusSuspended)
+		o := SyncRemote(ctx, loadInstanceAnyState(ctx, si.Id), SyncRequest{Verb: VerbSuspend, Trigger: TriggerOverdue})
+		if o.TaskID == 0 {
+			t.Fatalf("暂停应落任务: %+v", o)
+		}
+		f.exec(`UPDATE provision_tasks SET attempts = max_attempts, finished_at = NOW() WHERE id = $1`, o.TaskID)
+		ids = append(ids, o.TaskID)
+	}
+
+	f.exec(`UPDATE provisioner_endpoints SET enabled = true, updated_at = NOW() WHERE id = $1`, ep)
+	before := syncFakeCalls[VerbSuspend].Load()
+	RequeueRecoveredChannelTasks(ctx)
+	time.Sleep(500 * time.Millisecond)
+	for _, id := range ids {
+		if tk := f.task(id); tk.Status != entity.TaskStatusQueued || anyToMap(tk.Result)["auto_requeued_at"] == nil {
+			t.Fatalf("重排后应停在排队、等执行器来取，任务 %d 得到 %s %v", id, tk.Status, tk.Result)
+		}
+	}
+	if n := syncFakeCalls[VerbSuspend].Load() - before; n != 0 {
+		t.Fatalf("重排时不应立即调上游，调了 %d 次", n)
+	}
+
+	runUntilSettled(f, ids...)
+	for _, id := range ids {
+		if tk := f.task(id); tk.Status != entity.TaskStatusSucceeded {
+			t.Errorf("执行器取走后应执行成功，任务 %d 得到 %s %s", id, tk.Status, tk.LastError)
+		}
+	}
+	if n := syncFakeCalls[VerbSuspend].Load() - before; n != 3 {
+		t.Errorf("3 条暂停应各发上游一次，得到 %d 次", n)
+	}
+}
+
+// runUntilSettled 跑执行器（代替每分钟的 cron），直到这几条任务都不再是排队 / 执行中。
+func runUntilSettled(f *chanFixture, ids ...int64) {
+	f.t.Helper()
+	for i := 0; i < 10; i++ {
+		RunProvisionTasks(f.ctx)
+		if countOpen(f, ids) == 0 {
+			return
+		}
+	}
+	f.t.Fatalf("任务 %v 跑了 10 轮执行器还没结束", ids)
+}
+
+func countOpen(f *chanFixture, ids []int64) int64 {
+	return f.id(`SELECT COUNT(*) FROM provision_tasks WHERE id = ANY($1) AND status IN ('queued', 'running')`, ids)
 }

@@ -3,10 +3,15 @@ package utils
 import (
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
+	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/licensecore"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
 // PublicBaseURL 按当前请求推导站点对外基址（scheme://host，无尾斜杠）。
@@ -20,6 +25,14 @@ func PublicBaseURL(c *app.RequestContext) string {
 	if host == "" {
 		return ""
 	}
+	return requestScheme(c) + "://" + host
+}
+
+// requestScheme 当前请求的对外协议（http / https），口径见 PublicBaseURL。
+func requestScheme(c *app.RequestContext) string {
+	if c == nil {
+		return "https"
+	}
 	scheme := strings.ToLower(strings.TrimSpace(string(c.GetHeader("X-Forwarded-Proto"))))
 	if scheme != "http" && scheme != "https" {
 		if strings.EqualFold(string(c.URI().Scheme()), "https") {
@@ -28,21 +41,81 @@ func PublicBaseURL(c *app.RequestContext) string {
 			scheme = "http"
 		}
 	}
-	return scheme + "://" + host
+	return scheme
 }
 
-// PaymentNotifyURL 支付网关异步回调地址：{站点基址}/api/v1/payments/{method}/notify。
+// PaymentNotifyURL 支付网关异步回调地址：{协议}://{本站域名}/api/v1/payments/{method}/notify。
 //
 // 路由见 internal/app/common_routes.go 的 payments/*/notify 一组。作为**兜底**
-// 传给支付插件——插件配置里显式填写的 notify_url 优先；两处都空的话，
-// 网关收不到回调地址，用户付完钱订单永远停在待支付，且后台没有任何报错。
+// 传给支付插件——插件配置里显式填写的 notify_url 优先。
+//
+// 域名取配置文件里的本站域名（APP_LICENSE_DOMAIN），**不取请求的 Host**：Host 是客户端写的，
+// 反代（Docker 一键包的 nginx 是 default_server）会原样转进来，按它拼等于让登录客户决定回调发到哪
+// （cr-1210 N2）。本站域名没配就给空串，插件那边两处都空会拒绝下单并说明要填什么，
+// 不会建一张没有回调地址、付了钱也到不了账的单。协议仍按请求判断（只影响这一单自己）。
 func PaymentNotifyURL(c *app.RequestContext, method string) string {
-	base := PublicBaseURL(c)
 	method = strings.TrimSpace(strings.ToLower(method))
-	if base == "" || method == "" {
+	if method == "" || globals.Cfg == nil {
 		return ""
 	}
-	return base + "/api/v1/payments/" + method + "/notify"
+	host := SiteDomainForNotify(globals.Cfg.License.Domain)
+	if host == "" {
+		return ""
+	}
+	if c != nil {
+		// 本站域名从没人和实际对外域名核对过：这次付款请求是从别的域名来的，就提醒一句（仍不用 Host 拼）
+		if reqHost := licensecore.NormalizeHost(string(c.Host())); reqHost != "" && reqHost != host {
+			warnNotifyDomainMismatch(host, reqHost)
+		}
+	}
+	return requestScheme(c) + "://" + host + "/api/v1/payments/" + method + "/notify"
+}
+
+// SiteDomainForNotify 配置文件里的本站域名（APP_LICENSE_DOMAIN）能不能拿来拼支付回调地址：去掉协议、路径、端口，
+// 转小写后返回。通配（含 *，授权证书可以是 *.example.com）或写了多个域名（逗号、分号、空白隔开）拼不出能用的地址，
+// 当没配，返回空串——插件会拒绝下单并说明要填什么，不会拼出 https://*.example.com/… 交给网关（cr-1210 pay-N2）。
+func SiteDomainForNotify(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, "*,; \t") {
+		return ""
+	}
+	return licensecore.NormalizeHost(raw)
+}
+
+var (
+	notifyMismatchMu     sync.Mutex
+	notifyMismatchWarned = map[string]time.Time{}
+)
+
+// warnNotifyDomainMismatch 本站域名和付款请求实际访问的域名不一致时打一条告警日志，同一对域名一小时一次。
+func warnNotifyDomainMismatch(siteHost, reqHost string) {
+	key := siteHost + "|" + reqHost
+	notifyMismatchMu.Lock()
+	last, seen := notifyMismatchWarned[key]
+	if seen && time.Since(last) < time.Hour {
+		notifyMismatchMu.Unlock()
+		return
+	}
+	notifyMismatchWarned[key] = time.Now()
+	notifyMismatchMu.Unlock()
+	hlog.Warnf("[支付回调] 回调地址按配置文件里的本站域名 %s 拼（APP_LICENSE_DOMAIN），这次付款请求却是从 %s 访问的。"+
+		"如果 %s 不是本站对外访问的域名，网关回调会发错地方、付了钱不到账：请改 APP_LICENSE_DOMAIN，"+
+		"或在支付插件里填「异步回调地址」。同一对域名一小时只提醒一次", siteHost, reqHost, siteHost)
+}
+
+// ExternalPluginNotifyURLMissing 外部支付插件（进程外 / WASM）拼不出回调地址时要拒绝下单（cr-1210 pay-N2）：
+// 外部插件没有自己的回调地址配置项（契约：网关回调到本站 /api/v1/payments/<name>/notify），
+// 带空地址建单，客户付了钱回调没地方去。返回给发起付款的人看的原因；地址拼得出来、或不是外部插件时返回空串。
+func ExternalPluginNotifyURLMissing(method, notifyURL string) string {
+	if strings.TrimSpace(notifyURL) != "" || !plugin.IsExternal(method) {
+		return ""
+	}
+	title := method
+	if p, ok := plugin.Get(method); ok && strings.TrimSpace(p.Manifest().Title) != "" {
+		title = p.Manifest().Title
+	}
+	return title + "：没有异步回调地址，下不了单。外部支付插件的回调地址按本站域名拼，请管理员在配置文件" +
+		"（smart.conf / backend.env）填 APP_LICENSE_DOMAIN=你的域名（不带 http:// 和端口）后重启"
 }
 
 // PaymentClient 付款请求里和设备、页面有关的几项：分产品的支付渠道（支付宝、微信）按它挑产品、下单。

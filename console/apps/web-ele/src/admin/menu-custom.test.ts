@@ -388,7 +388,7 @@ describe('菜单定制换算：在 2.6.0.0 里保存过的那一份（adminNav�
     });
   });
 
-  it('小组藏了、限了角色：落到小组里每一页；入口、小组、页面都限了角色取都在名单里的，没有交集就是藏', () => {
+  it('小组藏了、限了角色：落到小组里每一页；入口、小组、页面都限了角色取都在名单里的，没有交集只给超管看', () => {
     const out = fromNav260({
       overrides: {
         '/cust': { roles: ['sales', 'boss'] },
@@ -406,7 +406,7 @@ describe('菜单定制换算：在 2.6.0.0 里保存过的那一份（adminNav�
     expect(out['/customer/tenants']).toEqual({ roles: ['sales', 'boss'] });
     expect(out['/customer/users']).toEqual({ roles: ['sales', 'boss'] });
     expect(out['/customer/realname']).toEqual({ roles: ['boss'] });
-    expect(out['/customer/icp']).toEqual({ hidden: true });
+    expect(out['/customer/icp']).toEqual({ roles: ['super_admin'] });
     // 入口、小组的地址不留在结果里
     expect(
       Object.keys(out).filter((k) => /^\/(cust|fin)(\/|$)/.test(k)),
@@ -791,6 +791,33 @@ describe('菜单定制换算以后套到真实的菜单上（版本 × 角色）
     expect(all.find((g) => g.title === '交易与账务')!.pages).not.toContain(
       '审批中心',
     );
+  });
+
+  it('2.6.0.0 里入口限「运维」、入口下的页面限「销售」（名单没有交集）：换算成只给超管看，不是整页藏掉', () => {
+    // 2.6.0.0 里每一层各判一次、超管不受名单限制：超管两层都过，看得到「服务实例」
+    const custom = {
+      adminNav: {
+        overrides: {
+          '/goods': { roles: ['ops'] },
+          '/res/instances': { roles: ['sales'] },
+        },
+      },
+    };
+    expect(fromNav260(custom.adminNav).overrides?.['/res/instances']).toEqual({
+      roles: ['super_admin'],
+    });
+    const pages = (roles: string[]) =>
+      menu(custom, roles).flatMap((g) => g.pages);
+    expect(pages(SUPER)).toContain('服务实例');
+    // 同组别的页面只受入口那一层（ops）限：超管照常看得到
+    expect(pages(SUPER)).toContain('过户记录');
+    // 只有一个角色的管理员：两版都看不到
+    expect(
+      pages(['admin', 'ops', 'admin:service-instances:get']),
+    ).not.toContain('服务实例');
+    expect(
+      pages(['admin', 'sales', 'admin:service-instances:get']),
+    ).not.toContain('服务实例');
   });
 });
 

@@ -3,10 +3,14 @@ package service_instance_service
 import (
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"context"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
@@ -23,6 +27,29 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	}
 	if existing.Status == 4 {
 		return &resp, code.ServiceInstanceTerminated
+	}
+	expected, hasExpected, valid := expectedExpireAt(c)
+	if !valid {
+		return &resp, code.InvalidRequest
+	}
+	// 同一台机器的手工续费还在进行中（本地已续、正在当场同步上游）时拒绝再次提交（renew-02）
+	release, busy := acquireAdminRenewGuard(ctx, req.Id)
+	if busy {
+		return &resp, code.AdminRenewInProgress
+	}
+	defer release()
+	// 带了弹窗里看到的到期日：和库里当前的按秒比较，不一致就拒绝（renew-02）。上一次其实已经续上了
+	// （504 以后才做完）、管理员没刷新又点一次，这里拦住。拿到防重键以后再读，读到的是上一次做完以后的值。
+	if hasExpected {
+		cur := s.service_instanceRepo.FindByID(ctx, req.Id)
+		if cur == nil {
+			return &resp, code.ServiceInstanceNotFound
+		}
+		if !sameExpiry(expected, time.Time(cur.ExpiresAt)) {
+			hlog.CtxWarnf(ctx, "admin renew si=%d: 弹窗里的到期日 %q 和库里的 %s 不一致，拒绝", req.Id, expected, formatTime(time.Time(cur.ExpiresAt)))
+			return &resp, code.AdminRenewExpiryChanged
+		}
+		existing = cur
 	}
 
 	periods := int32(1)
@@ -53,6 +80,98 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 		Periods: int(periods), PrevExpires: time.Time(existing.ExpiresAt), Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
+}
+
+// adminRenewGuardTTL 手工续费防重键的有效期：一次请求最多当场同步两次上游（解除暂停 + 续费同步，各 inlineSyncTimeout），
+// 再留几分钟余量。正常做完就删掉；进程中途死掉的，过了这个时间自动失效。
+var adminRenewGuardTTL = 2*inlineSyncTimeout + 5*time.Minute
+
+// acquireAdminRenewGuard 手工续费的防重键（renew-02）：同一台机器同一时刻只放一个手工续费请求进来。
+//
+// 手工续费先在本地延长到期，再当场同步上游，上游慢时最长要 10 分钟，超过 nginx 的 180 秒浏览器就 504 了，
+// 后端照样做完。管理员看到 504、弹窗还开着就再点一次：本地再续一遍，上游也跟着多续一遍（手工续费不收客户的钱，
+// 多出来的是白送，上游那份是站长付的）。
+// 防重键放在缓存里（SetNX），多副本共用 Redis 时也挡得住；缓存用不了时放行（只记日志），不让缓存故障挡住后台操作。
+// busy=true 表示上一次还没做完；否则调用方做完以后调 release 删键。
+func acquireAdminRenewGuard(ctx context.Context, siID int64) (release func(), busy bool) {
+	c := globals.CacheClient
+	if c == nil {
+		return func() {}, false
+	}
+	key := "admin_renew_inflight:" + strconv.FormatInt(siID, 10)
+	ok, err := c.SetNX(ctx, key, time.Now().Format(time.RFC3339), adminRenewGuardTTL)
+	if err != nil {
+		hlog.CtxWarnf(ctx, "admin renew si=%d: 防重键写入失败（照常续费）: %v", siID, err)
+		return func() {}, false
+	}
+	if !ok {
+		hlog.CtxWarnf(ctx, "admin renew si=%d: 上一次手工续费还没做完，拒绝重复提交", siID)
+		return nil, true
+	}
+	return func() {
+		if err := c.Del(context.WithoutCancel(ctx), key); err != nil {
+			hlog.CtxWarnf(ctx, "admin renew si=%d: 删除防重键失败（%v 后自动失效）: %v", siID, adminRenewGuardTTL, err)
+		}
+	}, false
+}
+
+// expectedExpireAt 请求体里可选的 expected_expire_at：前端打开续费弹窗时管理端实例接口给的到期时间，原样传回来。
+// 这个字段不在生成的请求结构里（改 IDL 要重新生成代码），直接从请求体读：JSON 里没有这个键或是 null 算没带，
+// 带了就必须是字符串；表单提交的也认。valid=false 表示带了但不是字符串、或者写法认不出（见 sameExpiry）。
+func expectedExpireAt(c *app.RequestContext) (expected string, has, valid bool) {
+	if c == nil {
+		return "", false, true
+	}
+	if body := c.Request.Body(); len(body) > 0 && strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
+		var m map[string]any
+		if err := sonic.Unmarshal(body, &m); err == nil {
+			v, ok := m["expected_expire_at"]
+			if !ok || v == nil {
+				return "", false, true
+			}
+			s, isStr := v.(string)
+			return s, true, isStr && expiryLayoutOK(s)
+		}
+	}
+	if v := c.FormValue("expected_expire_at"); v != nil {
+		return string(v), true, expiryLayoutOK(string(v))
+	}
+	return "", false, true
+}
+
+// expiryLayoutOK expected_expire_at 的写法认不认得出：空串、「2006-01-02 15:04:05」、RFC 3339。
+func expiryLayoutOK(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	if _, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return true
+	}
+	_, err := time.Parse("2006-01-02 15:04:05", s)
+	return err == nil
+}
+
+// sameExpiry 弹窗里的到期日和库里当前的是不是同一秒。认两种写法：
+//   - 「2006-01-02 15:04:05」：管理端实例接口给出去的就是这个（formatTime），按同一个格式、同一个时区比；
+//   - RFC 3339（带时区，可以带小数秒）：按 Unix 秒比。
+//
+// 空串表示弹窗打开时没有到期日。认不出的写法一律算不一致（宁可让管理员刷新再点，也不多续）。
+func sameExpiry(expected string, cur time.Time) bool {
+	s := strings.TrimSpace(expected)
+	if s == "" {
+		return cur.IsZero()
+	}
+	if cur.IsZero() {
+		return false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.Unix() == cur.Unix()
+	}
+	if _, err := time.Parse("2006-01-02 15:04:05", s); err == nil {
+		return formatTime(cur) == s
+	}
+	return false
 }
 
 // adminRenewCycle 决定管理端手工续费实际延长哪一种周期。

@@ -545,3 +545,53 @@ describe('后台实例详情：已暂停时可以单独改给客户看的说明'
     expect({ ...enBiz, ...enConsole }['修改说明']).toBeTruthy();
   });
 });
+
+describe('后台实例详情：手工续费带上打开弹窗时看到的到期时间（cr-1210 renew-02）', () => {
+  /** 「商务」卡片上的「续费」按钮 */
+  const renewButton = () =>
+    [...document.body.querySelectorAll('button')].find(
+      (b) => text(b) === '续费'
+    ) as HTMLButtonElement | undefined;
+
+  it('提交时带 expected_expire_at：打开弹窗时实例的 expire_at，原样传', async () => {
+    instance = { ...INST, expire_at: '2027-01-01T08:30:15+08:00' };
+    const unmount = await mountPage();
+    renewButton()!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(
+      posted().filter(([url]) => url === '/v1/admin/service-instances/7/renew')
+    ).toEqual([
+      [
+        '/v1/admin/service-instances/7/renew',
+        {
+          billing_cycle: 1,
+          expected_expire_at: '2027-01-01T08:30:15+08:00',
+          periods: 1
+        }
+      ]
+    ]);
+    unmount();
+  });
+
+  it('后端拒绝（到期日已经变了）：后端的话原样提示，重新取这台实例', async () => {
+    const reason =
+      '这台机器的到期日已经变了（可能刚刚已经续过），请刷新看清楚再决定要不要续';
+    request.post.mockImplementation(async (url: string) =>
+      url === '/v1/admin/service-instances/7/renew'
+        ? { data: { code: 69_999, message: reason } }
+        : ok({})
+    );
+    const unmount = await mountPage();
+    renewButton()!.click();
+    await tick();
+    const before = detailCalls();
+    button('确认续费').click();
+    await tick();
+    expect(kit.error).toHaveBeenCalledWith(reason);
+    expect(showSyncResult).not.toHaveBeenCalled();
+    expect(detailCalls()).toBe(before + 1);
+    unmount();
+  });
+});
