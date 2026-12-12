@@ -37,6 +37,11 @@ export const site = reactive({
     realname: true,
     reseller: true,
   } as Record<string, boolean>,
+  /**
+   * 安全组 / 防火墙配置教程链接（#110 A13，后台「站点信息 › 控制台」的 console.firewall_guide_url）：
+   * 实例「网络与防火墙」页签顶上的安全提醒后面带「查看教程」。只认 http(s) 完整地址，没配是空串（只显示提示）
+   */
+  firewallGuide: '',
   loaded: false,
   loginBackground: '',
   loginNotice: '',
@@ -135,6 +140,8 @@ export function loadSite(force = false): Promise<void> {
       site.footer.icp = (s['footer.icp'] || '').trim();
       site.footer.police = (s['footer.police'] || '').trim();
       site.footer.service = (s['console.service_entry'] || '').trim();
+      const guide = (s['console.firewall_guide_url'] || '').trim();
+      site.firewallGuide = /^https?:\/\/\S+$/i.test(guide) ? guide : '';
       try {
         const links = JSON.parse(
           (s['console.footer_links'] || '').trim() || '[]',

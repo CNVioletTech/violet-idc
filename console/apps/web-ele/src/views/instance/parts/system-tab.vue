@@ -16,13 +16,19 @@ import {
 import { compareVersionDesc, osFamily, OTHER_FAMILY } from '#/utils/os-family';
 
 import OsIcon from './os-icon.vue';
+import { RESCUE_TIP } from './shared';
 
-/** 系统：重装系统、光驱（挂载 ISO）、救援系统 */
+/**
+ * 系统：重装系统、光驱（挂载 ISO）、救援系统。
+ * rescuing：实例在救援系统里（#110 B2，电源态 rescue）——重装停用并写原因，「进入救援」停用，「退出救援」能点；
+ * 不在救援系统里时反过来，「退出救援」停用、写「当前不在救援系统中」（#110 S8）。
+ */
 const props = defineProps<{
   caps: Capabilities;
   id: number;
   name: string;
   osName?: string;
+  rescuing?: boolean;
 }>();
 const emit = defineEmits<{ changed: [] }>();
 
@@ -85,6 +91,7 @@ async function showPassword(title: string, pwd: string) {
 }
 
 async function doReinstall() {
+  if (props.rescuing) return;
   const img = images.value.find((i) => i.id === picked.value);
   if (!img) {
     ElMessage.warning('先选一个系统版本');
@@ -227,12 +234,20 @@ onMounted(() => {
             {{ versionOf(v) }}
           </button>
         </div>
+        <!-- 「建议先创建快照」只在这台能建快照时写（#110 S2） -->
         <p class="sy-warn">
-          重装会清空系统盘上的全部数据，数据盘不受影响。建议先创建快照。
+          重装会清空系统盘上的全部数据，数据盘不受影响。<template
+            v-if="caps.snapshot"
+            >建议先创建快照。</template
+          >
+        </p>
+        <p v-if="rescuing" class="sy-warn sy-rescue">
+          {{ RESCUE_TIP }}：在救援系统里不能重装，先在下面退出救援。
         </p>
         <button
           class="sc-btn sy-danger"
-          :disabled="busy || !picked"
+          :disabled="busy || !picked || rescuing"
+          :title="rescuing ? RESCUE_TIP : undefined"
           type="button"
           @click="doReinstall"
         >
@@ -288,7 +303,10 @@ onMounted(() => {
     </div>
 
     <div v-if="caps.rescue" class="tb-blk">
-      <h3>救援系统</h3>
+      <h3>
+        救援系统
+        <span v-if="rescuing" class="sc-tag sc-tag--rescue">救援中</span>
+      </h3>
       <div class="sy-pad">
         <p class="sc-muted sy-desc">
           系统起不来、密码进不去时用：实例从一个临时系统启动，原来的系统盘作为数据盘挂上，可以进去修配置、拷数据。
@@ -296,15 +314,18 @@ onMounted(() => {
         <div class="sy-row">
           <button
             class="sc-btn"
-            :disabled="busy"
+            :disabled="busy || rescuing"
+            :title="rescuing ? '已经在救援系统里' : undefined"
             type="button"
             @click="doRescue('enter')"
           >
             进入救援系统
           </button>
+          <!-- 只有在救援系统里才能退出（#110 S8）：和「进入」反过来，停用时写原因 -->
           <button
             class="sc-btn"
-            :disabled="busy"
+            :disabled="busy || !rescuing"
+            :title="rescuing ? undefined : '当前不在救援系统中'"
             type="button"
             @click="doRescue('exit')"
           >

@@ -4,6 +4,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/biz/utils"
+	pkgcode "Printf/backend_template/pkg/code"
 	"context"
 
 	_ "Printf/backend_template/biz/service"
@@ -49,6 +50,11 @@ func AdminGetServiceInstance(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := service_instance_service.Get().AdminGetServiceInstance(ctx, c, &req)
+	if resp != nil && pkgcode.IsSuccess(code) {
+		// 客户备注只读带出（2.6.1 #110 A2），和管理员内部备注 remark 分开
+		utils.Ok(ctx, c, code, withCustomerNote(resp, service_instance_service.CustomerNoteOf(ctx, resp.Id)))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 

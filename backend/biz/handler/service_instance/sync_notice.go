@@ -35,19 +35,30 @@ func withSyncNotice(resp *service_instance.CommonResp, n *service_instance_servi
 	}{resp, n}
 }
 
-// okWithSyncPending 客户端实例详情：原字段平铺，另加 sync_pending（没有在办的同步时为 null）。
+// okWithSyncPending 客户端实例详情：原字段平铺，另加 sync_pending（没有在办的同步时为 null）
+// 和客户备注等平铺字段（2.6.1 #110，见 InstanceClientExtras）。
 func okWithSyncPending(ctx context.Context, c *app.RequestContext, code int, resp *service_instance.ServiceInstanceInfo) {
 	if resp == nil || !pkgcode.IsSuccess(code) {
 		utils.Ok(ctx, c, code, resp)
 		return
 	}
-	utils.Ok(ctx, c, code, withSyncPending(resp, service_instance_service.SyncPendingOf(ctx, resp.Id)))
+	utils.Ok(ctx, c, code, withSyncPending(resp, service_instance_service.SyncPendingOf(ctx, resp.Id),
+		service_instance_service.ClientExtraOf(ctx, resp)))
 }
 
-// withSyncPending 原响应字段平铺 + sync_pending。
-func withSyncPending(resp *service_instance.ServiceInstanceInfo, sp *service_instance_service.SyncPending) any {
+// withSyncPending 原响应字段平铺 + sync_pending + 客户端平铺字段。
+func withSyncPending(resp *service_instance.ServiceInstanceInfo, sp *service_instance_service.SyncPending, ex service_instance_service.InstanceClientExtras) any {
 	return struct {
 		*service_instance.ServiceInstanceInfo
 		SyncPending *service_instance_service.SyncPending `json:"sync_pending"`
-	}{resp, sp}
+		service_instance_service.InstanceClientExtras
+	}{resp, sp, ex}
+}
+
+// withCustomerNote 管理端实例详情：原字段平铺 + 客户备注（只读，2.6.1 #110 A2）。
+func withCustomerNote(resp *service_instance.ServiceInstanceInfo, note string) any {
+	return struct {
+		*service_instance.ServiceInstanceInfo
+		CustomerNote string `json:"customer_note"`
+	}{resp, note}
 }

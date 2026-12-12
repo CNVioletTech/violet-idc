@@ -9,6 +9,7 @@ import (
 	"context"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
@@ -113,7 +114,9 @@ func Snapshots(ctx context.Context, c *app.RequestContext) {
 		respondErr(ctx, c, ret)
 		return
 	}
-	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
+	// can_create / create_hint：渠道眼下建不了时（老财务拿不到磁盘 id）前端隐藏「创建」，列表 / 回滚 / 删除照常
+	canCreate, hint := service_instance_service.VMCreateGate(ctx, si)
+	utils.Ok(ctx, c, code.Success, map[string]any{"list": list, "can_create": canCreate, "create_hint": hint})
 }
 
 // CreateSnapshot POST /v1/service-instances/:id/snapshots  {name, description}
@@ -199,17 +202,32 @@ func Backups(ctx context.Context, c *app.RequestContext) {
 		respondErr(ctx, c, ret)
 		return
 	}
-	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
+	canCreate, hint := service_instance_service.VMCreateGate(ctx, si)
+	utils.Ok(ctx, c, code.Success, map[string]any{"list": list, "can_create": canCreate, "create_hint": hint})
 }
 
-// CreateBackup POST /v1/service-instances/:id/backups
+// CreateBackup POST /v1/service-instances/:id/backups  可带 {"note": "..."}（备注最多 100 字，渠道支持才带给上游）
 func CreateBackup(ctx context.Context, c *app.RequestContext) {
 	_, si, ok := ownedInstance(ctx, c)
 	if !ok {
 		utils.Error(ctx, c, code.ServiceInstanceNotFound)
 		return
 	}
-	if ret := service_instance_service.CreateVMBackup(ctx, si); ret != code.Success {
+	var b struct {
+		Note string `json:"note"`
+	}
+	if body := c.Request.Body(); len(strings.TrimSpace(string(body))) > 0 {
+		if err := sonic.Unmarshal(body, &b); err != nil {
+			utils.BadRequest(ctx, c, err)
+			return
+		}
+	}
+	note, fits := service_instance_service.NormalizeCustomerNote(b.Note)
+	if !fits {
+		utils.Error(ctx, c, code.VMNoteTooLong)
+		return
+	}
+	if ret := service_instance_service.CreateVMBackupNote(ctx, si, note); ret != code.Success {
 		respondErr(ctx, c, ret)
 		return
 	}

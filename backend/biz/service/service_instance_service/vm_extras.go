@@ -34,6 +34,24 @@ func boundPlugin(ctx context.Context, si *entity.ServiceInstance) (plugin.Provis
 	return pp, plugin.ResourceRef{InstanceID: si.Id, InstanceNo: InstanceNoOf(si), ExternalID: externalID}, code.Success
 }
 
+// snapshotOperator / backupOperator 渠道的快照 / 备份能力。渠道声明了接口、但这一版关着（plugin.FeatureGate，
+// 2.6.1 老魔方财务）按没实现算：/capabilities 为 false，接口回 VMFeatureUnsupported。
+func snapshotOperator(pp plugin.ProvisionerPlugin) (plugin.SnapshotOperator, bool) {
+	op, ok := pp.(plugin.SnapshotOperator)
+	if !ok || plugin.FeatureOff(pp, plugin.FeatureSnapshot) {
+		return nil, false
+	}
+	return op, true
+}
+
+func backupOperator(pp plugin.ProvisionerPlugin) (plugin.BackupOperator, bool) {
+	op, ok := pp.(plugin.BackupOperator)
+	if !ok || plugin.FeatureOff(pp, plugin.FeatureBackup) {
+		return nil, false
+	}
+	return op, true
+}
+
 // specLimit 从实例 specs 取限额（缺省 def；显式 0 = 禁用）。
 func specLimit(si *entity.ServiceInstance, key string, def int) int {
 	if m, ok := any(si.Specs).(map[string]any); ok {
@@ -51,7 +69,7 @@ func ListVMSnapshots(ctx context.Context, si *entity.ServiceInstance) ([]plugin.
 	if ret != code.Success {
 		return nil, ret
 	}
-	op, ok := pp.(plugin.SnapshotOperator)
+	op, ok := snapshotOperator(pp)
 	if !ok {
 		return nil, code.VMFeatureUnsupported
 	}
@@ -65,11 +83,16 @@ func ListVMSnapshots(ctx context.Context, si *entity.ServiceInstance) ([]plugin.
 }
 
 func CreateVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name, description string) int {
+	// 说明和备份备注同一口径：去首尾空白后最多 100 个字（所有渠道，2.6.1 #110 和前端对齐）
+	description, fits := NormalizeCustomerNote(description)
+	if !fits {
+		return code.VMNoteTooLong
+	}
 	pp, ref, ret := boundPlugin(ctx, si)
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.SnapshotOperator)
+	op, ok := snapshotOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}
@@ -101,7 +124,7 @@ func DeleteVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name stri
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.SnapshotOperator)
+	op, ok := snapshotOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}
@@ -118,7 +141,7 @@ func RollbackVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name st
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.SnapshotOperator)
+	op, ok := snapshotOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}
@@ -138,7 +161,7 @@ func ListVMBackups(ctx context.Context, si *entity.ServiceInstance) ([]plugin.Ba
 	if ret != code.Success {
 		return nil, ret
 	}
-	op, ok := pp.(plugin.BackupOperator)
+	op, ok := backupOperator(pp)
 	if !ok {
 		return nil, code.VMFeatureUnsupported
 	}
@@ -152,11 +175,20 @@ func ListVMBackups(ctx context.Context, si *entity.ServiceInstance) ([]plugin.Ba
 }
 
 func CreateVMBackup(ctx context.Context, si *entity.ServiceInstance) int {
+	return CreateVMBackupNote(ctx, si, "")
+}
+
+// CreateVMBackupNote 建备份，带备注（渠道实现了 plugin.BackupNoteCreator 才带给上游，否则忽略备注）。
+func CreateVMBackupNote(ctx context.Context, si *entity.ServiceInstance, note string) int {
+	note, fits := NormalizeCustomerNote(note)
+	if !fits {
+		return code.VMNoteTooLong
+	}
 	pp, ref, ret := boundPlugin(ctx, si)
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.BackupOperator)
+	op, ok := backupOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}
@@ -174,12 +206,33 @@ func CreateVMBackup(ctx context.Context, si *entity.ServiceInstance) int {
 	if len(existing) >= limit {
 		return code.VMBackupLimit
 	}
-	if err := op.CreateBackup(ctx, ref); err != nil {
+	create := func() error { return op.CreateBackup(ctx, ref) }
+	if nc, ok := pp.(plugin.BackupNoteCreator); ok && note != "" {
+		create = func() error { return nc.CreateBackupWithNote(ctx, ref, note) }
+	}
+	if err := create(); err != nil {
 		noteChannelErr(ctx, err)
 		hlog.CtxErrorf(ctx, "vmextras: create backup si=%d: %v", si.Id, err)
 		return code.VMPowerFailed
 	}
 	return code.Success
+}
+
+// VMCreateGate 眼下能不能建快照 / 备份（渠道实现了 plugin.SnapshotCreateGate 才可能是 false）。
+// hint 是给客户看的原因（2.6.1 #110 B1：老财务拿不到磁盘 id 时不能建）。渠道解析失败时不拦，交给创建接口报错。
+func VMCreateGate(ctx context.Context, si *entity.ServiceInstance) (ok bool, hint string) {
+	pp, ref, ret := boundPlugin(ctx, si)
+	if ret != code.Success {
+		return true, ""
+	}
+	g, has := pp.(plugin.SnapshotCreateGate)
+	if !has {
+		return true, ""
+	}
+	if reason := g.CreateBlockedReason(ctx, ref); reason != "" {
+		return false, reason
+	}
+	return true, ""
 }
 
 // assertBackupOwned 校验 backupID 属于本实例：拉一次本实例备份列表做精确匹配。
@@ -208,7 +261,7 @@ func RestoreVMBackup(ctx context.Context, si *entity.ServiceInstance, backupID s
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.BackupOperator)
+	op, ok := backupOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}
@@ -231,7 +284,7 @@ func DeleteVMBackup(ctx context.Context, si *entity.ServiceInstance, backupID st
 	if ret != code.Success {
 		return ret
 	}
-	op, ok := pp.(plugin.BackupOperator)
+	op, ok := backupOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
 	}

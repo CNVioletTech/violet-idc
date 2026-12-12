@@ -2,7 +2,7 @@
 import type { Ticket } from '#/api/account';
 
 import { computed, onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { ElDialog, ElMessage } from 'element-plus';
 
@@ -22,6 +22,7 @@ import AttachBox from './parts/attach-box.vue';
 
 /** 我的工单：列表加「提交工单」弹窗（可以带附件） */
 const router = useRouter();
+const route = useRoute();
 const TABS: Array<{ status?: number; text: string }> = [
   { text: '全部' },
   { status: 1, text: '待处理' },
@@ -92,7 +93,24 @@ async function submit() {
   }
 }
 
-onMounted(load);
+/**
+ * 从别的页面带 ?new=1 进来（如实例详情流量快用完时的「提工单」，#110 B5）：直接打开提交工单的弹窗，
+ * 带了 title 就先填上。打开后把地址里的这两项去掉，刷新页面不会再弹。
+ */
+async function openFromQuery() {
+  if (route.query.new !== '1') return;
+  const title = route.query.title;
+  router.replace({ query: {} });
+  // openNew 先同步清空表单、打开弹窗，再去取分类：标题在清空之后填
+  const opening = openNew();
+  if (typeof title === 'string') form.title = title.trim().slice(0, 80);
+  await opening.catch(() => {});
+}
+
+onMounted(() => {
+  load();
+  openFromQuery();
+});
 </script>
 
 <template>

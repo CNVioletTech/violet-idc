@@ -24,14 +24,15 @@ func TestSyncNoticePayloadIsFlat(t *testing.T) {
 	}
 
 	raw, _ = sonic.Marshal(withSyncPending(&service_instance.ServiceInstanceInfo{Id: 3, Name: "vm"},
-		&service_instance_service.SyncPending{Verb: "unsuspend", VerbLabel: "解除暂停", Since: "2026-12-03T10:00:00+08:00"}))
+		&service_instance_service.SyncPending{Verb: "unsuspend", VerbLabel: "解除暂停", Since: "2026-12-03T10:00:00+08:00"},
+		service_instance_service.InstanceClientExtras{CustomerNote: "生产库"}))
 	m = nil
 	_ = sonic.Unmarshal(raw, &m)
 	sp, _ := m["sync_pending"].(map[string]any)
-	if m["id"] != float64(3) || m["name"] != "vm" || sp == nil || sp["verb"] != "unsuspend" {
+	if m["id"] != float64(3) || m["name"] != "vm" || sp == nil || sp["verb"] != "unsuspend" || m["customer_note"] != "生产库" {
 		t.Fatalf("sync_pending 回包形状不对: %s", raw)
 	}
-	raw, _ = sonic.Marshal(withSyncPending(&service_instance.ServiceInstanceInfo{Id: 3}, nil))
+	raw, _ = sonic.Marshal(withSyncPending(&service_instance.ServiceInstanceInfo{Id: 3}, nil, service_instance_service.InstanceClientExtras{}))
 	m = nil
 	_ = sonic.Unmarshal(raw, &m)
 	if v, ok := m["sync_pending"]; !ok || v != nil {

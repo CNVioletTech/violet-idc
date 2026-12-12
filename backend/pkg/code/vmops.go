@@ -35,6 +35,7 @@ const (
 	BillingPatchInvalid   = 68224 // 到期时间/续费金额/付款周期格式非法
 	VMSyncFailed          = 68225 // 拉取远端信息失败
 	VMIPNotAssigned       = 68228 // 该 IP 没有分配给这台实例
+	VMNoteTooLong         = 68229 // 备注 / 说明太长（客户备注、快照说明、备份备注最多 100 个字）
 )
 
 // SSL 证书自助动作错误码

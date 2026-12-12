@@ -547,14 +547,15 @@ func VMCapabilities(ctx context.Context, si *entity.ServiceInstance) map[string]
 		"console": false, "metrics_history": false, "reinstall": false,
 		"iso": false, "ip": false, "rdns": false, "ssl": false,
 		"power_hard": false, "reset_password": false, "rescue": false,
+		"backup_note": false, "traffic": false,
 	}
 	pp, _, ret := boundPlugin(ctx, si)
 	if ret != code.Success {
 		return caps
 	}
 	_, caps["power"] = pp.(plugin.PowerOperator)
-	_, caps["snapshot"] = pp.(plugin.SnapshotOperator)
-	_, caps["backup"] = pp.(plugin.BackupOperator)
+	_, caps["snapshot"] = snapshotOperator(pp)
+	_, caps["backup"] = backupOperator(pp)
 	_, caps["firewall"] = pp.(plugin.FirewallOperator)
 	_, caps["console"] = pp.(plugin.ConsoleProvider)
 	if _, ok := pp.(plugin.WebConsoleProvider); ok {
@@ -571,9 +572,12 @@ func VMCapabilities(ctx context.Context, si *entity.ServiceInstance) map[string]
 	}
 	_, caps["reset_password"] = pp.(plugin.PasswordResetter)
 	_, caps["rescue"] = pp.(plugin.RescueOperator)
+	_, caps["backup_note"] = pp.(plugin.BackupNoteCreator)
+	caps["traffic"] = trafficCapable(ctx, si, pp)
 	// 快照/备份/附加 IP 还受实例配额约束：配额为 0 等于没开放
 	caps["snapshot"] = caps["snapshot"] && specLimit(si, "snapshot_limit", 3) > 0
 	caps["backup"] = caps["backup"] && specLimit(si, "backup_limit", 3) > 0
+	caps["backup_note"] = caps["backup_note"] && caps["backup"]
 	caps["ip"] = caps["ip"] && specLimit(si, "ip_limit", 0) > 0
 	return caps
 }

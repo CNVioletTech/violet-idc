@@ -362,15 +362,21 @@ func ListVMActions(ctx context.Context, si *entity.ServiceInstance, scope string
 	}
 	out := make([]plugin.ActionSpec, 0, len(list))
 	for _, a := range list {
-		s := a.Scope
-		if s == "" {
-			s = plugin.ActionScopeAdmin
-		}
-		if s == plugin.ActionScopeBoth || s == scope {
+		if actionVisibleTo(a, scope) {
 			out = append(out, a)
 		}
 	}
 	return out, code.Success
+}
+
+// actionVisibleTo 动作对这一端可不可见：scope 为空按管理端算（不给客户），both 两端都给。
+// 客户端（scope=user）只能看到、只能执行 user / both 的动作（2.6.1 #110 A12 核对点）。
+func actionVisibleTo(a plugin.ActionSpec, scope string) bool {
+	s := a.Scope
+	if s == "" {
+		s = plugin.ActionScopeAdmin
+	}
+	return s == plugin.ActionScopeBoth || s == scope
 }
 
 var actionKeyRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
@@ -394,11 +400,7 @@ func RunVMAction(ctx context.Context, si *entity.ServiceInstance, scope, key str
 	}
 	allowed := false
 	for _, a := range list {
-		s := a.Scope
-		if s == "" {
-			s = plugin.ActionScopeAdmin
-		}
-		if a.Key == key && a.Enabled && (s == plugin.ActionScopeBoth || s == scope) {
+		if a.Key == key && a.Enabled && actionVisibleTo(a, scope) {
 			allowed = true
 			break
 		}

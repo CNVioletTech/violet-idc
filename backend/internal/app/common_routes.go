@@ -254,6 +254,8 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	// 第三批：能力探测 + 监控曲线 + 重装 + ISO + 附加 IP/rDNS（见 pkg/plugin/vmnet.go）
 	vmOps.GET("/:id/capabilities", vmops.Capabilities)
 	vmOps.GET("/:id/metrics-history", vmops.MetricsHistory)
+	// 流量用量（#110 B5）：已用 / 额度 + 按天进出；能不能出看 /capabilities 的 traffic
+	vmOps.GET("/:id/traffic", vmops.Traffic)
 	vmOps.GET("/:id/os-images", vmops.OSImages)
 	vmOps.POST("/:id/reinstall", vmops.Reinstall)
 	vmOps.POST("/:id/reset-password", vmops.ResetPassword)
@@ -275,6 +277,10 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	vmOps.GET("/:id/actions", admininst.Actions)
 	vmOps.POST("/:id/actions/:key", admininst.RunAction)
 	vmOps.GET("/:id/logs", admininst.Logs)
+	// 客户备注（2.6.1 #110 A2）：只改本地、不碰上游，暂停中也能改；操作记录由 ActionLog 落（customer-note.update）
+	vmOps.PUT("/:id/customer-note", vmops.UpdateCustomerNote)
+	// 费用页签（#110 A10）：订单 + 后付费账单，带支付方式、第三方交易号；原 /billing-history（只有账单）经典版还在用，不动
+	vmOps.GET("/:id/fee-records", vmops.FeeRecords)
 
 	// 管理端实例控制台：同一组 vmops handler 镜像到 admin 前缀（AdminOps 打标 → 不校验租户、
 	// 已暂停/已过期也可操作），外加主机信息/凭据/开通控制/财务/改配/转移/任务日志等专属接口。

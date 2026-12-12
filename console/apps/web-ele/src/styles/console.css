@@ -235,6 +235,12 @@ html:not(.adm-shell) header.bg-header {
   background: #fdecec;
 }
 
+/* 救援中（#110 B2）：机器开着，但跑的是临时的救援系统 */
+.sc-tag--rescue {
+  color: #7c3aed;
+  background: #f1eafe;
+}
+
 /*
  * 开通中：刚付款、上游还没开好（实例 status 0）。圆点一闪一闪。
  * 同步中：本地已恢复 / 已变配，上游还没同步好（实例的 sync_pending），和开通中一个样子。

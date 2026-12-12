@@ -74,6 +74,7 @@ Copyright (c) 2025–2026 临沂市紫薇网络科技有限公司. All rights re
 - Reka UI (reka-ui)                                      | MIT          | https://github.com/unovue/reka-ui
 - Iconify (@iconify/vue, @iconify/json)                  | MIT          | https://iconify.design/
 - Lucide Vue Next (lucide-vue-next)                      | ISC          | https://lucide.dev/ (部分源自 Feather, MIT)
+- flag-icons (flag-icons, 国旗 SVG)                      | MIT          | https://github.com/lipis/flag-icons
 - QRCode (qrcode)                                        | MIT          | https://github.com/soldair/node-qrcode
 - VeeValidate (vee-validate, @vee-validate/zod)          | MIT          | https://vee-validate.logaretm.com/
 - Zod (zod)                                              | MIT          | https://zod.dev/

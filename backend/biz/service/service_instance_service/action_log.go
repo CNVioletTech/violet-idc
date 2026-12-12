@@ -113,6 +113,8 @@ func ListActionLogs(ctx context.Context, siID int64, page, limit int) ([]entity.
 // 字段按客户端控制台实际用到的挑：新控制台实例详情的「操作记录」（id / created_at / action / result / error /
 // actor_name / ip），经典版控制台的日志页签（再加 actor_type / actor_id / duration_ms）。
 // 不给 params（后台改配的 reason、手改主机信息的上游编号等只做审计用）、tenant_id、task_id。
+// 唯一的例外是救援那几行（action=rescue）：只给 params.action（enter / exit），前端据此写「进入 / 退出救援系统」，
+// 别的参数一个都不给（见 clientLogParams）。
 type ClientActionLog struct {
 	Id         int64          `json:"id"`
 	ActorType  string         `json:"actor_type"`
@@ -124,6 +126,22 @@ type ClientActionLog struct {
 	Error      string         `json:"error"`
 	DurationMs int            `json:"duration_ms"`
 	CreatedAt  types.JsonTime `json:"created_at"`
+	// Params 只有救援那几行有，且只有 {"action": "enter"|"exit"}；其余行不出（2.6.1 #110）
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// clientLogParams 客户端操作记录里给哪些参数：白名单，只有救援行的 action（enter / exit 两个值），其余一律 nil。
+// 日志参数是请求体（救援请求体只有 action；临时密码在响应里，不进日志），但不信任它——别的键、别的值都不放。
+func clientLogParams(action string, params any) map[string]any {
+	if action != "rescue" {
+		return nil
+	}
+	m, _ := params.(map[string]any)
+	switch v, _ := m["action"].(string); v {
+	case "enter", "exit":
+		return map[string]any{"action": v}
+	}
+	return nil
 }
 
 // AdminActorLabel 客户看到的管理员操作人：客户看得到「平台做过什么」，看不到是哪位员工、从哪个 IP 做的。
@@ -180,7 +198,7 @@ func ListClientActionLogs(ctx context.Context, siID, tenantID int64, page, limit
 		it := ClientActionLog{
 			Id: l.Id, ActorType: l.ActorType, ActorId: l.ActorId, ActorName: l.ActorName, Ip: l.Ip,
 			Action: l.Action, Result: l.Result, Error: ClientErrorText(l.ActorType, l.Error),
-			DurationMs: l.DurationMs, CreatedAt: l.CreatedAt,
+			DurationMs: l.DurationMs, CreatedAt: l.CreatedAt, Params: clientLogParams(l.Action, l.Params),
 		}
 		switch l.ActorType {
 		case entity.ActorAdmin:

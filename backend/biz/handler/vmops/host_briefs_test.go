@@ -33,3 +33,16 @@ func TestParseHostBriefIDs(t *testing.T) {
 		t.Errorf("超过上限应截到 %d 个，got %d", hostBriefMaxIDs, len(got))
 	}
 }
+
+func TestBriefNum(t *testing.T) {
+	for in, want := range map[string]int64{"2": 2, "4096": 4096, "40.0": 40, " 8 ": 8} {
+		if got := briefNum(in); got == nil || *got != want {
+			t.Errorf("briefNum(%q) = %v，want %d", in, got, want)
+		}
+	}
+	for _, in := range []string{"", "0", "-1", "abc", "0.5"} {
+		if got := briefNum(in); got != nil {
+			t.Errorf("briefNum(%q) 应为 nil，得到 %d", in, *got)
+		}
+	}
+}

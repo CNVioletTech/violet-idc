@@ -29,6 +29,8 @@ export interface Instance {
   /** 1 月 2 季 3 半年 4 年 */
   billing_cycle: number;
   created_at: string;
+  /** 客户自己写的备注（#110 A2，最多 100 个字；没写过是空串，老后端没有这个字段）。和管理员内部备注分开 */
+  customer_note?: string;
   /** 可用区名（第三步一期起按下单时选的填；老数据可能是地域名或空） */
   domain_name: string;
   expire_at: string;
@@ -36,6 +38,11 @@ export interface Instance {
   instance_no: string;
   name: string;
   product_id: number;
+  /**
+   * 地域所在国家的两位代码（ISO 3166-1，大写，如 US、HK；#110 A11）。认不出 / 没填 / 没归地域是空串，老后端没有。
+   * 地域名前画国旗用，见 flagEmoji（views/instance/parts/shared.ts）
+   */
+  region_country_code?: string;
   /** 地域名（第三步一期；老后端没有） */
   region_name?: string;
   /** 买的是哪条线路（第三步一期；没归线路为 0 / 空串） */
@@ -100,8 +107,12 @@ export async function getInstance(id: number) {
 
 /** 列表页每行用的主机信息（只读本地主机表，不向上游同步） */
 export interface HostBrief {
+  /** 渠道回报的 CPU 核数、内存（MB）、硬盘（GB）（#110 G2）；拿不到时没有这个字段，老后端也没有 */
+  cpu?: number;
+  disk_gb?: number;
   hostname: string;
   main_ip: string;
+  memory_mb?: number;
   os_name: string;
   /** running / stopped / unknown */
   power_status: string;
@@ -177,6 +188,18 @@ export async function listLineInstances(line: string) {
   return { briefs, count: Math.max(first.count, list.length), list };
 }
 
+/**
+ * 改客户备注（#110 A2）：去首尾空白后最多 100 个字，空串 = 清空；不同步上游。
+ * 返回存进去的值（已去首尾空白）。超长回 68229，请求层提示后端的话。
+ */
+export async function setCustomerNote(id: number, note: string) {
+  const data = await requestClient.put<{ note?: string }>(
+    u(id, '/customer-note'),
+    { note },
+  );
+  return String(data?.note ?? note.trim());
+}
+
 /** 详情页的主机信息（必要时后端会向上游同步一次） */
 export interface HostInfo {
   extra_ips: string[];
@@ -184,8 +207,15 @@ export interface HostInfo {
   hostname: string;
   main_ip: string;
   os_name: string;
+  /** 上游给的面板 / Web SSH 地址（#110 A9「在线连接」）；上游没给是空串 */
+  panel_url?: string;
   port: number;
   power_status: string;
+  /**
+   * 渠道回报的数据里给客户看的那几项（后端 HostViewFor 只留 specs / cpu / memory_mb / disk_gb）。
+   * specs 是上游的规格表：键是上游配置项名或编码，值是上游原样的字（实例详情的规格补全用，#110 A4）。
+   */
+  raw?: { [k: string]: unknown; specs?: Record<string, unknown> };
   username: string;
 }
 
@@ -206,6 +236,8 @@ export async function getCredentials(id: number) {
 /** 驱动支持哪些自助能力：不支持的按钮和页签不显示 */
 export interface Capabilities {
   backup: boolean;
+  /** 创建备份时能带备注（#110 B1，目前只有老魔方财务）；老后端没有，当 false */
+  backup_note: boolean;
   console: boolean;
   firewall: boolean;
   ip: boolean;
@@ -219,10 +251,13 @@ export interface Capabilities {
   reset_password: boolean;
   snapshot: boolean;
   ssl: boolean;
+  /** 能出「流量用量」（#110 B5，GET /:id/traffic）；老后端没有，当 false */
+  traffic: boolean;
 }
 
 export const NO_CAPS: Capabilities = {
   backup: false,
+  backup_note: false,
   console: false,
   firewall: false,
   ip: false,
@@ -236,6 +271,7 @@ export const NO_CAPS: Capabilities = {
   reset_password: false,
   snapshot: false,
   ssl: false,
+  traffic: false,
 };
 
 export async function getCapabilities(id: number): Promise<Capabilities> {
@@ -247,14 +283,21 @@ export async function getCapabilities(id: number): Promise<Capabilities> {
 }
 
 /** 远端的实时状态。取不到（驱动不支持、上游不通）时返回 null */
+/**
+ * 远端实时状态：status 是渠道的资源状态（PVE 是 running / stopped；老魔方财务是计费状态），
+ * metrics 是渠道补充的信息，老魔方财务把真正的开关机放在 metrics.power_status（on / off / rescue，#110 B2）。
+ * 怎么合成电源态见 remotePower（views/instance/parts/shared.ts）。
+ */
+export interface RemoteStatus {
+  metrics?: null | Record<string, unknown>;
+  status: string;
+}
+
 export async function getRemoteStatus(id: number) {
   try {
-    return await requestClient.get<{ status: string }>(
-      u(id, '/remote-status'),
-      {
-        silent: true,
-      } as any,
-    );
+    return await requestClient.get<RemoteStatus>(u(id, '/remote-status'), {
+      silent: true,
+    } as any);
   } catch {
     return null;
   }
@@ -293,8 +336,15 @@ export function setAutoRenew(id: number, on: boolean) {
 
 export type Timeframe = 'day' | 'hour' | 'month' | 'week';
 
+/** 历史监控的一个点（后端 pkg/plugin/vmnet.go MetricPoint）。速率类单位 B/s，CPU 是 0–100 */
 export interface MetricPoint {
   cpu: number;
+  /** 硬盘读 / 写速率（#110 A6）。没有的渠道是 0 */
+  disk_read?: number;
+  /** 部分渠道才有的读 / 写 IOPS，没有是 0 */
+  disk_read_iops?: number;
+  disk_write?: number;
+  disk_write_iops?: number;
   mem_total: number;
   mem_used: number;
   net_in: number;
@@ -310,6 +360,44 @@ export async function getMetrics(id: number, timeframe: Timeframe = 'hour') {
   return data?.list ?? [];
 }
 
+/* ---------- 流量用量（#110 B5） ---------- */
+
+export interface TrafficDay {
+  /** YYYY-MM-DD（上游时区的日期） */
+  date: string;
+  in_gb: number;
+  out_gb: number;
+}
+
+/**
+ * 本周期流量用量（GET /:id/traffic）。流量都是 GB。
+ * 拿不到已用量（source = quota_only）时 used_gb / remaining_gb / used_percent 是 null，只有额度。
+ */
+export interface TrafficUsage {
+  daily: TrafficDay[];
+  /** 这条线路有没有按天数据 */
+  daily_supported: boolean;
+  end: string;
+  /** 0 = 没有额度（不限，或上游 / 规格都没给） */
+  quota_gb: number;
+  remaining_gb: null | number;
+  /** upstream 现查上游 / metrics 本地采样 / quota_only 只有额度 */
+  source: string;
+  start: string;
+  /** 已用量的数据时间（RFC3339）；没有已用量是空串 */
+  updated_at: string;
+  used_gb: null | number;
+  used_percent: null | number;
+}
+
+/** 流量用量。daily：要不要按天数据（概览只要合计，少一次上游调用；监控页的每日柱状图要） */
+export function getTraffic(id: number, daily = false) {
+  return requestClient.get<TrafficUsage>(u(id, '/traffic'), {
+    params: { daily: daily ? 1 : 0 },
+    silent: true,
+  } as any);
+}
+
 export interface ActionLog {
   action: string;
   actor_name: string;
@@ -317,6 +405,11 @@ export interface ActionLog {
   error: string;
   id: number;
   ip: string;
+  /**
+   * 操作的参数（如救援的 {action: enter | exit}）。客户端接口现在只给白名单字段、不带它，
+   * 后端以后按动作放出来时前端就能分得更细（见 actionText）
+   */
+  params?: null | Record<string, unknown>;
   result: 'fail' | 'ok';
 }
 
@@ -328,23 +421,104 @@ export async function listLogs(id: number, page = 1, limit = 20) {
   return { count: data?.count ?? 0, list: data?.list ?? [] };
 }
 
+/* ---------- 插件自定义动作（#110 A12） ---------- */
+
+/** 动作参数表单的一项（后端 plugin.ConfigField） */
+export interface ActionField {
+  default?: string;
+  help?: string;
+  key: string;
+  label: string;
+  options?: Array<{ label: string; value: string }>;
+  required?: boolean;
+  /** text / password / number / select / switch / textarea */
+  type: string;
+}
+
+/**
+ * 插件声明的自定义动作（后端 plugin.ActionSpec），如魔方云的流量包、NAT 转发、登录面板。
+ * 客户端接口只回客户能用的（scope = user / both，后端 ListVMActions 已过滤）。
+ */
+export interface ActionSpec {
+  confirm?: string;
+  danger?: boolean;
+  /** 当前实例状态下能不能用 */
+  enabled: boolean;
+  group?: string;
+  /** 不能用时的原因 */
+  hint?: string;
+  key: string;
+  label: string;
+  params?: ActionField[];
+  /** admin / user / both，空 = admin */
+  scope?: string;
+}
+
+export interface ActionResult {
+  data?: Record<string, unknown>;
+  message?: string;
+  /** 有值时新窗口打开 */
+  open_url?: string;
+  /** data 是只给一次的敏感结果 */
+  secret?: boolean;
+}
+
+export async function listActions(id: number) {
+  const data = await requestClient.get<{ list: ActionSpec[] }>(
+    u(id, '/actions'),
+    { silent: true } as any,
+  );
+  return data?.list ?? [];
+}
+
+export async function runAction(
+  id: number,
+  key: string,
+  params: Record<string, unknown> = {},
+  silent = false,
+) {
+  const data = await requestClient.post<ActionResult>(
+    u(id, `/actions/${encodeURIComponent(key)}`),
+    params,
+    { silent } as any,
+  );
+  return data ?? {};
+}
+
 /* ---------- 快照与备份 ---------- */
 
 export interface Snapshot {
   /** 秒级时间戳 */
   created_at: number;
   description: string;
+  /** 磁盘名（#110 B1）：上游给了才有（老魔方财务有，魔方云 / PVE 没有） */
+  disk?: string;
   name: string;
 }
 
-export async function listSnapshots(id: number) {
-  const data = await requestClient.get<{ list: Snapshot[] }>(
-    u(id, '/snapshots'),
-    {
-      silent: true,
-    } as any,
-  );
-  return data?.list ?? [];
+/**
+ * 快照 / 备份列表（#110 B1）：连同这台现在能不能新建。老魔方财务拿不到磁盘 id 时 can_create=false，
+ * create_hint 写原因；别的渠道恒为能建。老后端没有这两个字段，当能建。
+ */
+export interface OpsList<T> {
+  can_create: boolean;
+  create_hint: string;
+  list: T[];
+}
+
+async function opsList<T>(url: string): Promise<OpsList<T>> {
+  const data = await requestClient.get<Partial<OpsList<T>>>(url, {
+    silent: true,
+  } as any);
+  return {
+    can_create: data?.can_create !== false,
+    create_hint: String(data?.create_hint ?? '').trim(),
+    list: data?.list ?? [],
+  };
+}
+
+export function listSnapshots(id: number) {
+  return opsList<Snapshot>(u(id, '/snapshots'));
 }
 
 export function createSnapshot(id: number, name: string, description: string) {
@@ -364,20 +538,21 @@ export function rollbackSnapshot(id: number, name: string) {
 
 export interface Backup {
   created_at: number;
+  /** 磁盘名（#110 B1），上游给了才有 */
+  disk?: string;
   id: string;
   note: string;
   size_bytes: number;
 }
 
-export async function listBackups(id: number) {
-  const data = await requestClient.get<{ list: Backup[] }>(u(id, '/backups'), {
-    silent: true,
-  } as any);
-  return data?.list ?? [];
+export function listBackups(id: number) {
+  return opsList<Backup>(u(id, '/backups'));
 }
 
-export function createBackup(id: number) {
-  return requestClient.post(u(id, '/backups'), {});
+/** 创建备份。note：备注（#110 B1，渠道支持时带给上游，见 Capabilities.backup_note；最多 100 个字） */
+export function createBackup(id: number, note = '') {
+  const n = note.trim();
+  return requestClient.post(u(id, '/backups'), n ? { note: n } : {});
 }
 
 export function restoreBackup(id: number, backupId: string) {

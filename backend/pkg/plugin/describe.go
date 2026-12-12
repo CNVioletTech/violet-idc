@@ -40,7 +40,14 @@ type InstanceInfo struct {
 	// UpstreamExpiry 转售类插件顺带读到的上游到期时间（没读到 / 不是转售为 nil，见 UpstreamExpiry）。
 	// 平台记下来给后台实例列表的「上游到期」列用；不序列化、不给客户看。
 	UpstreamExpiry *UpstreamExpiry `json:"-"`
+	// SpecLimits 渠道报的实例配额（只认 SpecLimitKeys 里的键，如老财务配置项里的快照 / 备份数量）。
+	// 平台在写主机信息时合进实例规格 specs（快照 / 备份限额就从那里读）；nil = 渠道没报，不动 specs。
+	SpecLimits map[string]int `json:"-"`
 }
+
+// SpecLimitKeys 渠道可以经 InstanceInfo.SpecLimits 写进实例规格的配额键（其余忽略）。
+// 流量额度 traffic_quota_gb 刻意不在里面：它一写就会触发本地的流量超额管控（告警 / 限速 / 停机）。
+var SpecLimitKeys = map[string]bool{"snapshot_limit": true, "backup_limit": true}
 
 // InstanceDescriber 拉取远端主机信息。
 //

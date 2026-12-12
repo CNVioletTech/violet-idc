@@ -26,6 +26,21 @@ type hostBrief struct {
 	// ProductLine 实例归哪条业务线（vm / dedicated / … / cl-<n>）：前端据此跳到对应的业务线页面。
 	// 开通渠道（资源类型）的名称、编码、插件名不给客户端——那是进货上游和接入点的名字。
 	ProductLine string `json:"product_line"`
+	// CPU / MemoryMB / DiskGB 渠道回报的规格（同 GET /:id/host 的 raw.cpu / memory_mb / disk_gb，2.6.1 G2），
+	// 列表的「配置」列用。拿不到（没主机行、渠道没报、不是正数）就不出这个字段，不回 0。
+	CPU      *int64 `json:"cpu,omitempty"`
+	MemoryMB *int64 `json:"memory_mb,omitempty"`
+	DiskGB   *int64 `json:"disk_gb,omitempty"`
+}
+
+// briefNum 主机行 raw 里的规格数字（jsonb 取出来的文本）：正数才要，别的（空、0、非数字）返回 nil。
+func briefNum(s string) *int64 {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || f < 1 {
+		return nil
+	}
+	n := int64(f)
+	return &n
 }
 
 // parseHostBriefIDs 解析 ids=1,2,3：去掉非正整数和重复项，超过上限的截掉。
@@ -77,7 +92,8 @@ func HostBriefs(ctx context.Context, c *app.RequestContext) {
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT si.id, COALESCE(h.main_ip, ''), COALESCE(h.os_name, ''),
 		       COALESCE(h.power_status, 'unknown'), COALESCE(h.hostname, ''),
-		       COALESCE(p.resource_type_id, 0)
+		       COALESCE(p.resource_type_id, 0),
+		       COALESCE(h.raw->>'cpu', ''), COALESCE(h.raw->>'memory_mb', ''), COALESCE(h.raw->>'disk_gb', '')
 		FROM service_instances si
 		LEFT JOIN service_instance_hosts h ON h.service_instance_id = si.id
 		LEFT JOIN products p ON p.id = si.product_id
@@ -91,10 +107,12 @@ func HostBriefs(ctx context.Context, c *app.RequestContext) {
 	for rows.Next() {
 		var b hostBrief
 		var rt int64
-		if err := rows.Scan(&b.ServiceInstanceId, &b.MainIp, &b.OsName, &b.PowerStatus, &b.Hostname, &rt); err != nil {
+		var cpu, mem, disk string
+		if err := rows.Scan(&b.ServiceInstanceId, &b.MainIp, &b.OsName, &b.PowerStatus, &b.Hostname, &rt, &cpu, &mem, &disk); err != nil {
 			utils.Error(ctx, c, code.DBQueryFailed)
 			return
 		}
+		b.CPU, b.MemoryMB, b.DiskGB = briefNum(cpu), briefNum(mem), briefNum(disk)
 		list = append(list, b)
 		rts = append(rts, rt)
 	}

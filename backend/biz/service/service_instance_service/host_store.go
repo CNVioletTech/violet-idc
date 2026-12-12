@@ -209,6 +209,11 @@ func HostViewFor(ctx context.Context, si *entity.ServiceInstance) *HostView {
 	if v == nil || IsAdminOps(ctx) {
 		return v
 	}
+	// 面板地址：插件「原厂面板直达」算出来的是管理端地址（Proxmox = PVE 管理后台），拉取信息时会写进主机行，
+	// 客户进不去还暴露服务商内部地址，不给客户；上游开通时给的、管理员手工填的照旧（2.6.1 #110 A9）。
+	if v.PanelUrl != "" && isAdminPanelURL(ctx, si, v) {
+		v.PanelUrl = ""
+	}
 	raw := map[string]any{}
 	for _, k := range customerHostRawKeys {
 		if val, ok := v.Raw[k]; ok {
@@ -218,6 +223,40 @@ func HostViewFor(ctx context.Context, si *entity.ServiceInstance) *HostView {
 	v.Raw = raw
 	v.EndpointId, v.EndpointTitle, v.ProvisionerTitle, v.ProvisionError = 0, "", "", ""
 	return v
+}
+
+// isAdminPanelURL 主机行的 panel_url 是不是插件 PanelLinker（管理端「原厂面板直达」）给的那个地址。
+//
+// 只有实现了 PanelLinker 的插件才可能写出这种地址（目前只有 Proxmox，纯按配置拼，不发请求）。
+// 插件实例取不到（插件停用、接入点删了）时没法比，按「是」处理——宁可客户少一个按钮，也不把管理后台地址给出去。
+func isAdminPanelURL(ctx context.Context, si *entity.ServiceInstance, v *HostView) bool {
+	if v == nil || v.Provisioner == "" {
+		return false
+	}
+	base, ok := plugin.Get(v.Provisioner)
+	if !ok {
+		return false
+	}
+	if _, linker := base.(plugin.PanelLinker); !linker {
+		return false
+	}
+	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, v.Provisioner, v.EndpointId)
+	if !enabled {
+		return true
+	}
+	pl, ok := pp.(plugin.PanelLinker)
+	if !ok {
+		return true
+	}
+	ref := plugin.ResourceRef{ExternalID: v.ExternalId}
+	if si != nil {
+		ref.InstanceID, ref.InstanceNo = si.Id, InstanceNoOf(si)
+	}
+	u, err := pl.PanelURL(ctx, ref)
+	if err != nil {
+		return true
+	}
+	return u != "" && strings.TrimSpace(u) == strings.TrimSpace(v.PanelUrl)
 }
 
 // productProvisioner 商品 → 资源类型 → provisioner_type 与商品选的接入点。
@@ -472,6 +511,36 @@ func applyInfoToHost(ctx context.Context, siID int64, info *plugin.InstanceInfo)
 	p.TouchSynced = true
 	if err := upsertHost(ctx, siID, p); err != nil {
 		hlog.CtxWarnf(ctx, "host: apply info si=%d: %v", siID, err)
+	}
+	applySpecLimits(ctx, siID, info.SpecLimits)
+}
+
+// applySpecLimits 把渠道报的配额（快照 / 备份数量，见 plugin.SpecLimitKeys）合进实例规格 specs（2.6.1 #110 B1）。
+//
+// 只写白名单里的键，值没变就不写（不刷 updated_at）。快照 / 备份限额（specLimit）、客户端规格补全都从 specs 读。
+// 渠道报的就是上游真实配额，所以以它为准，覆盖运营在 specs 里手填的同名键。
+func applySpecLimits(ctx context.Context, siID int64, limits map[string]int) {
+	if siID <= 0 || len(limits) == 0 || globals.DB == nil || globals.DB.Pool == nil {
+		return
+	}
+	patch := map[string]any{}
+	for k, v := range limits {
+		if plugin.SpecLimitKeys[k] && v >= 0 {
+			patch[k] = v
+		}
+	}
+	if len(patch) == 0 {
+		return
+	}
+	raw, err := sonic.Marshal(patch)
+	if err != nil {
+		return
+	}
+	if _, err := globals.DB.Pool.Exec(ctx, `
+		UPDATE service_instances
+		   SET specs = COALESCE(specs, '{}'::jsonb) || $2::jsonb, updated_at = NOW()
+		 WHERE id = $1 AND deleted_at IS NULL AND NOT (COALESCE(specs, '{}'::jsonb) @> $2::jsonb)`, siID, string(raw)); err != nil {
+		hlog.CtxWarnf(ctx, "host: apply spec limits si=%d: %v", siID, err)
 	}
 }
 

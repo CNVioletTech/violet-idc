@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"regexp"
+	"time"
 
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/biz/utils"
@@ -239,4 +240,28 @@ func SetRDNS(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	utils.Ok(ctx, c, code.Success, nil)
+}
+
+// ==================== 流量用量 ====================
+
+// Traffic GET /v1/service-instances/:id/traffic?start=YYYY-MM-DD&end=YYYY-MM-DD&daily=1（2.6.1 #110 B5）
+// 已用 / 额度（GB）+ 按天进 / 出（GB）。默认本月 1 号到今天，跨度最多 92 天；daily=0 不要按天数据。
+func Traffic(ctx context.Context, c *app.RequestContext) {
+	_, si, ok := ownedInstance(ctx, c)
+	if !ok {
+		utils.Error(ctx, c, code.ServiceInstanceNotFound)
+		return
+	}
+	start, end, err := service_instance_service.ResolveTrafficRange(c.Query("start"), c.Query("end"), time.Now())
+	if err != nil {
+		utils.Error(ctx, c, code.InvalidRequest)
+		return
+	}
+	daily := c.Query("daily") != "0"
+	view, ret := service_instance_service.VMTraffic(ctx, si, start, end, daily)
+	if ret != code.Success {
+		respondErr(ctx, c, ret)
+		return
+	}
+	utils.Ok(ctx, c, code.Success, view)
 }

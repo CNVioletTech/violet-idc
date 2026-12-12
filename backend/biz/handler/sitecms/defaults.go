@@ -85,6 +85,9 @@ var defaultConfigs = []struct {
 	{"login.selling_points", "登录页卖点", "json", "console", 35, ""},
 	{"console.footer_links", "控制台页脚链接（JSON）", "json", "console", 50, ""},
 	{"console.service_entry", "客服入口（电话 / QQ / 链接）", "text", "console", 60, ""},
+	// 客户控制台实例详情「网络与防火墙」页顶部风险提示里的「查看教程」链接（2.6.1 #110 A13）。
+	// 留空 = 只显示提示、不显示链接。只收 http(s) 完整地址，见 normalizeConfigValue。
+	{"console.firewall_guide_url", "安全组 / 防火墙配置教程链接", "text", "console", 70, ""},
 
 	// 菜单定制：后台与用户端菜单的改名/隐藏/排序/自定义链接，整份 JSON 一个键。
 	// 分组 menu 不在「站点信息」页里画（那页会把它当大文本框），由「菜单定制」页维护。

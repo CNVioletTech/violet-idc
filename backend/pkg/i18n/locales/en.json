@@ -697,6 +697,7 @@
   "68224": "Invalid expire time, renewal price or billing cycle",
   "68225": "Failed to fetch remote instance information",
   "68228": "This IP is not assigned to this instance. Please contact support.",
+  "68229": "Note or description is too long (100 characters at most)",
   "71200": "Success",
   "71201": "Tenant not found",
   "71202": "Note content is required",

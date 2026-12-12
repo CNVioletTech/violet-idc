@@ -155,6 +155,7 @@ func FullMigrationEntities() []migrate.Entity {
 		&entity.ProvisionerAccount{},
 		&entity.ServiceInstanceHost{},
 		&entity.ServiceInstanceUpstreamExpiry{},
+		&entity.ServiceInstanceCustomerNote{},
 		&entity.ProvisionTask{},
 		&entity.InstanceActionLog{},
 		&entity.TenantHealthScore{},

@@ -78,6 +78,8 @@ type InstanceWithLine struct {
 	ProductLine string `json:"product_line"`
 	// SyncPending 「同步中」标记，同实例详情的 sync_pending（有没做完的解除暂停 / 变配任务时非空，没有为 null）
 	SyncPending *SyncPending `json:"sync_pending"`
+	// 客户备注等平铺字段（2.6.1 #110，见 InstanceClientExtras）
+	InstanceClientExtras
 }
 
 // ListWithLines GET /api/v1/service-instances 的响应（与 ListServiceInstanceResp 同形，每项多 product_line）。
@@ -127,12 +129,13 @@ func WithProductLines(ctx context.Context, resp *service_instance.ListServiceIns
 		}
 	}
 	pending := SyncPendingOfMany(ctx, ids)
+	extras := ClientExtrasOf(ctx, resp.List)
 	for _, it := range resp.List {
 		if it == nil {
 			continue
 		}
 		out.List = append(out.List, InstanceWithLine{ServiceInstanceInfo: it, ProductLine: productline_service.LineKeyOf(lines, rtOf[it.ProductId]),
-			SyncPending: pending[it.Id]})
+			SyncPending: pending[it.Id], InstanceClientExtras: extras[it.Id]})
 	}
 	return out
 }

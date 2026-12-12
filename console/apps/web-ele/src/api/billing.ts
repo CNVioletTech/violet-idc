@@ -654,6 +654,52 @@ export function listInstanceBilling(
   );
 }
 
+/**
+ * 单台实例的费用记录（#110 A10，GET /v1/service-instances/:id/fee-records）：这台实例的订单（新购 / 续费 /
+ * 升降配 / 加购）和后付费账单，按时间倒序，每笔带支付方式和第三方交易号。实例详情的「费用」页签用它；
+ * 上面的 billing-history 只有后付费账单（经典版还在用），不动。
+ */
+export interface FeeRecord {
+  /** 应付金额（= payable_amount），「金额」列用它 */
+  amount: string;
+  created_at: string;
+  currency?: string;
+  description: string;
+  /** 订单 id 或账单 id */
+  id: number;
+  /** 列表 key：订单 o- / 账单 i- 前缀，不会重 */
+  key: string;
+  /** order 订单 / invoice 后付费账单 */
+  kind: string;
+  /** 订单号；账单是账单号 */
+  order_no: string;
+  paid_amount?: string;
+  /** 没付是空串 */
+  paid_at?: string;
+  payable_amount?: string;
+  /** 支付方式代码（balance、wechatpay……）；没付是空串 */
+  payment_method?: string;
+  /** 给人看的支付方式：余额 = 「余额」，组合支付如「余额 + 支付宝」；没付是空串 */
+  payment_method_name?: string;
+  /** 订单：0 待支付 1 已支付 3 已退款；账单：0 待支付 1 已支付 2 逾期 4 已核销 */
+  status?: number;
+  /** 第三方交易号；余额支付、没付是空串 */
+  trade_no?: string;
+  /** new / renew / upgrade / downgrade / addon / invoice */
+  type: string;
+}
+
+export function listInstanceFees(
+  instanceId: number,
+  page: number,
+  limit: number,
+) {
+  return paged<FeeRecord>(`/v1/service-instances/${instanceId}/fee-records`, {
+    limit,
+    page,
+  });
+}
+
 /* ---------- 升降配 ---------- */
 
 export interface UpgradeQuote {

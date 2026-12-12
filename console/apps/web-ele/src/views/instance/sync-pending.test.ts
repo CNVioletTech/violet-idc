@@ -55,10 +55,13 @@ vi.mock('#/api/instance', () => ({
     count: 1,
     list: [instance],
   }),
+  // 插件自定义动作（#110 A12）：这里没有
+  listActions: async () => [],
   listLogs: async () => ({ count: 0, list: [] }),
   NO_CAPS: {},
   powerInstance: vi.fn(),
   resetPassword: vi.fn(),
+  runAction: vi.fn(),
   setAutoRenew: vi.fn(),
   terminateInstance: vi.fn(),
 }));
@@ -82,6 +85,14 @@ vi.mock('#/console/lines', async () => {
   };
 });
 vi.mock('#/console/site', () => ({ featureOn: () => false }));
+// 流量块「提工单」看客户菜单里有没有「我的工单」（#110 B5）：这里用不上
+vi.mock('#/console/menu-custom', () => ({ clientGroups: { value: [] } }));
+// 详情页常显的续费价（#110 A5）和这里要看的无关：试算算不出，不显示
+vi.mock('#/api/billing', () => ({
+  previewRenew: async () => {
+    throw new Error('not in this test');
+  },
+}));
 // 子页签、弹窗和这次要看的东西无关，换成空壳（它们各自带着一串接口）
 vi.mock('#/views/billing/parts/change-dialog.vue', () => ({
   default: { render: () => null },

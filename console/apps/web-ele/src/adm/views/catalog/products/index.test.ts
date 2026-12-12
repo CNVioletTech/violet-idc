@@ -193,6 +193,9 @@ vi.mock('#/views/admin/delivery/parts/product-scope.vue', () => ({
 }));
 
 const { default: ProductsPage } = await import('./index.vue');
+const { adminListCategories } = (await import(
+  '@/api/smart/admin-catalog'
+)) as any;
 
 /**
  * 表格的替身：挂上去取第一页；页面调 reload 时再取一次（带了页码就换页，没带留在当前页）；工具栏照样画出来。
@@ -1206,6 +1209,67 @@ describe('商品管理列表 ·「已删除商品」的入口（需求表 #13）
     p = await open();
     expect(button('已删除商品')).toBeDefined();
     expect(dialogs.deleted.props.canRestore).toBe(false);
+    p.unmount();
+  });
+});
+
+describe('商品管理列表 · 左边分类树分页（只在前端分）', () => {
+  /** 23 个一级分类，第 15 个下面挂一个子分类 915 */
+  const many = () => ({
+    list: Array.from({ length: 23 }, (_, i) => ({
+      children:
+        i === 14 ? [{ id: 915, name: '子分类 15-1', parent_id: 15 }] : [],
+      id: i + 1,
+      name: `分类 ${i + 1}`,
+      parent_id: 0
+    }))
+  });
+  const names = () =>
+    [...document.querySelectorAll('.prod-cat .el-tree-node__label')].map((n) =>
+      (n.textContent || '').trim()
+    );
+  const pager = () => document.querySelector('.prod-cat .prod-cat-pager');
+
+  it('分类不到一页（10 个）：不出翻页，和原来一样', async () => {
+    const p = await open();
+    expect(names()).toEqual(['全部商品', '云服务器', '香港 CN2']);
+    expect(pager()).toBeNull();
+    p.unmount();
+  });
+
+  it('分类多：一页 10 个一级分类，「全部商品」每页都在；翻页不重新取商品', async () => {
+    adminListCategories.mockResolvedValueOnce(many());
+    const p = await open();
+    expect(pager()).not.toBeNull();
+    expect(names()).toEqual([
+      '全部商品',
+      ...Array.from({ length: 10 }, (_, i) => `分类 ${i + 1}`)
+    ]);
+    (pager()!.querySelector('.btn-next') as HTMLButtonElement).click();
+    await tick();
+    expect(names()).toEqual([
+      '全部商品',
+      ...Array.from({ length: 5 }, (_, i) => `分类 ${i + 11}`),
+      '子分类 15-1',
+      ...Array.from({ length: 5 }, (_, i) => `分类 ${i + 16}`)
+    ]);
+    (pager()!.querySelector('.btn-next') as HTMLButtonElement).click();
+    await tick();
+    expect(names()).toEqual(['全部商品', '分类 21', '分类 22', '分类 23']);
+    // 翻分类的页只是换左边显示哪些分类，不动右边的筛选
+    expect(asked()).toEqual([{ category_id: undefined, name: undefined }]);
+    p.unmount();
+  });
+
+  it('带 ?category_id= 进来：分类树直接翻到那个分类所在的页（子分类跟着一级分类）', async () => {
+    adminListCategories.mockResolvedValueOnce(many());
+    env.query = { category_id: '915' };
+    const p = await open();
+    expect(names()).toContain('子分类 15-1');
+    expect(names()).not.toContain('分类 1');
+    expect(
+      (pager()!.querySelector('.el-pager .is-active')!.textContent || '').trim()
+    ).toBe('2');
     p.unmount();
   });
 });

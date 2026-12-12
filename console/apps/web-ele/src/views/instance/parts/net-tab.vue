@@ -19,6 +19,7 @@ import {
   listIps,
   setRdns,
 } from '#/api/instance';
+import { site } from '#/console/site';
 
 /** 网络与防火墙：IP 列表、绑定和解绑附加 IP、反向解析、防火墙规则 */
 const props = defineProps<{ caps: Capabilities; id: number }>();
@@ -202,6 +203,25 @@ onMounted(load);
 
 <template>
   <div v-loading="loading">
+    <!-- 安全提醒（#110 A13）：能看到这个页签的线路都显示；后台配了教程链接才带「查看教程」 -->
+    <div class="nt-warn" role="note">
+      <span aria-hidden="true" class="nt-warn__icon">!</span>
+      <p>
+        <b>安全提醒：</b
+        >实例的端口默认全部对外开放，容易被扫描和暴力破解。建议只放行要用的端口，SSH（22）、远程桌面（3389）限制来源
+        IP。
+      </p>
+      <a
+        v-if="site.firewallGuide"
+        class="nt-warn__link"
+        :href="site.firewallGuide"
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        查看安全组配置教程 →
+      </a>
+    </div>
+
     <div v-if="caps.ip || caps.rdns" class="tb-blk">
       <h3>
         IP 地址
@@ -469,6 +489,51 @@ onMounted(load);
 </template>
 
 <style scoped>
+/* 安全提醒横幅（#110 A13） */
+.nt-warn {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #7a4d00;
+  background: #fff8e6;
+  border: 1px solid #f3d38a;
+  border-radius: 8px;
+}
+
+.nt-warn__icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: #e6a23c;
+  border-radius: 50%;
+}
+
+.nt-warn p {
+  flex: 1;
+  margin: 0;
+}
+
+.nt-warn__link {
+  flex: none;
+  font-weight: 600;
+  color: hsl(var(--primary));
+  white-space: nowrap;
+}
+
+.nt-warn__link:hover {
+  text-decoration: underline;
+}
+
 .tb-off td {
   color: hsl(var(--muted-foreground));
 }

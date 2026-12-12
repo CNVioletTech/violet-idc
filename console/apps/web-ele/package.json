@@ -49,6 +49,7 @@
     "dompurify": "catalog:",
     "echarts": "catalog:echarts5",
     "element-plus": "catalog:",
+    "flag-icons": "catalog:",
     "github-markdown-css": "catalog:",
     "marked": "catalog:",
     "pinia": "catalog:",

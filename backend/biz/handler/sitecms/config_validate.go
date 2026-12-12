@@ -2,6 +2,7 @@ package sitecms
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -34,8 +35,24 @@ func normalizeConfigValue(key, value string) (string, error) {
 		return normalizeBrandColor(value)
 	case "login.selling_points":
 		return normalizeSellingPoints(value)
+	case "console.firewall_guide_url":
+		return normalizeGuideURL(value)
 	}
 	return value, nil
+}
+
+// normalizeGuideURL 教程链接：空串保持空（= 不显示链接）；否则必须是 http:// 或 https:// 开头、带主机名的完整地址。
+// 客户控制台会把它直接放进 <a href>，javascript: 之类的必须挡在这里。
+func normalizeGuideURL(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(v, " \t\r\n\"'<>") {
+		return "", fmt.Errorf("教程链接格式不对，应为 http:// 或 https:// 开头的完整地址")
+	}
+	return v, nil
 }
 
 // normalizeBrandColor 空串保持空（= 默认色）；#rgb / #rrggbb（# 可省）统一成小写 #rrggbb。

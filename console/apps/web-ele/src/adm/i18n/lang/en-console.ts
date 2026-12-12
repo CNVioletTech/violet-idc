@@ -1988,6 +1988,9 @@ export const enConsole: Record<string, string> = {
   "从 {v1} 直接升到 {v2}，中间跳过了 {v3}。这些版本的「升级注意事项」不在下面，升级前请先点「查看完整更新日志」看完。": "Upgrading from {v1} straight to {v2} skips {v3}. Their “Before / after you upgrade” notes are not shown below; click “View full changelog” and read them before you upgrade.",
   "跨版本回滚（如从 2.6 回到 2.5）要先照升级说明跑回滚 SQL，再手工换程序，不能在这里一键回滚。": "Rolling back across versions (e.g. from 2.6 to 2.5) requires running the rollback SQL from the release notes first and then replacing the binary by hand; it cannot be done with this button.",
   "没有回滚": "Not rolled back",
+  // ---- 2.6.1 实例详情补缺口（#110）：管理端实例详情只读显示客户备注 ----
+  客户备注: 'Customer note',
+  客户没写: 'None',
 };
 
 /**

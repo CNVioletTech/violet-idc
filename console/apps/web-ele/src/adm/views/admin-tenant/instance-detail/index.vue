@@ -416,6 +416,17 @@
                   />
                 </el-form-item>
               </el-col>
+              <!-- 客户在控制台自己写的备注（#110 A2）：只读，和上面的管理员备注是两回事 -->
+              <el-col :xs="24">
+                <el-form-item :label="$t('客户备注')">
+                  <span v-if="inst?.customer_note" class="inst-customer-note">{{
+                    inst.customer_note
+                  }}</span>
+                  <kit-text v-else type="placeholder" size="sm">
+                    {{ $t('客户没写') }}
+                  </kit-text>
+                </el-form-item>
+              </el-col>
               <el-col :xs="24">
                 <el-form-item :label="$t('渠道专属信息')">
                   <!-- 上游返回的原始对象翻译成中文字段表；密码类字段打码，原始 JSON 折叠在最后 -->
@@ -2076,6 +2087,10 @@
 <style lang="scss" scoped>
   .inst-place-alert {
     margin-bottom: 12px;
+  }
+  /* 客户备注（#110 A2）：只读，长的照原样换行 */
+  .inst-customer-note {
+    overflow-wrap: anywhere;
   }
   /* 管理员填的说明可能分了行，照原样分行 */
   .inst-suspend-reason {

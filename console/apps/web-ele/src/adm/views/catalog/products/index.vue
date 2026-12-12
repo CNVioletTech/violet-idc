@@ -27,6 +27,17 @@
             @node-click="onCatClick"
           />
         </el-scrollbar>
+        <!-- 分类多的时候分页（只在前端分，接口一次给全）：一页 10 个一级分类，「全部商品」每页都在 -->
+        <el-pagination
+          v-if="categories.length > CAT_PAGE_SIZE"
+          v-model:current-page="catPage"
+          class="prod-cat-pager"
+          size="small"
+          layout="prev, pager, next"
+          :page-size="CAT_PAGE_SIZE"
+          :pager-count="5"
+          :total="categories.length"
+        />
         <!-- 2.6.0.0 加的三样放在分类树下面，不占筛选栏（待定单 #24：1440 宽时筛选栏一行排得下） -->
         <div v-if="sources.length || canDeleted" class="prod-cat-more">
           <!-- 需求表 #16：按上游来源（对接平台 + 接入点）筛，批量导入的那批能一次筛出来 -->
@@ -666,6 +677,12 @@
   import ProvisionParams from './components/provision-params.vue';
   import QuickCreate from './components/quick-create.vue';
   import UpstreamResyncBanner from './components/upstream-resync-banner.vue';
+  import {
+    CAT_PAGE_SIZE,
+    catPageOf,
+    catPageSlice,
+    clampCatPage
+  } from '#/admin/product-cat-page';
   import CategorySelect from '@/views/catalog/categories/components/category-select.vue';
   import { fmtTime, fmtMoney } from '@/api/smart/finance';
 
@@ -706,12 +723,27 @@
   const realnameRef = ref<any>(null);
   const categories = ref<AdminCategoryNode[]>([]); // 分类树（一级带 children，最多两级）
 
-  // 左侧树数据：置顶“全部商品”虚拟根 + 分类树
+  // 左侧树数据：置顶“全部商品”虚拟根 + 分类树（分类多了分页，一页 10 个一级分类，见 admin/product-cat-page.ts）
+  const catPage = ref(1);
   const treeData = computed(() => [
     { id: 0, name: t('全部商品'), children: [] },
-    ...categories.value
+    ...catPageSlice(categories.value, catPage.value)
   ]);
   const currentCat = ref<number>(0);
+  // 分类拉回来以后：第一次（或带着筛选链过来时）翻到选中的分类那一页；
+  // 平时只把页码收回范围里（去分类页删了几个再回来，停着的那一页可能没有了），不把管理员自己翻的页冲掉
+  let catLocate = true;
+  const syncCatPage = () => {
+    if (catLocate && categories.value.length > 0) {
+      catLocate = false;
+      const p = catPageOf(categories.value, currentCat.value);
+      if (p) {
+        catPage.value = p;
+        return;
+      }
+    }
+    catPage.value = clampCatPage(catPage.value, categories.value.length);
+  };
   // 扁平化分类树（子分类名称为「父 / 子」），供快速创建的下拉与当前分类提示
   const categoryFlat = computed(() => categoryPathList(categories.value));
   const currentCatName = computed(() =>
@@ -739,6 +771,8 @@
     currentCat.value = f.category_id ?? 0;
     where.category_id = f.category_id;
     where.name = f.name;
+    catLocate = true;
+    syncCatPage();
     return true;
   };
   // 表格挂上去就会取第一页：筛选要在那之前定好
@@ -1508,7 +1542,10 @@
   // 和每次打开编辑弹窗都重新拉一遍（都是 ≤100 条的小列表）。
   const reloadOptions = () => {
     adminListCategories({ page: 1, limit: 100 })
-      .then((d) => (categories.value = d.list))
+      .then((d) => {
+        categories.value = d.list;
+        syncCatPage();
+      })
       .catch(() => {});
     adminListResourceTypes({ page: 1, limit: 100 })
       .then((d) => (resourceTypes.value = d.list))
@@ -1541,18 +1578,19 @@
     align-items: stretch;
   }
   .prod-cat {
+    position: relative;
     flex: 0 0 220px;
     width: 220px;
     max-width: 220px;
-    display: flex;
-    flex-direction: column;
+    // 右边表格没几条的时候，分类这块也要放得下一页分类（10 个）加翻页和下面的筛选，不用滚
+    min-height: 540px;
     overflow: hidden;
 
-    // kit-card 的 body 默认不是 flex 容器，不给它撑高就限不住 el-scrollbar，
-    // 分类多的时候整棵树会直接画到卡片外面去
+    // 分类卡片的高度跟着右边的表格卡片走，不让分类树把整行撑高：里面这块脱出来铺满卡片
+    //（不占高度），卡片就只剩「和右边一样高」；树放不下的在 el-scrollbar 里滚，再多的翻页
     :deep(.kit-card__body) {
-      flex: 1;
-      min-height: 0;
+      position: absolute;
+      inset: 0;
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -1567,6 +1605,24 @@
     flex: 1;
     min-height: 0;
   }
+  // 分类树的翻页：和右边表格同一个翻页组件，卡片只有 220px 宽，按钮收小一点、居中
+  .prod-cat-pager {
+    flex: none;
+    justify-content: center;
+    padding: 8px 0 6px;
+  }
+  // 选择器写这么长是为了压过皮肤里给翻页按钮定的 30px（admin/shell/skin-clean.css）
+  .prod-layout .prod-cat .prod-cat-pager.el-pagination {
+    :deep(:is(.el-pager li, .btn-prev, .btn-next)) {
+      width: auto;
+      min-width: 22px;
+      height: 24px;
+      padding: 0 2px;
+      margin: 0;
+      font-size: 12px;
+      line-height: 22px;
+    }
+  }
   .prod-main {
     flex: 1;
     min-width: 0;
@@ -1580,9 +1636,10 @@
       flex: none;
       width: 100%;
       max-width: none;
+      min-height: 0;
 
       :deep(.kit-card__body) {
-        flex: none;
+        position: static;
       }
     }
     .prod-cat-scroll {

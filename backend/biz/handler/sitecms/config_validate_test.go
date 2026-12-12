@@ -70,3 +70,34 @@ func TestNormalizeConfigValuePassThrough(t *testing.T) {
 		}
 	}
 }
+
+// 2.6.1 #110 A13：安全组 / 防火墙教程链接会被客户控制台直接放进 <a href>，只收 http(s) 完整地址。
+func TestNormalizeFirewallGuideURL(t *testing.T) {
+	ok := map[string]string{
+		"":                                       "",
+		"   ":                                    "",
+		" https://help.example.com/kb/firewall ": "https://help.example.com/kb/firewall",
+		"http://docs.example.com/a?b=1#c":        "http://docs.example.com/a?b=1#c",
+	}
+	for in, want := range ok {
+		got, err := normalizeConfigValue("console.firewall_guide_url", in)
+		if err != nil || got != want {
+			t.Errorf("guide_url(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"javascript:alert(1)", "help.example.com/kb", "//evil.example.com", "ftp://x.example.com",
+		"https://", "https://a.example.com/\"onmouseover=x", "https://a.example.com/<script>", "data:text/html,hi"} {
+		if _, err := normalizeConfigValue("console.firewall_guide_url", bad); err == nil {
+			t.Errorf("guide_url(%q) 应被拒绝", bad)
+		}
+	}
+	found := false
+	for _, d := range defaultConfigs {
+		if d.Key == "console.firewall_guide_url" {
+			found = d.Group == "console" && d.Value == "" && d.Type == "text"
+		}
+	}
+	if !found {
+		t.Fatal("出厂配置里应有 console.firewall_guide_url（控制台分组、文本、默认空）")
+	}
+}

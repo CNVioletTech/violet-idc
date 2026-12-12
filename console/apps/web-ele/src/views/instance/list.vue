@@ -24,10 +24,14 @@ import { featureOn } from '#/console/site';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
 
 import OsIcon from './parts/os-icon.vue';
+import RegionFlag from './parts/region-flag.vue';
 import {
+  customerNote,
   daysLeft,
   expireHint,
   fmtDate,
+  hostSpec,
+  RESCUE_TIP,
   specDetail,
   specSummary,
   STATE_TEXT,
@@ -78,6 +82,12 @@ const busy = ref<Set<number>>(new Set());
 
 const power = (id: number) => briefs.value.get(id)?.power_status;
 const stateOf = (it: Instance) => viewState(it, power(it.id));
+/**
+ * 规格一句话：实例规格认得出就用它；认不出（#110 G2，老魔方财务）用主机简要信息里渠道回报的
+ * cpu / memory_mb（和详情页同一个拼法 hostSpec）；都没有是空串，那一列写商品名
+ */
+const specOf = (it: Instance) =>
+  specSummary(it.specs) || hostSpec(briefs.value.get(it.id)).summary;
 /** 没有主机的产品线没有「运行」一说，正常状态叫「服务中」 */
 const stateText = (it: Instance) =>
   !machine.value && stateOf(it) === 'running'
@@ -444,6 +454,14 @@ watch(lineKey, () => {
                 <div class="sc-mono sc-muted sc-small">
                   {{ it.instance_no }}
                 </div>
+                <!-- 客户自己写的备注（#110 A2）：一行，长的截断，鼠标停上去看全文 -->
+                <div
+                  v-if="customerNote(it)"
+                  class="sc-small il-note"
+                  :title="customerNote(it)"
+                >
+                  备注：{{ customerNote(it) }}
+                </div>
               </td>
               <td>
                 <span
@@ -472,13 +490,13 @@ watch(lineKey, () => {
                 </div>
               </td>
               <td>
-                {{ specSummary(it.specs) || it.product_name }}
+                <!-- 「4 核 8 GB」不从中间折开（#110 S4）；认不出规格时是商品名，照常换行 -->
+                <span v-if="specOf(it)" class="il-nowrap">{{
+                  specOf(it)
+                }}</span>
+                <template v-else>{{ it.product_name }}</template>
                 <div class="sc-muted sc-small">
-                  {{
-                    specSummary(it.specs)
-                      ? it.product_name
-                      : specDetail(it.specs)
-                  }}
+                  {{ specOf(it) ? it.product_name : specDetail(it.specs) }}
                 </div>
               </td>
               <td v-if="machine">
@@ -501,14 +519,21 @@ watch(lineKey, () => {
                 >
               </td>
               <td v-if="machine">
-                {{ it.domain_name || '默认' }}
+                <!-- 地域前的国旗（#110 A11）：后端给了国家代码才画；国旗和名字不折开（#110 S4） -->
+                <span class="il-nowrap"
+                  ><RegionFlag :code="it.region_country_code" />{{
+                    it.domain_name || '默认'
+                  }}</span
+                >
                 <!-- 买的是哪条线路（第三步一期）；没归线路的和原来一样 -->
                 <div v-if="it.route_name" class="sc-muted sc-small">
                   {{ it.route_name }}
                 </div>
               </td>
               <td>
-                {{ fmtDate(it.expire_at) || '长期' }}
+                <span class="il-nowrap">{{
+                  fmtDate(it.expire_at) || '长期'
+                }}</span>
                 <div v-if="expireHint(it)">
                   <span
                     class="sc-hint"
@@ -523,7 +548,9 @@ watch(lineKey, () => {
                   <button
                     v-if="machine"
                     class="sc-link"
-                    :disabled="stateOf(it) !== 'running'"
+                    :disabled="
+                      stateOf(it) !== 'running' && stateOf(it) !== 'rescue'
+                    "
                     type="button"
                     @click="openConsole(it)"
                   >
@@ -544,6 +571,7 @@ watch(lineKey, () => {
                       busy.has(it.id) ||
                       (stateOf(it) !== 'running' && stateOf(it) !== 'off')
                     "
+                    :title="stateOf(it) === 'rescue' ? RESCUE_TIP : undefined"
                     type="button"
                     @click="rowPower(it)"
                   >
@@ -726,6 +754,20 @@ watch(lineKey, () => {
 .il-name {
   font-weight: 600;
   color: hsl(var(--foreground));
+}
+
+/* 配置、地域、到期日不从中间折开（#110 S4） */
+.il-nowrap {
+  white-space: nowrap;
+}
+
+/* 客户备注（#110 A2）：一行，长的截断；不比编号宽太多，免得把配置那一列挤窄（#110 S4） */
+.il-note {
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
 }
 
 .il-name:hover {
