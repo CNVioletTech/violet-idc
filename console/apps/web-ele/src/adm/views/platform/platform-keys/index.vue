@@ -246,8 +246,8 @@
     ({ 'channel:read': t('读渠道码'), 'stats:read': t('读渠道统计') })[s] || s;
 
   const columns = computed<Columns>(() => [
-    { prop: 'name', label: t('名称'), minWidth: 120 },
-    { columnKey: 'key_id', label: 'Key ID', slot: 'key_id', minWidth: 200 },
+    { prop: 'name', label: t('名称'), minWidth: 100 },
+    { columnKey: 'key_id', label: 'Key ID', slot: 'key_id', minWidth: 180 },
     {
       columnKey: 'scopes',
       label: t('权限范围'),
@@ -264,7 +264,7 @@
     {
       prop: 'last_used_at',
       label: t('最后调用'),
-      width: 160,
+      width: 170,
       formatter: (r: PlatformApiKey) => fmtTime(r.last_used_at) || '-'
     },
     {
@@ -277,7 +277,8 @@
     {
       columnKey: 'action',
       label: t('操作'),
-      width: 210,
+      // 1440 宽时八列一屏放下（状态列原来被操作列挡住）：调用日志 / 编辑 / 吊销 三个动作 172 够放
+      width: 172,
       align: 'center',
       slot: 'action',
       fixed: 'right'

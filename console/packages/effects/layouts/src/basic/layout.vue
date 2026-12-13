@@ -178,7 +178,10 @@ function autoCollapseMenuByRouteMeta(route: RouteLocationNormalizedLoaded) {
       preferences.app.layout,
     ) &&
     route.meta &&
-    route.meta.hideInMenu
+    route.meta.hideInMenu &&
+    // 不在菜单里、但属于某个菜单项的子页面（详情页，带 activePath 并标了 keepExtraMenu）：
+    // 第二列菜单留着，和从列表点进来时一样；不然在详情页刷新一下第二列就没了
+    !route.meta.keepExtraMenu
   ) {
     sidebarExtraVisible.value = false;
   }

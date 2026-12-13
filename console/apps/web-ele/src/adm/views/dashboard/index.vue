@@ -64,7 +64,7 @@
     </section>
 
     <!-- 指标卡 -->
-    <div class="wb-metrics">
+    <div class="wb-metrics" :class="{ 'is-en': locale === 'en' }">
       <RouterLink
         v-for="m in metrics"
         :key="m.label"
@@ -94,6 +94,7 @@
           type="circle"
           :width="76"
         />
+        <img class="wb-metric-art" :src="art(m.art)" alt="" />
       </RouterLink>
       <RouterLink v-if="canPayments" class="wb-metric" to="/finance/payments">
         <div class="wb-metric-info wb-grow">
@@ -118,6 +119,7 @@
             }}
           </div>
         </div>
+        <img class="wb-metric-art" :src="art('icons-promo-6')" alt="" />
       </RouterLink>
     </div>
 
@@ -380,6 +382,7 @@
             text: t('停止 {v1}', { v1: Math.max(0, ins.total - ins.running) }),
           },
         ],
+        art: 'icons-product-2',
         label: t('服务实例'),
         on: canInstances,
         ring: pct(ins.running, ins.total),
@@ -393,6 +396,7 @@
           v1: biz.tenants.active,
           v2: biz.tenants.total,
         }),
+        art: 'icons-feature-6',
         label: t('租户'),
         on: canTenants,
         ring: pct(biz.tenants.active, biz.tenants.total),
@@ -403,6 +407,7 @@
       },
       {
         foot: t('待支付 {v1}', { v1: biz.orders.pending }),
+        art: 'icons-promo-2',
         label: t('订单'),
         on: canOrders,
         ring: pct(biz.orders.total - biz.orders.pending, biz.orders.total),
@@ -413,6 +418,7 @@
       },
       {
         foot: t('待付 {v1} · 逾期 {v2}', { v1: inv.pending, v2: inv.overdue }),
+        art: 'icons-promo-3',
         label: t('账单回款'),
         on: canInvoices,
         ring: pct(paidInvoices, inv.total),
@@ -423,6 +429,7 @@
       },
       {
         foot: t('占实例 {v1}%', { v1: pct(ins.suspended, ins.total) }),
+        art: 'icons-product-5',
         label: t('欠费暂停'),
         on: canInstances,
         ring: pct(ins.suspended, ins.total),
@@ -758,8 +765,64 @@
     border-radius: 8px;
   }
 
+  /* 右下角的淡配图（简洁皮肤才摆出来，见 admin/shell/skin-clean.css 最后一节）：压在圆环、数字下面 */
+  .wb-metric-art {
+    position: absolute;
+    right: -4px;
+    bottom: -6px;
+    display: none;
+    width: 68px;
+    height: 68px;
+    pointer-events: none;
+    object-fit: contain;
+    opacity: 0.16;
+  }
+
   .wb-metric:hover {
     box-shadow: 0 2px 10px rgb(0 21 41 / 8%);
+  }
+
+  /*
+   * 英文下一排六张时（宽屏）卡片只有 180px 上下，「名称 + 数字 + 说明」和 76px 的圆环左右并排放不下：
+   * 名称折成三行、「21 records」顶到圆环上。英文下换个摆法：名称、数字各占一整行，
+   * 下面一行左边是说明、右边是圆环。中文不变；一排三张、一张时宽度够，也不变。
+   */
+  @media (min-width: 1401px) {
+    .wb-metrics.is-en .wb-metric {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 4px 6px;
+      align-content: start;
+      align-items: center;
+    }
+
+    .wb-metrics.is-en .wb-metric-info {
+      display: contents;
+    }
+
+    .wb-metrics.is-en .wb-metric-label,
+    .wb-metrics.is-en .wb-metric-value {
+      grid-column: 1 / -1;
+    }
+
+    .wb-metrics.is-en .wb-metric-label {
+      font-size: 13px;
+      line-height: 18px;
+    }
+
+    .wb-metrics.is-en .wb-metric-foot {
+      grid-column: 1;
+      align-self: center;
+    }
+
+    .wb-metrics.is-en .wb-ring {
+      grid-column: 2;
+    }
+
+    /* 没有圆环的那张（近 7 日收款）：折线、说明都占整行 */
+    .wb-metrics.is-en .wb-grow > * {
+      grid-column: 1 / -1;
+    }
   }
 
   .wb-metric-info {

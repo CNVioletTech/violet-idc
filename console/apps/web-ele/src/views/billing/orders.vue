@@ -15,9 +15,11 @@ import {
   ORDER_TYPE,
 } from '#/api/billing';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { offlineRejectedText } from '#/console/offline-rejected';
 import { placeText } from '#/console/route-text';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 import Pager from './parts/pager.vue';
@@ -38,22 +40,25 @@ const route = useRoute();
 const router = useRouter();
 const focusId = computed(() => Number(route.query.id) || 0);
 
-const { limit, load, loading, page, reset, rows, total } = usePaged<OrderRow>(
-  async (p, l) => {
+const { limit, load, loading, page, refresh, reset, rows, total } =
+  usePaged<OrderRow>(async (p, l) => {
     if (focusId.value) {
       const one = await getOrder(focusId.value);
       return { count: one ? 1 : 0, list: one ? [one] : [] };
     }
     return listOrders(p, l, TABS[tab.value]!.status);
-  },
-);
+  });
 
 function pick(i: number) {
   tab.value = i;
   if (focusId.value) router.replace({ path: route.path });
   else reset();
 }
-watch(focusId, reset);
+// 页签缓存着时别的页签的地址也会让 route.query 变：只认自己页面上的 ?id=
+const { isMine } = useTabPage(refresh);
+watch(focusId, () => {
+  if (isMine()) reset();
+});
 
 /**
  * 线下付款（对公转账 / USDT）被财务驳回的订单，在那一行下面写明驳回原因（2.6.0.0，console/offline-rejected.ts）：
@@ -65,7 +70,7 @@ const rejectedNotes = computed(() => {
   const notes = new Map<number, string>();
   for (const o of rows.value) {
     if (!focusId.value && o.status !== 0) continue;
-    const text = offlineRejectedText(o);
+    const text = offlineRejectedText(o, t);
     if (text) notes.set(o.id, text);
   }
   return notes;
@@ -74,11 +79,11 @@ const rejectedNotes = computed(() => {
 async function cancel(o: OrderRow) {
   try {
     await ElMessageBox.confirm(
-      `取消订单 ${o.order_no}？取消后不能恢复，要买得重新下单。`,
-      '取消订单',
+      t('取消订单 {no}？取消后不能恢复，要买得重新下单。', { no: o.order_no }),
+      t('取消订单'),
       {
-        cancelButtonText: '不取消',
-        confirmButtonText: '取消订单',
+        cancelButtonText: t('不取消'),
+        confirmButtonText: t('取消订单'),
         type: 'warning',
       },
     );
@@ -87,7 +92,7 @@ async function cancel(o: OrderRow) {
   }
   try {
     await cancelOrder(o.id);
-    ElMessage.success('订单已取消');
+    ElMessage.success(t('订单已取消'));
     load();
   } catch {
     /* 已提示 */
@@ -100,81 +105,95 @@ onMounted(load);
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>订单管理</h1>
+      <h1>{{ t('订单管理') }}</h1>
       <span class="sp"></span>
-      <RouterLink class="sc-btn sc-btn--pri" to="/buy">选购产品</RouterLink>
+      <RouterLink class="sc-btn sc-btn--pri" to="/buy">{{
+        t('选购产品')
+      }}</RouterLink>
     </header>
 
     <section v-loading="loading" class="sc-card pg-card">
       <div class="pg-tabs" role="tablist">
         <button
-          v-for="(t, i) in TABS"
-          :key="t.text"
+          v-for="(tb, i) in TABS"
+          :key="tb.text"
           :aria-selected="tab === i"
           :class="{ on: tab === i }"
           role="tab"
           type="button"
           @click="pick(i)"
         >
-          {{ t.text }}
+          {{ t(tb.text) }}
         </button>
       </div>
       <p v-if="focusId" class="pg-focus">
-        只显示搜索到的这一张订单。
+        {{ t('只显示搜索到的这一张订单。') }}
         <button
           class="sc-link"
           type="button"
           @click="router.replace({ path: route.path })"
         >
-          查看全部订单
+          {{ t('查看全部订单') }}
         </button>
       </p>
 
       <div v-if="rows.length > 0" class="pg-scroll">
-        <table class="sc-table" style="min-width: 860px">
+        <table class="sc-table sc-cards" style="min-width: 860px">
           <thead>
             <tr>
-              <th>订单号</th>
-              <th>类型</th>
-              <th>商品</th>
-              <th>下单时间</th>
-              <th class="is-right">应付</th>
-              <th>状态</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('订单号') }}</th>
+              <th>{{ t('类型') }}</th>
+              <th>{{ t('商品') }}</th>
+              <th>{{ t('下单时间') }}</th>
+              <th class="is-right">{{ t('应付') }}</th>
+              <th>{{ t('状态') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <template v-for="o in rows" :key="o.id">
               <tr :class="{ 'pg-has-note': rejectedNotes.has(o.id) }">
-                <td class="sc-mono">{{ o.order_no }}</td>
-                <td>{{ ORDER_TYPE[String(o.order_type)] ?? '其他' }}</td>
-                <td>
-                  {{ o.product_name || '多件商品' }}
-                  <span v-if="o.quantity > 1" class="sc-muted"
-                    >× {{ o.quantity }}</span
-                  >
+                <td class="sc-mono c-main">{{ o.order_no }}</td>
+                <td :data-label="t('类型')">
+                  <span>{{
+                    t(ORDER_TYPE[String(o.order_type)] ?? '其他')
+                  }}</span>
+                </td>
+                <td :data-label="t('商品')">
+                  <span>
+                    {{ o.product_name || t('多件商品') }}
+                    <span v-if="o.quantity > 1" class="sc-muted"
+                      >× {{ o.quantity }}</span
+                    >
+                  </span>
                   <!-- 买的是哪条线路（第三步一期）：没勾线路的商品不写，和原来一样 -->
                   <div v-if="o.route_name" class="sc-muted sc-small">
                     {{ placeText(o) }}
                   </div>
                 </td>
-                <td>{{ fmtDate(o.created_at, true) }}</td>
-                <td class="is-right pg-money">
-                  ¥{{ money(o.payable_amount) }}
+                <td :data-label="t('下单时间')">
+                  <span>{{ fmtDate(o.created_at, true) }}</span>
+                </td>
+                <td class="is-right pg-money" :data-label="t('应付')">
+                  <span>¥{{ money(o.payable_amount) }}</span>
                   <div
                     v-if="Number(o.discount_amount) > 0"
                     class="sc-small sc-muted"
                     style="font-weight: 400"
                   >
-                    已优惠 ¥{{ money(o.discount_amount) }}
+                    {{
+                      t('已优惠 ¥{amount}', {
+                        amount: money(o.discount_amount),
+                      })
+                    }}
                   </div>
                 </td>
-                <td>
+                <td class="c-state">
                   <span
                     class="sc-hint"
                     :class="`sc-hint--${ORDER_STATUS[o.status]?.kind ?? 'plain'}`"
                   >
-                    {{ ORDER_STATUS[o.status]?.text ?? '未知' }}
+                    {{ t(ORDER_STATUS[o.status]?.text ?? '未知') }}
                   </span>
                   <span
                     v-if="o.status === 1 && FULFILLMENT[o.fulfillment ?? '']"
@@ -182,19 +201,20 @@ onMounted(load);
                     style="margin-left: 4px"
                     :class="`sc-hint--${FULFILLMENT[o.fulfillment ?? '']!.kind}`"
                   >
-                    {{ FULFILLMENT[o.fulfillment ?? '']!.text }}
+                    {{ t(FULFILLMENT[o.fulfillment ?? '']!.text) }}
                   </span>
                 </td>
-                <td>
-                  <div v-if="o.status === 0" class="pg-acts">
-                    <RouterLink class="sc-link" :to="`/pay/${o.order_no}`"
-                      >去支付</RouterLink
-                    >
+                <td v-if="o.status === 0" class="c-ops">
+                  <div class="pg-acts">
+                    <RouterLink class="sc-link" :to="`/pay/${o.order_no}`">{{
+                      t('去支付')
+                    }}</RouterLink>
                     <button class="sc-link" type="button" @click="cancel(o)">
-                      取消
+                      {{ t('取消') }}
                     </button>
                   </div>
                 </td>
+                <td v-else class="pg-noop"></td>
               </tr>
               <!-- 线下付款被驳回：紧跟在这张订单下面写明原因 -->
               <tr v-if="rejectedNotes.has(o.id)" class="pg-note-row">
@@ -211,10 +231,10 @@ onMounted(load);
 
       <div v-else-if="!loading" class="pg-empty">
         <img :src="iconUrl('icons-promo-2')" alt="" />
-        <p>{{ tab === 0 ? '还没有订单' : '这个状态下没有订单' }}</p>
-        <RouterLink v-if="tab === 0" class="sc-btn sc-btn--pri" to="/buy"
-          >选购产品</RouterLink
-        >
+        <p>{{ tab === 0 ? t('还没有订单') : t('这个状态下没有订单') }}</p>
+        <RouterLink v-if="tab === 0" class="sc-btn sc-btn--pri" to="/buy">{{
+          t('选购产品')
+        }}</RouterLink>
       </div>
 
       <Pager v-model:page="page" :limit="limit" :total="total" />
@@ -240,9 +260,26 @@ onMounted(load);
   padding: 8px 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: #c62f2f;
+  color: var(--sc-err);
   overflow-wrap: anywhere;
-  background: #fdecec;
-  border-radius: 6px;
+  background: var(--sc-err-bg);
+  border: 1px solid var(--sc-err-bd);
+  border-radius: var(--sc-radius);
+}
+
+@media (width <= 640px) {
+  /* 卡片：没有操作的那一格不占地方；驳回说明贴在这张订单的卡片下面，中间不画线 */
+  .pg .sc-cards td.pg-noop {
+    display: none;
+  }
+
+  .sc-cards tr.pg-has-note {
+    padding-bottom: 6px;
+  }
+
+  .sc-cards tr.pg-note-row {
+    padding-top: 0;
+    border-top: 0;
+  }
 }
 </style>

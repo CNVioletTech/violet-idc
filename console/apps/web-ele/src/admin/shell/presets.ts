@@ -43,11 +43,10 @@ const PRESET_KEYS = [
 ] as const;
 
 export function applyPreset(patch: Partial<AdminLook>) {
-  // 预设只管布局和配色，主题色、暗黑模式、皮肤这些个人习惯保留
+  // 预设只管布局和配色，主题色、暗黑模式这些个人习惯保留
   const keep = {
     color: look.color,
     dark: look.dark,
-    skin: look.skin,
     weak: look.weak,
   };
   saveLook({ ...DEFAULT_LOOK, ...keep, ...patch });

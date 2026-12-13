@@ -116,12 +116,14 @@
               size="small"
               effect="plain"
               :type="POWER_STATUS[row._host.power_status]?.type || 'info'"
-              >{{ POWER_STATUS[row._host.power_status]?.text }}</el-tag
+              >{{
+                POWER_STATUS[row._host.power_status]?.text ||
+                row._host.power_status
+              }}</el-tag
             >
           </div>
           <span v-else>-</span>
-        </template>
-        <template #provision="{ row }">
+          <!-- 渠道 / 开通状态：原来单独一列，1440 宽放不下，并到 IP 下面一行 -->
           <template v-if="row._host">
             <div class="inst-prov">
               <span>{{ row._host.provisioner || '-' }}</span>
@@ -138,8 +140,8 @@
               >
             </div>
           </template>
-          <span v-else>-</span>
         </template>
+        <!-- 实例：名字点了进详情；下面一行小字是实例 ID 和商品（原来各占一列，并进来） -->
         <template #name="{ row }">
           <el-link
             type="primary"
@@ -147,6 +149,10 @@
             @click="router.push(`/res/instances/${row.id}`)"
             >{{ row.name }}</el-link
           >
+          <div class="inst-sub" :title="row.product_name || undefined">
+            <span class="inst-id">#{{ row.id }}</span>
+            <template v-if="row.product_name"> · {{ row.product_name }}</template>
+          </div>
         </template>
         <!-- 客户买的地域 / 可用区 / 线路（第三步一期）：待开通的手工交付实例照这个去开机 -->
         <template #place="{ row }">
@@ -180,8 +186,7 @@
           </div>
           <!--
             上游先到期（需求 #10，后端给的 upstream_first）：本地这个到期时间比上游晚，客户以为没到期、上游可能先停机。
-            标签放在本地到期时间下面，不放在右边的「上游到期」列里：这张表列多，1920 宽的屏上展开着左边菜单时，
-            「上游到期」列大半被固定在右边的操作列挡着，要横向滚动才看得到；提醒放在这一列，不用滚动就看得到。
+            标签紧跟在本地到期时间下面，再下面才是上游到期时间（见下）。
             鼠标放上去看上游哪天到期、早多少、该怎么办（一整句话，限宽折行，不然是横贯半个屏幕的一长条）。
           -->
           <div v-if="upstreamExpiry(row)?.first" class="inst-expire-up">
@@ -195,32 +200,40 @@
               }}</el-tag>
             </el-tooltip>
           </div>
-        </template>
-        <!--
-          上游到期（需求 #10）：最近一次读到的上游到期时间，下面小字「读取于 …」。
-          上游先到期（后端给的 upstream_first）的时间标红，「上游先到期」标签在左边「到期时间」那一格里（原因见那边）；
-          鼠标放到红色的时间上也能看到为什么。没有上游、还没读到过的空着。
-        -->
-        <template #upstream="{ row }">
-          <template v-if="upstreamExpiry(row)">
-            <div
-              class="inst-up"
-              :class="{ 'is-first': upstreamExpiry(row)!.first }"
-              :title="
-                upstreamExpiry(row)!.first
-                  ? upstreamFirstTip(row, fmtTime)
-                  : undefined
-              "
-            >
-              <span v-if="upstreamExpiry(row)!.noExpiry">{{
-                $t('上游不限期')
-              }}</span>
-              <span v-else>{{ fmtTime(row.upstream_expire_at) }}</span>
+          <!--
+            上游到期（需求 #10）：最近一次读到的上游到期时间，下面小字「读取于 …」。原来单独一列，
+            1440 宽放不下（要横向滚动才看得到），并到本地到期时间下面。
+            上游先到期（后端给的 upstream_first）的时间标红，鼠标放到红色的时间上也能看到为什么。
+            没有上游、还没读到过的不出这两行。
+          -->
+          <div v-if="upstreamExpiry(row)" class="inst-upbox">
+            <div class="inst-up-line">
+              <span
+                v-if="!upstreamExpiry(row)!.noExpiry"
+                class="inst-up-label"
+                >{{ $t('上游到期') }}</span
+              >
+              <span
+                class="inst-up"
+                :class="{ 'is-first': upstreamExpiry(row)!.first }"
+                :title="
+                  upstreamExpiry(row)!.first
+                    ? upstreamFirstTip(row, fmtTime)
+                    : undefined
+                "
+              >
+                <template v-if="upstreamExpiry(row)!.noExpiry">{{
+                  $t('上游不限期')
+                }}</template>
+                <template v-else>{{
+                  fmtTime(row.upstream_expire_at)
+                }}</template>
+              </span>
             </div>
             <div v-if="upstreamExpiry(row)!.readAt" class="inst-up-read">
               {{ $t('读取于') }} {{ fmtTime(row.upstream_expire_read_at) }}
             </div>
-          </template>
+          </div>
         </template>
         <template #action="{ row }">
           <!-- 暂停走弹窗（#100）：内部备注和给客户看的说明分开填，都可以不填 -->
@@ -487,70 +500,69 @@
       }
     }
   );
+  /**
+   * 列（2026-12 主人定）：1440 宽要一屏放下。原来 11 列加起来 1781px，1440 宽、展开左边菜单时表格只有约 1120px，
+   * 「到期时间」「上游到期」要横向滚动才看得到。相关的列并成一列、分两行显示，信息一个不少：
+   *  - 「ID」「商品」并进「实例」：第一行实例名（点了进详情），第二行小字「#ID · 商品」；
+   *  - 「渠道 / 开通」并进「IP」：第一行 IP + 电源状态，第二行渠道 + 开通状态；
+   *  - 「上游到期」并进「到期时间」：第一行本地到期 + 倒计时，下面是「上游先到期」标签、上游到期时间、读取时间
+   *    （只有接了上游的实例才有这几行）；
+   *  - 「线路 / 可用区」「租户」「状态」「操作」不变（本来就是一格两行或一个标签）。
+   * 现在 7 列加起来 1110（实例按最小宽度）；更窄的屏照旧横向滚动。筛选、点实例名 / 租户名跳转都没动。
+   */
   const columns = computed<Columns>(() => [
-    { prop: 'id', label: 'ID', width: 70, align: 'center' },
-    { columnKey: 'name', label: t('实例名称'), minWidth: 200, slot: 'name' },
+    {
+      columnKey: 'name',
+      label: t('实例 / 商品'),
+      minWidth: 196,
+      slot: 'name',
+      // 两行（名字 + ID · 商品），自己截断并带 title，不用表格的溢出提示
+      showOverflowTooltip: false
+    },
     {
       columnKey: 'tenant',
       label: t('租户'),
-      width: 130,
+      width: 116,
       slot: 'tenant',
       // 这一格是两行（名字 + ID），名字自己截断并带 title，不用表格的溢出提示
       showOverflowTooltip: false
     },
     {
-      prop: 'product_name',
-      label: t('商品'),
-      width: 120,
-      formatter: (r: any) => r.product_name || '-'
-    },
-    {
       columnKey: 'place',
       label: t('线路 / 可用区'),
       slot: 'place',
-      width: 160
+      width: 124
     },
     {
       columnKey: 'status',
       label: t('状态'),
       slot: 'status',
-      width: 90,
+      width: 84,
       align: 'center'
     },
     // 主机维度：IP / 渠道与开通状态来自 service_instance_hosts，按页批量补
-    { columnKey: 'host', label: t('IP'), width: 170, slot: 'host' },
     {
-      columnKey: 'provision',
-      label: t('渠道 / 开通'),
-      width: 150,
-      slot: 'provision'
-    },
-    // 光看时间戳挑不出谁快到期了，与用户端实例列表同款倒计时标记；
-    // 上游先到期的下面多一行「上游先到期」标签（自己带提示，不用表格的溢出提示）
-    {
-      columnKey: 'expire_at',
-      label: t('到期时间'),
-      width: 235,
-      slot: 'expire',
+      columnKey: 'host',
+      label: t('IP / 渠道开通'),
+      width: 160,
+      slot: 'host',
       showOverflowTooltip: false
     },
-    // 上游到期 + 读取时间；上游先到期的时间标红（不用表格的溢出提示）。
-    // 列宽只留够「读取于 …」那一行（英文 Read at 2026/12/19 20:57:51 最长，约 165）：这张表列多，
-    // 1920 宽的屏上原来刚好放满，这一列每多占一点都要多滚一点才看得到。现在所有列加起来 1781：
-    // 1920 宽的屏收起左边菜单后（表格宽 1792）不用横向滚动；展开菜单时这一列要滚一下，
-    // 所以「上游先到期」标签放在左边「到期时间」那一格，不滚动也看得到
+    // 光看时间戳挑不出谁快到期了，与用户端实例列表同款倒计时标记；
+    // 上游先到期的下面多一行「上游先到期」标签（自己带提示，不用表格的溢出提示），再下面是上游到期和读取时间。
+    // 列宽按最长的一行留：「2026/12/24 10:03:59 + 剩 12 天」和「读取于 2026/12/19 20:57:51」
     {
-      columnKey: 'upstream_expire_at',
-      label: t('上游到期'),
-      width: 196,
-      slot: 'upstream',
+      columnKey: 'expire_at',
+      label: t('到期 / 上游到期'),
+      width: 214,
+      slot: 'expire',
       showOverflowTooltip: false
     },
     {
       columnKey: 'action',
       label: t('操作'),
-      // 已暂停的行多一个「修改说明」：恢复 | 修改说明 | 续费 | 编辑 | 终止
-      width: 260,
+      // 已暂停的行多一个「修改说明」：恢复 | 修改说明 | 续费 | 编辑 | 终止，放不下时折成两行
+      width: 216,
       align: 'center',
       slot: 'action',
       fixed: 'right',
@@ -696,11 +708,44 @@
     line-height: 1.4;
     color: var(--el-text-color-secondary);
   }
+  /* 实例名下面的小字：#ID · 商品 */
+  .inst-sub {
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-text-color-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .inst-id {
+    font-variant-numeric: tabular-nums;
+  }
+  /* IP 下面那一行：渠道 + 开通状态 */
+  .inst-prov {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+  /* 本地到期下面的上游到期：前面一个小字「上游」 */
+  .inst-upbox {
+    margin-top: 3px;
+  }
+  .inst-up-line {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    font-size: 12px;
+  }
+  .inst-up-label {
+    color: var(--el-text-color-secondary);
+  }
   .inst-host,
   .inst-prov {
     display: flex;
+    /* 一行放不下（IP 长、状态名长）时标签折到下一行，不被裁掉 */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 2px 6px;
     white-space: nowrap;
   }
   .inst-ip {
@@ -708,8 +753,10 @@
   }
   .inst-expire {
     display: flex;
+    /* 时间和倒计时标签一行放不下时，标签折到下一行，不被裁掉 */
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 2px 6px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }

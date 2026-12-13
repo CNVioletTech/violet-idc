@@ -13,6 +13,7 @@ import {
   reinstall,
   rescue,
 } from '#/api/instance';
+import { t } from '#/console/i18n';
 import { compareVersionDesc, osFamily, OTHER_FAMILY } from '#/utils/os-family';
 
 import OsIcon from './os-icon.vue';
@@ -82,9 +83,13 @@ async function load() {
 
 async function showPassword(title: string, pwd: string) {
   try {
-    await ElMessageBox.alert(pwd, title, { confirmButtonText: '复制并关闭' });
+    await ElMessageBox.alert(pwd, title, {
+      confirmButtonText: t('复制并关闭'),
+      // 密码用等宽字、放在灰边框里，和访问密钥「只显示一次的 Secret」一个样（样式在本文件末尾）
+      customClass: 'sy-pwd-box',
+    });
     await navigator.clipboard?.writeText(pwd);
-    ElMessage.success('已复制密码');
+    ElMessage.success(t('已复制密码'));
   } catch {
     /* 直接关掉弹窗 */
   }
@@ -94,17 +99,20 @@ async function doReinstall() {
   if (props.rescuing) return;
   const img = images.value.find((i) => i.id === picked.value);
   if (!img) {
-    ElMessage.warning('先选一个系统版本');
+    ElMessage.warning(t('先选一个系统版本'));
     return;
   }
   try {
     await ElMessageBox.prompt(
-      `重装为「${img.name}」会清空系统盘上的全部数据，数据盘不受影响。确认的话，请输入实例名称 ${props.name}`,
-      '重装系统',
+      t(
+        '重装为「{image}」会清空系统盘上的全部数据，数据盘不受影响。确认的话，请输入实例名称 {name}',
+        { image: img.name, name: props.name },
+      ),
+      t('重装系统'),
       {
-        cancelButtonText: '取消',
-        confirmButtonText: '清空系统盘并重装',
-        inputErrorMessage: '名称不一致',
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('清空系统盘并重装'),
+        inputErrorMessage: t('名称不一致'),
         inputPlaceholder: props.name,
         inputValidator: (v) => v === props.name,
         type: 'warning',
@@ -118,8 +126,8 @@ async function doReinstall() {
     const pwd = await reinstall(props.id, img.id);
     emit('changed');
     if (pwd)
-      await showPassword('已开始重装。新系统的密码（只显示这一次）', pwd);
-    else ElMessage.success('已开始重装，一般几分钟内完成');
+      await showPassword(t('已开始重装。新系统的密码（只显示这一次）'), pwd);
+    else ElMessage.success(t('已开始重装，一般几分钟内完成'));
   } catch {
     /* 已提示 */
   } finally {
@@ -146,7 +154,7 @@ async function loadIsos() {
 
 async function doIso(action: 'attach' | 'detach') {
   if (action === 'attach' && !isoPick.value) {
-    ElMessage.warning('请先选一个镜像');
+    ElMessage.warning(t('请先选一个镜像'));
     return;
   }
   busy.value = true;
@@ -155,7 +163,7 @@ async function doIso(action: 'attach' | 'detach') {
       ? attachIso(props.id, isoPick.value)
       : detachIso(props.id));
     ElMessage.success(
-      action === 'attach' ? '已挂载，重启实例后可以从光驱启动' : '已卸载',
+      action === 'attach' ? t('已挂载，重启实例后可以从光驱启动') : t('已卸载'),
     );
     emit('changed');
     await loadIsos();
@@ -171,12 +179,14 @@ async function doRescue(action: 'enter' | 'exit') {
   try {
     await ElMessageBox.confirm(
       enter
-        ? '实例会重启进入救援系统，原来的系统盘以数据盘的形式挂载，修好后记得退出救援。'
-        : '实例会重启回到原来的系统。',
-      enter ? '进入救援系统' : '退出救援系统',
+        ? t(
+            '实例会重启进入救援系统，原来的系统盘以数据盘的形式挂载，修好后记得退出救援。',
+          )
+        : t('实例会重启回到原来的系统。'),
+      enter ? t('进入救援系统') : t('退出救援系统'),
       {
-        cancelButtonText: '取消',
-        confirmButtonText: enter ? '进入救援' : '退出救援',
+        cancelButtonText: t('取消'),
+        confirmButtonText: enter ? t('进入救援') : t('退出救援'),
         type: 'warning',
       },
     );
@@ -188,8 +198,11 @@ async function doRescue(action: 'enter' | 'exit') {
     const pwd = await rescue(props.id, action);
     emit('changed');
     if (enter && pwd)
-      await showPassword('已进入救援系统。临时密码（只显示这一次）', pwd);
-    else ElMessage.success(enter ? '已发送进入救援指令' : '已发送退出救援指令');
+      await showPassword(t('已进入救援系统。临时密码（只显示这一次）'), pwd);
+    else
+      ElMessage.success(
+        enter ? t('已发送进入救援指令') : t('已发送退出救援指令'),
+      );
   } catch {
     /* 已提示 */
   } finally {
@@ -207,8 +220,8 @@ onMounted(() => {
   <div v-loading="loading">
     <div v-if="caps.reinstall" class="tb-blk">
       <h3>
-        重装系统
-        <span v-if="osName">当前系统 <OsIcon :name="osName" /></span>
+        {{ t('重装系统') }}
+        <span v-if="osName">{{ t('当前系统') }} <OsIcon :name="osName" /></span>
       </h3>
       <div v-if="images.length > 0" class="sy-pad">
         <div class="sy-families">
@@ -235,50 +248,60 @@ onMounted(() => {
           </button>
         </div>
         <!-- 「建议先创建快照」只在这台能建快照时写（#110 S2） -->
-        <p class="sy-warn">
-          重装会清空系统盘上的全部数据，数据盘不受影响。<template
-            v-if="caps.snapshot"
-            >建议先创建快照。</template
+        <p class="sc-alert sc-alert--warn sy-warn">
+          <span
+            >{{ t('重装会清空系统盘上的全部数据，数据盘不受影响。')
+            }}<template v-if="caps.snapshot">{{
+              t('建议先创建快照。')
+            }}</template></span
           >
         </p>
-        <p v-if="rescuing" class="sy-warn sy-rescue">
-          {{ RESCUE_TIP }}：在救援系统里不能重装，先在下面退出救援。
+        <p v-if="rescuing" class="sc-alert sc-alert--warn sy-warn sy-rescue">
+          {{
+            t('救援中，先退出救援：在救援系统里不能重装，先在下面退出救援。')
+          }}
         </p>
         <button
           class="sc-btn sy-danger"
           :disabled="busy || !picked || rescuing"
-          :title="rescuing ? RESCUE_TIP : undefined"
+          :title="rescuing ? t(RESCUE_TIP) : undefined"
           type="button"
           @click="doReinstall"
         >
-          重装系统
+          {{ t('重装系统') }}
         </button>
       </div>
       <p v-else-if="!loading" class="tb-none">
-        没有取到可用的系统镜像，请稍后再试或提交工单。
+        {{ t('没有取到可用的系统镜像，请稍后再试或提交工单。') }}
       </p>
     </div>
 
     <div v-if="caps.iso" class="tb-blk">
-      <h3>光驱（ISO）</h3>
+      <h3>{{ t('光驱（ISO）') }}</h3>
       <div class="sy-pad">
         <p class="sc-muted sy-desc">
-          把安装镜像挂到实例的光驱上，用来自己装系统或加载驱动。当前挂载：
-          <b>{{ isoCurrent || '没有挂载' }}</b>
+          {{
+            t(
+              '把安装镜像挂到实例的光驱上，用来自己装系统或加载驱动。当前挂载：',
+            )
+          }}
+          <b>{{ isoCurrent || t('没有挂载') }}</b>
         </p>
         <div class="sy-row">
           <select
             v-model="isoPick"
-            aria-label="选择镜像"
+            :aria-label="t('选择镜像')"
             class="fm-input sy-iso"
           >
             <option value="">
-              {{ isos.length > 0 ? '选择镜像' : '没有可用的镜像' }}
+              {{ isos.length > 0 ? t('选择镜像') : t('没有可用的镜像') }}
             </option>
             <option v-for="i in isos" :key="i.id" :value="i.id">
               {{ i.name
               }}{{
-                isoSize(i.size_bytes) ? `（${isoSize(i.size_bytes)}）` : ''
+                isoSize(i.size_bytes)
+                  ? t('（{size}）', { size: isoSize(i.size_bytes) })
+                  : ''
               }}
             </option>
           </select>
@@ -288,7 +311,7 @@ onMounted(() => {
             type="button"
             @click="doIso('attach')"
           >
-            挂载
+            {{ t('挂载') }}
           </button>
           <button
             class="sc-btn"
@@ -296,7 +319,7 @@ onMounted(() => {
             type="button"
             @click="doIso('detach')"
           >
-            卸载
+            {{ t('卸载') }}
           </button>
         </div>
       </div>
@@ -304,32 +327,38 @@ onMounted(() => {
 
     <div v-if="caps.rescue" class="tb-blk">
       <h3>
-        救援系统
-        <span v-if="rescuing" class="sc-tag sc-tag--rescue">救援中</span>
+        {{ t('救援系统') }}
+        <span v-if="rescuing" class="sc-tag sc-tag--rescue">{{
+          t('救援中')
+        }}</span>
       </h3>
       <div class="sy-pad">
         <p class="sc-muted sy-desc">
-          系统起不来、密码进不去时用：实例从一个临时系统启动，原来的系统盘作为数据盘挂上，可以进去修配置、拷数据。
+          {{
+            t(
+              '系统起不来、密码进不去时用：实例从一个临时系统启动，原来的系统盘作为数据盘挂上，可以进去修配置、拷数据。',
+            )
+          }}
         </p>
         <div class="sy-row">
           <button
             class="sc-btn"
             :disabled="busy || rescuing"
-            :title="rescuing ? '已经在救援系统里' : undefined"
+            :title="rescuing ? t('已经在救援系统里') : undefined"
             type="button"
             @click="doRescue('enter')"
           >
-            进入救援系统
+            {{ t('进入救援系统') }}
           </button>
           <!-- 只有在救援系统里才能退出（#110 S8）：和「进入」反过来，停用时写原因 -->
           <button
             class="sc-btn"
             :disabled="busy || !rescuing"
-            :title="rescuing ? undefined : '当前不在救援系统中'"
+            :title="rescuing ? undefined : t('当前不在救援系统中')"
             type="button"
             @click="doRescue('exit')"
           >
-            退出救援系统
+            {{ t('退出救援系统') }}
           </button>
         </div>
       </div>
@@ -339,7 +368,7 @@ onMounted(() => {
 
 <style scoped>
 .sy-pad {
-  padding: 14px 16px 16px;
+  padding: 16px;
 }
 
 .sy-families {
@@ -352,20 +381,29 @@ onMounted(() => {
 .sy-family {
   display: flex;
   align-items: center;
+  min-width: 0;
   padding: 9px 12px;
   font-weight: 600;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
+.sy-family:hover,
+.sy-versions button:hover {
+  color: hsl(var(--primary) / 80%);
+  border-color: hsl(var(--primary) / 80%);
+}
+
+/* 选中：只描主色边，不铺底色 */
 .sy-family.on,
 .sy-versions button.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .sy-versions {
@@ -376,32 +414,35 @@ onMounted(() => {
 }
 
 .sy-versions button {
-  padding: 5px 14px;
+  padding: 4px 15px;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
+/* 提示条的颜色用公共的 sc-alert--warn，这里只管宽度和上下间距 */
 .sy-warn {
   max-width: 820px;
-  padding: 10px 12px;
   margin: 14px 0;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 6px;
+}
+
+.sy-warn + .sy-warn {
+  margin-top: -6px;
 }
 
 .sy-danger:hover {
-  color: #c62f2f;
-  border-color: #c62f2f;
+  color: #ff4d4f;
+  border-color: #ff4d4f;
 }
 
 .sy-desc {
   max-width: 720px;
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .sy-iso {
@@ -413,5 +454,36 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 救援中的小标签：样稿的带边框标签（紫） */
+.tb-blk .sc-tag--rescue {
+  color: #531dab;
+  background: #f9f0ff;
+  border-color: #d3adf7;
+}
+
+@media (width <= 640px) {
+  .sy-families {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sy-iso {
+    width: 100%;
+  }
+}
+</style>
+
+<!-- 「密码只显示这一次」的确认框挂在 body 上，scoped 管不到：按自己起的类名写 -->
+<style>
+.sy-pwd-box .el-message-box__message {
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: #fafafa;
+  border: 1px solid #d9d9d9;
+  border-radius: 2px;
 }
 </style>

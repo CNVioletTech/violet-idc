@@ -23,7 +23,7 @@
               <el-option
                 v-for="(txt, k) in TX_TYPE"
                 :key="k"
-                :label="txt"
+                :label="t(txt)"
                 :value="Number(k)"
               />
             </el-select>
@@ -106,7 +106,7 @@
 
   // 后端 related_type 是英文枚举，直接显示等于把系统术语丢给用户
   const RELATED_TYPE: Record<string, string> = {
-    order: '订单',
+    order: '单据:订单',
     invoice: '账单',
     payment: '支付单',
     refund: '退款单',
@@ -118,7 +118,7 @@
     manual: '手工处理'
   };
 
-  const txType = (r: any) => TX_TYPE[r.transaction_type] || '-';
+  const txType = (r: any) => t(TX_TYPE[r.transaction_type] || '-');
 
   const columns = computed<Columns>(() => [
     { prop: 'id', label: 'ID', width: 80, align: 'center' },
@@ -149,7 +149,7 @@
       minWidth: 140,
       formatter: (r: any) =>
         r.related_type
-          ? `${RELATED_TYPE[r.related_type] || r.related_type} #${r.related_id}`
+          ? `${t(RELATED_TYPE[r.related_type] || r.related_type)} #${r.related_id}`
           : '-'
     },
     {

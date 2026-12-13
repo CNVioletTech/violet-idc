@@ -26,6 +26,7 @@ import {
   movedPaths,
   pageAuthorities,
 } from '#/admin/menu';
+import { PAGE_ICONS } from '#/admin/menu-icons';
 import { movedFrom260, movedRedirect } from '#/admin/nav-260';
 import { componentOf, pageOf, viewOf } from '#/admin/pages';
 import {
@@ -100,6 +101,10 @@ function pageRoute(page: AdminPage): RouteRecordRaw {
         authorities.length > 0 ? [...authorities, SUPER_ADMIN] : [ROLE_ADMIN],
       // 商业版才有的功能：这一版没有时 router/guard.ts 会去掉这一页
       ...(page.edition ? { edition: page.edition } : {}),
+      // 侧栏里页面这一项的图标（详情页这类不进菜单的不用）
+      ...(!page.hide && PAGE_ICONS[page.path]
+        ? { icon: PAGE_ICONS[page.path] }
+        : {}),
       legacy: page.legacy,
       title: page.title,
       ...(page.tabs

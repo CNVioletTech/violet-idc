@@ -188,7 +188,7 @@
               link
               @click="onActivate(row)"
             >
-              {{ $t('启用') }}
+              {{ $t('按钮:启用') }}
             </el-button>
             <el-button
               v-if="row.config?.fields?.length"

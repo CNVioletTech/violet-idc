@@ -64,6 +64,19 @@
             }}</el-button>
           </el-space>
         </template>
+        <!--
+          手机上「操作」列不固定，要把表格划到最右头才点得到「处理」；手机上工单号本身可以点，直接进工单处理页。
+          电脑上还是普通文字。
+        -->
+        <template #ticketNo="{ row }">
+          <router-link
+            v-if="narrow"
+            class="tk-no"
+            :to="'/support/tickets/' + row.id"
+            >{{ row.ticket_no }}</router-link
+          >
+          <template v-else>{{ row.ticket_no }}</template>
+        </template>
         <template #status="{ row }">
           <el-tag
             size="small"
@@ -99,7 +112,7 @@
         <template #action="{ row }">
           <router-link
             :to="'/support/tickets/' + row.id"
-            style="color: var(--el-color-primary)"
+            class="tk-op"
             >{{ $t('处理') }}</router-link
           >
         </template>
@@ -157,6 +170,7 @@
 
 <script setup lang="ts">
   import { ref, reactive, onMounted, computed } from 'vue';
+  import { useMediaQuery } from '@vueuse/core';
   import { useLive } from '@/utils/live';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
@@ -192,8 +206,11 @@
   const adminCategories = ref<TicketCategoryItem[]>([]);
   const newCatName = ref('');
 
+  /** 手机宽度（和公用表格取消固定列用的是同一个界线） */
+  const narrow = useMediaQuery('(max-width: 768px)');
+
   const columns = computed<Columns>(() => [
-    { prop: 'ticket_no', label: t('工单号'), width: 155 },
+    { prop: 'ticket_no', label: t('工单号'), width: 155, slot: 'ticketNo' },
     { prop: 'title', label: t('标题'), minWidth: 180 },
     {
       prop: 'user_name',
@@ -286,3 +303,11 @@
 
   onMounted(loadCategories);
 </script>
+
+<style scoped>
+  /* 操作列的「处理」是 router-link：默认主色（原来写在行内样式里）；简洁皮肤里和别的操作链接一个颜色，见 admin/shell/skin-clean.css */
+  .tk-op,
+  .tk-no {
+    color: var(--el-color-primary);
+  }
+</style>

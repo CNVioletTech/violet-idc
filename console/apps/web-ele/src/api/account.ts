@@ -105,6 +105,21 @@ export function saveNotifyPrefs(prefs: Record<string, boolean>) {
   return requestClient.put('/v1/notify-preferences', { prefs });
 }
 
+/**
+ * 通知语言：邮件、短信、站内信用什么语言。整个账号（租户）共用一份，和界面语言是两回事。
+ * 后端用的是 zh / en 这种短写；available 是后端支持的语言。
+ */
+export async function getNotifyLocale() {
+  const d = await requestClient.get<{ available: string[]; locale: string }>(
+    '/v1/locale',
+  );
+  return { available: d?.available ?? [], locale: d?.locale ?? 'zh' };
+}
+
+export function saveNotifyLocale(locale: string) {
+  return requestClient.put('/v1/locale', { locale });
+}
+
 /* ---------- 子账号 ---------- */
 
 export interface Member {

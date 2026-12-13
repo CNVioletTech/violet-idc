@@ -17,7 +17,8 @@ import {
  * 大小、数量、类型先在这里按后端给的限制挡一道，后端还会再校验。
  *
  * 客户端和管理端都用（管理端传 admin，走管理端那套接口）。
- * 文字都过一遍后台的词表 t()：客户端固定中文，原样显示；管理后台切成英文时显示英文。
+ * 文字都过一遍 t()（客户端和后台是同一个 t，各用各的英文词表：后台的在 adm/i18n/lang/en-console.ts，
+ * 客户端的在 console/lang/en-support.ts，两边的英文保持一样）。
  */
 const props = defineProps<{ admin?: boolean }>();
 
@@ -98,7 +99,7 @@ function addFiles(list: File[] | FileList | null | undefined) {
     // 取数组里的那个（响应式的）再传，上传状态的变化才会反映到界面上
     upload(items.value.at(-1)!);
   }
-  notice.value = problems.join('；');
+  notice.value = problems.join(t('；'));
 }
 
 function remove(item: Item) {
@@ -345,5 +346,65 @@ defineExpose({ addFiles, busy, ids, pending, reset });
 .ab-x:hover {
   color: hsl(var(--foreground));
   background: hsl(var(--muted));
+}
+
+/* ---------- 用户端（小诺 / Ant Design 的样子） ----------
+ * 这个组件后台也在用：后台的 <html> 上有 adm-shell，下面这些只对用户端生效，后台保持原样。 */
+html:not(.adm-shell) .ab-drop {
+  padding: 16px 12px;
+  font-size: 14px;
+  background: var(--sc-fill);
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition: border-color 0.2s;
+}
+
+html:not(.adm-shell) .ab-drop:hover,
+html:not(.adm-shell) .ab-drop.over {
+  color: hsl(var(--muted-foreground));
+  background: var(--sc-fill);
+  border-color: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .ab-drop.full,
+html:not(.adm-shell) .ab-drop.full:hover {
+  border-color: var(--sc-line);
+}
+
+html:not(.adm-shell) .ab-drop svg {
+  color: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .ab-drop b {
+  font-weight: 400;
+}
+
+html:not(.adm-shell) .ab-list li {
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .ab-list li.bad {
+  background: none;
+  border-color: #ff4d4f;
+}
+
+html:not(.adm-shell) .ab-thumb,
+html:not(.adm-shell) .ab-x {
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .ab-ext {
+  background: hsl(var(--primary) / 6%);
+}
+
+html:not(.adm-shell) .ab-name small.ab-err {
+  color: #ff4d4f;
+}
+
+@media (width <= 640px) {
+  html:not(.adm-shell) .ab-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

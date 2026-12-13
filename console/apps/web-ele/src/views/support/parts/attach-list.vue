@@ -213,4 +213,32 @@ button.al-file:hover {
   color: hsl(var(--muted-foreground));
   cursor: default;
 }
+
+/* ---------- 用户端（小诺 / Ant Design 的样子） ----------
+ * 这个组件后台也在用：后台的 <html> 上有 adm-shell，下面这些只对用户端生效，后台保持原样。 */
+html:not(.adm-shell) .al-imgs button {
+  background: var(--sc-fill);
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .al-imgs button:hover {
+  border-color: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .al-file {
+  color: var(--sc-text);
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) button.al-file:hover {
+  color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .al-file i {
+  background: hsl(var(--primary) / 6%);
+  border-radius: var(--sc-radius);
+}
 </style>

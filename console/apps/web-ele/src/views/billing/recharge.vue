@@ -15,6 +15,7 @@ import {
   recharge,
 } from '#/api/billing';
 import { money, payUsable } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import {
   alipayAppLink,
@@ -114,9 +115,9 @@ const OFFLINE_METHOD: Record<string, string> = {
 };
 /** 这笔付的是什么：订单、账单，都不是就是充值 */
 function purpose(p: MyPayment) {
-  if (p.order_no) return `付订单 ${p.order_no}`;
-  if (p.invoice_no) return `付账单 ${p.invoice_no}`;
-  return '充值';
+  if (p.order_no) return t('付订单 {no}', { no: p.order_no });
+  if (p.invoice_no) return t('付账单 {no}', { no: p.invoice_no });
+  return t('充值');
 }
 /** 状态：待确认、已到账、已驳回（带原因）、已关闭 */
 function stateOf(p: MyPayment): { cls: string; text: string } {
@@ -152,10 +153,10 @@ const value = computed(() => Number(amount.value));
 const problem = computed(() => {
   if (amount.value.trim() === '') return '';
   if (!/^\d+(?:\.\d{1,2})?$/.test(amount.value.trim()))
-    return '金额最多两位小数';
-  if (value.value <= 0) return '金额要大于 0';
+    return t('金额最多两位小数');
+  if (value.value <= 0) return t('金额要大于 0');
   if (options.value.min > 0 && value.value < options.value.min)
-    return `最少充 ¥${money(options.value.min)}`;
+    return t('最少充 ¥{amount}', { amount: money(options.value.min) });
   return '';
 });
 const ready = computed(
@@ -200,7 +201,7 @@ async function submit(oauthCode = '') {
     switch (step.kind) {
       case 'broken': {
         ElMessage.error(
-          '这次支付没有发起成功，请重新点击充值，或者换一种支付方式',
+          t('这次支付没有发起成功，请重新点击充值，或者换一种支付方式'),
         );
         break;
       }
@@ -221,7 +222,8 @@ async function submit(oauthCode = '') {
       }
       case 'manual': {
         instructions.value =
-          r.instructions || '已提交，请按线下方式付款，确认到账后余额会更新。';
+          r.instructions ||
+          t('已提交，请按线下方式付款，确认到账后余额会更新。');
         paymentNo.value = r.payment_no ?? '';
         loadOffline();
         break;
@@ -229,7 +231,7 @@ async function submit(oauthCode = '') {
       case 'oauth': {
         // 微信 JSAPI 的第一步：整页跳去微信做网页授权，授权完微信跳回本页（地址里带着金额、支付方式和 code）。
         // 这一步后端没有建支付单：不出码、不查到账。已经带着授权码了还叫去授权的话不跟着来回跳
-        if (oauthCode) ElMessage.error('微信授权没有完成，请重新点击支付');
+        if (oauthCode) ElMessage.error(t('微信授权没有完成，请重新点击支付'));
         else window.location.href = step.url;
         break;
       }
@@ -245,7 +247,7 @@ async function submit(oauthCode = '') {
           method: method.value,
           openUrl,
           paymentNo: r.payment_no || r.order_no,
-          ...scanGuide(app, isMobileDevice(), isWechatBrowser(), !!openUrl),
+          ...scanGuide(app, isMobileDevice(), isWechatBrowser(), !!openUrl, t),
         };
         break;
       }
@@ -270,7 +272,7 @@ async function submit(oauthCode = '') {
     }
   } catch (error) {
     // 平时请求层已经提示过；带着授权码的那一次由这里提示（多半是授权码过期，再点一次就好）
-    if (oauthCode) ElMessage.error(oauthFailText(error));
+    if (oauthCode) ElMessage.error(oauthFailText(error, t));
   } finally {
     busy.value = false;
   }
@@ -288,7 +290,7 @@ function askBrowser(sum: string, hint: string) {
 
 /** 钱到账了：提示一声，回到充值表单，余额重新取 */
 function recharged() {
-  ElMessage.success('充值成功');
+  ElMessage.success(t('充值成功'));
   scan.value = null;
   wxpay.value = null;
   amount.value = '';
@@ -334,7 +336,7 @@ async function checkReturned(): Promise<ScanResult> {
 
 /** 那一笔到账了：提示一声，余额重新取（表单里正在填的东西不动） */
 function returnedPaid() {
-  ElMessage.success('充值成功');
+  ElMessage.success(t('充值成功'));
   stopReturned();
   load();
 }
@@ -342,7 +344,7 @@ function returnedPaid() {
 /** 那一笔已经关了（超时没付、被取消） */
 function returnedClosed() {
   ElMessage.warning(
-    '刚才那笔充值没有付成，支付单已经关闭。需要的话请重新充值。',
+    t('刚才那笔充值没有付成，支付单已经关闭。需要的话请重新充值。'),
   );
   stopReturned();
 }
@@ -357,14 +359,15 @@ function onPageShow(e: Event) {
  * 没说（不分产品的渠道、老后端）照旧：微信是在本页扫码，别的是跳走
  */
 function methodNote(m: RechargeOptions['methods'][number]) {
-  if (m.manual) return '线下付款，人工确认后到账';
+  if (m.manual) return t('线下付款，人工确认后到账');
   if (needsBrowser(payScene(), m.product))
-    return '微信里打不开支付宝，点充值后按提示换到浏览器里付款';
+    return t('微信里打不开支付宝，点充值后按提示换到浏览器里付款');
+  // productWay 给的是中文原文（console/pay-action.ts），这里按当前语言写出来
   const way = productWay(m.product);
-  if (way) return `${way}，付完自动到账`;
+  if (way) return t('{way}，付完自动到账', { way: t(way) });
   return scanApp(m.name, '') === 'wechat'
-    ? '用微信扫码付款，付完自动到账'
-    : '跳转到支付页面，付完自动到账';
+    ? t('用微信扫码付款，付完自动到账')
+    : t('跳转到支付页面，付完自动到账');
 }
 
 /**
@@ -404,11 +407,11 @@ onBeforeUnmount(() => {
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>充值</h1>
+      <h1>{{ t('充值') }}</h1>
       <span class="sp"></span>
-      <RouterLink class="sc-btn" to="/billing/transactions"
-        >收支明细</RouterLink
-      >
+      <RouterLink class="sc-btn" to="/billing/transactions">{{
+        t('收支明细')
+      }}</RouterLink>
     </header>
 
     <div v-loading="loading" class="rc">
@@ -427,25 +430,27 @@ onBeforeUnmount(() => {
       <section class="sc-card rc-balance">
         <img :src="iconUrl('icons-promo-3')" alt="" />
         <div>
-          <div class="sc-muted sc-small">可用余额</div>
+          <div class="rc-label">{{ t('可用余额') }}</div>
           <div class="rc-num">¥{{ money(balance) }}</div>
           <div v-if="frozen > 0" class="sc-muted sc-small">
-            另有 ¥{{ money(frozen) }} 冻结中
+            {{ t('另有 ¥{amount} 冻结中', { amount: money(frozen) }) }}
           </div>
         </div>
       </section>
 
       <section v-if="scan" class="sc-card rc-form rc-scan">
-        <p class="rc-sum">充值 ¥{{ money(scan.amount) }}</p>
+        <p class="rc-sum">
+          {{ t('充值 ¥{amount}', { amount: money(scan.amount) }) }}
+        </p>
         <p v-if="scan.paymentNo" class="sc-muted sc-small rc-no">
-          支付单号 <span class="sc-mono">{{ scan.paymentNo }}</span>
+          {{ t('支付单号') }} <span class="sc-mono">{{ scan.paymentNo }}</span>
         </p>
         <ScanBox
           :check="checkPaid"
           :content="scan.content"
           :lines="scan.lines"
           :title="scan.title"
-          waiting-text="付款后本页会自动更新余额，不用手动刷新。"
+          :waiting-text="t('付款后本页会自动更新余额，不用手动刷新。')"
           @done="recharged"
         >
           <template v-if="scan.openUrl" #extra>
@@ -454,35 +459,37 @@ onBeforeUnmount(() => {
               :href="scan.openUrl"
               rel="noopener"
               target="_blank"
-              >打开支付宝付款</a
+              >{{ t('打开支付宝付款') }}</a
             >
           </template>
           <button class="sc-btn" type="button" @click="scan = null">
-            返回
+            {{ t('返回') }}
           </button>
         </ScanBox>
       </section>
 
       <section v-else-if="wxpay" class="sc-card rc-form rc-scan">
-        <p class="rc-sum">充值 ¥{{ money(wxpay.amount) }}</p>
+        <p class="rc-sum">
+          {{ t('充值 ¥{amount}', { amount: money(wxpay.amount) }) }}
+        </p>
         <p v-if="wxpay.paymentNo" class="sc-muted sc-small rc-no">
-          支付单号 <span class="sc-mono">{{ wxpay.paymentNo }}</span>
+          {{ t('支付单号') }} <span class="sc-mono">{{ wxpay.paymentNo }}</span>
         </p>
         <WxpayBox
           :check="checkPaid"
           :params="wxpay.params"
-          waiting-text="到账后本页会自动更新余额，不用手动刷新。"
+          :waiting-text="t('到账后本页会自动更新余额，不用手动刷新。')"
           @done="recharged"
         >
           <button class="sc-btn" type="button" @click="wxpay = null">
-            返回
+            {{ t('返回') }}
           </button>
         </WxpayBox>
       </section>
 
       <section v-else class="sc-card rc-form">
         <template v-if="options.methods.length > 0">
-          <h2>充值金额</h2>
+          <h2>{{ t('充值金额') }}</h2>
           <div class="rc-opts">
             <button
               v-for="p in PRESETS"
@@ -498,17 +505,17 @@ onBeforeUnmount(() => {
             <span>¥</span>
             <input
               v-model="amount"
-              aria-label="充值金额"
+              :aria-label="t('充值金额')"
               inputmode="decimal"
-              placeholder="其他金额"
+              :placeholder="t('其他金额')"
             />
           </label>
           <p v-if="problem" class="rc-err">{{ problem }}</p>
           <p v-else-if="options.min > 0" class="sc-muted sc-small rc-tip">
-            最少充 ¥{{ money(options.min) }}
+            {{ t('最少充 ¥{amount}', { amount: money(options.min) }) }}
           </p>
 
-          <h2>支付方式</h2>
+          <h2>{{ t('支付方式') }}</h2>
           <div class="rc-methods" role="radiogroup">
             <button
               v-for="m in options.methods"
@@ -526,7 +533,7 @@ onBeforeUnmount(() => {
                 methodNote(m)
               }}</span>
               <span v-else class="sc-small rc-why">{{
-                m.hint || '这台设备上不能用这种支付方式'
+                m.hint || t('这台设备上不能用这种支付方式')
               }}</span>
             </button>
           </div>
@@ -543,17 +550,19 @@ onBeforeUnmount(() => {
             type="button"
             @click="submit()"
           >
-            {{ ready ? `充值 ¥${money(value)}` : '充值' }}
+            {{
+              ready ? t('充值 ¥{amount}', { amount: money(value) }) : t('充值')
+            }}
           </button>
           <p class="sc-muted sc-small rc-tip">
-            充值的钱进入余额，可以用来付订单和账单。<template
-              v-if="featureOn('invoice')"
-              >充值本身不开发票，消费之后按订单开票。</template
-            >
+            {{ t('充值的钱进入余额，可以用来付订单和账单。')
+            }}<template v-if="featureOn('invoice')">{{
+              t('充值本身不开发票，消费之后按订单开票。')
+            }}</template>
           </p>
         </template>
         <p v-else-if="!loading" class="pg-empty">
-          还没有开通在线充值的支付方式，请联系客服。
+          {{ t('还没有开通在线充值的支付方式，请联系客服。') }}
         </p>
       </section>
 
@@ -564,42 +573,53 @@ onBeforeUnmount(() => {
       />
 
       <section v-if="offline.length > 0" class="sc-card rc-records">
-        <h2>线下付款记录</h2>
+        <h2>{{ t('线下付款记录') }}</h2>
         <p class="sc-muted sc-small">
-          对公转账、USDT
-          的付款，财务核对到账后才算数。被驳回的会写明原因，请按原因核对后重新付款。
+          {{
+            t(
+              '对公转账、USDT 的付款，财务核对到账后才算数。被驳回的会写明原因，请按原因核对后重新付款。',
+            )
+          }}
         </p>
         <div class="pg-scroll">
-          <table class="sc-table" style="min-width: 640px">
+          <table class="sc-table sc-cards" style="min-width: 640px">
             <thead>
               <tr>
-                <th>时间</th>
-                <th>用途</th>
-                <th>方式</th>
-                <th class="is-right">金额</th>
-                <th>状态</th>
+                <th>{{ t('时间') }}</th>
+                <th>{{ t('用途') }}</th>
+                <th>{{ t('方式') }}</th>
+                <th class="is-right">{{ t('金额') }}</th>
+                <th>{{ t('状态') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="p in offline" :key="p.id">
-                <td>{{ fmtDate(p.created_at, true) }}</td>
-                <td>
-                  {{ purpose(p) }}
+                <td :data-label="t('时间')">
+                  <span>{{ fmtDate(p.created_at, true) }}</span>
+                </td>
+                <td :data-label="t('用途')">
+                  <span>{{ purpose(p) }}</span>
                   <div class="sc-mono sc-muted sc-small">
                     {{ p.payment_no }}
                   </div>
                 </td>
-                <td>{{ OFFLINE_METHOD[p.pay_method] ?? p.pay_method }}</td>
-                <td class="is-right">¥{{ money(p.amount) }}</td>
-                <td>
+                <td :data-label="t('方式')">
+                  <span>{{
+                    t(OFFLINE_METHOD[p.pay_method] ?? p.pay_method)
+                  }}</span>
+                </td>
+                <td class="is-right" :data-label="t('金额')">
+                  <span>¥{{ money(p.amount) }}</span>
+                </td>
+                <td class="rc-state" :data-label="t('状态')">
                   <span class="sc-tag" :class="stateOf(p).cls">{{
-                    stateOf(p).text
+                    t(stateOf(p).text)
                   }}</span>
                   <div
                     v-if="p.status === 3 && p.reject_reason"
                     class="rc-reason"
                   >
-                    原因：{{ p.reject_reason }}
+                    {{ t('原因：{reason}', { reason: p.reject_reason }) }}
                   </div>
                 </td>
               </tr>
@@ -615,9 +635,10 @@ onBeforeUnmount(() => {
 .rc {
   display: grid;
   grid-template-columns: 300px minmax(0, 720px);
-  gap: 12px;
+  gap: 16px;
   align-items: start;
   min-height: 200px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 「正在确认刚才那笔充值」：横着占满一整行，在余额和表单上面 */
@@ -625,36 +646,39 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
 }
 
+/* 余额：白卡片上的统计块，不带底色 */
 .rc-balance {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   align-items: center;
-  padding: 18px 16px;
-  background: linear-gradient(
-    120deg,
-    hsl(var(--card)) 30%,
-    hsl(var(--primary) / 9%)
-  );
+  padding: 24px;
 }
 
 .rc-balance img {
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
+  padding: 8px;
   object-fit: contain;
+  background: #f6ffed;
+  border-radius: var(--sc-radius);
+}
+
+.rc-label {
+  color: hsl(var(--muted-foreground));
 }
 
 .rc-num {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.3;
 }
 
 .rc-form {
-  padding: 4px 20px 20px;
+  padding: 4px 24px 24px;
 }
 
 .rc-scan {
-  padding: 20px;
+  padding: 24px;
 }
 
 .rc-sum {
@@ -673,13 +697,14 @@ onBeforeUnmount(() => {
   height: 40px;
   padding: 0 24px;
   margin: 4px 0;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .rc-form h2 {
-  margin: 16px 0 10px;
-  font-size: 14px;
+  margin: 20px 0 12px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
 
 .rc-opts {
@@ -690,20 +715,27 @@ onBeforeUnmount(() => {
 
 .rc-opts button {
   min-width: 96px;
-  padding: 8px 14px;
-  font-weight: 600;
+  height: 32px;
+  padding: 0 15px;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
+.rc-opts button:hover,
+.rc-methods button:not(.off):hover {
+  border-color: hsl(var(--primary) / 80%);
+}
+
+/* 选中：主色边框和主色字，不铺底色（Ant Design 的按钮式单选） */
 .rc-opts button.on,
 .rc-methods button.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .rc-input {
@@ -711,15 +743,23 @@ onBeforeUnmount(() => {
   align-items: center;
   width: 240px;
   max-width: 100%;
-  height: 38px;
-  padding: 0 10px;
-  margin-top: 10px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 11px;
+  margin-top: 12px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.rc-input:hover {
+  border-color: hsl(var(--primary) / 80%);
 }
 
 .rc-input:focus-within {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .rc-input span {
@@ -739,7 +779,7 @@ onBeforeUnmount(() => {
 .rc-err {
   margin-top: 6px;
   font-size: 12px;
-  color: #c62f2f;
+  color: #ff4d4f;
 }
 
 .rc-tip {
@@ -760,44 +800,46 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition: border-color 0.2s;
 }
 
 /* 这台设备上用不了的渠道：置灰、点不动，原因照常显示（不跟着变淡，要看得清） */
 .rc-methods button.off {
   cursor: not-allowed;
-  background: hsl(var(--muted) / 40%);
+  background: #f5f5f5;
 }
 
 .rc-methods button.off b {
-  color: hsl(var(--muted-foreground));
+  color: rgb(0 0 0 / 25%);
 }
 
 .rc-why {
   line-height: 1.5;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .rc-records {
   grid-column: 1 / -1;
-  padding: 4px 20px 16px;
+  padding: 4px 24px 24px;
 }
 
 .rc-records h2 {
   margin: 16px 0 4px;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
 
 .rc-records .pg-scroll {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .rc-reason {
   margin-top: 4px;
   font-size: 12px;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .rc-methods button.on b {
@@ -812,26 +854,74 @@ onBeforeUnmount(() => {
   color: hsl(var(--muted-foreground));
 }
 
+/* 线下付款说明：橙色提示条 */
 .rc-note {
-  padding: 10px 12px;
-  margin-top: 14px;
+  padding: 8px 12px;
+  margin-top: 16px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 22px;
   white-space: pre-wrap;
-  background: #fdf1e3;
-  border-radius: 6px;
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius);
 }
 
 .rc-submit {
   height: 40px;
   padding: 0 28px;
-  margin-top: 18px;
-  font-size: 15px;
+  margin-top: 20px;
+  font-size: 16px;
 }
 
 @media (width <= 980px) {
   .rc {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 640px) {
+  .rc {
+    gap: 8px;
+  }
+
+  .rc-balance {
+    padding: 16px;
+  }
+
+  .rc-form {
+    padding: 0 16px 16px;
+  }
+
+  .rc-scan {
+    padding: 16px;
+  }
+
+  .rc-opts button {
+    flex: 1 1 28%;
+    min-width: 0;
+  }
+
+  .rc-input,
+  .rc-submit {
+    width: 100%;
+  }
+
+  .rc-submit {
+    justify-content: center;
+  }
+
+  .rc-records {
+    padding: 0 0 8px;
+  }
+
+  .rc-records h2,
+  .rc-records > p {
+    padding: 0 16px;
+  }
+
+  .sc-cards td.rc-state > .sc-tag {
+    justify-self: start;
   }
 }
 </style>

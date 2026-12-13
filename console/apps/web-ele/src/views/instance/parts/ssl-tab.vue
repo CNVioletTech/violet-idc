@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { SslCertificate, SslOrder } from '#/api/instance';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onDeactivated, onMounted, ref } from 'vue';
 
 import { ElDialog, ElMessage } from 'element-plus';
 
@@ -12,6 +12,7 @@ import {
   getSslOrder,
   verifySsl,
 } from '#/api/instance';
+import { t } from '#/console/i18n';
 
 import { fmtDate } from './shared';
 
@@ -102,12 +103,12 @@ async function verify() {
     const o = await verifySsl(props.id);
     if (o?.status) order.value = o;
     if (order.value?.status === 'issued') {
-      ElMessage.success('验证通过，证书已签发');
+      ElMessage.success(t('验证通过，证书已签发'));
       challenge.value = null;
       emit('changed');
     } else {
       ElMessage.info(
-        '还没有验证通过。DNS 记录生效通常要几分钟到一小时，稍后再试',
+        t('还没有验证通过。DNS 记录生效通常要几分钟到一小时，稍后再试'),
       );
     }
   } catch {
@@ -139,7 +140,7 @@ async function download() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
   } catch (error: any) {
-    ElMessage.error(error?.message || '下载失败，请稍后再试');
+    ElMessage.error(error?.message || t('下载失败，请稍后再试'));
   } finally {
     busy.value = '';
   }
@@ -148,20 +149,24 @@ async function download() {
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text);
-    ElMessage.success('已复制');
+    ElMessage.success(t('已复制'));
   } catch {
-    ElMessage.warning('复制失败，请手动选中复制');
+    ElMessage.warning(t('复制失败，请手动选中复制'));
   }
 }
 
 onMounted(load);
+// 详情页开着页签缓存：弹窗挂在 body 上（里面还有私钥），页面被切到后台时收起来
+onDeactivated(() => {
+  certOpen.value = false;
+});
 </script>
 
 <template>
   <div v-loading="loading">
     <div class="tb-blk">
       <h3>
-        证书
+        {{ t('证书') }}
         <span>
           <button
             class="sc-btn sc-btn--sm"
@@ -169,45 +174,51 @@ onMounted(load);
             type="button"
             @click="load"
           >
-            刷新
+            {{ t('刷新') }}
           </button>
         </span>
       </h3>
       <dl v-if="order" class="ss-info">
         <div>
-          <dt>状态</dt>
+          <dt>{{ t('状态') }}</dt>
           <dd>
-            <span class="sc-hint" :class="status.kind">{{ status.text }}</span>
-            <span v-if="order.raw_status" class="sc-muted sc-small"
-              >（{{ order.raw_status }}）</span
-            >
+            <span class="sc-hint" :class="status.kind">{{
+              t(status.text)
+            }}</span>
+            <span v-if="order.raw_status" class="sc-muted sc-small">{{
+              t('（{text}）', { text: order.raw_status })
+            }}</span>
           </dd>
         </div>
         <div>
-          <dt>域名</dt>
+          <dt>{{ t('域名') }}</dt>
           <dd class="sc-mono">
-            {{ (order.domains ?? []).join('，') || '未填写' }}
+            {{ (order.domains ?? []).join(t('，')) || t('未填写') }}
           </dd>
         </div>
         <div>
-          <dt>验证方式</dt>
+          <dt>{{ t('验证方式') }}</dt>
           <dd>
-            {{ VALIDATE[order.validate] ?? (order.validate || '未指定') }}
+            {{
+              VALIDATE[order.validate]
+                ? t(VALIDATE[order.validate]!)
+                : order.validate || t('未指定')
+            }}
           </dd>
         </div>
         <div>
-          <dt>到期时间</dt>
+          <dt>{{ t('到期时间') }}</dt>
           <dd>
-            {{ order.expires_at ? fmtDate(order.expires_at) : '签发后显示' }}
+            {{ order.expires_at ? fmtDate(order.expires_at) : t('签发后显示') }}
           </dd>
         </div>
         <div>
-          <dt>渠道单号</dt>
-          <dd class="sc-mono">{{ order.order_id || '暂无' }}</dd>
+          <dt>{{ t('渠道单号') }}</dt>
+          <dd class="sc-mono">{{ order.order_id || t('暂无') }}</dd>
         </div>
       </dl>
       <p v-else-if="!loading" class="tb-none">
-        暂时取不到证书订单，请稍后点「刷新」。
+        {{ t('暂时取不到证书订单，请稍后点「刷新」。') }}
       </p>
 
       <div v-if="order?.status === 'issued'" class="ss-acts">
@@ -217,7 +228,7 @@ onMounted(load);
           type="button"
           @click="download"
         >
-          {{ busy === 'zip' ? '正在准备…' : '下载证书包' }}
+          {{ busy === 'zip' ? t('正在准备…') : t('下载证书包') }}
         </button>
         <button
           class="sc-btn"
@@ -225,14 +236,14 @@ onMounted(load);
           type="button"
           @click="showCert"
         >
-          查看证书内容
+          {{ t('查看证书内容') }}
         </button>
       </div>
     </div>
 
     <div v-if="order?.status === 'pending'" class="tb-blk">
       <h3>
-        域名验证
+        {{ t('域名验证') }}
         <span>
           <button
             class="sc-btn sc-btn--sm sc-btn--pri"
@@ -240,31 +251,34 @@ onMounted(load);
             type="button"
             @click="verify"
           >
-            {{ busy === 'verify' ? '正在校验…' : '我已完成，立即校验' }}
+            {{ busy === 'verify' ? t('正在校验…') : t('我已完成，立即校验') }}
           </button>
         </span>
       </h3>
       <p class="ss-tip sc-muted">
-        按下面的信息添加 DNS 解析记录或上传验证文件，生效后点「立即校验」。DNS
-        记录通常要几分钟到一小时才生效。
+        {{
+          t(
+            '按下面的信息添加 DNS 解析记录或上传验证文件，生效后点「立即校验」。DNS 记录通常要几分钟到一小时才生效。',
+          )
+        }}
       </p>
       <div v-if="rows.length > 0" class="tb-scroll">
-        <table class="sc-table">
+        <table class="sc-table sc-cards">
           <thead>
             <tr>
-              <th>项目</th>
-              <th>值</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('项目') }}</th>
+              <th>{{ t('值') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.key">
-              <td>{{ r.key }}</td>
+              <td class="c-main">{{ r.key }}</td>
               <td class="sc-mono ss-val">{{ r.value }}</td>
-              <td>
+              <td class="c-ops">
                 <div class="tb-acts">
                   <button class="sc-link" type="button" @click="copy(r.value)">
-                    复制
+                    {{ t('复制') }}
                   </button>
                 </div>
               </td>
@@ -272,26 +286,35 @@ onMounted(load);
           </tbody>
         </table>
       </div>
-      <p v-else class="tb-none">验证信息还没有生成，请稍后点「刷新」。</p>
+      <p v-else class="tb-none">
+        {{ t('验证信息还没有生成，请稍后点「刷新」。') }}
+      </p>
     </div>
 
-    <ElDialog v-model="certOpen" append-to-body title="证书内容" width="720px">
+    <ElDialog
+      v-model="certOpen"
+      append-to-body
+      :title="t('证书内容')"
+      width="720px"
+    >
       <div v-for="b in blocks" :key="b.label" class="ss-pem">
         <div>
-          <b>{{ b.label }}</b>
+          <b>{{ t(b.label) }}</b>
           <button class="sc-link" type="button" @click="copy(b.value)">
-            复制
+            {{ t('复制') }}
           </button>
         </div>
         <textarea
-          :aria-label="b.label"
+          :aria-label="t(b.label)"
           readonly
           rows="6"
           :value="b.value"
         ></textarea>
       </div>
       <p class="sc-muted sc-small">
-        私钥等同于证书的密码，不要发给别人，也不要放进公开的代码仓库。
+        {{
+          t('私钥等同于证书的密码，不要发给别人，也不要放进公开的代码仓库。')
+        }}
       </p>
     </ElDialog>
   </div>
@@ -302,11 +325,11 @@ onMounted(load);
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 12px 24px;
-  padding: 14px 16px;
+  padding: 16px;
 }
 
 .ss-info dt {
-  font-size: 12px;
+  font-size: 13px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -324,7 +347,7 @@ onMounted(load);
 
 .ss-tip {
   padding: 12px 16px 4px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ss-val {
@@ -350,8 +373,18 @@ onMounted(load);
   font-size: 12px;
   line-height: 1.5;
   resize: vertical;
-  background: hsl(var(--muted) / 40%);
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  background: var(--sc-fill);
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+}
+
+@media (width <= 640px) {
+  .ss-info {
+    grid-template-columns: 1fr;
+  }
+
+  .tb-blk > h3 {
+    flex-wrap: wrap;
+  }
 }
 </style>

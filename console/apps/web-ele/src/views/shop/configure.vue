@@ -1,9 +1,13 @@
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+
+import { useTabbarStore } from '@vben/stores';
 
 import { money } from '#/api/shop';
 import { parseDesc } from '#/api/storefront';
 import { editionHas } from '#/console/edition';
+import { t } from '#/console/i18n';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 
 import { OFF_SALE_TEXT, useConfigure } from './use-configure';
@@ -89,6 +93,40 @@ const {
 /** 商品简介只取第一行：后面的「名称：值」行是给官网商品卡用的规格，不是一句话介绍 */
 const intro = computed(() => parseDesc(product.value?.description).intro);
 
+/**
+ * 多页签开着时，把这一页的页签标题换成商品名（不然开几个商品都叫「配置商品」分不清）。
+ * 这一页没开页签缓存，离开就销毁；仍然只在地址还是自己的时候设，免得跳走的那一下改到别的页签头上。
+ * 取仓库出错（比如单测里没装 pinia）不影响页面。
+ */
+const tabRoute = useRoute();
+const ownPath = tabRoute?.path;
+watch(
+  () => product.value?.name,
+  (name) => {
+    if (!name || !tabRoute || tabRoute.path !== ownPath) return;
+    try {
+      const tabs = useTabbarStore();
+      tabs.setUpdateTime();
+      void tabs.setTabTitle(tabRoute, name);
+    } catch {
+      /* 页签标题只是锦上添花 */
+    }
+  },
+  { immediate: true },
+);
+
+/** 数值型规格下面那句「可选 1 到 64，每次 2」：四种情况各写一整句 */
+function rangeHint(sp: Parameters<typeof lo>[0]) {
+  const args = { max: hi(sp), min: lo(sp), step: stepOf(sp) };
+  if (args.max > 0)
+    return args.step > 1
+      ? t('可选 {min} 到 {max}，每次 {step}', args)
+      : t('可选 {min} 到 {max}', args);
+  return args.step > 1
+    ? t('可选 {min}，每次 {step}', args)
+    : t('可选 {min}', args);
+}
+
 /* 底部价格条的左边界：等于内容区的左边界 */
 const root = ref<HTMLElement>();
 let ro: ResizeObserver | undefined;
@@ -119,7 +157,7 @@ onMounted(() => {
   window.addEventListener('resize', placeDock);
 });
 onBeforeUnmount(() => {
-  dockTimers.forEach((t) => clearTimeout(t));
+  dockTimers.forEach((timer) => clearTimeout(timer));
   ro?.disconnect();
   window.removeEventListener('transitionend', placeDock, true);
   window.removeEventListener('animationend', placeDock, true);
@@ -130,7 +168,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" v-loading="loading" class="cf">
     <header class="cf-head">
-      <RouterLink class="cf-back" to="/buy">选购产品</RouterLink>
+      <RouterLink class="cf-back" to="/buy">{{ t('选购产品') }}</RouterLink>
       <template v-if="product">
         <h1>{{ product.name }}</h1>
         <p v-if="intro" class="sc-muted sc-small">{{ intro }}</p>
@@ -138,43 +176,53 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="missing" class="sc-card cf-missing">
-      <p>这个商品不存在或已下架</p>
-      <RouterLink class="sc-btn" to="/buy">回到选购产品</RouterLink>
+      <p>{{ t('这个商品不存在或已下架') }}</p>
+      <RouterLink class="sc-btn" to="/buy">{{ t('回到选购产品') }}</RouterLink>
     </div>
 
     <div v-else-if="product" class="cf-body">
       <div class="cf-main">
         <!-- 分类停用 / 删掉了：目录里已经看不到这个商品，知道地址还能打开这一页。先说清楚不能买 -->
         <p v-if="offSale" class="cf-need cf-off" role="alert">
-          {{ OFF_SALE_TEXT }}，不能加入购物车或下单。
-          <RouterLink to="/buy">看看其它商品</RouterLink>
+          {{ t('这个商品暂不可购买，不能加入购物车或下单。') }}
+          <RouterLink to="/buy">{{ t('看看其它商品') }}</RouterLink>
         </p>
         <p v-if="resumed" class="cf-resumed">
-          登录前选好的配置已经带回来了，价格按{{
-            editionHas('membership') ? '你的会员等级' : '你的账号'
-          }}重新算过。密码这类内容没有保存，要重新填。
-          <b v-if="routeChanged">线路和登录前选的不一样了，见下面的说明。</b>
+          {{
+            editionHas('membership')
+              ? t(
+                  '登录前选好的配置已经带回来了，价格按你的会员等级重新算过。密码这类内容没有保存，要重新填。',
+                )
+              : t(
+                  '登录前选好的配置已经带回来了，价格按你的账号重新算过。密码这类内容没有保存，要重新填。',
+                )
+          }}
+          <b v-if="routeChanged">{{
+            t('线路和登录前选的不一样了，见下面的说明。')
+          }}</b>
         </p>
         <!-- 线路没取到：不知道商品勾没勾线路，不当成老商品——说清楚、给重试，取到之前不让提交 -->
         <section v-if="placementsFailed" class="sc-card cf-sec" role="alert">
-          <h2>地域与线路</h2>
+          <h2>{{ t('地域与线路') }}</h2>
           <p class="cf-row cf-need">
-            线路信息没有取到，暂时不能加入购物车或下单。
-            <button class="cf-retry" type="button" @click="load()">重试</button>
+            {{ t('线路信息没有取到，暂时不能加入购物车或下单。') }}
+            <button class="cf-retry" type="button" @click="load()">
+              {{ t('重试') }}
+            </button>
           </p>
         </section>
         <!-- 商品勾了线路：地域 → 可用区 → 线路依次选；不能买的列出来置灰写原因 -->
         <section v-else-if="routeMode" class="sc-card cf-sec">
-          <h2>地域与线路</h2>
+          <h2>{{ t('地域与线路') }}</h2>
           <p v-if="routeChanged" class="cf-need cf-changed" role="alert">
             {{ routeChanged }}
           </p>
           <p v-if="placeRegions.length === 0" class="cf-row cf-hint">
-            这个商品暂时没有可选的线路，请联系客服。
+            {{ t('这个商品暂时没有可选的线路，请联系客服。') }}
           </p>
           <template v-else>
             <div class="cf-row">
-              <label>地域</label>
+              <label>{{ t('地域') }}</label>
               <div class="cf-opts">
                 <button
                   v-for="r in placeRegions"
@@ -189,12 +237,12 @@ onBeforeUnmount(() => {
                   @click="pickRegion(r.id)"
                 >
                   {{ r.name }}
-                  <small v-if="!regionBuyable(r)">暂无可售</small>
+                  <small v-if="!regionBuyable(r)">{{ t('暂无可售') }}</small>
                 </button>
               </div>
             </div>
             <div class="cf-row">
-              <label>可用区</label>
+              <label>{{ t('可用区') }}</label>
               <div class="cf-opts">
                 <button
                   v-for="z in placeZones"
@@ -206,13 +254,13 @@ onBeforeUnmount(() => {
                   @click="pickZone(z.id)"
                 >
                   {{ z.name }}
-                  <small v-if="z.sold_out">售罄</small>
-                  <small v-else-if="!zoneBuyable(z)">暂无可售</small>
+                  <small v-if="z.sold_out">{{ t('售罄') }}</small>
+                  <small v-else-if="!zoneBuyable(z)">{{ t('暂无可售') }}</small>
                 </button>
               </div>
             </div>
             <div class="cf-row">
-              <label>线路</label>
+              <label>{{ t('线路') }}</label>
               <div>
                 <div class="cf-routes">
                   <button
@@ -222,7 +270,14 @@ onBeforeUnmount(() => {
                     :aria-pressed="form.routeId === r.id"
                     class="cf-route"
                     :class="{ on: form.routeId === r.id, off: !r.purchasable }"
-                    :title="r.purchasable ? '' : `${r.name}：${routeReason(r)}`"
+                    :title="
+                      r.purchasable
+                        ? ''
+                        : t('{name}：{reason}', {
+                            name: r.name,
+                            reason: routeReason(r),
+                          })
+                    "
                     type="button"
                     @click="pickRoute(r)"
                   >
@@ -232,15 +287,21 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
                 <p v-if="placeZone && !zoneBuyable(placeZone)" class="cf-hint">
-                  这个可用区现在没有能买的线路，换一个可用区看看。
+                  {{ t('这个可用区现在没有能买的线路，换一个可用区看看。') }}
                 </p>
                 <p v-else class="cf-hint">
-                  购买后不能更换地域和线路，选离你的用户近的。
+                  {{ t('购买后不能更换地域和线路，选离你的用户近的。') }}
                 </p>
                 <!-- 实名要求可能来自商品、可用区或全站开关（后端按「商品 → 可用区 → 全站」算好了，2.6.0.0 起商品也能单独设） -->
                 <p v-if="needRealname" class="cf-need">
-                  这个商品或所选可用区要求先完成实名认证，没认证的付款前会被拦下。
-                  <RouterLink to="/account/realname">去认证</RouterLink>
+                  {{
+                    t(
+                      '这个商品或所选可用区要求先完成实名认证，没认证的付款前会被拦下。',
+                    )
+                  }}
+                  <RouterLink to="/account/realname">{{
+                    t('去认证')
+                  }}</RouterLink>
                 </p>
               </div>
             </div>
@@ -248,9 +309,9 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="regions.length > 0" class="sc-card cf-sec">
-          <h2>地域</h2>
+          <h2>{{ t('地域') }}</h2>
           <div class="cf-row">
-            <label>地域</label>
+            <label>{{ t('地域') }}</label>
             <div>
               <div class="cf-opts">
                 <button
@@ -264,62 +325,64 @@ onBeforeUnmount(() => {
                   {{ r.name }}
                 </button>
               </div>
-              <p class="cf-hint">购买后不能更换地域，选离你的用户近的。</p>
+              <p class="cf-hint">
+                {{ t('购买后不能更换地域，选离你的用户近的。') }}
+              </p>
             </div>
           </div>
         </section>
 
         <section v-if="visibleSpecs.length > 0" class="sc-card cf-sec">
-          <h2>规格</h2>
-          <div v-for="t in visibleSpecs" :key="t.code" class="cf-row">
-            <label>{{ t.name }}</label>
+          <h2>{{ t('规格') }}</h2>
+          <div v-for="sp in visibleSpecs" :key="sp.code" class="cf-row">
+            <label>{{ sp.name }}</label>
             <div>
               <!-- 系统选项多（老财务上游的系统是一项规格，几十个）：先选系统，再选版本 -->
-              <div v-if="isGroupedOs(t)" class="cf-osgroup">
+              <div v-if="isGroupedOs(sp)" class="cf-osgroup">
                 <div class="cf-oses">
                   <button
-                    v-for="g in osGroupsOf(t)"
+                    v-for="g in osGroupsOf(sp)"
                     :key="g.family"
-                    :aria-pressed="specFamily(t) === g.family"
+                    :aria-pressed="specFamily(sp) === g.family"
                     class="cf-os"
-                    :class="{ on: specFamily(t) === g.family }"
+                    :class="{ on: specFamily(sp) === g.family }"
                     type="button"
-                    @click="pickSpecFamily(t, g.family)"
+                    @click="pickSpecFamily(sp, g.family)"
                   >
                     <OsIcon bare :name="g.family" :size="26" />
                     <span>
                       <b>{{ g.family }}</b>
                       <small>{{
-                        specFamily(t) === g.family
-                          ? specText(t)
-                          : `${g.items.length} 个版本`
+                        specFamily(sp) === g.family
+                          ? specText(sp)
+                          : t('{n} 个版本', { n: g.items.length })
                       }}</small>
                     </span>
                   </button>
                 </div>
                 <div class="cf-opts">
                   <button
-                    v-for="v in specVersions(t)"
+                    v-for="v in specVersions(sp)"
                     :key="v.item.id"
                     class="cf-opt"
                     :class="{
-                      on: String(specs[t.code]) === String(v.item.value),
+                      on: String(specs[sp.code]) === String(v.item.value),
                     }"
                     type="button"
-                    @click="specs[t.code] = String(v.item.value)"
+                    @click="specs[sp.code] = String(v.item.value)"
                   >
                     {{ v.version }}
                   </button>
                 </div>
               </div>
-              <div v-else-if="t.options?.length" class="cf-opts">
+              <div v-else-if="sp.options?.length" class="cf-opts">
                 <button
-                  v-for="o in optionsOf(t)"
+                  v-for="o in optionsOf(sp)"
                   :key="o.id"
                   class="cf-opt"
-                  :class="{ on: String(specs[t.code]) === String(o.value) }"
+                  :class="{ on: String(specs[sp.code]) === String(o.value) }"
                   type="button"
-                  @click="specs[t.code] = String(o.value)"
+                  @click="specs[sp.code] = String(o.value)"
                 >
                   {{ o.label }}
                 </button>
@@ -327,39 +390,33 @@ onBeforeUnmount(() => {
               <template v-else>
                 <span class="cf-stepper">
                   <button
-                    :aria-label="`减少${t.name}`"
+                    :aria-label="t('减少{name}', { name: sp.name })"
                     type="button"
-                    @click="stepSpec(t, -1)"
+                    @click="stepSpec(sp, -1)"
                   >
                     −
                   </button>
                   <input
-                    :aria-label="t.name"
+                    :aria-label="sp.name"
                     inputmode="numeric"
-                    :value="specs[t.code]"
+                    :value="specs[sp.code]"
                     @change="
                       setSpec(
-                        t,
+                        sp,
                         Number(($event.target as HTMLInputElement).value),
                       )
                     "
                   />
                   <button
-                    :aria-label="`增加${t.name}`"
+                    :aria-label="t('增加{name}', { name: sp.name })"
                     type="button"
-                    @click="stepSpec(t, 1)"
+                    @click="stepSpec(sp, 1)"
                   >
                     +
                   </button>
                 </span>
-                <span v-if="t.unit" class="cf-unit">{{ t.unit }}</span>
-                <p class="cf-hint">
-                  可选 {{ lo(t)
-                  }}<template v-if="hi(t) > 0"> 到 {{ hi(t) }}</template>
-                  <template v-if="stepOf(t) > 1"
-                    >，每次 {{ stepOf(t) }}</template
-                  >
-                </p>
+                <span v-if="sp.unit" class="cf-unit">{{ sp.unit }}</span>
+                <p class="cf-hint">{{ rangeHint(sp) }}</p>
               </template>
             </div>
           </div>
@@ -369,10 +426,10 @@ onBeforeUnmount(() => {
           v-if="images.length > 0 || fields.length > 0"
           class="sc-card cf-sec"
         >
-          <h2>系统与登录</h2>
+          <h2>{{ t('系统与登录') }}</h2>
           <template v-if="images.length > 0">
             <div class="cf-row">
-              <label>操作系统</label>
+              <label>{{ t('操作系统') }}</label>
               <div class="cf-oses">
                 <button
                   v-for="f in families"
@@ -388,14 +445,14 @@ onBeforeUnmount(() => {
                     <small>{{
                       form.osFamily === f && pickedImage
                         ? imageVersion(pickedImage)
-                        : `${versionCount(f)} 个版本`
+                        : t('{n} 个版本', { n: versionCount(f) })
                     }}</small>
                   </span>
                 </button>
               </div>
             </div>
             <div class="cf-row">
-              <label>版本</label>
+              <label>{{ t('版本') }}</label>
               <div class="cf-opts">
                 <button
                   v-for="v in versions"
@@ -412,7 +469,7 @@ onBeforeUnmount(() => {
           </template>
           <div v-for="f in fields" :key="f.key" class="cf-row">
             <label :for="`f-${f.key}`"
-              >{{ f.label }}<i v-if="f.required">必填</i></label
+              >{{ f.label }}<i v-if="f.required">{{ t('必填') }}</i></label
             >
             <div>
               <div v-if="f.type === 'select'" class="cf-opts">
@@ -443,7 +500,7 @@ onBeforeUnmount(() => {
                 v-model="inputs[f.key]"
                 autocomplete="off"
                 class="cf-field"
-                :placeholder="f.required ? '' : '留空自动生成'"
+                :placeholder="f.required ? '' : t('留空自动生成')"
                 :type="f.type === 'password' ? 'password' : 'text'"
               />
               <p v-if="f.help" class="cf-hint">{{ f.help }}</p>
@@ -452,7 +509,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="addons.length > 0" class="sc-card cf-sec">
-          <h2>增值服务</h2>
+          <h2>{{ t('增值服务') }}</h2>
           <div class="cf-addons">
             <button
               v-for="a in addons"
@@ -465,9 +522,9 @@ onBeforeUnmount(() => {
             >
               <span>
                 <b>{{ a.name }}</b>
-                <span v-if="a.required" class="sc-small sc-muted"
-                  >（必选）</span
-                >
+                <span v-if="a.required" class="sc-small sc-muted">{{
+                  t('（必选）')
+                }}</span>
                 <span
                   v-if="a.description"
                   class="sc-small sc-muted cf-addon-desc"
@@ -477,18 +534,18 @@ onBeforeUnmount(() => {
               </span>
               <span class="cf-addon-price">
                 ¥{{ money(a.price)
-                }}<small>{{
-                  a.billing_type === 3 ? ' 一次' : ' 每周期'
-                }}</small>
+                }}<small>
+                  {{ a.billing_type === 3 ? t('一次') : t('每周期') }}</small
+                >
               </span>
             </button>
           </div>
         </section>
 
         <section class="sc-card cf-sec">
-          <h2>购买量</h2>
+          <h2>{{ t('购买量') }}</h2>
           <div class="cf-row">
-            <label>时长</label>
+            <label>{{ t('时长') }}</label>
             <div>
               <div v-if="cycles.length > 0" class="cf-opts">
                 <button
@@ -499,27 +556,27 @@ onBeforeUnmount(() => {
                   type="button"
                   @click="form.cycle = c.value"
                 >
-                  {{ c.text }}
+                  {{ t(c.text) }}
                 </button>
               </div>
               <p v-else class="cf-hint">
-                这个商品暂时没有可买的周期，请联系客服。
+                {{ t('这个商品暂时没有可买的周期，请联系客服。') }}
               </p>
             </div>
           </div>
           <div class="cf-row">
-            <label>数量</label>
+            <label>{{ t('数量') }}</label>
             <div>
               <span class="cf-stepper">
                 <button
-                  aria-label="减少数量"
+                  :aria-label="t('减少数量')"
                   type="button"
                   @click="setQuantity(form.quantity - 1)"
                 >
                   −
                 </button>
                 <input
-                  aria-label="数量"
+                  :aria-label="t('数量')"
                   inputmode="numeric"
                   :value="form.quantity"
                   @change="
@@ -529,54 +586,57 @@ onBeforeUnmount(() => {
                   "
                 />
                 <button
-                  aria-label="增加数量"
+                  :aria-label="t('增加数量')"
                   type="button"
                   @click="setQuantity(form.quantity + 1)"
                 >
                   +
                 </button>
               </span>
-              <span class="cf-unit">最多 {{ MAX_QTY }}</span>
+              <span class="cf-unit">{{ t('最多 {n}', { n: MAX_QTY }) }}</span>
             </div>
           </div>
         </section>
       </div>
 
       <aside class="sc-card cf-sum">
-        <h2>配置概要</h2>
+        <h2>{{ t('配置概要') }}</h2>
         <dl>
           <template v-if="routeMode">
-            <dt>地域与线路</dt>
+            <dt>{{ t('地域与线路') }}</dt>
             <dd>
-              <span>地域</span><span>{{ placeRegion?.name || '未选' }}</span>
+              <span>{{ t('地域') }}</span
+              ><span>{{ placeRegion?.name || t('未选') }}</span>
             </dd>
             <dd>
-              <span>可用区</span><span>{{ placeZone?.name || '未选' }}</span>
+              <span>{{ t('可用区') }}</span
+              ><span>{{ placeZone?.name || t('未选') }}</span>
             </dd>
             <dd>
-              <span>线路</span><span>{{ placeRoute?.name || '未选' }}</span>
+              <span>{{ t('线路') }}</span
+              ><span>{{ placeRoute?.name || t('未选') }}</span>
             </dd>
           </template>
           <template v-if="regions.length > 0">
-            <dt>地域</dt>
+            <dt>{{ t('地域') }}</dt>
             <dd>
-              <span>地域</span>
+              <span>{{ t('地域') }}</span>
               <span>{{
                 regions.find((r) => r.id === form.regionId)?.name
               }}</span>
             </dd>
           </template>
           <template v-if="visibleSpecs.length > 0">
-            <dt>规格</dt>
-            <dd v-for="t in visibleSpecs" :key="t.code">
-              <span>{{ t.name }}</span>
-              <span>{{ specText(t) }}</span>
+            <dt>{{ t('规格') }}</dt>
+            <dd v-for="sp in visibleSpecs" :key="sp.code">
+              <span>{{ sp.name }}</span>
+              <span>{{ specText(sp) }}</span>
             </dd>
           </template>
           <template v-if="pickedImage || fields.length > 0">
-            <dt>系统与登录</dt>
+            <dt>{{ t('系统与登录') }}</dt>
             <dd v-if="pickedImage">
-              <span>系统</span
+              <span>{{ t('系统') }}</span
               ><span><OsIcon :name="pickedImage.os_name" /></span>
             </dd>
             <dd v-for="f in fields" :key="f.key">
@@ -585,22 +645,25 @@ onBeforeUnmount(() => {
                 {{
                   f.type === 'password'
                     ? inputs[f.key]
-                      ? '已填写'
-                      : '自动生成'
-                    : inputs[f.key] || (f.required ? '未填写' : '自动生成')
+                      ? t('已填写')
+                      : t('自动生成')
+                    : inputs[f.key] ||
+                      (f.required ? t('未填写') : t('自动生成'))
                 }}
               </span>
             </dd>
           </template>
-          <dt>购买量</dt>
+          <dt>{{ t('购买量') }}</dt>
           <dd>
-            <span>时长</span><span>{{ cycleText || '未选' }}</span>
+            <span>{{ t('时长') }}</span
+            ><span>{{ cycleText || t('未选') }}</span>
           </dd>
           <dd>
-            <span>数量</span><span>{{ form.quantity }}</span>
+            <span>{{ t('数量') }}</span
+            ><span>{{ form.quantity }}</span>
           </dd>
           <template v-if="price">
-            <dt>费用</dt>
+            <dt>{{ t('费用明细') }}</dt>
             <dd v-for="l in lines" :key="l.name">
               <span>{{ l.name }}</span
               ><span>¥{{ money(l.amount) }}</span>
@@ -610,10 +673,12 @@ onBeforeUnmount(() => {
               ><span>¥{{ money(addonAmount(a)) }}</span>
             </dd>
             <dd v-if="saved > 0" class="cf-saved">
-              <span>优惠</span><span>−¥{{ money(saved) }}</span>
+              <span>{{ t('优惠') }}</span
+              ><span>−¥{{ money(saved) }}</span>
             </dd>
             <dd class="cf-total">
-              <span>合计</span><b>¥{{ money(total) }}</b>
+              <span>{{ t('合计') }}</span
+              ><b>¥{{ money(total) }}</b>
             </dd>
           </template>
         </dl>
@@ -622,36 +687,41 @@ onBeforeUnmount(() => {
 
     <div v-if="product && !missing" class="cf-dock">
       <div>
-        <div class="sc-muted sc-small">应付</div>
+        <div class="sc-muted sc-small">{{ t('应付') }}</div>
         <div class="cf-price" :class="{ dim: quoting }">
           {{ price ? `¥${money(total)}` : '—' }}
         </div>
       </div>
       <div class="sc-muted sc-small cf-dock-note">
-        <template v-if="offSale">{{ OFF_SALE_TEXT }}</template>
+        <template v-if="offSale">{{ t(OFF_SALE_TEXT) }}</template>
         <template v-else-if="quoteError">{{ quoteError }}</template>
         <template v-else-if="saved > 0">
-          原价 ¥{{ money(originalTotal) }}，已省 ¥{{ money(saved) }}
+          {{
+            t('原价 ¥{price}，已省 ¥{saved}', {
+              price: money(originalTotal),
+              saved: money(saved),
+            })
+          }}
         </template>
       </div>
       <span class="cf-sp"></span>
       <button
         class="sc-btn cf-big"
         :disabled="busy !== '' || offSale"
-        :title="offSale ? OFF_SALE_TEXT : undefined"
+        :title="offSale ? t(OFF_SALE_TEXT) : undefined"
         type="button"
         @click="submit('cart')"
       >
-        {{ editingLine ? '保存到购物车' : '加入购物车' }}
+        {{ editingLine ? t('保存到购物车') : t('加入购物车') }}
       </button>
       <button
         class="sc-btn sc-btn--pri cf-big"
         :disabled="busy !== '' || offSale"
-        :title="offSale ? OFF_SALE_TEXT : undefined"
+        :title="offSale ? t(OFF_SALE_TEXT) : undefined"
         type="button"
         @click="submit('buy')"
       >
-        立即购买
+        {{ t('立即购买') }}
       </button>
     </div>
   </div>
@@ -665,9 +735,9 @@ onBeforeUnmount(() => {
 }
 
 .cf-head {
-  padding: 12px 16px 14px;
+  padding: 12px 24px 14px;
   background: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .cf-back {
@@ -684,7 +754,7 @@ onBeforeUnmount(() => {
 }
 
 .cf-head h1 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -701,14 +771,14 @@ onBeforeUnmount(() => {
 .cf-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 12px;
+  gap: 16px;
   align-items: start;
   padding: 16px;
 }
 
 .cf-sec {
   padding-bottom: 6px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .cf-sec:last-child {
@@ -717,8 +787,8 @@ onBeforeUnmount(() => {
 
 .cf-sec > h2,
 .cf-sum > h2 {
-  padding: 14px 16px 4px;
-  font-size: 14px;
+  padding: 16px 24px 4px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -727,20 +797,19 @@ onBeforeUnmount(() => {
   grid-template-columns: 96px 1fr;
   gap: 12px;
   align-items: start;
-  padding: 10px 16px;
+  padding: 10px 24px;
 }
 
 .cf-row > label {
-  padding-top: 6px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  padding-top: 5px;
+  color: var(--sc-text-2, hsl(var(--muted-foreground)));
 }
 
 .cf-row > label i {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .cf-opts {
@@ -751,12 +820,16 @@ onBeforeUnmount(() => {
 
 .cf-opt {
   min-width: 72px;
-  padding: 6px 14px;
+  padding: 4px 15px;
+  line-height: 22px;
   text-align: center;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
 .cf-opt:hover,
@@ -769,9 +842,7 @@ onBeforeUnmount(() => {
 .cf-os.on,
 .cf-addon.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .cf-opt.dim {
@@ -781,7 +852,7 @@ onBeforeUnmount(() => {
 
 .cf-opt small {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -802,8 +873,8 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-route:hover {
@@ -820,39 +891,39 @@ onBeforeUnmount(() => {
 }
 
 .cf-route em {
-  padding: 0 6px;
-  font-size: 11px;
+  padding: 0 7px;
+  font-size: 12px;
   font-style: normal;
-  line-height: 18px;
-  color: #b4540a;
-  background: #fdf0e1;
-  border-radius: 3px;
+  line-height: 20px;
+  color: var(--sc-warn, #d46b08);
+  background: var(--sc-warn-bg, #fff7e6);
+  border: 1px solid var(--sc-warn-bd, #ffd591);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-route.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .cf-route.off {
+  color: rgb(0 0 0 / 45%);
   cursor: not-allowed;
-  background: hsl(var(--muted) / 45%);
-  opacity: 0.65;
+  background: var(--sc-fill, #fafafa);
 }
 
 .cf-route.off:hover {
-  border-color: hsl(var(--border));
+  border-color: var(--sc-line, hsl(var(--border)));
 }
 
 .cf-need {
   padding: 8px 12px;
   margin-top: 8px;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf0e1;
-  border-radius: 6px;
+  line-height: 22px;
+  color: var(--sc-text, inherit);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-need a {
@@ -862,7 +933,7 @@ onBeforeUnmount(() => {
 
 .cf-changed,
 .cf-off {
-  margin: 0 0 12px;
+  margin: 0 0 16px;
 }
 
 .cf-retry {
@@ -885,15 +956,15 @@ onBeforeUnmount(() => {
   display: inline-flex;
   overflow: hidden;
   vertical-align: middle;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-stepper button {
   width: 32px;
   height: 32px;
   cursor: pointer;
-  background: hsl(var(--muted) / 45%);
+  background: var(--sc-fill, #fafafa);
   border: 0;
 }
 
@@ -905,8 +976,8 @@ onBeforeUnmount(() => {
   outline: 0;
   background: hsl(var(--card));
   border: 0;
-  border-right: 1px solid hsl(var(--border));
-  border-left: 1px solid hsl(var(--border));
+  border-right: 1px solid var(--sc-line, hsl(var(--border)));
+  border-left: 1px solid var(--sc-line, hsl(var(--border)));
 }
 
 .cf-unit {
@@ -936,8 +1007,8 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-os > span {
@@ -954,41 +1025,47 @@ onBeforeUnmount(() => {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
 
 .cf-resumed {
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 7%);
-  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  line-height: 22px;
+  color: var(--sc-text, inherit);
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-field {
   width: 320px;
   max-width: 100%;
-  padding: 6px 10px;
+  padding: 4px 11px;
+  line-height: 22px;
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
 
 .cf-field:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .cf-addons {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 8px;
-  padding: 8px 16px 12px;
+  padding: 8px 24px 16px;
 }
 
 .cf-addon {
@@ -1000,8 +1077,8 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cf-addon.fixed {
@@ -1033,9 +1110,9 @@ onBeforeUnmount(() => {
 }
 
 .cf-sum dl {
-  padding: 2px 16px 14px;
+  padding: 2px 24px 16px;
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .cf-sum dt {
@@ -1063,17 +1140,17 @@ onBeforeUnmount(() => {
 }
 
 .cf-saved span:last-child {
-  color: #18794e;
+  color: var(--sc-ok, #389e0d);
 }
 
 .cf-total {
   padding-top: 6px !important;
   margin-top: 6px !important;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .cf-total b {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -1090,16 +1167,17 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 10px 16px;
+  padding: 10px 24px;
   background: hsl(var(--card));
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split, hsl(var(--border)));
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 6%);
 }
 
 .cf-price {
   font-size: 24px;
   font-weight: 600;
   line-height: 1.1;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .cf-price.dim {
@@ -1141,6 +1219,84 @@ onBeforeUnmount(() => {
 
   .cf-big {
     padding: 0 14px;
+  }
+}
+
+/* 英文标签比中文长（Availability zone、Operating system） */
+html[lang^='en'] .cf-row {
+  grid-template-columns: 136px 1fr;
+}
+
+@media (width <= 980px) {
+  html[lang^='en'] .cf-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (width <= 640px) {
+  .cf-head {
+    padding: 10px 16px 12px;
+  }
+
+  .cf-body {
+    gap: 12px;
+    padding: 8px;
+  }
+
+  .cf-sec {
+    margin-bottom: 12px;
+  }
+
+  .cf-sec > h2,
+  .cf-sum > h2 {
+    padding: 14px 16px 4px;
+  }
+
+  .cf-row {
+    padding: 8px 16px;
+  }
+
+  .cf-addons {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 16px 12px;
+  }
+
+  .cf-sum dl {
+    padding: 2px 16px 14px;
+  }
+
+  .cf-oses,
+  .cf-routes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 价格一行，两个按钮在下面平分一行：手机上都点得到 */
+  .cf-dock {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .cf-dock > div:first-child {
+    display: flex;
+    flex-basis: 100%;
+    gap: 8px;
+    align-items: baseline;
+  }
+
+  .cf-sp {
+    display: none;
+  }
+
+  .cf-big {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 8px;
+  }
+
+  .cf {
+    padding-bottom: 104px;
   }
 }
 </style>

@@ -100,7 +100,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
     // 客户退出（含登录失效被送回登录页）：官网页头的「登录着」记录一起删掉；管理员退出不动它
     if (customer) markSiteAuthed(false);
-    resetAllStores();
+    try {
+      resetAllStores();
+    } catch (error) {
+      // 有一个仓库清不掉（比如 setup 写法的仓库没带 $reset，开发模式下会抛错）：
+      // 不能因此把人卡在页面上。登录标记和用户信息一定清掉，照常回登录页；错误留在控制台里
+      console.error('退出登录时有仓库没清掉：', error);
+      accessStore.$reset();
+      userStore.$reset();
+    }
     accessStore.setLoginExpired(false);
 
     // 回登录页带上当前路由地址。已经在登录页上（并发的请求接连报登录过期）就沿用它原来的，

@@ -78,10 +78,9 @@ describe('以前存在浏览器里的外观', () => {
     const m = await load({ double: true, layout: 'side', skin: 'tech' });
     expect(m.look.layout).toBe('side');
     expect(m.look.double).toBe(true);
-    expect(m.look.skin).toBe('tech');
   });
 
-  it('升级以后自己选的导航模式照旧记着（存的是第 3 版）', async () => {
+  it('升级以后自己选的导航模式照旧记着（存的是第 3 版，换样子以后也还作数）', async () => {
     const m = await load({ layout: 'mix', split: true, v: 3 });
     expect(m.look.layout).toBe('mix');
     expect(m.adminPreferences().app!.layout).toBe('mixed-nav');
@@ -89,8 +88,12 @@ describe('以前存在浏览器里的外观', () => {
     m.saveLook({ layout: 'top' });
     expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
       layout: 'top',
-      v: 3,
+      v: 4,
     });
+    // 新版本存的导航模式，下次打开也照旧
+    vi.resetModules();
+    const again = await import('./look');
+    expect(again.look.layout).toBe('top');
   });
 
   it('存的东西坏了（不是 JSON）：按默认来，不报错', async () => {
@@ -168,8 +171,8 @@ describe('设置面板「常用布局」里的预设', () => {
     ]);
   });
 
-  it('装好以后亮着的是「常规布局」；点哪个预设就是哪个亮，主题色、暗黑模式、皮肤这些个人习惯留着', async () => {
-    const m = await load({ color: '#fa541c', dark: true, skin: 'fresh', v: 3 });
+  it('装好以后亮着的是「常规布局」；点哪个预设就是哪个亮，主题色、暗黑模式这些个人习惯留着', async () => {
+    const m = await load({ color: '#fa541c', dark: true, v: 3 });
     const active = () =>
       m.PRESETS.filter((p) => m.presetActive(p.patch)).map((p) => p.label);
     expect(active()).toEqual(['常规布局']);
@@ -192,7 +195,108 @@ describe('设置面板「常用布局」里的预设', () => {
     expect(m.look).toMatchObject({
       color: '#fa541c',
       dark: true,
-      skin: 'fresh',
     });
+  });
+});
+
+/**
+ * 2026-12 换样子：后台只有「简洁」一套样子，皮肤这一项没有了。
+ * 老管理员浏览器里存着的外观设置（多数带着「经典主题」）升级后第一次打开统一落到简洁，别的偏好保留。
+ */
+describe('老管理员存过的外观设置：升级后统一是简洁的样子', () => {
+  /** <html> 上带着哪些皮肤类 */
+  const skinClasses = () =>
+    [...document.documentElement.classList].filter((c) =>
+      c.startsWith('adm-skin-'),
+    );
+
+  beforeEach(() => {
+    document.documentElement.className = '';
+  });
+
+  it.each(['classic', 'fresh', 'modern', 'aurora', 'tech', 'clean'])(
+    '存了旧皮肤名 %s：读出来不带皮肤，页面上只有简洁的类，顶栏 48、页签栏 38',
+    async (skin) => {
+      const m = await load({ skin, tabStyle: 'card', v: 3 });
+      expect(m.look).not.toHaveProperty('skin');
+      expect(m.look.tabStyle).toBe('card');
+      m.startAdminLook();
+      expect(skinClasses()).toEqual(['adm-skin-clean']);
+      const prefs = m.adminPreferences();
+      expect(prefs.header!.height).toBe(48);
+      expect(prefs.tabbar!.height).toBe(38);
+    },
+  );
+
+  it('什么都没存：就是默认的样子，也是简洁', async () => {
+    const m = await load();
+    expect(m.look).toEqual(m.DEFAULT_LOOK);
+    expect(m.DEFAULT_LOOK).not.toHaveProperty('skin');
+    m.startAdminLook();
+    expect(skinClasses()).toEqual(['adm-skin-clean']);
+    // 没存过就不往浏览器里写东西
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('存了暗黑（连同主题色、导航模式、页签风格、侧栏折叠）：都留着，只有皮肤没了', async () => {
+    const m = await load({
+      collapsed: true,
+      color: '#722ed1',
+      dark: true,
+      layout: 'top',
+      sidebar: 'dark',
+      skin: 'aurora',
+      tabStyle: 'dot',
+      v: 3,
+    });
+    expect(m.look).toMatchObject({
+      collapsed: true,
+      color: '#722ed1',
+      dark: true,
+      layout: 'top',
+      sidebar: 'dark',
+      tabStyle: 'dot',
+    });
+    expect(m.look).not.toHaveProperty('skin');
+    const prefs = m.adminPreferences();
+    expect(prefs.theme!.mode).toBe('dark');
+    expect(prefs.theme!.colorPrimary).toBe('#722ed1');
+    expect(prefs.app!.layout).toBe('header-nav');
+  });
+
+  it('存着旧皮肤的管理员再改任何一项：存回去的是新格式（第 4 版、不带皮肤），别的选择不丢', async () => {
+    const m = await load({ color: '#fa541c', skin: 'classic', v: 3 });
+    // 只是打开页面不改存着的东西
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+      skin: 'classic',
+      v: 3,
+    });
+    m.saveLook({ dark: true });
+    const saved = JSON.parse(localStorage.getItem(KEY)!);
+    expect(saved).toMatchObject({ color: '#fa541c', dark: true, v: 4 });
+    expect(saved).not.toHaveProperty('skin');
+  });
+
+  it('2.6.0.0 存的（第 2 版，带皮肤）：导航回到左侧一列、皮肤丢掉，颜色和暗黑照旧', async () => {
+    const m = await load({
+      color: '#13c2c2',
+      dark: true,
+      layout: 'mix',
+      skin: 'tech',
+      v: 2,
+    });
+    expect(m.look.layout).toBe('side');
+    expect(m.look).toMatchObject({ color: '#13c2c2', dark: true });
+    expect(m.look).not.toHaveProperty('skin');
+  });
+
+  it('点预设、点重置都不会把皮肤带回来', async () => {
+    const m = await load({ dark: true, skin: 'modern', v: 3 });
+    m.applyPreset(m.PRESETS[1]!.patch);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).not.toHaveProperty('skin');
+    expect(m.look.dark).toBe(true);
+    m.resetLook();
+    expect(m.look).toEqual(m.DEFAULT_LOOK);
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
 });

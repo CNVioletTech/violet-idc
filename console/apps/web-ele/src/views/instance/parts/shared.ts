@@ -5,6 +5,37 @@ import type {
   TrafficUsage,
 } from '#/api/instance';
 
+/*
+ * 这个文件给人看的字怎么出英文（2026-12 用户端加英文）：
+ *
+ * 文件里的字都是中文原文。客户控制台、管理后台（adm/views/admin-tenant/*）都在用，单测断言的也是中文，
+ * 所以函数默认照旧返回中文；要按当前语言写的地方，由调用的页面把自己的 t 传进来（最后一个参数 w）。
+ *
+ *  - 常量表 STATE_TEXT、RESCUE_TIP、BILLING_TYPE、CYCLE、CYCLE_UNIT、NAME_MISMATCH：留中文原文，显示处包 t(…)；
+ *  - 拼句子的函数，最后一个参数传 t（不传和原来一字不差）：
+ *      syncPending(inst, t)                 → text / tip 已是当前语言，显示处不用再包 t
+ *      expireHint(inst, t)、remainHint(inst, t) → text 已是当前语言
+ *      renewPriceText(p, cycle, t)          → 「¥48.00 / 月」里的「月」
+ *      specSummary(specs, t)、specDetail(specs, t)、hostSpec(raw, t) → 「4 核 8 GB」「40 GB，5 Mbps」
+ *      specExtras(specs, rawSpecs, caps, t) → label / short / text 都已是当前语言（specExtrasItems / Line 接着用就行）
+ *      actionText(action, labels, params, t) → 操作名；插件给的名字（labels）原样
+ *  - suspendReason 是后端写给客户看的原话，不翻；fmtGB / fmtBytes / fmtDate 没有中文。
+ *
+ * w 的样子和 console/i18n.ts 的 t 一样：w('已过期 {n} 天', { n: 3 })，词条在 console/lang/en-instance.ts。
+ */
+export type Writer = (
+  text: string,
+  params?: Record<string, number | string>,
+) => string;
+
+/** 不传 w 时用的：把 {占位符} 填上，中文原样（和没加 w 之前的输出一字不差） */
+const plain: Writer = (text, params) =>
+  params
+    ? text.replaceAll(/\{(\w+)\}/g, (m, k: string) =>
+        k in params ? String(params[k]) : m,
+      )
+    : text;
+
 /** 实例在界面上的状态：把订单侧的 status 和主机侧的电源态合成一个 */
 export type ViewState =
   | 'expired'
@@ -82,17 +113,20 @@ export interface SyncHint {
  */
 export function syncPending(
   inst?: null | Pick<Instance, 'status' | 'sync_pending'>,
+  w: Writer = plain,
 ): null | SyncHint {
   const p = inst?.sync_pending;
   if (!inst || !p || typeof p !== 'object' || inst.status === 4) return null;
   const tip =
     p.verb === 'unsuspend'
-      ? '正在恢复，若长时间未完成请联系客服'
+      ? w('正在恢复，若长时间未完成请联系客服')
       : p.verb === 'changeplan'
-        ? '配置变更同步中，若长时间未完成请联系客服'
+        ? w('配置变更同步中，若长时间未完成请联系客服')
         : // 以后后端多给了别的动作：按它给的中文名写
-          `${String(p.verb_label ?? '').trim() || '操作'}同步中，若长时间未完成请联系客服`;
-  return { since: fmtDate(p.since, true), text: '同步中', tip };
+          w('{what}同步中，若长时间未完成请联系客服', {
+            what: String(p.verb_label ?? '').trim() || w('操作'),
+          });
+  return { since: fmtDate(p.since, true), text: w('同步中'), tip };
 }
 
 /* ---------- 流量用量（#110 B5） ---------- */
@@ -188,14 +222,17 @@ export interface ExpireHint {
 }
 
 /** 到期那一栏的小标签：已过期 / 自动续费 / N 天后到期（7 天内） */
-export function expireHint(inst: Instance): ExpireHint | null {
+export function expireHint(
+  inst: Instance,
+  w: Writer = plain,
+): ExpireHint | null {
   const d = daysLeft(inst.expire_at);
   // 开通中的到期日是下单时预算的，开好以后才算数，先不提示
   if (d === null || inst.status === 4 || inst.status === 0) return null;
-  if (d < 0) return { kind: 'expired', text: `已过期 ${-d} 天` };
-  if (inst.auto_renew) return { kind: 'auto', text: '自动续费' };
-  if (d === 0) return { kind: 'soon', text: '今天到期' };
-  if (d <= 7) return { kind: 'soon', text: `${d} 天后到期` };
+  if (d < 0) return { kind: 'expired', text: w('已过期 {n} 天', { n: -d }) };
+  if (inst.auto_renew) return { kind: 'auto', text: w('自动续费') };
+  if (d === 0) return { kind: 'soon', text: w('今天到期') };
+  if (d <= 7) return { kind: 'soon', text: w('{n} 天后到期', { n: d }) };
   return null;
 }
 
@@ -204,12 +241,18 @@ export function expireHint(inst: Instance): ExpireHint | null {
  * 颜色：已过期红、开了自动续费绿、7 天内橙、其余蓝。没有到期日、开通中、已终止不给。
  * 列表页的小标签还是 expireHint（只在快到期时提示），两处各管各的。
  */
-export function remainHint(inst: Instance): ExpireHint | null {
+export function remainHint(
+  inst: Instance,
+  w: Writer = plain,
+): ExpireHint | null {
   const d = daysLeft(inst.expire_at);
   if (d === null || inst.status === 4 || inst.status === 0) return null;
-  if (d < 0) return { kind: 'expired', text: `已过期 ${-d} 天` };
+  if (d < 0) return { kind: 'expired', text: w('已过期 {n} 天', { n: -d }) };
   const kind = inst.auto_renew ? 'auto' : d <= 7 ? 'soon' : 'left';
-  return { kind, text: d === 0 ? '今天到期' : `还剩 ${d} 天` };
+  return {
+    kind,
+    text: d === 0 ? w('今天到期') : w('还剩 {n} 天', { n: d }),
+  };
 }
 
 /** 计费周期 → 续费价后面的「/ 月」 */
@@ -227,6 +270,7 @@ export const CYCLE_UNIT: Record<number, string> = {
 export function renewPriceText(
   p: null | undefined | { per_cycle_price?: string; total?: string },
   cycle: number,
+  w: Writer = plain,
 ) {
   const v = [p?.total, p?.per_cycle_price].find(
     (x) => x !== undefined && x !== null && String(x).trim() !== '',
@@ -237,7 +281,7 @@ export function renewPriceText(
     maximumFractionDigits: 2,
     minimumFractionDigits: 2,
   });
-  return `¥${amount} / ${CYCLE_UNIT[cycle] ?? '周期'}`;
+  return `¥${amount} / ${w(CYCLE_UNIT[cycle] ?? '周期')}`;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -259,17 +303,17 @@ const num = (v: unknown) => {
  * 从规格快照里拼一句「4 核 8 GB」。各商品的规格键名不统一，认常见的几种；
  * 认不出来就返回空串，调用方退回显示商品名。
  */
-export function specSummary(specs: Instance['specs']) {
+export function specSummary(specs: Instance['specs'], w: Writer = plain) {
   if (!specs) return '';
   const cpu = num(specs.cpu ?? specs.cores ?? specs.vcpu);
   const mem = num(specs.memory ?? specs.mem ?? specs.ram);
   const parts: string[] = [];
-  if (cpu) parts.push(`${cpu} 核`);
+  if (cpu) parts.push(w('{n} 核', { n: cpu }));
   if (mem) parts.push(`${mem >= 256 ? Math.round(mem / 1024) : mem} GB`);
   return parts.join(' ');
 }
 
-export function specDetail(specs: Instance['specs']) {
+export function specDetail(specs: Instance['specs'], w: Writer = plain) {
   if (!specs) return '';
   const disk = num(specs.disk ?? specs.system_disk ?? specs.storage);
   const data = num(specs.data_disk);
@@ -277,7 +321,7 @@ export function specDetail(specs: Instance['specs']) {
   const parts: string[] = [];
   if (disk) parts.push(data ? `${disk} + ${data} GB` : `${disk} GB`);
   if (bw) parts.push(`${bw} Mbps`);
-  return parts.join('，');
+  return parts.join(w('，'));
 }
 
 /**
@@ -290,13 +334,14 @@ export function hostSpec(
     | null
     | Record<string, unknown>
     | { cpu?: number; disk_gb?: number; memory_mb?: number },
+  w: Writer = plain,
 ) {
   const r = (raw ?? {}) as Record<string, unknown>;
   const cpu = num(r.cpu);
   const memMb = num(r.memory_mb);
   const disk = num(r.disk_gb);
   const summary: string[] = [];
-  if (cpu) summary.push(`${cpu} 核`);
+  if (cpu) summary.push(w('{n} 核', { n: cpu }));
   if (memMb) summary.push(`${Number((memMb / 1024).toFixed(1))} GB`);
   return { detail: disk ? `${disk} GB` : '', summary: summary.join(' ') };
 }
@@ -319,8 +364,8 @@ function specText(v: unknown) {
 }
 
 /** 纯数字补上「个」；上游写好了单位的（「2个」「不限」）原样 */
-const countText = (s: string) =>
-  /^\d+(?:\.\d+)?$/.test(s) ? `${Number(s)} 个` : s;
+const countText = (s: string, w: Writer) =>
+  /^\d+(?:\.\d+)?$/.test(s) ? w('{n} 个', { n: Number(s) }) : s;
 
 /**
  * 从渠道回报的规格表（/host 的 raw.specs）里取一项：先按编码（魔方云 / V10 的 snap_num 这类），
@@ -360,6 +405,7 @@ export function specExtras(
   specs: Instance['specs'] | undefined,
   rawSpecs?: unknown,
   caps?: { backup?: boolean; snapshot?: boolean },
+  w: Writer = plain,
 ): SpecExtra[] {
   const s = specs ?? {};
   const raw =
@@ -373,23 +419,23 @@ export function specExtras(
     short: string,
     text: string,
   ) => {
-    if (text) out.push({ key, label, short, text });
+    if (text) out.push({ key, label: w(label), short: w(short), text });
   };
-  const n = (v: unknown) => (num(v) ? `${num(v)} 个` : '');
+  const n = (v: unknown) => (num(v) ? w('{n} 个', { n: num(v) }) : '');
 
   add(
     'snapshot',
     '快照额度',
     '快照',
     n(s.snapshot_limit) ||
-      countText(rawPick(raw, ['snap_num', 'snapshot_limit'], /快照/)),
+      countText(rawPick(raw, ['snap_num', 'snapshot_limit'], /快照/), w),
   );
   add(
     'backup',
     '备份额度',
     '备份',
     n(s.backup_limit) ||
-      countText(rawPick(raw, ['backup_num', 'backup_limit'], /备份/)),
+      countText(rawPick(raw, ['backup_num', 'backup_limit'], /备份/), w),
   );
   add(
     'ip',
@@ -402,18 +448,20 @@ export function specExtras(
           ['ip_num'],
           /^(?:公网\s*)?IP(?:v4)?\s*(?:地址)?\s*(?:数|数量|个数)$/i,
         ),
+        w,
       ),
   );
   add('ip_extra', '附加 IP 额度', '附加 IP', n(s.ip_limit));
   const net =
     rawPick(raw, ['network_type'], /网络类型/) || specText(s.network_type);
-  add('network', '网络类型', '网络', NETWORK_TYPE[net.toLowerCase()] ?? net);
+  const netName = NETWORK_TYPE[net.toLowerCase()];
+  add('network', '网络类型', '网络', netName ? w(netName) : net);
   add(
     'traffic',
     '流量额度',
     '流量',
     num(s.traffic_quota_gb)
-      ? `${num(s.traffic_quota_gb)} GB / 月`
+      ? w('{n} GB / 月', { n: num(s.traffic_quota_gb) })
       : rawPick(
           raw,
           ['traffic_quota_gb'],
@@ -454,26 +502,40 @@ export const CYCLE: Record<number, string> = {
   4: '按年',
 };
 
-/** 操作记录里的动作码 → 人话。没收录的原样显示 */
+/**
+ * 操作记录里的动作码 → 人话。没收录的原样显示。
+ * 后端跨实例操作记录接口也给一份名字（activity_service 的 actionLabels），那份里有的动作这里都要有：
+ * 实例详情、总览、产品线总览、操作记录几页都按这张表写，叫法才一样，英文词条（en-instance.ts）也只用配这一份。
+ */
 const ACTION_TEXT: Record<string, string> = {
+  activate: '手工激活',
   'backups.create': '创建备份',
   'backups.delete': '删除备份',
   'backups.restore': '恢复备份',
+  'billing.update': '调整到期 / 计费',
   'change-specs': '变更配置',
   'console.read': '远程登录',
   'credentials.read': '查看登录密码',
   'customer-note.update': '修改备注',
   'firewall.create': '添加防火墙规则',
   'firewall.delete': '删除防火墙规则',
+  'host.update': '修改主机信息',
   'ips.create': '绑定附加 IP',
   'ips.detach': '解绑附加 IP',
   'isos.attach': '挂载 ISO',
   'isos.detach': '卸载 ISO',
+  'panel-url.read': '打开面板',
   'power.hard_reboot': '硬重启',
   'power.hard_stop': '硬关机',
   'power.reboot': '重启',
+  'power.reset': '强制重启',
+  'power.restart': '重启',
+  'power.resume': '恢复运行',
+  'power.shutdown': '关机',
   'power.start': '开机',
   'power.stop': '关机',
+  'power.suspend': '挂起',
+  provision: '重试开通',
   rdns: '设置反向解析',
   reinstall: '重装系统',
   rescue: '救援系统',
@@ -481,26 +543,41 @@ const ACTION_TEXT: Record<string, string> = {
   'snapshots.create': '创建快照',
   'snapshots.delete': '删除快照',
   'snapshots.rollback': '回滚快照',
+  'ssl.download.read': '下载证书',
+  'ssl.verify': '提交证书验证',
+  'suspend-reason.update': '修改暂停说明',
+  sync: '同步信息',
+  transfer: '转移归属',
+  'transfer.admin_cancel': '过户被平台取消',
+  'transfer.cancel': '撤回过户',
+  'transfer.create': '发起过户',
+  'transfer.expired': '过户超时失效',
+  'transfer.in': '过户转入',
+  'transfer.out': '过户转出',
+  'transfer.rejected': '过户被拒绝',
 };
 
 /**
  * 动作码 → 人话。救援分进 / 出（params.action，#110 走查第二轮）。插件自定义动作记成 actions.<key>（#110 G1）：labels 里有这个 key 的名字（实例的动作列表，
- * 如「流量包」）就用它，拿不到写「扩展操作」，不露原始键名。
+ * 如「流量包」）就用它，拿不到写「扩展操作」，不露原始键名。上游回调（webhook:<事件名>）写「上游通知」。
  */
 export function actionText(
   action: string,
   labels?: Record<string, string>,
   params?: null | Record<string, unknown>,
+  w: Writer = plain,
 ) {
   // 救援记成一个动作 rescue，进 / 出看参数 {action: enter | exit}；拿不到参数（客户端接口没给）照旧写「救援系统」
   if (action === 'rescue') {
-    if (params?.action === 'enter') return '进入救援系统';
-    if (params?.action === 'exit') return '退出救援系统';
+    if (params?.action === 'enter') return w('进入救援系统');
+    if (params?.action === 'exit') return w('退出救援系统');
   }
-  if (ACTION_TEXT[action]) return ACTION_TEXT[action];
+  if (ACTION_TEXT[action]) return w(ACTION_TEXT[action]);
   if (action.startsWith('actions.'))
-    return labels?.[action.slice(8)]?.trim() || '扩展操作';
-  return action || '未知操作';
+    return labels?.[action.slice(8)]?.trim() || w('扩展操作');
+  // 上游回调落的行（webhook:<事件名>）：事件名是上游的内部叫法，不给客户看
+  if (action.startsWith('webhook:')) return w('上游通知');
+  return action || w('未知操作');
 }
 
 export type BriefMap = Map<number, HostBrief>;

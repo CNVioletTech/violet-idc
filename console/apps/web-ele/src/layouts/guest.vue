@@ -10,6 +10,7 @@ import { getSiteShell } from '#/api/storefront';
 import { editionHas } from '#/console/edition';
 import { loginLocation } from '#/console/guest';
 import { guestCartCount, recountGuestCart } from '#/console/guest-cart';
+import { CLIENT_LANGS, locale, switchClientLang, t } from '#/console/i18n';
 import { lineOn, loadFixedLines } from '#/console/lines';
 import { loadSite, site, siteInitial } from '#/console/site';
 
@@ -38,6 +39,14 @@ const brandName = computed(() => site.name || preferences.app.name);
 const here = computed(() => route.fullPath);
 /** 配置页自己有一条商品切换栏，购物车入口放在那上面，外壳的这一条就不显示了 */
 const showBar = computed(() => route.name !== 'BuyConfigure');
+
+/**
+ * 语言按钮（2026-12）：点了之后会换成的那种语言。访客页也是用户端，和登录后顶栏上的按钮记在同一处
+ * （console/i18n.ts），切换时刷新页面。官网的页头页脚是后端渲染的，不跟着换。
+ */
+const nextLang = computed(
+  () => CLIENT_LANGS.find((l) => l.key !== locale.value) ?? CLIENT_LANGS[0]!,
+);
 
 /**
  * 客户登录着：页头不显示「登录」「免费注册」，换成「进入控制台」。
@@ -160,11 +169,11 @@ onBeforeUnmount(() => {
         </a>
         <span class="gs-sp"></span>
         <template v-if="!customer">
-          <RouterLink class="gs-link" :to="loginLocation(here)"
-            >登录</RouterLink
-          >
+          <RouterLink class="gs-link" :to="loginLocation(here)">{{
+            t('登录')
+          }}</RouterLink>
           <RouterLink class="gs-reg" :to="loginLocation(here, true)">
-            注册
+            {{ t('注册') }}
           </RouterLink>
         </template>
       </div>
@@ -172,25 +181,37 @@ onBeforeUnmount(() => {
 
     <nav v-if="showBar" class="gs-bar">
       <div class="gs-in">
-        <RouterLink active-class="on" to="/buy">全部商品</RouterLink>
+        <RouterLink active-class="on" to="/buy">{{ t('全部商品') }}</RouterLink>
         <RouterLink
           v-if="lineOn('domain')"
           active-class="on"
           to="/domain/register"
         >
-          注册域名
+          {{ t('注册域名') }}
         </RouterLink>
         <RouterLink v-if="lineOn('mail')" active-class="on" to="/mail/buy">
-          企业邮箱
+          {{ t('企业邮箱') }}
         </RouterLink>
         <RouterLink active-class="on" to="/cart">
-          购物车<b v-if="guestCartCount > 0">{{ guestCartCount }}</b>
+          {{ t('购物车') }}<b v-if="guestCartCount > 0">{{ guestCartCount }}</b>
         </RouterLink>
         <span class="gs-tip">
-          现在显示的是访客价，<RouterLink :to="loginLocation(here)"
-            >登录</RouterLink
-          >后按{{ editionHas('membership') ? '你的会员等级' : '你的账号' }}计价
+          {{ t('现在显示的是访客价，')
+          }}<RouterLink :to="loginLocation(here)">{{ t('登录') }}</RouterLink
+          >{{
+            editionHas('membership')
+              ? t('后按你的会员等级计价')
+              : t('后按你的账号计价')
+          }}
         </span>
+        <button
+          class="gs-lang"
+          :title="nextLang.text"
+          type="button"
+          @click="switchClientLang(nextLang.key)"
+        >
+          {{ nextLang.text }}
+        </button>
       </div>
     </nav>
 
@@ -211,9 +232,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /*
- * 颜色、圆角取官网那一套（smart 仓库 internal/storefront/assets/css/site.css），
  * 品牌主色跟着控制台的主色走（console/site.ts 已按后台配置设好）。
- * 这些变量供三个访客页面共用，所以写在外壳上。
+ * 这些变量供几个访客页面共用，所以写在外壳上。
+ * 2026-12 换样子：文字、边线、底色从官网那一套换成和登录后控制台一样的中性灰（Ant Design），
+ * 访客页和登录后的页面看起来是一路；官网的页头页脚（Shadow DOM 里，后端渲染）不受影响，还是官网的样子。
  */
 .gs {
   --g-brand: hsl(var(--primary));
@@ -221,15 +243,14 @@ onBeforeUnmount(() => {
   --g-brand-soft: color-mix(in oklab, var(--g-brand) 7%, #fff);
   --g-brand-soft-2: color-mix(in oklab, var(--g-brand) 14%, #fff);
   --g-brand-line: color-mix(in oklab, var(--g-brand) 26%, #fff);
-  --g-ink: #0f1a33;
-  --g-ink-2: #4b5672;
-  --g-ink-3: #8590a6;
-  --g-line: #e6ebf3;
-  --g-line-2: #d3dae6;
-  --g-surface: #f5f8fd;
-  --g-hot: #ff5b29;
-  --g-shadow:
-    0 1px 2px rgb(16 30 70 / 4%), 0 12px 32px -14px rgb(16 30 70 / 16%);
+  --g-ink: rgb(0 0 0 / 88%);
+  --g-ink-2: rgb(0 0 0 / 65%);
+  --g-ink-3: #737373;
+  --g-line: #f0f0f0;
+  --g-line-2: #d9d9d9;
+  --g-surface: #f5f5f5;
+  --g-hot: #ff4d4f;
+  --g-shadow: none;
 
   /* 官网页头的高度：页内吸顶的东西要让开它 */
   --g-head: 66px;
@@ -263,9 +284,8 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgb(255 255 255 / 92%);
+  background: #fff;
   border-bottom: 1px solid var(--g-line);
-  backdrop-filter: saturate(1.6) blur(14px);
 }
 
 .gs-head .gs-in {
@@ -280,7 +300,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: center;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--g-ink);
 }
 
@@ -300,7 +320,7 @@ onBeforeUnmount(() => {
   line-height: 1;
   color: #fff;
   background: var(--g-brand);
-  border-radius: 8px;
+  border-radius: var(--sc-radius);
 }
 
 .gs-sp {
@@ -318,13 +338,12 @@ onBeforeUnmount(() => {
 .gs-reg {
   display: inline-flex;
   align-items: center;
-  height: 34px;
+  height: 32px;
   padding: 0 16px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
   color: #fff;
   background: var(--g-brand);
-  border-radius: 6px;
+  border-radius: var(--sc-radius);
 }
 
 /* 页头下面的一条：全部商品、购物车、访客价提示 */
@@ -374,9 +393,28 @@ onBeforeUnmount(() => {
 
 .gs-tip a {
   padding: 0;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--g-brand);
   border: 0;
+}
+
+.gs-lang {
+  flex: none;
+  padding: 0 8px;
+  margin-left: 12px;
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--g-ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--g-line-2);
+  border-radius: var(--sc-radius);
+}
+
+.gs-lang:hover {
+  color: var(--g-brand);
+  border-color: var(--g-brand);
 }
 
 .gs-body {
@@ -399,6 +437,29 @@ onBeforeUnmount(() => {
 
   .gs-tip {
     display: none;
+  }
+
+  /* 提示藏起来以后没有东西把语言按钮顶到右边了 */
+  .gs-lang {
+    position: sticky;
+
+    /* 这一条放不下要横着滑：语言按钮钉在屏幕最右边，连右边的留白一起盖住 */
+    right: calc(-1 * clamp(16px, 4vw, 48px));
+    box-sizing: content-box;
+    margin-left: auto;
+    line-height: 48px;
+    background: #fff;
+    border: 0;
+    box-shadow: -10px 0 8px -4px #fff;
+  }
+
+  .gs-bar .gs-in {
+    overflow-x: auto;
+  }
+
+  .gs-bar a {
+    padding: 13px 10px;
+    white-space: nowrap;
   }
 }
 </style>

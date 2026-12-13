@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 import { useUserStore as useVbenUserStore } from '@vben/stores';
 
@@ -27,7 +27,8 @@ export interface AdminProfile {
  */
 export const useUserStore = defineStore('adm-user', () => {
   const shell = useVbenUserStore();
-  const info = ref<AdminProfile | null>(
+  /** 登录时外壳已经有的那几项，先顶着用 */
+  const fromShell = (): AdminProfile | null =>
     shell.userInfo
       ? {
           avatar: shell.userInfo.avatar,
@@ -35,8 +36,8 @@ export const useUserStore = defineStore('adm-user', () => {
           userId: Number(shell.userInfo.userId) || undefined,
           username: shell.userInfo.username,
         }
-      : null,
-  );
+      : null;
+  const info = ref<AdminProfile | null>(fromShell());
   const owned = computed<string[]>(() => shell.userInfo?.roles ?? []);
   /** 权限点（形如 admin:orders:get） */
   const authorities = computed(() => owned.value.filter((r) => r.includes(':')));
@@ -79,5 +80,24 @@ export const useUserStore = defineStore('adm-user', () => {
   // 第一次用到时把完整资料取回来；失败不影响页面，用登录时已有的那几项
   fetchUserInfo().catch(() => {});
 
-  return { authorities, fetchUserInfo, info, roles, setInfo };
+  /**
+   * 退出登录时外壳会把所有仓库挨个 $reset()。setup 写法的仓库 pinia 不替它生成这个方法，
+   * 开发模式下一调就抛错，退出流程断在半路、跳不回登录页；正式包里是空操作，上一个人的资料留着。
+   * 所以自己写：把资料清掉。
+   */
+  function $reset() {
+    info.value = null;
+  }
+
+  // 退出后不刷新页面又登录了（可能换了人）：资料重新取
+  watch(
+    () => shell.userInfo?.userId,
+    (id) => {
+      if (!id || info.value) return;
+      info.value = fromShell();
+      fetchUserInfo().catch(() => {});
+    },
+  );
+
+  return { $reset, authorities, fetchUserInfo, info, roles, setInfo };
 });

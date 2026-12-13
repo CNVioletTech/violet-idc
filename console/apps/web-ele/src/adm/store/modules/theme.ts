@@ -8,5 +8,7 @@ import { defineStore } from 'pinia';
 export const useThemeStore = defineStore('adm-theme', () => {
   const { isDark } = usePreferences();
   const darkMode = computed(() => isDark.value);
-  return { darkMode };
+  /** 退出登录时外壳会调：setup 写法的仓库要自己带（见 ./user.ts 的说明）。这里没有自己的状态，不用清 */
+  function $reset() {}
+  return { $reset, darkMode };
 });

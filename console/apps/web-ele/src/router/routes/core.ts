@@ -4,14 +4,6 @@ import { LOGIN_PATH } from '@vben/constants';
 import { preferences } from '@vben/preferences';
 
 import { ADMIN_HOME, isAdminMode } from '#/console/mode';
-import { $t } from '#/locales';
-
-/** 从旧控制台搬来的独立页面（src/adm/views 下）。用 glob 取，客户端的打包不会带上它们 */
-const legacyPages = import.meta.glob(
-  '../../adm/views/{status,oauth/authorize}/index.vue',
-);
-const legacyPage = (name: string) =>
-  legacyPages[`../../adm/views/${name}/index.vue`] as () => Promise<any>;
 
 const BasicLayout = () => import('#/layouts/basic.vue');
 const AuthPageLayout = () => import('#/layouts/auth.vue');
@@ -79,7 +71,7 @@ const coreRoutes: RouteRecordRaw[] = [
   },
   // 公开的服务状态页，不用登录
   {
-    component: legacyPage('status'),
+    component: () => import('#/views/public/status.vue'),
     meta: { hideInTab: true, ignoreAccess: true, title: '服务状态' },
     name: 'PublicStatus',
     path: '/status',
@@ -106,7 +98,8 @@ const coreRoutes: RouteRecordRaw[] = [
         path: 'login',
         component: () => import('#/views/_core/authentication/login.vue'),
         meta: {
-          title: $t('page.auth.login'),
+          // 客户登录 / 注册 / 找回密码页的标题写中文原文：客户端的页面名由 bootstrap.ts 过用户端词表（Log in / Sign up / Reset password）
+          title: '登录',
         },
       },
       {
@@ -115,7 +108,7 @@ const coreRoutes: RouteRecordRaw[] = [
         component: () =>
           import('#/views/_core/authentication/forget-password.vue'),
         meta: {
-          title: $t('page.auth.forgetPassword'),
+          title: '找回密码',
         },
       },
       {
@@ -123,11 +116,11 @@ const coreRoutes: RouteRecordRaw[] = [
         path: 'register',
         component: () => import('#/views/_core/authentication/register.vue'),
         meta: {
-          title: $t('page.auth.register'),
+          title: '注册',
         },
       },
     ],
   },
 ];
 
-export { coreRoutes, fallbackNotFoundRoute, legacyPage };
+export { coreRoutes, fallbackNotFoundRoute };

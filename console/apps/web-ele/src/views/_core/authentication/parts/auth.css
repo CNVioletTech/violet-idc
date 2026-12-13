@@ -120,3 +120,97 @@
   margin-top: 3px;
   accent-color: hsl(var(--primary));
 }
+
+/* ---------- 用户端照样稿（小诺 / Ant Design）的样子：2026-12 第 2 步第 3 批 ----------
+ * 这份样式后台入口登录页（admin-login.vue，表单上带 .al-card）也在用：
+ * 下面每一条都只认用户端的表单——网页根上没有后台标记（adm-shell），表单本身也不是 .al-card，
+ * 所以后台入口登录页和后台里的样子一条都不变。上面原有的规则没动。 */
+html:not(.adm-shell) .af:not(.al-card) h2 {
+  font-size: 24px;
+  color: rgb(0 0 0 / 88%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-sub {
+  margin-bottom: 28px;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-tabs {
+  gap: 32px;
+  border-bottom-color: #f0f0f0;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-tabs button {
+  padding-bottom: 12px;
+  font-size: 14px;
+  color: rgb(0 0 0 / 88%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-tabs button:hover {
+  color: hsl(var(--primary) / 80%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-tabs button.on {
+  font-weight: 400;
+  color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-field > span:first-child {
+  margin-bottom: 8px;
+  font-size: 14px;
+  color: rgb(0 0 0 / 88%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-field > span:first-child i {
+  font-size: 12px;
+  color: rgb(0 0 0 / 45%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-submit {
+  height: 40px;
+  margin-top: 12px;
+  font-size: 16px;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-links {
+  font-size: 14px;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-links a:hover {
+  color: hsl(var(--primary) / 80%);
+}
+
+/* 登录提示、不能用的说明：样稿的提示条（蓝色说明 / 橙色提醒） */
+html:not(.adm-shell) .af:not(.al-card) .af-notice,
+html:not(.adm-shell) .af:not(.al-card) .af-block {
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+  border: 1px solid;
+  border-radius: 2px;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-notice {
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-block {
+  background: #fffbe6;
+  border-color: #ffe58f;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-agree {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+html:not(.adm-shell) .af:not(.al-card) .af-agree input {
+  margin-top: 5px;
+}
+
+/* 英文的「Resend in 60s」「Send code」比中文宽，按钮不折行 */
+html:not(.adm-shell) .af:not(.al-card) .af-code .sc-btn {
+  white-space: nowrap;
+}

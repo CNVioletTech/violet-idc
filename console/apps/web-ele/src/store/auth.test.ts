@@ -23,6 +23,20 @@ vi.mock('vue-router', async (orig) => ({
   useRouter: () => router,
 }));
 
+// 清仓库那一步：默认用真的，个别用例让它抛错（某个仓库清不掉）
+const stores = vi.hoisted(() => ({ failReset: false }));
+vi.mock('@vben/stores', async (orig) => {
+  const real = await orig<typeof import('@vben/stores')>();
+  return {
+    ...real,
+    resetAllStores: () => {
+      if (stores.failReset) throw new Error('某个仓库没有 $reset');
+      real.resetAllStores();
+    },
+  };
+});
+
+const { useAccessStore, useUserStore } = await import('@vben/stores');
 const { useAuthStore } = await import('./auth');
 
 const ME = { user_id: 7, username: 'zhang_ops' };
@@ -132,5 +146,31 @@ describe('authStore：官网页头的 sf-authed 记录', () => {
       expect.anything(),
     );
     expect(localStorage.getItem('sf-authed')).toBe('1');
+  });
+
+  it('清仓库时有一个抛错：照样回登录页，登录标记和用户信息清干净（不把人卡在页面上）', async () => {
+    sessionStorage.setItem('smart_login_mode', 'admin');
+    localStorage.setItem('smart_admin_entry', 'abcd1234');
+    const accessStore = useAccessStore();
+    accessStore.setAccessToken('cookie-session');
+    accessStore.setIsAccessChecked(true);
+    useUserStore().setUserInfo(ADMIN as any);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stores.failReset = true;
+    try {
+      await useAuthStore().logout(false);
+    } finally {
+      stores.failReset = false;
+    }
+    expect(router.replace).toHaveBeenCalledWith({
+      path: '/e/abcd1234',
+      query: {},
+    });
+    expect(accessStore.accessToken).toBeNull();
+    expect(accessStore.isAccessChecked).toBe(false);
+    expect(useUserStore().userInfo).toBeNull();
+    // 不悄悄吞掉：控制台里留一条，开发时看得到
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
   });
 });

@@ -25,6 +25,15 @@ vi.mock('@vben/stores', () => ({
   }),
 }));
 vi.mock('#/admin/kit/i18n', () => ({ locale: { value: 'zh' } }));
+// 页面文案走 t()：中文下就是原文，这里只把 {占位符} 填上
+vi.mock('#/console/i18n', () => ({
+  t: (text: string, params?: Record<string, unknown>) =>
+    text.replaceAll(/\{(\w+)\}/g, (_, k) => String(params?.[k] ?? '')),
+}));
+// 页签缓存（切回来悄悄重取）要路由，这里没有路由，也不测它
+vi.mock('#/console/tab-cache', () => ({
+  useTabPage: () => ({ isMine: () => true, ownPath: '/account/realname' }),
+}));
 vi.mock('#/console/guest', () => ({ isGuestTab: () => false }));
 vi.mock('#/console/mode', () => ({
   isAdminMode: () => false,

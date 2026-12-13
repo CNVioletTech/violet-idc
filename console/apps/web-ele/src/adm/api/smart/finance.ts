@@ -19,6 +19,7 @@ import {
   BILLING_TYPE as GEN_BILLING_TYPE,
   BILLING_CYCLE as GEN_BILLING_CYCLE
 } from '@/api/smart/enums.generated';
+import { t as tr } from '#/admin/kit/i18n';
 import { reasonBody, suspendBody } from '#/admin/suspend-form';
 
 export interface PageData<T> {
@@ -273,9 +274,12 @@ export const expireHint = (
   const t = new Date(row.expire_at).getTime();
   if (isNaN(t)) return null;
   const days = Math.ceil((t - Date.now()) / 86400000);
-  if (days < 0) return { text: '已过期', type: 'danger' };
+  if (days < 0) return { text: tr('已过期'), type: 'danger' };
   if (days > 30) return null;
-  return { text: `剩 ${days} 天`, type: days <= 7 ? 'danger' : 'warning' };
+  return {
+    text: tr('剩 {v1} 天', { v1: days }),
+    type: days <= 7 ? 'danger' : 'warning'
+  };
 };
 
 export const ORDER_STATUS: Record<number, { text: string; type: string }> = {

@@ -41,7 +41,7 @@
     <div class="site-image-ops">
       <el-input
         :model-value="modelValue"
-        placeholder="或直接填站内路径，如 /uploads/2026/08/x.png"
+        :placeholder="$t('或直接填站内路径，如 /uploads/2026/08/x.png')"
         size="small"
         clearable
         @update:model-value="(v: string) => emit('update:modelValue', v)"

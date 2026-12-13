@@ -26,6 +26,7 @@
 <script setup lang="ts">
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
+  import { locale } from '#/admin/kit/i18n';
   import { KitMessage } from '#/admin/kit';
   import type { FormInstance, FormRules } from 'element-plus';
   import type { Columns, DatasourceFunction } from '#/admin/kit';
@@ -46,7 +47,8 @@
     { prop: 'roleCode', label: tr('编码'), minWidth: 140 },
     { prop: 'comments', label: tr('备注'), minWidth: 160, formatter: (r: any) => r.comments || '-' },
     { prop: 'createTime', label: tr('创建时间'), width: 165, formatter: (r: any) => fmtTime(r.createTime) },
-    { columnKey: 'action', label: tr('操作'), width: 210, align: 'center', slot: 'action' }
+    // 英文下三个动作（Edit / Reset password / Delete 这类）210 宽放不下会折成两行，放宽
+    { columnKey: 'action', label: tr('操作'), width: locale.value === 'en' ? 290 : 210, align: 'center', slot: 'action' }
   ]);
   const ds: DatasourceFunction = async ({ page, limit }) => { try { return await listRoles({ page, limit }); } catch (e: any) { KitMessage.error(e.message); return { list: [], count: 0 }; } };
   const reload = () => t.value?.reload?.({ page: 1 });

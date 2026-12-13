@@ -875,7 +875,7 @@ onMounted(async () => {
                   {{
                     {
                       error: t('失败'),
-                      ok: t('正常'),
+                      ok: t('探测:正常'),
                       timeout: t('超时'),
                       unknown: t('未探测'),
                       unsupported: t('不支持探测'),

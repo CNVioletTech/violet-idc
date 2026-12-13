@@ -5,6 +5,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
+import { t } from '#/console/i18n';
 import { usePayPoll } from '#/console/pay-poll';
 import { qrImage } from '#/utils/qr-image';
 
@@ -14,6 +15,8 @@ import { qrImage } from '#/utils/qr-image';
  *
  * 怎么算办完由用它的页面给（check）：办完了发 done，页面自己跳走或刷新；这笔已经关了就停下来写明。
  * 多久查一次、查不到怎么办、页面切到后台怎么办，见 console/pay-poll.ts（和微信收银台框共用）。
+ *
+ * 英文：下面几个默认文案留着中文原文，显示时再过一遍 t()；页面传进来的字（已经是当前语言的）过 t() 不会变。
  */
 const props = withDefaults(
   defineProps<{
@@ -60,7 +63,7 @@ const { checking, query, restart, state } = usePayPoll({
   onClosed: () => emit('closed'),
   onDone: () => emit('done'),
   onPending: () =>
-    ElMessage.info({ grouping: true, message: props.pendingText }),
+    ElMessage.info({ grouping: true, message: t(props.pendingText) }),
 });
 
 async function draw() {
@@ -92,23 +95,27 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sb">
-    <h2 class="sb-title">{{ title }}</h2>
+    <h2 class="sb-title">{{ t(title) }}</h2>
     <div class="sb-code" :class="{ big: content.length > 200 }">
-      <img v-if="img" alt="二维码" class="sb-img" :src="img" />
+      <img v-if="img" :alt="t('二维码')" class="sb-img" :src="img" />
       <p v-else-if="broken" class="sb-broken">
-        二维码没有生成出来，请返回重试，或者换一种方式。
+        {{ t('二维码没有生成出来，请返回重试，或者换一种方式。') }}
       </p>
-      <span v-else class="sc-muted sc-small">正在生成二维码…</span>
+      <span v-else class="sc-muted sc-small">{{ t('正在生成二维码…') }}</span>
     </div>
-    <p v-for="(line, i) in lines" :key="i" class="sb-line">{{ line }}</p>
+    <p v-for="(line, i) in lines" :key="i" class="sb-line">{{ t(line) }}</p>
     <!-- 除了扫码以外的办法（手机上「打开支付宝付款」），由页面放进来 -->
     <slot name="extra"></slot>
     <p class="sb-state sc-small" :class="{ warn: state !== 'waiting' }">
-      <template v-if="state === 'waiting'">{{ waitingText }}</template>
+      <template v-if="state === 'waiting'">{{ t(waitingText) }}</template>
       <template v-else-if="state === 'stale'">
-        等了很久还没有收到结果，已经不再自动查询。办完了请点下面的按钮再查一次。
+        {{
+          t(
+            '等了很久还没有收到结果，已经不再自动查询。办完了请点下面的按钮再查一次。',
+          )
+        }}
       </template>
-      <template v-else>{{ closedText }}</template>
+      <template v-else>{{ t(closedText) }}</template>
     </p>
     <div class="sb-row">
       <button
@@ -118,7 +125,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="query(true)"
       >
-        {{ confirmText }}
+        {{ t(confirmText) }}
       </button>
       <slot></slot>
     </div>
@@ -149,8 +156,8 @@ onBeforeUnmount(() => {
   min-height: 240px;
   padding: 6px;
   background: #fff;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  border: 1px solid var(--sc-line, #d9d9d9);
+  border-radius: var(--sc-radius, 2px);
 }
 
 /* 内容长的码（带签名的地址）格子密，放大一号才好扫 */
@@ -168,7 +175,7 @@ onBeforeUnmount(() => {
 .sb-broken {
   padding: 0 12px;
   font-size: 13px;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .sb-line {
@@ -182,7 +189,7 @@ onBeforeUnmount(() => {
 }
 
 .sb-state.warn {
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .sb-row {

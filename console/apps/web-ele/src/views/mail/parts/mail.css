@@ -9,8 +9,8 @@
 .mb-list {
   max-height: 200px;
   overflow-y: auto;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
 .mb-list-row {
@@ -19,7 +19,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .mb-list-row:first-child {
@@ -44,7 +44,7 @@
 .mb-skip {
   flex: none;
   font-size: 12px;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 /* 加减数量 */
@@ -52,15 +52,15 @@
   display: inline-flex;
   overflow: hidden;
   vertical-align: middle;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .mb-stepper button {
   width: 32px;
   height: 32px;
   cursor: pointer;
-  background: hsl(var(--muted) / 45%);
+  background: var(--sc-fill);
   border: 0;
 }
 
@@ -77,22 +77,22 @@
   outline: 0;
   background: hsl(var(--card));
   border: 0;
-  border-right: 1px solid hsl(var(--border));
-  border-left: 1px solid hsl(var(--border));
+  border-right: 1px solid var(--sc-line);
+  border-left: 1px solid var(--sc-line);
 }
 
-/* 弹窗底部的金额小结 */
+/* 弹窗底部的金额小结：不铺底色，上下各一条细线 */
 .mb-box {
-  padding: 4px 14px;
+  padding: 4px 0;
   margin-top: 16px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  border-top: 1px solid var(--sc-split);
+  border-bottom: 1px solid var(--sc-split);
 }
 
 .mb-total {
   font-size: 22px;
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .mb-total.dim {

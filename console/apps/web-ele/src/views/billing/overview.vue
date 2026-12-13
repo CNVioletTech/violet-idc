@@ -21,7 +21,9 @@ import {
   getTenantDashboard,
 } from '#/api/console';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 import BalanceAlertDialog from './parts/balance-alert-dialog.vue';
@@ -49,9 +51,11 @@ const txns = ref<Transaction[]>([]);
 /** 余额预警现在是多少、是不是平台默认的 */
 const alertText = computed(() => {
   const a = alert.value;
-  if (!a || Number(a.effective) <= 0) return '没有设置余额预警';
-  const text = `低于 ¥${money(a.effective)} 时提醒`;
-  return a.custom ? text : `${text}（平台默认）`;
+  if (!a || Number(a.effective) <= 0) return t('没有设置余额预警');
+  const amount = money(a.effective);
+  return a.custom
+    ? t('低于 ¥{amount} 时提醒', { amount })
+    : t('低于 ¥{amount} 时提醒（平台默认）', { amount });
 });
 
 const balance = computed(() =>
@@ -77,12 +81,12 @@ const parts = computed(() => {
   }));
 });
 
-const isIn = (t: Transaction) =>
-  t.transaction_type === 4
-    ? Number(t.amount) > 0
-    : [1, 3, 6].includes(t.transaction_type);
+const isIn = (x: Transaction) =>
+  x.transaction_type === 4
+    ? Number(x.amount) > 0
+    : [1, 3, 6].includes(x.transaction_type);
 
-onMounted(async () => {
+async function loadAll() {
   // 各块互不依赖，哪个接口失败都不影响别的
   const [a, d, al, s, po, ro] = await Promise.allSettled([
     listAccounts(),
@@ -108,18 +112,25 @@ onMounted(async () => {
     }
   }
   loading.value = false;
-});
+}
+
+onMounted(loadAll);
+// 页签缓存：切回来时悄悄把余额、待办、最近订单和收支重新取一遍（不转圈，取不到的块留着原来的）
+useTabPage(loadAll);
 </script>
 
 <template>
   <div v-loading="loading" class="pg">
-    <header class="pg-head"><h1>费用总览</h1></header>
+    <header class="pg-head">
+      <h1>{{ t('费用总览') }}</h1>
+    </header>
 
-    <div class="bo-top">
-      <section class="sc-card bo-balance">
+    <!-- 一张白卡片：左边余额，右边三个待办数字（统计块不带底色，能点的鼠标移上去才有浅主色底） -->
+    <div class="sc-card bo-top">
+      <section class="bo-balance">
         <img :src="iconUrl('icons-promo-3')" alt="" />
         <div class="bo-grow">
-          <div class="sc-muted sc-small">可用余额</div>
+          <div class="bo-label">{{ t('可用余额') }}</div>
           <div class="bo-num">¥{{ money(balance) }}</div>
           <!-- 读不到当前设置（老后端等）就不给修改入口 -->
           <div class="sc-muted sc-small bo-alert">
@@ -130,49 +141,53 @@ onMounted(async () => {
               type="button"
               @click="alertOpen = true"
             >
-              {{ Number(alert.effective) > 0 ? '修改' : '设置' }}
+              {{ Number(alert.effective) > 0 ? t('修改') : t('设置') }}
             </button>
           </div>
         </div>
         <div class="bo-btns">
-          <RouterLink class="sc-btn sc-btn--pri" to="/billing/recharge"
-            >充值</RouterLink
-          >
-          <RouterLink class="sc-btn" to="/billing/transactions"
-            >收支明细</RouterLink
-          >
+          <RouterLink class="sc-btn sc-btn--pri" to="/billing/recharge">{{
+            t('充值')
+          }}</RouterLink>
+          <RouterLink class="sc-btn" to="/billing/transactions">{{
+            t('收支明细')
+          }}</RouterLink>
         </div>
       </section>
 
-      <RouterLink class="sc-card bo-todo" to="/billing/orders">
+      <RouterLink class="bo-todo" to="/billing/orders">
         <img :src="iconUrl('icons-promo-2')" alt="" />
         <div>
+          <div class="bo-label">{{ t('待支付订单') }}</div>
           <div class="bo-num" :class="{ hot: pendingOrders > 0 }">
             {{ pendingOrders }}
           </div>
-          <div class="sc-muted sc-small">待支付订单</div>
         </div>
       </RouterLink>
-      <RouterLink class="sc-card bo-todo" to="/billing/bills">
+      <RouterLink class="bo-todo" to="/billing/bills">
         <img :src="iconUrl('icons-promo-6')" alt="" />
         <div>
+          <div class="bo-label">
+            {{
+              dash.pending_invoice_count > 0
+                ? t('待支付账单，共 ¥{amount}', {
+                    amount: money(dash.pending_invoice_amount),
+                  })
+                : t('待支付账单')
+            }}
+          </div>
           <div class="bo-num" :class="{ hot: dash.pending_invoice_count > 0 }">
             {{ dash.pending_invoice_count }}
           </div>
-          <div class="sc-muted sc-small">
-            待支付账单<template v-if="dash.pending_invoice_count > 0"
-              >，共 ¥{{ money(dash.pending_invoice_amount) }}</template
-            >
-          </div>
         </div>
       </RouterLink>
-      <RouterLink class="sc-card bo-todo" to="/billing/renewals">
+      <RouterLink class="bo-todo" to="/billing/renewals">
         <img :src="iconUrl('icons-feature-5')" alt="" />
         <div>
+          <div class="bo-label">{{ t('即将到期') }}</div>
           <div class="bo-num" :class="{ hot: dash.expiring_service_count > 0 }">
             {{ dash.expiring_service_count }}
           </div>
-          <div class="sc-muted sc-small">即将到期</div>
         </div>
       </RouterLink>
     </div>
@@ -180,17 +195,17 @@ onMounted(async () => {
     <div class="bo-cols">
       <section class="sc-card">
         <header class="bo-h">
-          <h2>本月消费</h2>
-          <RouterLink to="/billing/bills">账单管理</RouterLink>
+          <h2>{{ t('本月消费') }}</h2>
+          <RouterLink to="/billing/bills">{{ t('账单管理') }}</RouterLink>
         </header>
         <div class="bo-pad">
           <!-- 大数字是收支流水里本月的付款与扣费（直接下单付款的也算）；
                下面的构成按账单汇总，直接付款的订单不在里面，所以分开标 -->
           <div class="bo-big">¥{{ money(dash.current_month_consumption) }}</div>
           <div class="sc-muted sc-small">
-            本月 1 日至今的付款与扣费，不含退款
+            {{ t('本月 1 日至今的付款与扣费，不含退款') }}
           </div>
-          <div class="bo-sub">本月账单（按商品）</div>
+          <div class="bo-sub">{{ t('本月账单（按商品）') }}</div>
           <template v-if="parts.length > 0">
             <div class="bo-bar">
               <i
@@ -200,54 +215,63 @@ onMounted(async () => {
               ></i>
             </div>
             <div v-for="p in parts" :key="p.name" class="bo-kv">
-              <span>{{ p.name }}</span
+              <span>{{ p.name === '其他' ? t('其他') : p.name }}</span
               ><b>¥{{ money(p.amount) }}</b>
             </div>
           </template>
-          <p v-else class="bo-none">本月还没有账单。</p>
+          <p v-else class="bo-none">{{ t('本月还没有账单。') }}</p>
         </div>
       </section>
 
       <section class="sc-card">
         <header class="bo-h">
-          <h2>最近订单</h2>
-          <RouterLink to="/billing/orders">全部</RouterLink>
+          <h2>{{ t('最近订单') }}</h2>
+          <RouterLink to="/billing/orders">{{ t('全部') }}</RouterLink>
         </header>
         <ul v-if="orders.length > 0" class="bo-feed">
           <li v-for="o in orders" :key="o.id">
             <time>{{ fmtDate(o.created_at).slice(5) }}</time>
             <span class="bo-grow">
-              {{ ORDER_TYPE[String(o.order_type)] ?? '订单' }}：{{
-                o.product_name || '多件商品'
+              {{
+                t('{type}：{name}', {
+                  name: o.product_name || t('多件商品'),
+                  type: t(ORDER_TYPE[String(o.order_type)] ?? '订单'),
+                })
               }}
             </span>
-            <RouterLink v-if="o.status === 0" :to="`/pay/${o.order_no}`"
-              >去支付</RouterLink
-            >
+            <RouterLink v-if="o.status === 0" :to="`/pay/${o.order_no}`">{{
+              t('去支付')
+            }}</RouterLink>
             <b>¥{{ money(o.payable_amount) }}</b>
           </li>
         </ul>
-        <p v-else class="bo-none">还没有订单。</p>
+        <p v-else class="bo-none">{{ t('还没有订单。') }}</p>
       </section>
 
       <section class="sc-card">
         <header class="bo-h">
-          <h2>最近收支</h2>
-          <RouterLink to="/billing/transactions">全部</RouterLink>
+          <h2>{{ t('最近收支') }}</h2>
+          <RouterLink to="/billing/transactions">{{ t('全部') }}</RouterLink>
         </header>
         <ul v-if="txns.length > 0" class="bo-feed">
-          <li v-for="t in txns" :key="t.id">
-            <time>{{ fmtDate(t.created_at).slice(5) }}</time>
+          <li v-for="x in txns" :key="x.id">
+            <time>{{ fmtDate(x.created_at).slice(5) }}</time>
             <span class="bo-grow">
-              {{ TXN_TYPE[t.transaction_type] ?? '其他'
-              }}<template v-if="t.description">：{{ t.description }}</template>
+              {{
+                x.description
+                  ? t('{type}：{name}', {
+                      name: x.description,
+                      type: t(TXN_TYPE[x.transaction_type] ?? '其他'),
+                    })
+                  : t(TXN_TYPE[x.transaction_type] ?? '其他')
+              }}
             </span>
-            <b :class="{ 'pg-in': isIn(t) }">
-              {{ isIn(t) ? '+' : '−' }}¥{{ money(Math.abs(Number(t.amount))) }}
+            <b :class="{ 'pg-in': isIn(x) }">
+              {{ isIn(x) ? '+' : '−' }}¥{{ money(Math.abs(Number(x.amount))) }}
             </b>
           </li>
         </ul>
-        <p v-else class="bo-none">还没有收支记录。</p>
+        <p v-else class="bo-none">{{ t('还没有收支记录。') }}</p>
       </section>
     </div>
 
@@ -260,23 +284,48 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/*
+ * 2026-12 第 2 步：照总览页的做法——一张白卡片里排余额和三个待办数字，统计块自己不带底色；
+ * 下面三张白卡片，标题 16px 加粗。
+ */
+.pg {
+  font-variant-numeric: tabular-nums;
+}
+
 .bo-top {
   display: grid;
   grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 16px;
+  padding: 24px;
+  margin-bottom: 16px;
+}
+
+.bo-balance,
+.bo-todo {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 12px;
+  color: var(--sc-text);
 }
 
 .bo-balance {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  padding: 16px;
-  background: linear-gradient(
-    110deg,
-    hsl(var(--card)) 40%,
-    hsl(var(--primary) / 9%)
-  );
+  flex-wrap: wrap;
+  border-right: 1px solid var(--sc-split);
+}
+
+/* 余额那几行字不被按钮挤窄：放不下时按钮折到下一行（英文下常见） */
+.bo-balance .bo-grow {
+  flex: 1 0 auto;
+  max-width: calc(100% - 68px);
+}
+
+.bo-todo {
+  transition: background 0.2s;
+}
+
+.bo-todo:hover {
+  background: hsl(var(--primary) / 6%);
 }
 
 .bo-balance img,
@@ -284,12 +333,36 @@ onMounted(async () => {
   flex: none;
   width: 52px;
   height: 52px;
+  padding: 8px;
   object-fit: contain;
+  border-radius: var(--sc-radius);
+}
+
+/* 图标底色：蓝、橙、红、绿（和总览页四个统计块同一套） */
+.bo-balance img {
+  background: #f6ffed;
+}
+
+.bo-todo:nth-child(2) img {
+  background: #e6f4ff;
+}
+
+.bo-todo:nth-child(3) img {
+  background: #fff7e6;
+}
+
+.bo-todo:nth-child(4) img {
+  background: #fff1f0;
 }
 
 .bo-grow {
   flex: 1;
   min-width: 0;
+}
+
+.bo-label {
+  font-size: 14px;
+  color: hsl(var(--muted-foreground));
 }
 
 /* 中文不在字间断行，只在空格和标点处换行，免得「平台默认」「修改」被拆开 */
@@ -302,68 +375,60 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-}
-
-.bo-todo {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  padding: 16px;
-  color: hsl(var(--foreground));
-}
-
-.bo-todo:hover {
-  border-color: hsl(var(--primary));
+  padding-right: 12px;
 }
 
 .bo-num {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
 .bo-num.hot {
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .bo-cols {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
   align-items: start;
 }
 
 .bo-h {
   display: flex;
+  gap: 12px;
   align-items: baseline;
   justify-content: space-between;
-  padding: 14px 16px 0;
+  padding: 20px 24px 0;
 }
 
 .bo-h h2 {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
 
 .bo-h a {
-  font-size: 12px;
+  font-size: 14px;
   color: hsl(var(--primary));
+  white-space: nowrap;
 }
 
 .bo-pad {
-  padding: 14px 16px 16px;
+  padding: 16px 24px 24px;
 }
 
 .bo-big {
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
 /* 「本月账单（按商品）」小标题 */
 .bo-sub {
-  margin-top: 14px;
-  font-size: 12px;
+  margin-top: 16px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -373,11 +438,11 @@ onMounted(async () => {
 
 .bo-bar {
   display: flex;
-  height: 6px;
-  margin: 12px 0 2px;
+  height: 8px;
+  margin: 12px 0 4px;
   overflow: hidden;
-  background: hsl(var(--border));
-  border-radius: 3px;
+  background: rgb(0 0 0 / 6%);
+  border-radius: 100px;
 }
 
 .bo-bar i {
@@ -388,10 +453,10 @@ onMounted(async () => {
 
 .bo-kv {
   display: flex;
+  gap: 12px;
   justify-content: space-between;
-  padding: 8px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  padding: 10px 0;
+  border-top: 1px solid var(--sc-split);
 }
 
 .bo-bar + .bo-kv {
@@ -400,21 +465,21 @@ onMounted(async () => {
 
 .bo-kv b {
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .bo-feed {
-  padding: 8px 16px 14px;
+  padding: 8px 24px 16px;
   margin: 0;
   list-style: none;
 }
 
 .bo-feed li {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: baseline;
-  padding: 8px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  padding: 10px 0;
+  border-top: 1px solid var(--sc-split);
 }
 
 .bo-feed li:first-child {
@@ -423,7 +488,6 @@ onMounted(async () => {
 
 .bo-feed time {
   min-width: 40px;
-  font-size: 12px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
@@ -435,7 +499,6 @@ onMounted(async () => {
 }
 
 .bo-feed a {
-  font-size: 12px;
   color: hsl(var(--primary));
   white-space: nowrap;
 }
@@ -446,8 +509,7 @@ onMounted(async () => {
 }
 
 .bo-none {
-  padding: 18px 16px;
-  font-size: 13px;
+  padding: 20px 24px 24px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -462,16 +524,31 @@ onMounted(async () => {
 
   .bo-balance {
     grid-column: 1 / -1;
+    padding-bottom: 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--sc-split);
   }
 
   .bo-cols {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (width <= 640px) {
   .bo-top {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 16px;
+    margin-bottom: 8px;
+  }
+
+  .bo-cols {
+    gap: 8px;
+  }
+
+  .bo-balance,
+  .bo-todo {
+    padding: 8px 4px;
   }
 
   /* 手机上两个按钮换到下一行铺满，给余额和预警那几行字留出宽度 */
@@ -481,11 +558,28 @@ onMounted(async () => {
 
   .bo-btns {
     width: 100%;
+    padding-right: 0;
   }
 
   .bo-btns .sc-btn {
     flex: 1;
     justify-content: center;
+  }
+
+  .bo-h {
+    padding: 16px 16px 0;
+  }
+
+  .bo-pad {
+    padding: 12px 16px 16px;
+  }
+
+  .bo-feed {
+    padding: 4px 16px 12px;
+  }
+
+  .bo-none {
+    padding: 16px;
   }
 }
 </style>

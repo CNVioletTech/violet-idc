@@ -6,11 +6,11 @@ import { useRoute, useRouter } from 'vue-router';
 
 import {
   ACTOR_TYPES,
-  actorText,
   listActivities,
   listActivityGroups,
 } from '#/api/activity';
 import { lineQuery } from '#/api/instance';
+import { t } from '#/console/i18n';
 import {
   groupIconUrl,
   iconUrl,
@@ -19,9 +19,11 @@ import {
   lineTitleOf,
   useLine,
 } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
 
+import { activityAction, actorName, lt } from './activity-text';
 import { fmtDate } from './parts/shared';
 
 /**
@@ -32,12 +34,20 @@ import { fmtDate } from './parts/shared';
  *
  * 客户自助续费、升降配走订单，不在这里，页面上有一句说明指到订单页。
  * 地址上带 ?instance=实例ID 时只看这一台（实例详情的「查看全部」这样进来）。
+ *
+ * 文案走 t('中文原文')（console/i18n.ts）：常量表（RANGES、接口文件里的 ACTOR_TYPES）留中文原文，显示时再包 t()。
+ * 操作名、操作类型的分组名是后端给的中文：词表里有的（开机、重装系统……）显示英文，没有的按原样。
+ *
+ * 页签缓存（console/tab-cache.ts）：每条线、账号中心各是一个页面实例，各记各的路径。
+ * 页面被缓存着时全局地址在变，所以「挂在哪条线下」在打开时就定下，地址上的 ?instance= 也只认自己地址上的。
  */
 const route = useRoute();
 const router = useRouter();
-const { group: line } = useLine();
+const { group: routeLine } = useLine();
+/** 这一页自己的业务线：打开时地址上的那条（账号中心那一页没有） */
+const line = routeLine.value?.instanceLine ? routeLine.value : undefined;
 /** 挂在某条业务线下面的那一页：业务线已经定了，不能再选 */
-const scoped = computed(() => Boolean(line.value?.instanceLine));
+const scoped = Boolean(line);
 
 const groups = ref<ActivityGroup[]>([]);
 const filter = reactive({
@@ -48,19 +58,19 @@ const filter = reactive({
   line: '',
   start: '',
 });
-const instanceId = computed(() => Number(route.query.instance) || 0);
+const instanceId = ref(Number(route.query.instance) || 0);
 
 const lineOptions = computed(() =>
   lineGroups.value.filter((g) => g.instanceLine),
 );
 /** 按业务线筛的参数：本页挂在哪条线下就是那条，汇总页看选的 */
 const lineParams = () => {
-  const key = scoped.value ? line.value!.key : filter.line;
+  const key = line ? line.key : filter.line;
   return key ? lineQuery(key) : {};
 };
 
-const { limit, load, loading, page, reset, rows, total } = usePaged<Activity>(
-  (p, l) =>
+const { limit, load, loading, page, refresh, reset, rows, total } =
+  usePaged<Activity>((p, l) =>
     listActivities(p, l, {
       actor_type: filter.actor,
       end: filter.end,
@@ -69,7 +79,7 @@ const { limit, load, loading, page, reset, rows, total } = usePaged<Activity>(
       service_instance_id: instanceId.value,
       start: filter.start,
     }),
-);
+  );
 
 /* ---------- 时间范围：几个常用的，加自己选 ---------- */
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -99,7 +109,7 @@ function onDateInput() {
 }
 const dateProblem = computed(() =>
   filter.start && filter.end && filter.start > filter.end
-    ? '开始日期不能晚于结束日期'
+    ? t('开始日期不能晚于结束日期')
     : '',
 );
 
@@ -109,21 +119,27 @@ watch(
     if (!dateProblem.value) reset();
   },
 );
-// 换了业务线（组件不重建）或换了要看的实例：筛选条件清掉重新取
+// 页签缓存：切回来时悄悄重取当前这一页，筛选、页码、展开的那一行都不动
+const { isMine } = useTabPage(refresh);
+// 地址上的 ?instance= 变了（从实例详情的「查看全部」再进来，或者点了「取消只看这一台」）：只认自己地址上的
 watch(
-  () => [line.value?.key, instanceId.value],
-  () => {
-    Object.assign(filter, {
-      actor: '',
-      end: '',
-      group: '',
-      line: '',
-      start: '',
-    });
-    range.value = 0;
-    reset();
+  () => route.query.instance,
+  (v) => {
+    if (isMine()) instanceId.value = Number(v) || 0;
   },
 );
+// 换了要看的实例：筛选条件清掉重新取
+watch(instanceId, () => {
+  Object.assign(filter, {
+    actor: '',
+    end: '',
+    group: '',
+    line: '',
+    start: '',
+  });
+  range.value = 0;
+  reset();
+});
 
 const filtered = computed(
   () =>
@@ -147,8 +163,13 @@ const paramsOf = (a: Activity) =>
       }))
     : [];
 
-const headIcon = computed(() =>
-  line.value ? groupIconUrl(line.value) : iconUrl('icons-feature-2'),
+const headIcon = line ? groupIconUrl(line) : iconUrl('icons-feature-2');
+
+/** 页脚那句话中间夹着一个链接：整句过词表，再按 {link} 拆成前后两段 */
+const footText = computed(() =>
+  t('续费、升级和降低配置是通过订单办的，不记在这里，请到{link}查看。').split(
+    '{link}',
+  ),
 );
 
 onMounted(async () => {
@@ -161,12 +182,14 @@ onMounted(async () => {
   <div class="pg ac">
     <header class="pg-head">
       <img alt="" class="ac-ic" :src="headIcon" />
-      <h1>操作记录</h1>
+      <h1>{{ t('操作记录') }}</h1>
       <span class="sc-muted sc-small">
-        {{ scoped ? line?.title : '所有实例' }}
+        {{ line ? t(line.title) : t('所有实例') }}
       </span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="load">刷新</button>
+      <button class="sc-btn" type="button" @click="load">
+        {{ t('刷新') }}
+      </button>
     </header>
 
     <section v-loading="loading" class="sc-card pg-card">
@@ -181,21 +204,21 @@ onMounted(async () => {
             type="button"
             @click="pickRange(r.days)"
           >
-            {{ r.text }}
+            {{ t(r.text) }}
           </button>
         </div>
         <label class="ac-date">
           <input
             v-model="filter.start"
-            aria-label="开始日期"
+            :aria-label="t('开始日期')"
             class="fm-input"
             type="date"
             @input="onDateInput"
           />
-          <span class="sc-muted">至</span>
+          <span class="sc-muted">{{ t('至') }}</span>
           <input
             v-model="filter.end"
-            aria-label="结束日期"
+            :aria-label="t('结束日期')"
             class="fm-input"
             type="date"
             @input="onDateInput"
@@ -204,41 +227,41 @@ onMounted(async () => {
         <select
           v-if="!scoped && lineOptions.length > 0"
           v-model="filter.line"
-          aria-label="业务线"
+          :aria-label="t('业务线')"
           class="fm-input ac-select"
         >
-          <option value="">全部业务</option>
+          <option value="">{{ t('全部业务') }}</option>
           <option v-for="g in lineOptions" :key="g.key" :value="g.key">
-            {{ g.title }}
+            {{ t(g.title) }}
           </option>
         </select>
         <select
           v-model="filter.group"
-          aria-label="操作类型"
+          :aria-label="t('操作类型')"
           class="fm-input ac-select"
         >
-          <option value="">全部操作</option>
+          <option value="">{{ t('全部操作') }}</option>
           <option v-for="g in groups" :key="g.key" :value="g.key">
-            {{ g.label }}
+            {{ t(g.label) }}
           </option>
         </select>
         <select
           v-model="filter.actor"
-          aria-label="操作人"
+          :aria-label="t('操作人')"
           class="fm-input ac-select"
         >
-          <option value="">全部操作人</option>
+          <option value="">{{ t('全部操作人') }}</option>
           <option v-for="a in ACTOR_TYPES" :key="a.key" :value="a.key">
-            {{ a.text }}
+            {{ lt(a.text) }}
           </option>
         </select>
       </div>
       <p v-if="dateProblem" class="fm-err ac-note">{{ dateProblem }}</p>
       <p v-if="instanceId" class="ac-note">
         <span class="ac-chip">
-          只看实例 #{{ instanceId }}
+          {{ t('只看实例 #{id}', { id: instanceId }) }}
           <button
-            aria-label="取消只看这一台"
+            :aria-label="t('取消只看这一台')"
             type="button"
             @click="clearInstance"
           >
@@ -248,23 +271,25 @@ onMounted(async () => {
       </p>
 
       <div v-if="rows.length > 0" class="pg-scroll">
-        <table class="sc-table" style="min-width: 860px">
+        <table class="sc-table sc-cards" style="min-width: 860px">
           <thead>
             <tr>
-              <th>时间</th>
-              <th>实例</th>
-              <th v-if="!scoped">业务</th>
-              <th>操作</th>
-              <th>结果</th>
-              <th>操作人</th>
-              <th>来源 IP</th>
+              <th>{{ t('时间') }}</th>
+              <th>{{ t('实例') }}</th>
+              <th v-if="!scoped">{{ t('业务') }}</th>
+              <th>{{ t('操作') }}</th>
+              <th>{{ t('结果') }}</th>
+              <th>{{ t('操作人') }}</th>
+              <th>{{ t('来源 IP') }}</th>
             </tr>
           </thead>
           <tbody>
             <template v-for="a in rows" :key="a.id">
               <tr>
-                <td class="ac-time">{{ fmtDate(a.created_at, true) }}</td>
-                <td>
+                <td class="ac-time" :data-label="t('时间')">
+                  <span>{{ fmtDate(a.created_at, true) }}</span>
+                </td>
+                <td :data-label="t('实例')">
                   <template v-if="a.instance.owned">
                     <RouterLink
                       class="ac-name"
@@ -285,22 +310,28 @@ onMounted(async () => {
                   </template>
                   <template v-else>
                     <span class="sc-muted">#{{ a.instance.id }}</span>
-                    <div class="sc-muted sc-small">已不在本账号名下</div>
+                    <div class="sc-muted sc-small">
+                      {{ t('已不在本账号名下') }}
+                    </div>
                   </template>
                 </td>
-                <td v-if="!scoped">
-                  {{ lineTitleOf(a.instance.product_line) || '其他' }}
+                <td v-if="!scoped" class="ac-time" :data-label="t('业务')">
+                  <span>{{
+                    t(lineTitleOf(a.instance.product_line) || '其他')
+                  }}</span>
                 </td>
-                <td>
-                  {{ a.action_label || a.action }}
-                  <button
-                    v-if="paramsOf(a).length > 0"
-                    class="sc-link sc-small ac-more"
-                    type="button"
-                    @click="openId = openId === a.id ? 0 : a.id"
-                  >
-                    {{ openId === a.id ? '收起' : '参数' }}
-                  </button>
+                <td :data-label="t('操作')">
+                  <span>
+                    {{ activityAction(a) }}
+                    <button
+                      v-if="paramsOf(a).length > 0"
+                      class="sc-link sc-small ac-more"
+                      type="button"
+                      @click="openId = openId === a.id ? 0 : a.id"
+                    >
+                      {{ openId === a.id ? t('收起') : t('参数') }}
+                    </button>
+                  </span>
                   <div
                     v-if="a.result !== 'ok' && a.error"
                     class="sc-small ac-err"
@@ -308,18 +339,22 @@ onMounted(async () => {
                     {{ a.error }}
                   </div>
                 </td>
-                <td>
+                <td class="c-state">
                   <span
                     class="sc-hint"
                     :class="
                       a.result === 'ok' ? 'sc-hint--auto' : 'sc-hint--expired'
                     "
                   >
-                    {{ a.result === 'ok' ? '成功' : '失败' }}
+                    {{ a.result === 'ok' ? t('成功') : t('失败') }}
                   </span>
                 </td>
-                <td>{{ actorText(a) }}</td>
-                <td class="sc-mono">{{ a.ip }}</td>
+                <td :data-label="t('操作人')">
+                  <span>{{ actorName(a) }}</span>
+                </td>
+                <td class="sc-mono" :data-label="t('来源 IP')">
+                  <span>{{ a.ip || '—' }}</span>
+                </td>
               </tr>
               <tr v-if="openId === a.id" class="ac-params">
                 <td :colspan="scoped ? 6 : 7">
@@ -336,9 +371,11 @@ onMounted(async () => {
 
       <div v-else-if="!loading" class="pg-empty">
         <img :src="iconUrl('icons-feature-2')" alt="" />
-        <p>{{ filtered ? '这个条件下没有操作记录' : '还没有操作记录' }}</p>
+        <p>
+          {{ filtered ? t('这个条件下没有操作记录') : t('还没有操作记录') }}
+        </p>
         <p v-if="!filtered" class="sc-small">
-          开关机、重装系统、快照、过户这些操作做过之后会记在这里。
+          {{ t('开关机、重装系统、快照、过户这些操作做过之后会记在这里。') }}
         </p>
       </div>
 
@@ -346,9 +383,11 @@ onMounted(async () => {
     </section>
 
     <p class="ac-foot sc-muted sc-small">
-      续费、升级和降低配置是通过订单办的，不记在这里，请到
-      <RouterLink class="sc-link" to="/billing/orders">订单管理</RouterLink>
-      查看。
+      {{ footText[0]
+      }}<RouterLink class="sc-link" to="/billing/orders">{{
+        t('订单管理')
+      }}</RouterLink
+      >{{ footText[1] }}
     </p>
   </div>
 </template>
@@ -363,68 +402,78 @@ onMounted(async () => {
 .ac-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
   align-items: center;
-  padding: 12px;
+  padding: 16px 24px;
 }
 
+/* 常用时间范围：Ant Design 连在一起的按钮组，选中的描主色边 */
 .ac-range {
   display: inline-flex;
-  padding: 2px;
-  background: hsl(var(--muted) / 70%);
-  border-radius: 6px;
 }
 
 .ac-range button {
-  height: 28px;
-  padding: 0 12px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  position: relative;
+  height: 32px;
+  padding: 0 15px;
+  margin-left: -1px;
+  font-size: 14px;
+  color: var(--sc-text);
+  white-space: nowrap;
   cursor: pointer;
-  background: none;
-  border: 0;
-  border-radius: 4px;
+  background: hsl(var(--card));
+  border: 1px solid var(--sc-line);
+}
+
+.ac-range button:first-child {
+  margin-left: 0;
+  border-radius: var(--sc-radius) 0 0 var(--sc-radius);
+}
+
+.ac-range button:last-child {
+  border-radius: 0 var(--sc-radius) var(--sc-radius) 0;
+}
+
+.ac-range button:hover {
+  color: hsl(var(--primary) / 80%);
 }
 
 .ac-range button.on {
-  font-weight: 600;
-  color: hsl(var(--foreground));
-  background: hsl(var(--card));
-  box-shadow: 0 1px 2px rgb(23 26 33 / 12%);
+  z-index: 1;
+  color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
 }
 
 .ac-date {
   display: inline-flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 
 .ac-date .fm-input {
-  width: 138px;
-  min-height: 32px;
-  padding: 3px 8px;
+  width: 140px;
 }
 
 .ac-select {
   width: auto;
   min-width: 128px;
-  min-height: 32px;
-  padding: 3px 8px;
 }
 
 .ac-note {
-  padding: 0 12px 10px;
+  padding: 0 24px 12px;
 }
 
 .ac-chip {
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  padding: 2px 4px 2px 10px;
+  padding: 0 4px 0 8px;
   font-size: 12px;
+  line-height: 20px;
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
-  border-radius: 99px;
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius);
 }
 
 .ac-chip button {
@@ -435,11 +484,11 @@ onMounted(async () => {
   cursor: pointer;
   background: none;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--sc-radius);
 }
 
 .ac-chip button:hover {
-  background: hsl(var(--primary) / 16%);
+  background: hsl(var(--primary) / 12%);
 }
 
 .ac-time {
@@ -447,29 +496,27 @@ onMounted(async () => {
 }
 
 .ac-name {
-  font-weight: 600;
-  color: hsl(var(--foreground));
+  color: hsl(var(--primary));
 }
 
 .ac-name:hover {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary) / 80%);
 }
 
 .ac-more {
   margin-left: 6px;
-  color: hsl(var(--muted-foreground));
 }
 
 .ac-err {
-  color: #c62f2f;
+  color: var(--sc-err);
   overflow-wrap: anywhere;
 }
 
 .ac-params td {
-  padding-top: 6px;
-  padding-bottom: 10px;
+  padding-top: 8px;
+  padding-bottom: 12px;
   font-size: 12px;
-  background: hsl(var(--muted) / 35%);
+  background: var(--sc-fill);
 }
 
 .ac-params span {
@@ -485,10 +532,23 @@ onMounted(async () => {
 }
 
 .ac-foot {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 @media (width <= 640px) {
+  .ac-bar {
+    padding: 12px 16px;
+  }
+
+  .ac-range {
+    width: 100%;
+  }
+
+  .ac-range button {
+    flex: 1;
+    padding: 0 6px;
+  }
+
   .ac-date {
     width: 100%;
   }
@@ -497,6 +557,33 @@ onMounted(async () => {
   .ac-select {
     flex: 1;
     width: auto;
+    min-width: 0;
+  }
+
+  .ac-note {
+    padding: 0 16px 12px;
+  }
+
+  /* 卡片里：结果标签浮在右上角，时间那一行给它让出位置；展开的参数是这张卡片的下半截 */
+  .sc-cards tr > td.ac-time:first-child {
+    padding-right: 72px;
+  }
+
+  .sc-cards td.ac-time {
+    white-space: normal;
+  }
+
+  .sc-cards tr.ac-params {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .sc-cards tr.ac-params td {
+    padding: 8px 12px;
+  }
+
+  .ac-foot {
+    padding: 0 4px;
   }
 }
 </style>

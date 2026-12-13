@@ -175,7 +175,10 @@ export function loadSite(force = false): Promise<void> {
         updatePreferences({ theme: { colorPrimary: brand } });
       }
       if (site.name)
-        document.title = document.title.replace(/控制台$/, site.name);
+        document.title = document.title.replace(
+          /(?:控制台|Console)$/,
+          site.name,
+        );
     } catch {
       /* 取不到就用默认值：站名显示「控制台」，主色用默认蓝 */
     } finally {

@@ -9,11 +9,13 @@ import { preferences } from '@vben/preferences';
 import { ElMessage } from 'element-plus';
 
 import { getAuthOptions, isEmail, isPhone, sendAuthCode } from '#/api/auth';
+import { t } from '#/console/i18n';
 import { readBack } from '#/console/mode';
 import { site } from '#/console/site';
 import { useAuthStore } from '#/store';
 
 import CaptchaBox from './parts/captcha-box.vue';
+import { TARGET_TEXT, targetKind } from './parts/target-text';
 import { useCountdown } from './parts/use-countdown';
 
 import './parts/auth.css';
@@ -68,10 +70,10 @@ const channel = computed<Channel>(() => {
   if (o?.email_code && !o.sms_code) return 'email';
   return form.target.includes('@') ? 'email' : 'sms';
 });
-const targetLabel = computed(() => {
+/** 输入框的叫法和它的几句提示（parts/target-text.ts），留中文原文，显示时包 t() */
+const targetText = computed(() => {
   const o = options.value?.login;
-  if (o?.sms_code && o.email_code) return '手机号或邮箱';
-  return o?.email_code ? '邮箱' : '手机号';
+  return TARGET_TEXT[targetKind(o?.sms_code, o?.email_code)];
 });
 /** 这一步要不要人机验证：密码登录看 login；验证码登录看发码那一步 */
 const needCaptcha = computed(() =>
@@ -81,18 +83,18 @@ const needCaptcha = computed(() =>
 );
 
 function targetProblem() {
-  const t = form.target.trim();
-  if (!t) return `请输入${targetLabel.value}`;
-  if (channel.value === 'email' ? !isEmail(t) : !isPhone(t))
-    return `${targetLabel.value}格式不对`;
+  const target = form.target.trim();
+  if (!target) return targetText.value.need;
+  if (channel.value === 'email' ? !isEmail(target) : !isPhone(target))
+    return targetText.value.bad;
   return '';
 }
 
 async function sendCode() {
   const p = targetProblem();
-  if (p) return ElMessage.warning(p);
+  if (p) return ElMessage.warning(t(p));
   if (needCaptcha.value && !captcha.value)
-    return ElMessage.warning('请先完成人机验证');
+    return ElMessage.warning(t('请先完成人机验证'));
   const ok = await countdown.run(() =>
     sendAuthCode({
       captcha: captcha.value,
@@ -101,7 +103,7 @@ async function sendCode() {
       target: form.target.trim(),
     }),
   );
-  if (ok) ElMessage.success('验证码已发送');
+  if (ok) ElMessage.success(t('验证码已发送'));
   // 人机验证是一次性的，发完就换新的
   if (needCaptcha.value) captchaRef.value?.refresh();
 }
@@ -109,10 +111,10 @@ async function sendCode() {
 async function submit() {
   try {
     if (mode.value === 'password') {
-      if (!form.username.trim()) return ElMessage.warning('请输入账号');
-      if (!form.password) return ElMessage.warning('请输入密码');
+      if (!form.username.trim()) return ElMessage.warning(t('请输入账号'));
+      if (!form.password) return ElMessage.warning(t('请输入密码'));
       if (needCaptcha.value && !captcha.value)
-        return ElMessage.warning('请先完成人机验证');
+        return ElMessage.warning(t('请先完成人机验证'));
       await authStore.authLogin(
         {
           password: form.password,
@@ -123,8 +125,8 @@ async function submit() {
       );
     } else {
       const p = targetProblem();
-      if (p) return ElMessage.warning(p);
-      if (!form.code.trim()) return ElMessage.warning('请输入验证码');
+      if (p) return ElMessage.warning(t(p));
+      if (!form.code.trim()) return ElMessage.warning(t('请输入验证码'));
       await authStore.authLogin(
         {
           channel: channel.value,
@@ -156,8 +158,8 @@ onMounted(async () => {
 
 <template>
   <form class="af" @submit.prevent="submit">
-    <h2>登录{{ name }}</h2>
-    <p class="af-sub">登录后管理你的云服务器、订单和账单</p>
+    <h2>{{ t('登录{name}', { name }) }}</h2>
+    <p class="af-sub">{{ t('登录后管理你的云服务器、订单和账单') }}</p>
 
     <p v-if="site.loginNotice" class="af-notice">{{ site.loginNotice }}</p>
 
@@ -170,7 +172,7 @@ onMounted(async () => {
           type="button"
           @click="setMode('password')"
         >
-          密码登录
+          {{ t('密码登录') }}
         </button>
         <button
           :aria-selected="mode === 'code'"
@@ -179,26 +181,26 @@ onMounted(async () => {
           type="button"
           @click="setMode('code')"
         >
-          验证码登录
+          {{ t('验证码登录') }}
         </button>
       </div>
 
       <p v-if="!canPassword && !canCode" class="af-block">
-        这个站点暂时没有开放登录方式，请联系客服。
+        {{ t('这个站点暂时没有开放登录方式，请联系客服。') }}
       </p>
 
       <template v-else-if="mode === 'password'">
         <label class="af-field">
-          <span>账号</span>
+          <span>{{ t('账号') }}</span>
           <input
             v-model="form.username"
             autocomplete="username"
             class="fm-input"
-            placeholder="用户名 / 手机号 / 邮箱"
+            :placeholder="t('用户名 / 手机号 / 邮箱')"
           />
         </label>
         <label class="af-field">
-          <span>密码</span>
+          <span>{{ t('密码') }}</span>
           <input
             v-model="form.password"
             autocomplete="current-password"
@@ -210,7 +212,7 @@ onMounted(async () => {
 
       <template v-else>
         <label class="af-field">
-          <span>{{ targetLabel }}</span>
+          <span>{{ t(targetText.label) }}</span>
           <input
             v-model="form.target"
             autocomplete="username"
@@ -220,7 +222,7 @@ onMounted(async () => {
       </template>
 
       <div v-if="needCaptcha && (canPassword || canCode)" class="af-field">
-        <span>人机验证</span>
+        <span>{{ t('人机验证') }}</span>
         <CaptchaBox
           :key="mode"
           ref="captchaRef"
@@ -230,7 +232,7 @@ onMounted(async () => {
       </div>
 
       <label v-if="mode === 'code' && canCode" class="af-field">
-        <span>验证码</span>
+        <span>{{ t('验证码') }}</span>
         <span class="af-code">
           <input
             v-model="form.code"
@@ -247,8 +249,8 @@ onMounted(async () => {
           >
             {{
               countdown.seconds.value > 0
-                ? `${countdown.seconds.value} 秒后重发`
-                : '发送验证码'
+                ? t('{n} 秒后重发', { n: countdown.seconds.value })
+                : t('发送验证码')
             }}
           </button>
         </span>
@@ -260,7 +262,7 @@ onMounted(async () => {
         :disabled="authStore.loginLoading"
         type="submit"
       >
-        {{ authStore.loginLoading ? '正在登录…' : '登录' }}
+        {{ authStore.loginLoading ? t('正在登录…') : t('登录') }}
       </button>
 
       <div class="af-links">
@@ -268,13 +270,13 @@ onMounted(async () => {
           v-if="options.reset?.email || options.reset?.sms"
           to="/auth/forget-password"
         >
-          忘记密码
+          {{ t('忘记密码') }}
         </RouterLink>
         <span v-else></span>
         <RouterLink
           v-if="options.register.enabled"
           :to="{ path: '/auth/register', query: carry }"
-          >注册账号</RouterLink
+          >{{ t('注册账号') }}</RouterLink
         >
       </div>
     </template>

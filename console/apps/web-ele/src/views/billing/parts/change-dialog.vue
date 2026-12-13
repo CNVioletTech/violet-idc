@@ -15,6 +15,7 @@ import {
   upgradeInstance,
 } from '#/api/billing';
 import { getInstanceProduct, money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { changeBlockOf } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
 
@@ -72,37 +73,37 @@ const num = (v: unknown, d: number) => {
   const n = Number(v);
   return v === '' || v === null || v === undefined || Number.isNaN(n) ? d : n;
 };
-const minOf = (t: SpecTemplate) => num(t.min_value, 1);
-const maxOf = (t: SpecTemplate) => num(t.max_value, 0);
-const stepOf = (t: SpecTemplate) => Math.max(num(t.step, 1), 1);
+const minOf = (sp: SpecTemplate) => num(sp.min_value, 1);
+const maxOf = (sp: SpecTemplate) => num(sp.max_value, 0);
+const stepOf = (sp: SpecTemplate) => Math.max(num(sp.step, 1), 1);
 
 const visible = computed(() =>
-  templates.value.filter((t) =>
-    Object.entries(t.when ?? {}).every(
+  templates.value.filter((sp) =>
+    Object.entries(sp.when ?? {}).every(
       ([k, v]) => String(specs[k] ?? '') === String(v),
     ),
   ),
 );
 const changed = computed(() =>
   visible.value.some(
-    (t) => String(specs[t.code]) !== String(original.value[t.code]),
+    (sp) => String(specs[sp.code]) !== String(original.value[sp.code]),
   ),
 );
 /** 由线路决定的规格：值是实例现在的，不能改 */
-const locked = (t: SpecTemplate) => lockedSpecs.value.has(t.code);
+const locked = (sp: SpecTemplate) => lockedSpecs.value.has(sp.code);
 
-function setNumber(t: SpecTemplate, raw: number) {
-  const min = minOf(t);
-  const max = maxOf(t);
-  const step = stepOf(t);
+function setNumber(sp: SpecTemplate, raw: number) {
+  const min = minOf(sp);
+  const max = maxOf(sp);
+  const step = stepOf(sp);
   let v = Math.round((raw - min) / step) * step + min;
   if (Number.isNaN(v) || v < min) v = min;
   if (max > 0 && v > max) v = max;
-  specs[t.code] = v;
+  specs[sp.code] = v;
 }
 
 const payload = () =>
-  Object.fromEntries(visible.value.map((t) => [t.code, specs[t.code]]));
+  Object.fromEntries(visible.value.map((sp) => [sp.code, specs[sp.code]]));
 
 async function requote() {
   if (!props.instance || !changed.value) {
@@ -130,10 +131,10 @@ async function requote() {
     if (mine !== seq) return;
     up.value = null;
     down.value = null;
-    blockedBy.value = changeBlockOf(error_, assigned.value);
+    blockedBy.value = changeBlockOf(error_, assigned.value, t);
     error.value = blockedBy.value
       ? blockedBy.value.message
-      : error_?.message || '这个配置暂时算不出价格';
+      : error_?.message || t('这个配置暂时算不出价格');
   } finally {
     if (mine === seq) quoting.value = false;
   }
@@ -165,21 +166,21 @@ watch(open, async (v) => {
     offSale.value = p.product_deleted || !p.product_on_sale;
     templates.value = p.spec_templates;
     const cur = (props.instance.specs ?? {}) as Record<string, unknown>;
-    for (const t of p.spec_templates) {
-      const now = cur[t.code];
-      if (t.options?.length) {
-        const s = String(now ?? t.default_value ?? '');
-        specs[t.code] = t.options.some((o) => String(o.value) === s)
+    for (const sp of p.spec_templates) {
+      const now = cur[sp.code];
+      if (sp.options?.length) {
+        const s = String(now ?? sp.default_value ?? '');
+        specs[sp.code] = sp.options.some((o) => String(o.value) === s)
           ? s
-          : String(t.options[0]!.value);
+          : String(sp.options[0]!.value);
       } else {
-        specs[t.code] = num(now, num(t.default_value, minOf(t)));
+        specs[sp.code] = num(now, num(sp.default_value, minOf(sp)));
       }
     }
     original.value = { ...specs };
   } catch (error_: any) {
     templates.value = [];
-    loadError.value = error_?.message || '商品信息暂时取不到，请稍后再试';
+    loadError.value = error_?.message || t('商品信息暂时取不到，请稍后再试');
   } finally {
     loading.value = false;
   }
@@ -194,17 +195,17 @@ async function submit() {
       open.value = false;
       emit('done');
       if (r?.order_no) router.push(`/pay/${r.order_no}`);
-      else ElMessage.success('升配已提交');
+      else ElMessage.success(t('升配已提交'));
     } else {
       await downgradeInstance(props.instance.id, payload());
       open.value = false;
       emit('done');
-      ElMessage.success('降配已提交，下个计费周期开始时生效');
+      ElMessage.success(t('降配已提交，下个计费周期开始时生效'));
     }
   } catch (error_: any) {
     // 被线路拦下的（ROUTE_CHANGE_BLOCK_CODES）：请求层对这几个码不弹，写在弹窗里。
     // 其余失败原因已由请求层提示，和改造前一样，这里不再弹
-    blockedBy.value = changeBlockOf(error_, assigned.value);
+    blockedBy.value = changeBlockOf(error_, assigned.value, t);
     if (blockedBy.value) error.value = blockedBy.value.message;
   } finally {
     busy.value = false;
@@ -216,76 +217,89 @@ async function submit() {
   <ElDialog
     v-model="open"
     append-to-body
-    :title="isUp ? '升级配置' : '降低配置'"
+    :title="isUp ? t('升级配置') : t('降低配置')"
     width="560px"
   >
     <div v-if="instance" v-loading="loading" class="cg">
       <p class="sc-muted sc-small cg-who">
-        {{ instance.name }}，{{ instance.product_name }}。
+        {{
+          t('{name}，{product}。', {
+            name: instance.name,
+            product: instance.product_name,
+          })
+        }}
         {{
           isUp
-            ? '升配按当前周期剩余时间补差价，付款后生效。'
-            : '降配不退款，下个计费周期开始时生效。'
+            ? t('升配按当前周期剩余时间补差价，付款后生效。')
+            : t('降配不退款，下个计费周期开始时生效。')
         }}
       </p>
       <p v-if="offSale && visible.length > 0" class="sc-muted sc-small cg-off">
-        该商品已停售，不影响为现有实例变更配置。
+        {{ t('该商品已停售，不影响为现有实例变更配置。') }}
       </p>
 
       <template v-if="visible.length > 0">
-        <div v-for="t in visible" :key="t.code" class="cg-row">
-          <span class="cg-label">{{ t.name }}</span>
+        <div v-for="sp in visible" :key="sp.code" class="cg-row">
+          <span class="cg-label">{{ sp.name }}</span>
           <div>
             <!-- 由线路决定的规格：只显示，不让改（换线路这一期不做） -->
-            <div v-if="locked(t)" class="cg-locked">
+            <div v-if="locked(sp)" class="cg-locked">
               {{
-                t.options?.find(
-                  (o) => String(o.value) === String(specs[t.code]),
-                )?.label ?? `${specs[t.code] ?? ''} ${t.unit || ''}`
+                sp.options?.find(
+                  (o) => String(o.value) === String(specs[sp.code]),
+                )?.label ?? `${specs[sp.code] ?? ''} ${sp.unit || ''}`
               }}
-              <span class="sc-muted sc-small"
-                >由所在线路决定，不能在这里改</span
-              >
+              <span class="sc-muted sc-small">{{
+                t('由所在线路决定，不能在这里改')
+              }}</span>
             </div>
-            <div v-else-if="t.options?.length" class="fm-seg">
+            <div v-else-if="sp.options?.length" class="fm-seg">
               <button
-                v-for="o in t.options"
+                v-for="o in sp.options"
                 :key="o.id"
-                :class="{ on: String(specs[t.code]) === String(o.value) }"
+                :class="{ on: String(specs[sp.code]) === String(o.value) }"
                 type="button"
-                @click="specs[t.code] = String(o.value)"
+                @click="specs[sp.code] = String(o.value)"
               >
                 {{ o.label }}
               </button>
             </div>
             <template v-else>
               <input
-                :aria-label="t.name"
+                :aria-label="sp.name"
                 class="fm-input cg-num"
                 inputmode="numeric"
-                :value="specs[t.code]"
+                :value="specs[sp.code]"
                 @change="
                   setNumber(
-                    t,
+                    sp,
                     Number(($event.target as HTMLInputElement).value),
                   )
                 "
               />
-              <span class="sc-muted">{{ t.unit }}</span>
+              <span class="sc-muted">{{ sp.unit }}</span>
               <span class="sc-muted sc-small">
-                可选 {{ minOf(t)
-                }}<template v-if="maxOf(t) > 0"> 到 {{ maxOf(t) }}</template>
+                {{
+                  maxOf(sp) > 0
+                    ? t('可选 {min} 到 {max}', {
+                        max: maxOf(sp),
+                        min: minOf(sp),
+                      })
+                    : t('可选 {min}', { min: minOf(sp) })
+                }}
               </span>
             </template>
             <div
-              v-if="String(specs[t.code]) !== String(original[t.code])"
+              v-if="String(specs[sp.code]) !== String(original[sp.code])"
               class="sc-small cg-was"
             >
-              原来是
               {{
-                t.options?.find(
-                  (o) => String(o.value) === String(original[t.code]),
-                )?.label ?? `${original[t.code]} ${t.unit || ''}`
+                t('原来是 {value}', {
+                  value:
+                    sp.options?.find(
+                      (o) => String(o.value) === String(original[sp.code]),
+                    )?.label ?? `${original[sp.code]} ${sp.unit || ''}`,
+                })
               }}
             </div>
           </div>
@@ -294,10 +308,14 @@ async function submit() {
       <p v-else-if="loadError && !loading" class="cg-err" role="alert">
         {{ loadError }}
       </p>
-      <p v-else-if="!loading" class="cg-none">这个商品没有可以调整的规格。</p>
+      <p v-else-if="!loading" class="cg-none">
+        {{ t('这个商品没有可以调整的规格。') }}
+      </p>
 
       <div v-if="visible.length > 0" v-loading="quoting" class="cg-box">
-        <p v-if="!changed" class="sc-muted">改动上面的规格后，这里显示费用。</p>
+        <p v-if="!changed" class="sc-muted">
+          {{ t('改动上面的规格后，这里显示费用。') }}
+        </p>
         <div v-else-if="blockedBy" class="cg-block" role="alert">
           <b>{{ blockedBy.message }}</b>
           <p>{{ blockedBy.hint }}</p>
@@ -305,28 +323,29 @@ async function submit() {
         <p v-else-if="error" class="cg-err">{{ error }}</p>
         <template v-else-if="isUp && up">
           <div class="cg-kv">
-            <span>原配置本周期</span
+            <span>{{ t('原配置本周期') }}</span
             ><span>¥{{ money(up.old_period_total) }}</span>
           </div>
           <div class="cg-kv">
-            <span>新配置本周期</span
+            <span>{{ t('新配置本周期') }}</span
             ><span>¥{{ money(up.new_period_total) }}</span>
           </div>
           <div class="cg-kv cg-total">
-            <span>需补差价</span><b>¥{{ money(up.difference) }}</b>
+            <span>{{ t('需补差价') }}</span
+            ><b>¥{{ money(up.difference) }}</b>
           </div>
         </template>
         <template v-else-if="!isUp && down">
           <div class="cg-kv">
-            <span>现在每周期</span
+            <span>{{ t('现在每周期') }}</span
             ><span>¥{{ money(down.current_cycle_price) }}</span>
           </div>
           <div class="cg-kv">
-            <span>降配后每周期</span
+            <span>{{ t('降配后每周期') }}</span
             ><span>¥{{ money(down.next_cycle_price) }}</span>
           </div>
           <div class="cg-kv">
-            <span>生效时间</span>
+            <span>{{ t('生效时间') }}</span>
             <span>{{
               fmtDate(new Date(down.effective_at * 1000).toISOString(), true)
             }}</span>
@@ -335,7 +354,9 @@ async function submit() {
       </div>
 
       <div class="fm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="
@@ -344,7 +365,7 @@ async function submit() {
           type="button"
           @click="submit"
         >
-          {{ isUp ? '去支付差价' : '确认降配' }}
+          {{ isUp ? t('去支付差价') : t('确认降配') }}
         </button>
       </div>
     </div>
@@ -353,7 +374,7 @@ async function submit() {
 
 <style scoped>
 .cg-locked {
-  padding: 6px 0;
+  padding: 5px 0;
 }
 
 .cg-locked .sc-small {
@@ -362,14 +383,12 @@ async function submit() {
 
 .cg-block {
   padding: 18px 4px;
-  font-size: 13px;
   line-height: 1.6;
 }
 
 .cg-block b {
   display: block;
   margin-bottom: 6px;
-  font-size: 14px;
   font-weight: 600;
 }
 
@@ -383,25 +402,24 @@ async function submit() {
 }
 
 .cg-who {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .cg-off {
-  margin: -8px 0 14px;
+  margin: -8px 0 16px;
 }
 
 .cg-row {
   display: grid;
-  grid-template-columns: 90px 1fr;
+  grid-template-columns: 90px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .cg-label {
-  padding-top: 6px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  padding-top: 5px;
+  overflow-wrap: anywhere;
 }
 
 .cg-num {
@@ -411,7 +429,7 @@ async function submit() {
 
 .cg-was {
   margin-top: 4px;
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .cg-none {
@@ -420,11 +438,12 @@ async function submit() {
   text-align: center;
 }
 
+/* 价格块：浅灰底的明细 */
 .cg-box {
   min-height: 86px;
-  padding: 8px 14px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  padding: 8px 16px;
+  background: var(--sc-fill, #fafafa);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .cg-box > p {
@@ -433,15 +452,15 @@ async function submit() {
 }
 
 .cg-err {
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .cg-kv {
   display: flex;
+  gap: 12px;
   align-items: baseline;
   justify-content: space-between;
-  padding: 6px 0;
-  font-size: 13px;
+  padding: 7px 0;
 }
 
 .cg-kv span:first-child {
@@ -450,12 +469,23 @@ async function submit() {
 
 .cg-total {
   margin-top: 4px;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split, #f0f0f0);
 }
 
 .cg-total b {
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
+}
+
+@media (width <= 640px) {
+  .cg-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .cg-label {
+    padding-top: 0;
+  }
 }
 </style>

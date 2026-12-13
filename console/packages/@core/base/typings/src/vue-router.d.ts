@@ -89,6 +89,11 @@ interface RouteMeta {
    */
   keepAlive?: boolean;
   /**
+   * 双列侧栏下，不在菜单里的页面（hideInMenu）刷新进来时第二列菜单默认收起；
+   * 标了这个的（挂在某个菜单项下面的详情页，配合 activePath）第二列留着
+   */
+  keepExtraMenu?: boolean;
+  /**
    * 外链-跳转路径
    */
   link?: string;

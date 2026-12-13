@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Backup, Capabilities, Snapshot } from '#/api/instance';
 
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onDeactivated, onMounted, reactive, ref } from 'vue';
 
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus';
 
@@ -15,6 +15,7 @@ import {
   restoreBackup,
   rollbackSnapshot,
 } from '#/api/instance';
+import { t } from '#/console/i18n';
 
 import { CUSTOMER_NOTE_MAX, fmtBytes, fmtUnix, noteLength } from './shared';
 
@@ -79,7 +80,7 @@ async function run(fn: () => Promise<unknown>, done: string) {
 async function confirm(message: string, title: string, ok: string) {
   try {
     await ElMessageBox.confirm(message, title, {
-      cancelButtonText: '取消',
+      cancelButtonText: t('取消'),
       confirmButtonText: ok,
       type: 'warning',
     });
@@ -111,35 +112,41 @@ async function submitSnapshot() {
   const name = snapForm.name.trim();
   const description = snapForm.description.trim();
   if (!SNAP_NAME.test(name)) {
-    snapError.value = '名字不符合要求';
+    snapError.value = t('名字不符合要求');
     return;
   }
   if (noteLength(description) > CUSTOMER_NOTE_MAX) {
-    snapError.value = `说明最多 ${CUSTOMER_NOTE_MAX} 个字`;
+    snapError.value = t('说明最多 {n} 个字', { n: CUSTOMER_NOTE_MAX });
     return;
   }
   snapError.value = '';
   snapDialog.value = false;
   await run(
     () => createSnapshot(props.id, name, description),
-    '已开始创建快照',
+    t('已开始创建快照'),
   );
 }
 
 async function rollback(s: Snapshot) {
   const ok = await confirm(
-    `回滚到快照「${s.name}」后，这之后写入磁盘的数据都会丢失，实例会重启。`,
-    '回滚快照',
-    '回滚',
+    t('回滚到快照「{name}」后，这之后写入磁盘的数据都会丢失，实例会重启。', {
+      name: s.name,
+    }),
+    t('回滚快照'),
+    t('回滚'),
   );
-  if (ok) await run(() => rollbackSnapshot(props.id, s.name), '已开始回滚');
+  if (ok) await run(() => rollbackSnapshot(props.id, s.name), t('已开始回滚'));
 }
 
 async function removeSnapshot(s: Snapshot) {
   if (
-    await confirm(`删除快照「${s.name}」？删除后不能恢复。`, '删除快照', '删除')
+    await confirm(
+      t('删除快照「{name}」？删除后不能恢复。', { name: s.name }),
+      t('删除快照'),
+      t('删除'),
+    )
   )
-    await run(() => deleteSnapshot(props.id, s.name), '快照已删除');
+    await run(() => deleteSnapshot(props.id, s.name), t('快照已删除'));
 }
 
 const BACKUP_TIP = '备份整台实例需要几分钟到几十分钟，期间实例可以正常使用。';
@@ -148,59 +155,68 @@ const BACKUP_TIP = '备份整台实例需要几分钟到几十分钟，期间实
 async function addBackup() {
   if (!backupNew.ok) return;
   if (!props.caps.backup_note) {
-    const ok = await confirm(BACKUP_TIP, '创建备份', '创建');
-    if (ok) await run(() => createBackup(props.id), '已开始创建备份');
+    const ok = await confirm(t(BACKUP_TIP), t('创建备份'), t('创建'));
+    if (ok) await run(() => createBackup(props.id), t('已开始创建备份'));
     return;
   }
   let note: string;
   try {
     const r = await ElMessageBox.prompt(
-      `${BACKUP_TIP}可以写个备注，方便以后认出这份备份（选填，最多 ${CUSTOMER_NOTE_MAX} 个字）。`,
-      '创建备份',
+      t(
+        '备份整台实例需要几分钟到几十分钟，期间实例可以正常使用。可以写个备注，方便以后认出这份备份（选填，最多 {n} 个字）。',
+        { n: CUSTOMER_NOTE_MAX },
+      ),
+      t('创建备份'),
       {
-        cancelButtonText: '取消',
-        confirmButtonText: '创建',
-        inputPlaceholder: '例如：升级前',
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('创建'),
+        inputPlaceholder: t('例如：升级前'),
         inputValidator: (v) =>
           noteLength(v ?? '') <= CUSTOMER_NOTE_MAX ||
-          `备注最多 ${CUSTOMER_NOTE_MAX} 个字`,
+          t('备注最多 {n} 个字', { n: CUSTOMER_NOTE_MAX }),
       },
     );
     note = String(r.value ?? '').trim();
   } catch {
     return;
   }
-  await run(() => createBackup(props.id, note), '已开始创建备份');
+  await run(() => createBackup(props.id, note), t('已开始创建备份'));
 }
 
 async function restore(b: Backup) {
   const ok = await confirm(
-    `恢复到 ${fmtUnix(b.created_at)} 的备份后，当前磁盘上的数据会被覆盖，实例会重启。`,
-    '恢复备份',
-    '恢复',
+    t('恢复到 {time} 的备份后，当前磁盘上的数据会被覆盖，实例会重启。', {
+      time: fmtUnix(b.created_at),
+    }),
+    t('恢复备份'),
+    t('恢复'),
   );
-  if (ok) await run(() => restoreBackup(props.id, b.id), '已开始恢复');
+  if (ok) await run(() => restoreBackup(props.id, b.id), t('已开始恢复'));
 }
 
 async function removeBackup(b: Backup) {
   const ok = await confirm(
-    `删除 ${fmtUnix(b.created_at)} 的备份？删除后不能恢复。`,
-    '删除备份',
-    '删除',
+    t('删除 {time} 的备份？删除后不能恢复。', { time: fmtUnix(b.created_at) }),
+    t('删除备份'),
+    t('删除'),
   );
-  if (ok) await run(() => deleteBackup(props.id, b.id), '备份已删除');
+  if (ok) await run(() => deleteBackup(props.id, b.id), t('备份已删除'));
 }
 
 onMounted(load);
+// 详情页开着页签缓存：弹窗挂在 body 上，页面被切到后台时收起来，不然会盖在别的页面上
+onDeactivated(() => {
+  snapDialog.value = false;
+});
 </script>
 
 <template>
   <div v-loading="loading">
     <div v-if="caps.snapshot" class="tb-blk">
       <h3>
-        快照
+        {{ t('快照') }}
         <span>
-          {{ snaps.length }} 个
+          {{ t('{n} 个', { n: snaps.length }) }}
           <em v-if="!snapNew.ok && snapNew.hint" class="sb-hint">{{
             snapNew.hint
           }}</em>
@@ -211,28 +227,34 @@ onMounted(load);
             type="button"
             @click="addSnapshot"
           >
-            创建快照
+            {{ t('创建快照') }}
           </button>
         </span>
       </h3>
       <div v-if="snaps.length > 0" class="tb-scroll">
-        <table class="sc-table">
+        <table class="sc-table sc-cards">
           <thead>
             <tr>
-              <th>名称</th>
-              <th>说明</th>
-              <th v-if="snapDisk">磁盘</th>
-              <th>创建时间</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('名称') }}</th>
+              <th>{{ t('说明') }}</th>
+              <th v-if="snapDisk">{{ t('磁盘') }}</th>
+              <th>{{ t('创建时间') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="s in snaps" :key="s.name">
-              <td class="sc-mono">{{ s.name }}</td>
-              <td>{{ s.description || '—' }}</td>
-              <td v-if="snapDisk">{{ s.disk || '—' }}</td>
-              <td>{{ fmtUnix(s.created_at) }}</td>
-              <td>
+              <td class="sc-mono c-main">{{ s.name }}</td>
+              <td :data-label="t('说明')">
+                <span>{{ s.description || '—' }}</span>
+              </td>
+              <td v-if="snapDisk" :data-label="t('磁盘')">
+                <span>{{ s.disk || '—' }}</span>
+              </td>
+              <td :data-label="t('创建时间')">
+                <span>{{ fmtUnix(s.created_at) }}</span>
+              </td>
+              <td class="c-ops">
                 <div class="tb-acts">
                   <button
                     class="sc-link"
@@ -240,7 +262,7 @@ onMounted(load);
                     type="button"
                     @click="rollback(s)"
                   >
-                    回滚
+                    {{ t('回滚') }}
                   </button>
                   <button
                     class="sc-link"
@@ -248,7 +270,7 @@ onMounted(load);
                     type="button"
                     @click="removeSnapshot(s)"
                   >
-                    删除
+                    {{ t('删除') }}
                   </button>
                 </div>
               </td>
@@ -257,15 +279,19 @@ onMounted(load);
         </table>
       </div>
       <p v-else-if="!loading" class="tb-none">
-        还没有快照。改配置、升级软件之前打一个，出问题可以一键回到那一刻。
+        {{
+          t(
+            '还没有快照。改配置、升级软件之前打一个，出问题可以一键回到那一刻。',
+          )
+        }}
       </p>
     </div>
 
     <div v-if="caps.backup" class="tb-blk">
       <h3>
-        备份
+        {{ t('备份') }}
         <span>
-          {{ backups.length }} 个
+          {{ t('{n} 个', { n: backups.length }) }}
           <em v-if="!backupNew.ok && backupNew.hint" class="sb-hint">{{
             backupNew.hint
           }}</em>
@@ -276,28 +302,34 @@ onMounted(load);
             type="button"
             @click="addBackup"
           >
-            创建备份
+            {{ t('创建备份') }}
           </button>
         </span>
       </h3>
       <div v-if="backups.length > 0" class="tb-scroll">
-        <table class="sc-table">
+        <table class="sc-table sc-cards">
           <thead>
             <tr>
-              <th>创建时间</th>
-              <th>大小</th>
-              <th v-if="backupDisk">磁盘</th>
-              <th>备注</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('创建时间') }}</th>
+              <th>{{ t('大小') }}</th>
+              <th v-if="backupDisk">{{ t('磁盘') }}</th>
+              <th>{{ t('备注') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="b in backups" :key="b.id">
-              <td>{{ fmtUnix(b.created_at) }}</td>
-              <td>{{ fmtBytes(b.size_bytes) || '—' }}</td>
-              <td v-if="backupDisk">{{ b.disk || '—' }}</td>
-              <td>{{ b.note || '—' }}</td>
-              <td>
+              <td class="c-main">{{ fmtUnix(b.created_at) }}</td>
+              <td :data-label="t('大小')">
+                <span>{{ fmtBytes(b.size_bytes) || '—' }}</span>
+              </td>
+              <td v-if="backupDisk" :data-label="t('磁盘')">
+                <span>{{ b.disk || '—' }}</span>
+              </td>
+              <td :data-label="t('备注')">
+                <span>{{ b.note || '—' }}</span>
+              </td>
+              <td class="c-ops">
                 <div class="tb-acts">
                   <button
                     class="sc-link"
@@ -305,7 +337,7 @@ onMounted(load);
                     type="button"
                     @click="restore(b)"
                   >
-                    恢复
+                    {{ t('恢复') }}
                   </button>
                   <button
                     class="sc-link"
@@ -313,7 +345,7 @@ onMounted(load);
                     type="button"
                     @click="removeBackup(b)"
                   >
-                    删除
+                    {{ t('删除') }}
                   </button>
                 </div>
               </td>
@@ -322,43 +354,52 @@ onMounted(load);
         </table>
       </div>
       <p v-else-if="!loading" class="tb-none">
-        还没有备份。备份保存在另一套存储上，整机损坏时也能恢复。
+        {{ t('还没有备份。备份保存在另一套存储上，整机损坏时也能恢复。') }}
       </p>
     </div>
 
     <ElDialog
       v-model="snapDialog"
       append-to-body
-      title="创建快照"
+      :title="t('创建快照')"
       width="460px"
     >
       <form class="sb" @submit.prevent="submitSnapshot">
         <p class="sc-muted sc-small">
-          给快照起个名字：字母或数字开头，只能用字母、数字、下划线、点和连字符，最长
-          64 个字符。
+          {{
+            t(
+              '给快照起个名字：字母或数字开头，只能用字母、数字、下划线、点和连字符，最长 64 个字符。',
+            )
+          }}
         </p>
         <label class="sb-row">
-          <span>名称</span>
+          <span>{{ t('名称') }}</span>
           <input
             v-model="snapForm.name"
+            class="fm-input"
             maxlength="64"
-            placeholder="例如 before-upgrade"
+            :placeholder="t('例如 before-upgrade')"
           />
         </label>
         <label class="sb-row">
-          <span>说明</span>
+          <span>{{ t('说明') }}</span>
           <input
             v-model="snapForm.description"
-            :placeholder="`选填，例如：升级 nginx 之前（最多 ${CUSTOMER_NOTE_MAX} 个字）`"
+            class="fm-input"
+            :placeholder="t('例如：升级 nginx 之前')"
           />
+          <!-- 选填、字数上限写在输入框下面：原来整句放在输入框的灰字里，手机上一行放不下被截断 -->
+          <small class="sc-muted sb-tip">{{
+            t('选填，最多 {n} 个字', { n: CUSTOMER_NOTE_MAX })
+          }}</small>
         </label>
         <p v-if="snapError" class="sb-err">{{ snapError }}</p>
         <div class="sb-foot">
           <button class="sc-btn" type="button" @click="snapDialog = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-            创建
+            {{ t('创建') }}
           </button>
         </div>
       </form>
@@ -370,7 +411,7 @@ onMounted(load);
 /* 不能新建时的原因（#110 B1） */
 .sb-hint {
   font-style: normal;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .sb {
@@ -379,34 +420,32 @@ onMounted(load);
 
 .sb-row {
   display: grid;
-  grid-template-columns: 56px 1fr;
+  grid-template-columns: 56px minmax(0, 1fr);
   gap: 12px;
   align-items: center;
   margin-top: 14px;
 }
 
+/* 英文标签比中文长（Description） */
+:global(html[lang^='en'] .sb-row) {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
 .sb-row > span {
-  color: hsl(var(--muted-foreground));
+  color: var(--sc-text);
 }
 
-.sb-row input {
-  height: 34px;
-  padding: 0 10px;
-  color: inherit;
-  outline: 0;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
-}
-
-.sb-row input:focus {
-  border-color: hsl(var(--primary));
+/* 输入框下面的小字说明：和输入框左边对齐 */
+.sb-tip {
+  grid-column: 2;
+  margin-top: -8px;
+  font-size: 12px;
 }
 
 .sb-err {
   margin-top: 10px;
   font-size: 13px;
-  color: #c62f2f;
+  color: #ff4d4f;
 }
 
 .sb-foot {
@@ -414,5 +453,27 @@ onMounted(load);
   gap: 8px;
   justify-content: flex-end;
   margin-top: 20px;
+}
+
+@media (width <= 640px) {
+  /* 标题一行放不下「N 个 + 原因 + 按钮」：折行 */
+  .tb-blk > h3 {
+    flex-wrap: wrap;
+  }
+
+  .tb-blk > h3 > span {
+    flex-wrap: wrap;
+  }
+
+  .sb-row,
+  :global(html[lang^='en'] .sb-row) {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .sb-tip {
+    grid-column: 1;
+    margin-top: 0;
+  }
 }
 </style>

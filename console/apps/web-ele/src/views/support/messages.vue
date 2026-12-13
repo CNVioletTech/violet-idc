@@ -11,7 +11,9 @@ import {
   markAllMessagesRead,
   markMessageRead,
 } from '#/api/account';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
 import { fmtDate } from '#/views/instance/parts/shared';
@@ -23,9 +25,8 @@ import { fmtDate } from '#/views/instance/parts/shared';
 const unreadOnly = ref(false);
 const opened = ref(0);
 
-const { limit, load, loading, page, reset, rows, total } = usePaged<Message>(
-  (p, l) => listMessages(p, l, unreadOnly.value),
-);
+const { limit, load, loading, page, refresh, reset, rows, total } =
+  usePaged<Message>((p, l) => listMessages(p, l, unreadOnly.value));
 
 function setFilter(v: boolean) {
   unreadOnly.value = v;
@@ -49,7 +50,7 @@ async function open(m: Message) {
 async function readAll() {
   try {
     await markAllMessagesRead();
-    ElMessage.success('已全部标为已读');
+    ElMessage.success(t('已全部标为已读'));
     load();
   } catch {
     /* 已提示 */
@@ -66,15 +67,18 @@ async function remove(m: Message) {
 }
 
 onMounted(load);
+// 页签缓存：切回来时悄悄重取当前这一页（可能来了新消息），筛选、页码、点开的那一条都不动。
+// 这一页不看地址，不会跟着别的页签乱取数
+useTabPage(refresh);
 </script>
 
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>站内信</h1>
+      <h1>{{ t('站内信') }}</h1>
       <span class="sp"></span>
       <button class="sc-btn" type="button" @click="readAll">
-        全部标为已读
+        {{ t('全部标为已读') }}
       </button>
     </header>
 
@@ -87,7 +91,7 @@ onMounted(load);
           type="button"
           @click="setFilter(false)"
         >
-          全部
+          {{ t('全部') }}
         </button>
         <button
           :aria-selected="unreadOnly"
@@ -96,7 +100,7 @@ onMounted(load);
           type="button"
           @click="setFilter(true)"
         >
-          未读
+          {{ t('未读') }}
         </button>
       </div>
 
@@ -119,7 +123,7 @@ onMounted(load);
           <div v-if="opened === m.id" class="ms-body">
             <p>{{ m.content }}</p>
             <button class="sc-link sc-small" type="button" @click="remove(m)">
-              删除这条
+              {{ t('删除这条') }}
             </button>
           </div>
         </li>
@@ -127,7 +131,7 @@ onMounted(load);
 
       <div v-else-if="!loading" class="pg-empty">
         <img :src="iconUrl('icons-promo-4')" alt="" />
-        <p>{{ unreadOnly ? '没有未读的消息' : '还没有消息' }}</p>
+        <p>{{ unreadOnly ? t('没有未读的消息') : t('还没有消息') }}</p>
       </div>
 
       <Pager v-model:page="page" :limit="limit" :total="total" />
@@ -143,7 +147,7 @@ onMounted(load);
 }
 
 .ms-list li {
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .ms-list li:first-child {
@@ -155,7 +159,7 @@ onMounted(load);
   gap: 10px;
   align-items: center;
   width: 100%;
-  padding: 12px 16px;
+  padding: 12px 24px;
   color: hsl(var(--muted-foreground));
   text-align: left;
   cursor: pointer;
@@ -163,19 +167,20 @@ onMounted(load);
   border: 0;
 }
 
-.ms-head:hover {
-  background: hsl(var(--muted) / 35%);
+.ms-head:hover,
+.open .ms-head {
+  background: var(--sc-fill);
 }
 
 .ms-head i {
   flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
 }
 
 .unread .ms-head {
-  color: hsl(var(--foreground));
+  color: var(--sc-text);
 }
 
 .unread .ms-head i {
@@ -194,6 +199,12 @@ onMounted(load);
   white-space: nowrap;
 }
 
+/* 点开的那一条标题不截断，折行显示全 */
+.open .ms-title {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .ms-head time {
   font-size: 12px;
   color: hsl(var(--muted-foreground));
@@ -201,12 +212,36 @@ onMounted(load);
 }
 
 .ms-body {
-  padding: 0 16px 14px 33px;
+  padding: 12px 24px 14px 40px;
+  background: var(--sc-fill);
+  border-top: 1px solid var(--sc-split);
 }
 
 .ms-body p {
+  max-width: 88ch;
   margin-bottom: 8px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+@media (width <= 640px) {
+  .ms-head {
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    padding: 12px 16px;
+  }
+
+  /* 手机上时间折到标题下面，标题能多显示几个字 */
+  .ms-title {
+    flex-basis: calc(100% - 16px);
+  }
+
+  .ms-head time {
+    padding-left: 16px;
+  }
+
+  .ms-body {
+    padding: 12px 16px 14px 32px;
+  }
 }
 </style>

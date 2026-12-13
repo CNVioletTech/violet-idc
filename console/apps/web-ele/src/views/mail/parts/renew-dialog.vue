@@ -9,6 +9,7 @@ import { ElDialog } from 'element-plus';
 import { listEditions, quoteChange, renewMailboxes } from '#/api/mail';
 import { ApiError } from '#/api/request';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { fmtDay } from '#/views/domain/parts/shared';
 
 import { boxName, changing, renewable } from './shared';
@@ -128,7 +129,12 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="企业邮箱续费" width="520px">
+  <ElDialog
+    v-model="open"
+    append-to-body
+    :title="t('企业邮箱续费')"
+    width="520px"
+  >
     <div class="mr">
       <div class="mb-list">
         <div
@@ -140,19 +146,28 @@ async function submit() {
           <span>
             <b>{{ boxName(r.m) }}</b>
             <span class="sc-muted sc-small">
-              {{ r.m.edition_title }} · {{ r.m.users }} 用户<template
-                v-if="r.m.expires_at"
-              >
-                · 到期 {{ fmtDay(r.m.expires_at) }}</template
-              >
+              {{
+                r.m.expires_at
+                  ? t('{edition} · {n} 用户 · 到期 {day}', {
+                      day: fmtDay(r.m.expires_at),
+                      edition: r.m.edition_title,
+                      n: r.m.users,
+                    })
+                  : t('{edition} · {n} 用户', {
+                      edition: r.m.edition_title,
+                      n: r.m.users,
+                    })
+              }}
             </span>
           </span>
-          <span v-if="r.skip" class="mb-skip">{{ r.skip }}</span>
-          <span v-else>¥{{ money(r.m.renew_price!) }} / 年</span>
+          <span v-if="r.skip" class="mb-skip">{{ t(r.skip) }}</span>
+          <span v-else>{{
+            t('¥{price} / 年', { price: money(r.m.renew_price!) })
+          }}</span>
         </div>
       </div>
 
-      <div class="dm-label">续几年</div>
+      <div class="dm-label">{{ t('续几年') }}</div>
       <div class="fm-seg">
         <button
           v-for="y in maxYears"
@@ -161,33 +176,38 @@ async function submit() {
           type="button"
           @click="years = y"
         >
-          {{ y }} 年
+          {{ t('{n} 年', { n: y }) }}
         </button>
       </div>
-      <p class="dm-hint">续费后的到期时间不能超过 10 年，超出时会提示。</p>
+      <p class="dm-hint">
+        {{ t('续费后的到期时间不能超过 10 年，超出时会提示。') }}
+      </p>
 
       <label class="mb-coupon">
-        <span class="dm-label">优惠券码</span>
+        <span class="dm-label">{{ t('优惠券码') }}</span>
         <input
           v-model="coupon"
           autocomplete="off"
           class="fm-input"
-          placeholder="有适用于企业邮箱的券就填，没有留空"
+          :placeholder="t('有适用于企业邮箱的券就填，没有留空')"
         />
       </label>
 
       <div class="mb-box">
         <div class="dm-kv">
-          <span>续费邮箱</span><span>{{ todo.length }} 个</span>
+          <span>{{ t('续费邮箱') }}</span
+          ><span>{{ t('{n} 个', { n: todo.length }) }}</span>
         </div>
         <div v-if="quote" class="dm-kv">
-          <span>怎么算的</span><span>{{ quote.formula }}</span>
+          <span>{{ t('怎么算的') }}</span
+          ><span>{{ quote.formula }}</span>
         </div>
         <div v-if="after" class="dm-kv">
-          <span>续费后到期</span><span>{{ after }}</span>
+          <span>{{ t('续费后到期') }}</span
+          ><span>{{ after }}</span>
         </div>
         <div class="dm-kv">
-          <span>应付（未用券）</span>
+          <span>{{ t('应付（未用券）') }}</span>
           <b class="mb-total">¥{{ money(total) }}</b>
         </div>
       </div>
@@ -195,14 +215,16 @@ async function submit() {
       <p v-if="notice" class="dm-note dm-note--warn mr-note">{{ notice }}</p>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || todo.length === 0 || !!quoteError"
           type="button"
           @click="submit"
         >
-          去支付
+          {{ t('去支付') }}
         </button>
       </div>
     </div>

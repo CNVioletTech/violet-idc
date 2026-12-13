@@ -1101,6 +1101,8 @@ describe('地域前的国旗（A11：flag-icons 的 SVG，按需加载）', () =
     expect(flagLoader('')).toBeNull();
     expect(flagLoader(undefined)).toBeNull();
     expect(countryName('US')).toBe('美国');
+    // 英文界面（走查问题 14）
+    expect(countryName('US', 'en')).toBe('United States');
     expect(countryName('')).toBe('');
   });
 

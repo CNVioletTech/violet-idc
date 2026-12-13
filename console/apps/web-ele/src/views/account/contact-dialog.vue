@@ -15,6 +15,7 @@ import {
   sendBindCode,
   sendInitPasswordCode,
 } from '#/api/auth';
+import { t } from '#/console/i18n';
 import CaptchaBox from '#/views/_core/authentication/parts/captcha-box.vue';
 import { useCountdown } from '#/views/_core/authentication/parts/use-countdown';
 
@@ -38,18 +39,21 @@ const sentVia = ref('');
 
 const isPassword = computed(() => props.kind === 'password');
 const channel = computed(() => props.kind as Channel);
-const label = computed(() => (props.kind === 'email' ? '邮箱' : '手机号'));
-const title = computed(() =>
-  isPassword.value ? '设置登录密码' : `绑定登录${label.value}`,
-);
+const isEmailKind = computed(() => props.kind === 'email');
+// 手机 / 邮箱两种说法都写成整句，不拼「登录 + 邮箱」：英文语序不一样
+const title = computed(() => {
+  if (isPassword.value) return t('设置登录密码');
+  return isEmailKind.value ? t('绑定登录邮箱') : t('绑定登录手机号');
+});
 const needCaptcha = computed(() => Boolean(options.value?.captcha.send_code));
 
 function targetProblem() {
   if (isPassword.value) return '';
-  const t = form.target.trim();
-  if (!t) return `请输入新的${label.value}`;
-  if (props.kind === 'email' ? !isEmail(t) : !isPhone(t))
-    return `${label.value}格式不对`;
+  const target = form.target.trim();
+  if (!target)
+    return isEmailKind.value ? t('请输入新的邮箱') : t('请输入新的手机号');
+  if (isEmailKind.value ? !isEmail(target) : !isPhone(target))
+    return isEmailKind.value ? t('邮箱格式不对') : t('手机号格式不对');
   return '';
 }
 
@@ -57,7 +61,7 @@ async function sendCode() {
   const p = targetProblem();
   if (p) return ElMessage.warning(p);
   if (needCaptcha.value && !captcha.value)
-    return ElMessage.warning('请先完成人机验证');
+    return ElMessage.warning(t('请先完成人机验证'));
   const ok = await cd.run(async () => {
     if (isPassword.value) {
       sentVia.value = await sendInitPasswordCode({ captcha: captcha.value });
@@ -69,17 +73,18 @@ async function sendCode() {
       });
     }
   });
-  if (ok) ElMessage.success('验证码已发送');
+  if (ok) ElMessage.success(t('验证码已发送'));
   if (needCaptcha.value) captchaRef.value?.refresh();
 }
 
 async function submit() {
   const p =
     targetProblem() ||
-    (form.code.trim() ? '' : '请输入验证码') ||
+    (form.code.trim() ? '' : t('请输入验证码')) ||
     (isPassword.value
-      ? passwordProblem(form.password) ||
-        (form.again === form.password ? '' : '两次输入的密码不一致')
+      ? // passwordProblem 给的是中文原文（登录注册页也在用），这里显示时翻
+        t(passwordProblem(form.password)) ||
+        (form.again === form.password ? '' : t('两次输入的密码不一致'))
       : '');
   if (p) return ElMessage.warning(p);
   busy.value = true;
@@ -90,14 +95,16 @@ async function submit() {
         code: form.code.trim(),
         new_password: form.password,
       });
-      ElMessage.success('登录密码已设置');
+      ElMessage.success(t('登录密码已设置'));
     } else {
       await bindContact({
         channel: channel.value,
         code: form.code.trim(),
         target: form.target.trim(),
       });
-      ElMessage.success(`登录${label.value}已绑定`);
+      ElMessage.success(
+        isEmailKind.value ? t('登录邮箱已绑定') : t('登录手机号已绑定'),
+      );
     }
     resetAll();
     open.value = false;
@@ -141,10 +148,10 @@ watch(open, async (v) => {
   >
     <form v-if="options" class="cd" @submit.prevent="submit">
       <p v-if="isPassword" class="sc-muted sc-small cd-tip">
-        验证码会发到你已经绑定的登录手机或登录邮箱。
+        {{ t('验证码会发到你已经绑定的登录手机或登录邮箱。') }}
       </p>
       <label v-else class="cd-field">
-        <span>新的{{ label }}</span>
+        <span>{{ isEmailKind ? t('新的邮箱') : t('新的手机号') }}</span>
         <input
           v-model="form.target"
           class="fm-input"
@@ -153,7 +160,7 @@ watch(open, async (v) => {
       </label>
 
       <div v-if="needCaptcha" class="cd-field">
-        <span>人机验证</span>
+        <span>{{ t('人机验证') }}</span>
         <CaptchaBox
           ref="captchaRef"
           v-model="captcha"
@@ -162,7 +169,7 @@ watch(open, async (v) => {
       </div>
 
       <label class="cd-field">
-        <span>验证码</span>
+        <span>{{ t('验证码') }}</span>
         <span class="cd-code">
           <input
             v-model="form.code"
@@ -179,8 +186,8 @@ watch(open, async (v) => {
           >
             {{
               cd.seconds.value > 0
-                ? `${cd.seconds.value} 秒后重发`
-                : '发送验证码'
+                ? t('{n} 秒后重发', { n: cd.seconds.value })
+                : t('发送验证码')
             }}
           </button>
         </span>
@@ -188,17 +195,17 @@ watch(open, async (v) => {
 
       <template v-if="isPassword">
         <label class="cd-field">
-          <span>登录密码</span>
+          <span>{{ t('登录密码') }}</span>
           <input
             v-model="form.password"
             autocomplete="new-password"
             class="fm-input"
-            placeholder="至少 8 位，同时有字母和数字"
+            :placeholder="t('至少 8 位，同时有字母和数字')"
             type="password"
           />
         </label>
         <label class="cd-field">
-          <span>再输一次</span>
+          <span>{{ t('再输一次') }}</span>
           <input
             v-model="form.again"
             autocomplete="new-password"
@@ -209,9 +216,11 @@ watch(open, async (v) => {
       </template>
 
       <div class="fm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-          确定
+          {{ t('确定') }}
         </button>
       </div>
     </form>
@@ -235,8 +244,8 @@ watch(open, async (v) => {
 .cd-field > span:first-child {
   display: block;
   margin-bottom: 6px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  font-size: 14px;
+  color: var(--sc-text);
 }
 
 .cd-code {
@@ -248,6 +257,15 @@ watch(open, async (v) => {
   flex: none;
   justify-content: center;
   min-width: 112px;
-  height: 34px;
+}
+
+@media (width <= 640px) {
+  .cd-code {
+    flex-wrap: wrap;
+  }
+
+  .cd-code .fm-input {
+    flex: 1 1 140px;
+  }
 }
 </style>

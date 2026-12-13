@@ -20,13 +20,13 @@
 .do-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1.25fr);
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
 .do-top h2,
 .do-head h2 {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -35,15 +35,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 20px;
+  padding: 20px 24px;
   overflow: hidden;
-  background:
-    radial-gradient(
-      260px 160px at 100% 100%,
-      hsl(var(--primary) / 10%),
-      transparent 70%
-    ),
-    hsl(var(--card));
 }
 
 .do-num {
@@ -69,7 +62,7 @@
 
 .do-state,
 .do-care {
-  padding: 14px 16px 12px;
+  padding: 16px 24px 12px;
 }
 
 .do-state-in {
@@ -87,7 +80,7 @@
 
 .do-ring {
   fill: none;
-  stroke: hsl(var(--muted));
+  stroke: var(--sc-split);
   stroke-width: 12;
 }
 
@@ -139,7 +132,7 @@
   align-items: center;
   padding: 6px 0;
   color: hsl(var(--foreground));
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .do-care h2 + .do-care-row {
@@ -170,7 +163,7 @@
 }
 
 .do-care-row b.hot {
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .do-go {
@@ -182,16 +175,17 @@
 .do-two {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 16px;
   align-items: start;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .do-head {
   display: flex;
+  gap: 12px;
   align-items: baseline;
   justify-content: space-between;
-  padding: 14px 16px 10px;
+  padding: 16px 24px 12px;
 }
 
 .do-head h2 small {
@@ -202,7 +196,8 @@
 }
 
 .do-head a {
-  font-size: 12px;
+  flex: none;
+  font-size: 14px;
   color: hsl(var(--primary));
 }
 
@@ -213,7 +208,7 @@
 }
 
 .do-feed {
-  padding: 0 16px 8px;
+  padding: 0 24px 8px;
 }
 
 .do-feed li {
@@ -221,7 +216,7 @@
   gap: 10px;
   align-items: center;
   padding: 9px 0;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .do-feed li:first-child {
@@ -246,7 +241,7 @@
 .do-links {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .do-link {
@@ -258,7 +253,7 @@
 }
 
 .do-link:hover {
-  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 4%);
 }
 
 .do-link img {
@@ -292,13 +287,8 @@
   justify-content: space-between;
   min-height: 168px;
   padding: 22px 24px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
   overflow: hidden;
-  background: linear-gradient(
-    100deg,
-    hsl(var(--card)) 0 46%,
-    hsl(var(--primary) / 9%) 100%
-  );
 }
 
 .do-hello h2 {
@@ -324,7 +314,7 @@
 .do-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .do-step {
@@ -336,7 +326,7 @@
 }
 
 .do-step:hover {
-  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 4%);
 }
 
 .do-step img {
@@ -387,5 +377,27 @@
     right: -40px;
     width: 200px;
     opacity: 0.25;
+  }
+
+  .do-top,
+  .do-two,
+  .do-links,
+  .do-steps {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .do-state,
+  .do-care {
+    padding: 16px 16px 12px;
+  }
+
+  .do-head {
+    flex-wrap: wrap;
+    padding: 16px 16px 12px;
+  }
+
+  .do-feed {
+    padding: 0 16px 8px;
   }
 }

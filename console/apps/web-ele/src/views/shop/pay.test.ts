@@ -30,7 +30,11 @@ vi.mock('@vben/stores', () => ({
     setLoginExpired: vi.fn(),
   }),
 }));
-vi.mock('#/admin/kit/i18n', () => ({ locale: { value: 'zh' } }));
+// 只把 locale 换掉，t 等照原样（页面文案走 t()，中文下按原文显示）
+vi.mock('#/admin/kit/i18n', async (orig) => ({
+  ...(await orig<object>()),
+  locale: { value: 'zh' },
+}));
 vi.mock('#/console/guest', () => ({ isGuestTab: () => false }));
 vi.mock('#/console/mode', () => ({
   isAdminMode: () => false,

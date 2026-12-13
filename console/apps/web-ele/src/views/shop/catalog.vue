@@ -6,6 +6,8 @@ import { computed, onMounted, ref } from 'vue';
 import { cycleUnit, getCatalog, money } from '#/api/shop';
 import { parseDesc } from '#/api/storefront';
 import { isGuest } from '#/console/guest';
+import { t } from '#/console/i18n';
+import { useTabPage } from '#/console/tab-cache';
 
 import { productIcon } from './parts/art';
 
@@ -74,36 +76,44 @@ const cards = computed(() =>
       intro: d.intro,
       p,
       specs: [
-        ...(d.region ? [{ name: '地区', value: d.region }] : []),
+        ...(d.region ? [{ name: t('地区'), value: d.region }] : []),
         ...d.specs,
       ].slice(0, 4),
     };
   }),
 );
 
-onMounted(async () => {
+async function load() {
   try {
     const d = await getCatalog();
     categories.value = d.categories;
     products.value = d.products;
+    // 选着的分类下架了：回到「全部」
+    if (active.value && !d.categories.some((c) => c.id === active.value))
+      active.value = 0;
   } catch {
-    /* 已提示 */
+    /* 已提示；切回页签时取不到就留着原来的 */
   } finally {
     loading.value = false;
   }
-});
+}
+
+onMounted(load);
+// 页签缓存（console/tab-cache.ts）：这页不看地址；切回来悄悄重取一次目录（上下架、价格可能变了），
+// 选着的分类和搜索词不动。访客版式没有页签，这一句不起作用
+useTabPage(load);
 </script>
 
 <template>
   <div class="ct" :class="{ 'ct--guest': guest }">
     <header class="ct-head">
-      <h1>选购产品</h1>
+      <h1>{{ t('选购产品') }}</h1>
       <span class="ct-sp"></span>
       <input
         v-model="keyword"
-        aria-label="搜索商品"
+        :aria-label="t('搜索商品')"
         class="ct-search"
-        placeholder="搜索商品名称"
+        :placeholder="t('搜索商品名称')"
       />
     </header>
 
@@ -116,18 +126,18 @@ onMounted(async () => {
           type="button"
           @click="active = 0"
         >
-          全部<b>{{ products.length }}</b>
+          {{ t('全部') }}<b>{{ products.length }}</b>
         </button>
         <button
-          v-for="t in tabs"
-          :key="t.id"
-          :aria-selected="active === t.id"
-          :class="{ on: active === t.id }"
+          v-for="tab in tabs"
+          :key="tab.id"
+          :aria-selected="active === tab.id"
+          :class="{ on: active === tab.id }"
           role="tab"
           type="button"
-          @click="active = t.id"
+          @click="active = tab.id"
         >
-          {{ t.name }}<b>{{ t.count }}</b>
+          {{ tab.name }}<b>{{ tab.count }}</b>
         </button>
       </div>
 
@@ -139,7 +149,9 @@ onMounted(async () => {
           :to="`/buy/${p.id}`"
         >
           <img :src="iconFor(p)" alt="" />
-          <span class="ct-name">{{ p.name }}<i v-if="p.hot">热门</i></span>
+          <span class="ct-name"
+            >{{ p.name }}<i v-if="p.hot">{{ t('热门') }}</i></span
+          >
           <span class="sc-muted sc-small">{{ p.category_name }}</span>
           <span class="ct-desc sc-muted sc-small">{{ intro }}</span>
           <span v-if="specs.length > 0" class="ct-specs">
@@ -152,22 +164,24 @@ onMounted(async () => {
             <span v-if="p.price" class="ct-price">
               <small>¥</small>{{ money(p.price)
               }}<small v-if="cycleUnit(p.cycle)"
-                >/{{ cycleUnit(p.cycle) }}</small
-              ><small> 起</small>
+                >/{{ t(cycleUnit(p.cycle)) }}</small
+              ><small> {{ t('起') }}</small>
             </span>
-            <span v-else class="sc-muted">价格见配置页</span>
-            <span class="sc-btn sc-btn--pri sc-btn--sm">去配置</span>
+            <span v-else class="sc-muted">{{ t('价格见配置页') }}</span>
+            <span class="sc-btn sc-btn--pri sc-btn--sm">{{ t('去配置') }}</span>
           </span>
         </RouterLink>
       </div>
 
       <div v-else-if="!loading" class="ct-empty">
         <template v-if="products.length === 0">
-          还没有上架的商品，请联系客服。
+          {{ t('还没有上架的商品，请联系客服。') }}
         </template>
-        <template v-else
-          >没有找到「{{ keyword.trim() }}」。换个词，或者清空搜索。</template
-        >
+        <template v-else>{{
+          t('没有找到「{keyword}」。换个词，或者清空搜索。', {
+            keyword: keyword.trim(),
+          })
+        }}</template>
       </div>
     </section>
   </div>
@@ -190,11 +204,12 @@ onMounted(async () => {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-bottom: 12px;
+  min-height: 32px;
+  margin-bottom: 16px;
 }
 
 .ct-head h1 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -206,53 +221,67 @@ onMounted(async () => {
   width: 260px;
   max-width: 50vw;
   height: 32px;
-  padding: 0 10px;
+  padding: 4px 11px;
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.ct-search:hover {
+  border-color: hsl(var(--primary) / 80%);
 }
 
 .ct-search:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
+/* 分类页签：和各中心的线条页签（pg-tabs）一个样 */
 .ct-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 10px 12px 0;
+  gap: 0 32px;
+  padding: 0 24px;
   overflow: hidden;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .ct-tabs button {
-  padding: 8px 12px;
+  padding: 12px 0;
   margin-bottom: -1px;
-  color: hsl(var(--muted-foreground));
+  color: var(--sc-text, inherit);
   cursor: pointer;
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
 }
 
+.ct-tabs button:hover {
+  color: hsl(var(--primary) / 80%);
+}
+
 .ct-tabs button b {
   margin-left: 4px;
   font-weight: 400;
+  color: hsl(var(--muted-foreground));
 }
 
 .ct-tabs button.on {
-  font-weight: 600;
   color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
   border-bottom-color: hsl(var(--primary));
 }
 
 .ct-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  padding: 16px;
+  gap: 16px;
+  padding: 24px;
 }
 
 .ct-item {
@@ -261,15 +290,18 @@ onMounted(async () => {
   flex-direction: column;
   gap: 2px;
   min-height: 150px;
-  padding: 14px 16px;
+  padding: 16px;
   color: hsl(var(--foreground));
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  border: 1px solid var(--sc-split, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
 
 .ct-item:hover {
   border-color: hsl(var(--primary));
-  box-shadow: 0 4px 14px hsl(var(--primary) / 10%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 9%);
 }
 
 .ct-item img {
@@ -283,19 +315,22 @@ onMounted(async () => {
 
 .ct-name {
   padding-right: 56px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .ct-name i {
-  padding: 0 6px;
+  padding: 0 7px;
   margin-left: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   font-weight: 400;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 3px;
+  line-height: 20px;
+  vertical-align: 1px;
+  color: var(--sc-warn, #d46b08);
+  background: var(--sc-warn-bg, #fff7e6);
+  border: 1px solid var(--sc-warn-bd, #ffd591);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ct-desc {
@@ -306,27 +341,27 @@ onMounted(async () => {
   -webkit-box-orient: vertical;
 }
 
+/* 规格格子：不铺底色，上面一条细线和介绍隔开 */
 .ct-specs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px 12px;
+  padding-top: 10px;
   margin-top: 10px;
+  border-top: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .ct-specs > span {
-  padding: 5px 8px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
-  background: hsl(var(--muted) / 55%);
-  border-radius: 6px;
 }
 
 .ct-specs small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: hsl(var(--muted-foreground));
 }
@@ -344,7 +379,7 @@ onMounted(async () => {
   font-size: 22px;
   font-weight: 600;
   line-height: 1.2;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .ct-price small {
@@ -357,5 +392,34 @@ onMounted(async () => {
   padding: 56px 16px;
   color: hsl(var(--muted-foreground));
   text-align: center;
+}
+
+@media (width <= 640px) {
+  .ct:not(.ct--guest) {
+    padding: 8px;
+  }
+
+  .ct-head {
+    flex-wrap: wrap;
+    padding: 4px 4px 0;
+    margin-bottom: 8px;
+  }
+
+  .ct-search {
+    flex: 1 1 160px;
+    width: auto;
+    max-width: none;
+  }
+
+  .ct-tabs {
+    gap: 0 20px;
+    padding: 0 16px;
+  }
+
+  .ct-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
+  }
 }
 </style>

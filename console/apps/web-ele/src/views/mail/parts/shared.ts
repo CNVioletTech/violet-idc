@@ -1,13 +1,32 @@
 import type { Mailbox, MailStatus, MailTask } from '#/api/mail';
 import type { DueHint } from '#/views/domain/parts/shared';
 
+import { addMessages } from '#/admin/kit/i18n';
+import { t } from '#/console/i18n';
 import { ITEM_STATUS } from '#/views/domain/parts/shared';
 
 /**
  * 企业邮箱各页面共用的对照表和小函数。状态值与后端一致（docs/mail-api.md）。
  * 时间格式、任务状态、批量结果汇总这些和域名是同一套，直接用域名那边的
  * （views/domain/parts/shared.ts），这里只放邮箱自己的。
+ *
+ * 中英文：对照表（MAIL_STATUS、MAIL_ACTION、失败原因、密码规则的提示）留着中文原文，显示的地方再包 t()；
+ * 带数字的句子（到期小标签）和 boxName 的「未绑定域名」在这里就按界面语言出。
  */
+
+/**
+ * 同一句中文在别的页面是另一个意思的几条：单起 key，中文原文登记在这里，英文在 console/lang/en-mail.ts。
+ * 「登录邮箱」在账号页是登录用的邮箱地址（Sign-in email），这里是去登录网页邮箱的按钮；
+ * 「基本信息」「域名」在菜单里是页面名 / 产品线名，这里是区块标题和一行的小标题；
+ * 「注册一个」在登录页是注册账号，这里是注册域名；「版本」在选购页是 Version，邮箱的版本是套餐（Plan）。
+ */
+addMessages('zh_CN', {
+  'mail:域名': '域名',
+  'mail:基本信息': '基本信息',
+  'mail:注册一个': '注册一个',
+  'mail:版本': '版本',
+  'mail:登录邮箱': '登录邮箱',
+});
 
 /** 标签的颜色类，对应 styles/console.css 里的 sc-tag--* */
 type TagKind = 'expired' | 'off' | 'running' | 'suspended';
@@ -62,28 +81,38 @@ const FAIL_TEXT: Record<string, string> = {
   unsupported: '服务商不支持这个操作',
 };
 
-export function taskFailText(t: MailTask) {
-  if (t.status !== 'failed' && t.status !== 'suspended') return '';
+export function taskFailText(task: MailTask) {
+  if (task.status !== 'failed' && task.status !== 'suspended') return '';
+  // 写死的那几句按界面语言显示；服务商给的原话（last_error）照原样
   return (
-    FAIL_FIXED[t.fail_code] || t.last_error || FAIL_TEXT[t.fail_code] || ''
+    t(FAIL_FIXED[task.fail_code] ?? '') ||
+    task.last_error ||
+    t(FAIL_TEXT[task.fail_code] ?? '') ||
+    ''
   );
 }
 
 /** 邮箱叫什么：绑定了域名用域名，没绑定的说清楚 */
 export const boxName = (m: { domain?: string; unicode_domain?: string }) =>
-  m.unicode_domain || m.domain || '未绑定域名';
+  m.unicode_domain || m.domain || t('未绑定域名');
 
 /** 到期那一栏的小标签：已过期几天 / 自动续费 / N 天后到期（30 天内） */
 export function mailDueHint(m: Mailbox): DueHint | null {
   if (m.days_left === null || m.days_left === undefined) return null;
   if (m.status !== 'active' && m.status !== 'expired') return null;
   if (m.days_left < 0)
-    return { kind: 'expired', text: `已过期 ${-m.days_left} 天` };
-  if (m.auto_renew) return { kind: 'auto', text: '自动续费' };
+    return {
+      kind: 'expired',
+      text: t('已过期 {n} 天', { n: -m.days_left }),
+    };
+  if (m.auto_renew) return { kind: 'auto', text: t('自动续费') };
   if (m.days_left <= 30)
     return {
       kind: 'soon',
-      text: m.days_left === 0 ? '今天到期' : `${m.days_left} 天后到期`,
+      text:
+        m.days_left === 0
+          ? t('今天到期')
+          : t('{n} 天后到期', { n: m.days_left }),
     };
   return null;
 }

@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { DnsRecord, Domain } from '#/api/domain';
 
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onDeactivated, onMounted, reactive, ref } from 'vue';
 
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus';
 
@@ -12,6 +12,7 @@ import {
   RECORD_TYPES,
   updateRecord,
 } from '#/api/domain';
+import { t } from '#/console/i18n';
 
 /**
  * 解析记录：管理的是注册商自带的免费解析，平台自己不做 DNS。
@@ -94,18 +95,18 @@ const IPV4 =
 /** 提交前先查最容易填错的几样；更细的规则以后端和注册商为准 */
 function check() {
   const value = form.value.trim();
-  if (!form.host.trim()) return '主机记录不能空着，根域名填 @';
-  if (!value) return '记录值不能空着';
-  if (form.type === 'A' && !IPV4.test(value)) return 'A 记录要填 IPv4 地址';
+  if (!form.host.trim()) return t('主机记录不能空着，根域名填 @');
+  if (!value) return t('记录值不能空着');
+  if (form.type === 'A' && !IPV4.test(value)) return t('A 记录要填 IPv4 地址');
   if (form.type === 'AAAA' && !value.includes(':'))
-    return 'AAAA 记录要填 IPv6 地址';
+    return t('AAAA 记录要填 IPv6 地址');
   const ttl = Number(form.ttl);
   if (!Number.isInteger(ttl) || (ttl !== 0 && (ttl < 60 || ttl > 86_400)))
-    return 'TTL 填 60 到 86400 之间的整数，0 表示用注册商的默认值';
+    return t('TTL 填 60 到 86400 之间的整数，0 表示用注册商的默认值');
   if (needPriority.value) {
     const p = Number(form.priority);
     if (!Number.isInteger(p) || p < 0 || p > 65_535)
-      return '优先级填 0 到 65535 之间的整数';
+      return t('优先级填 0 到 65535 之间的整数');
   }
   return '';
 }
@@ -125,7 +126,7 @@ async function save() {
     await (editing.value
       ? updateRecord(props.domain.id, { ...body, id: editing.value })
       : addRecord(props.domain.id, body));
-    ElMessage.success(editing.value ? '记录已修改' : '记录已添加');
+    ElMessage.success(editing.value ? t('记录已修改') : t('记录已添加'));
     open.value = false;
     await load();
   } catch {
@@ -138,21 +139,33 @@ async function save() {
 async function remove(r: DnsRecord) {
   try {
     await ElMessageBox.confirm(
-      `删除 ${r.type} 记录「${r.host}」？删除后这条解析马上失效。`,
-      '删除解析记录',
-      { cancelButtonText: '取消', confirmButtonText: '删除', type: 'warning' },
+      t('删除 {type} 记录「{host}」？删除后这条解析马上失效。', {
+        host: r.host,
+        type: r.type,
+      }),
+      t('删除解析记录'),
+      {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('删除'),
+        type: 'warning',
+      },
     );
   } catch {
     return;
   }
   try {
     await deleteRecord(props.domain.id, r.id);
-    ElMessage.success('记录已删除');
+    ElMessage.success(t('记录已删除'));
     await load();
   } catch {
     /* 已提示 */
   }
 }
+
+// 详情页被页签缓存到后台时：开着的弹窗收起来（弹窗挂在页面外面，不关会盖在别的页面上）
+onDeactivated(() => {
+  open.value = false;
+});
 
 onMounted(load);
 </script>
@@ -163,58 +176,71 @@ onMounted(load);
       v-if="domain.dns_mode === 'custom'"
       class="dm-note dm-note--warn rt-note"
     >
-      这个域名现在用的是自定义 DNS
-      服务器，下面的记录不生效。要用这里的解析，先把 DNS 服务器改回注册商默认。
+      {{
+        t(
+          '这个域名现在用的是自定义 DNS 服务器，下面的记录不生效。要用这里的解析，先把 DNS 服务器改回注册商默认。',
+        )
+      }}
     </p>
     <div v-loading="loading" class="tb-blk">
       <h3>
-        解析记录
+        {{ t('解析记录') }}
         <span>
-          {{ domain.registrar_title }}提供的解析
+          {{
+            t('{registrar}提供的解析', { registrar: domain.registrar_title })
+          }}
           <button class="sc-btn sc-btn--sm" type="button" @click="load">
-            刷新
+            {{ t('刷新') }}
           </button>
           <button
             class="sc-btn sc-btn--sm sc-btn--pri"
             type="button"
             @click="openAdd"
           >
-            添加记录
+            {{ t('添加记录') }}
           </button>
         </span>
       </h3>
       <div v-if="rows.length > 0" class="tb-scroll">
-        <table class="sc-table">
+        <table class="sc-table sc-cards">
           <thead>
             <tr>
-              <th>主机记录</th>
-              <th>类型</th>
-              <th>记录值</th>
+              <th>{{ t('主机记录') }}</th>
+              <th>{{ t('类型') }}</th>
+              <th>{{ t('记录值') }}</th>
               <th>TTL</th>
-              <th>优先级</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('优先级') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="r in rows" :key="r.id">
-              <td>
+              <td class="c-main">
                 <b class="sc-mono">{{ r.host }}</b>
               </td>
-              <td>
+              <td class="c-state">
                 <span class="dm-badge dm-badge--no">{{ r.type }}</span>
               </td>
-              <td class="sc-mono rt-value">{{ r.value }}</td>
-              <td>{{ r.ttl ? `${r.ttl} 秒` : '默认' }}</td>
-              <td>
-                {{ r.type === 'MX' || r.type === 'SRV' ? r.priority : '—' }}
+              <td class="sc-mono rt-value" :data-label="t('记录值')">
+                <span>{{ r.value }}</span>
               </td>
-              <td>
+              <td data-label="TTL">
+                <span>
+                  {{ r.ttl ? t('{n} 秒', { n: r.ttl }) : t('默认') }}
+                </span>
+              </td>
+              <td :data-label="t('优先级')">
+                <span>
+                  {{ r.type === 'MX' || r.type === 'SRV' ? r.priority : '—' }}
+                </span>
+              </td>
+              <td class="c-ops">
                 <div class="tb-acts">
                   <button class="sc-link" type="button" @click="openEdit(r)">
-                    修改
+                    {{ t('修改') }}
                   </button>
                   <button class="sc-link" type="button" @click="remove(r)">
-                    删除
+                    {{ t('删除') }}
                   </button>
                 </div>
               </td>
@@ -225,8 +251,8 @@ onMounted(load);
       <p v-else-if="!loading" class="tb-none">
         {{
           failed
-            ? '解析记录没有取到，点右上角「刷新」再试。'
-            : '还没有解析记录。添加一条 A 记录，把域名指到你的服务器。'
+            ? t('解析记录没有取到，点右上角「刷新」再试。')
+            : t('还没有解析记录。添加一条 A 记录，把域名指到你的服务器。')
         }}
       </p>
     </div>
@@ -234,20 +260,20 @@ onMounted(load);
     <ElDialog
       v-model="open"
       append-to-body
-      :title="editing ? '修改解析记录' : '添加解析记录'"
+      :title="editing ? t('修改解析记录') : t('添加解析记录')"
       width="520px"
     >
       <form class="rt-form" @submit.prevent="save">
         <div class="fm-row">
-          <label for="rt-type">类型</label>
+          <label for="rt-type">{{ t('类型') }}</label>
           <select id="rt-type" v-model="form.type" class="fm-input">
-            <option v-for="t in RECORD_TYPES" :key="t" :value="t">
-              {{ t }}
+            <option v-for="rt in RECORD_TYPES" :key="rt" :value="rt">
+              {{ rt }}
             </option>
           </select>
         </div>
         <div class="fm-row">
-          <label for="rt-host">主机记录</label>
+          <label for="rt-host">{{ t('主机记录') }}</label>
           <div>
             <input
               id="rt-host"
@@ -258,27 +284,32 @@ onMounted(load);
               spellcheck="false"
             />
             <p class="fm-hint">
-              @ 表示 {{ domain.unicode_name }} 本身，www 表示 www.{{
-                domain.unicode_name
-              }}，* 表示所有子域名。
+              {{
+                t(
+                  '@ 表示 {name} 本身，www 表示 www.{name}，* 表示所有子域名。',
+                  {
+                    name: domain.unicode_name,
+                  },
+                )
+              }}
             </p>
           </div>
         </div>
         <div class="fm-row">
-          <label for="rt-value">记录值</label>
+          <label for="rt-value">{{ t('记录值') }}</label>
           <div>
             <input
               id="rt-value"
               v-model="form.value"
               autocomplete="off"
               class="fm-input"
-              :placeholder="VALUE_HINT[form.type]"
+              :placeholder="t(VALUE_HINT[form.type] ?? '')"
               spellcheck="false"
             />
           </div>
         </div>
         <div v-if="needPriority" class="fm-row">
-          <label for="rt-pri">优先级</label>
+          <label for="rt-pri">{{ t('优先级') }}</label>
           <div>
             <input
               id="rt-pri"
@@ -286,11 +317,11 @@ onMounted(load);
               class="fm-input"
               inputmode="numeric"
             />
-            <p class="fm-hint">数字越小越优先，0 到 65535。</p>
+            <p class="fm-hint">{{ t('数字越小越优先，0 到 65535。') }}</p>
           </div>
         </div>
         <div class="fm-row">
-          <label for="rt-ttl">TTL（秒）</label>
+          <label for="rt-ttl">{{ t('TTL（秒）') }}</label>
           <div>
             <input
               id="rt-ttl"
@@ -298,16 +329,18 @@ onMounted(load);
               class="fm-input"
               inputmode="numeric"
             />
-            <p class="fm-hint">60 到 86400，填 0 用注册商的默认值。</p>
+            <p class="fm-hint">
+              {{ t('60 到 86400，填 0 用注册商的默认值。') }}
+            </p>
           </div>
         </div>
         <p v-if="error" class="fm-err">{{ error }}</p>
         <div class="dm-foot">
           <button class="sc-btn" type="button" @click="open = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button class="sc-btn sc-btn--pri" :disabled="saving" type="submit">
-            保存
+            {{ t('保存') }}
           </button>
         </div>
       </form>
@@ -332,6 +365,10 @@ onMounted(load);
 @media (width <= 640px) {
   .rt-form .fm-row {
     grid-template-columns: 1fr;
+  }
+
+  .rt-value {
+    max-width: none;
   }
 }
 </style>

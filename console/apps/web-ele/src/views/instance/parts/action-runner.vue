@@ -6,6 +6,7 @@ import { reactive, ref } from 'vue';
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus';
 
 import { runAction } from '#/api/instance';
+import { t } from '#/console/i18n';
 
 import {
   collectParams,
@@ -33,8 +34,8 @@ async function start(a: ActionSpec) {
   if (a.confirm) {
     try {
       await ElMessageBox.confirm(a.confirm, a.label, {
-        cancelButtonText: '取消',
-        confirmButtonText: '确定',
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('确定'),
         type: a.danger ? 'warning' : 'info',
       });
     } catch {
@@ -57,7 +58,7 @@ async function submit() {
   const fields = a.params ?? [];
   const miss = missingField(fields, form);
   if (miss) {
-    ElMessage.warning(`请填写${miss.label || miss.key}`);
+    ElMessage.warning(t('请填写{name}', { name: miss.label || miss.key }));
     return;
   }
   if (await run(a, collectParams(fields, form))) dialog.value = false;
@@ -81,24 +82,29 @@ function show(a: ActionSpec, r: ActionResult) {
   if (url) {
     const win = window.open(url, '_blank');
     if (win) win.opener = null;
-    else ElMessage.warning('浏览器拦下了新窗口，请允许本站弹出窗口后再试');
+    else ElMessage.warning(t('浏览器拦下了新窗口，请允许本站弹出窗口后再试'));
   }
   if (r.message) ElMessage.success(r.message);
   const txt = resultText(r.data);
   if (txt) {
     ElMessageBox.alert(
-      r.secret ? `${txt}\n\n只显示这一次，请立即保存。` : txt,
+      r.secret ? `${txt}\n\n${t('只显示这一次，请立即保存。')}` : txt,
       a.label,
       {
-        confirmButtonText: r.secret ? '我已保存' : '知道了',
+        confirmButtonText: r.secret ? t('我已保存') : t('知道了'),
         customStyle: { whiteSpace: 'pre-wrap' } as any,
       },
     ).catch(() => {});
   }
-  if (!url && !r.message && !txt) ElMessage.success('已执行');
+  if (!url && !r.message && !txt) ElMessage.success(t('已执行'));
 }
 
-defineExpose({ start });
+/** 把参数表单收起来（详情页被页签缓存到后台时调：弹窗挂在 body 上，不收会盖在别的页面上） */
+function close() {
+  dialog.value = false;
+}
+
+defineExpose({ close, start });
 </script>
 
 <template>
@@ -115,7 +121,7 @@ defineExpose({ start });
         </span>
         <span class="ar-field">
           <select v-if="f.type === 'select'" v-model="form[f.key]">
-            <option v-if="!f.required" value="">不选</option>
+            <option v-if="!f.required" value="">{{ t('不选') }}</option>
             <option
               v-for="o in f.options || []"
               :key="o.value"
@@ -146,7 +152,7 @@ defineExpose({ start });
       </label>
       <div class="ar-foot">
         <button class="sc-btn" type="button" @click="dialog = false">
-          取消
+          {{ t('取消') }}
         </button>
         <button
           class="sc-btn"
@@ -154,7 +160,7 @@ defineExpose({ start });
           :disabled="running"
           type="submit"
         >
-          执行
+          {{ t('执行') }}
         </button>
       </div>
     </form>
@@ -162,6 +168,7 @@ defineExpose({ start });
 </template>
 
 <style scoped>
+/* 参数表单：照用户端的表单件（Ant Design 的输入框：直角、灰边、聚焦主色光晕） */
 .ar {
   font-size: 14px;
 }
@@ -171,64 +178,101 @@ defineExpose({ start });
   grid-template-columns: 96px 1fr;
   gap: 12px;
   align-items: start;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .ar-row > span:first-child {
-  padding-top: 7px;
-  color: hsl(var(--muted-foreground));
+  padding-top: 5px;
+  color: rgb(0 0 0 / 88%);
+  overflow-wrap: anywhere;
 }
 
 .ar-req {
   margin-left: 2px;
-  color: #c62f2f;
+  color: #ff4d4f;
 }
 
 .ar-field {
   display: grid;
   gap: 4px;
+  min-width: 0;
 }
 
 .ar-field input:not(.ar-check),
 .ar-field select,
 .ar-field textarea {
-  min-height: 34px;
-  padding: 0 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 11px;
+  font: inherit;
   color: inherit;
   outline: 0;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9d9d9;
+  border-radius: 2px;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
 
-.ar-field textarea {
-  padding: 6px 10px;
+.ar-field input:not(.ar-check):hover,
+.ar-field select:hover,
+.ar-field textarea:hover {
+  border-color: hsl(var(--primary) / 80%);
 }
 
-.ar-field input:focus,
+.ar-field input:not(.ar-check):focus,
 .ar-field select:focus,
 .ar-field textarea:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
+}
+
+.ar-field small {
+  font-size: 12px;
 }
 
 .ar-check {
   justify-self: start;
   width: 16px;
   height: 16px;
-  margin-top: 9px;
+  margin-top: 8px;
+  accent-color: hsl(var(--primary));
 }
 
 .ar-foot {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: 20px;
+  margin-top: 24px;
 }
 
 .ar-danger,
 .ar-danger:hover {
   color: #fff;
-  background: #c62f2f;
-  border-color: #c62f2f;
+  background: #ff4d4f;
+  border-color: #ff4d4f;
+}
+
+.ar-danger:hover {
+  background: #ff7875;
+  border-color: #ff7875;
+}
+
+/* 英文标签长、手机上窄：标签放到输入框上面 */
+:global(html[lang^='en']) .ar-row {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
+@media (width <= 640px) {
+  .ar-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .ar-row > span:first-child {
+    padding-top: 0;
+  }
 }
 </style>

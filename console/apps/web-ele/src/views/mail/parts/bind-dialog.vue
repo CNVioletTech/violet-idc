@@ -13,6 +13,7 @@ import {
   tidyDomain,
 } from '#/api/mail';
 import { ApiError } from '#/api/request';
+import { t } from '#/console/i18n';
 import { lineOn } from '#/console/lines';
 
 import { boxName } from './shared';
@@ -50,15 +51,15 @@ async function check() {
   error.value = '';
   result.value = null;
   if (!wanted.value) {
-    error.value = '先填要绑定的域名';
+    error.value = t('先填要绑定的域名');
     return;
   }
   if (!domainLooksOk(wanted.value)) {
-    error.value = '域名格式不对，要写成 example.com 这样';
+    error.value = t('域名格式不对，要写成 example.com 这样');
     return;
   }
   if (wanted.value === props.box.domain) {
-    error.value = '现在绑定的就是这个域名';
+    error.value = t('现在绑定的就是这个域名');
     return;
   }
   checking.value = true;
@@ -71,7 +72,7 @@ async function check() {
     error.value =
       error_ instanceof ApiError && error_.message
         ? error_.message
-        : '没有查到结果，请稍后再试';
+        : t('没有查到结果，请稍后再试');
   } finally {
     checking.value = false;
   }
@@ -87,8 +88,8 @@ async function submit() {
     const r = await bindDomain(props.box.id, wanted.value);
     ElMessage.success(
       r.action === 'create'
-        ? '已提交开通，一般几分钟内完成，进度在操作记录里'
-        : '换绑已提交，结果看操作记录',
+        ? t('已提交开通，一般几分钟内完成，进度在操作记录里')
+        : t('换绑已提交，结果看操作记录'),
     );
     open.value = false;
     emit('done', r.mailbox);
@@ -119,24 +120,28 @@ watch(open, (v) => {
   <ElDialog
     v-model="open"
     append-to-body
-    :title="first ? '绑定域名并开通' : '换绑域名'"
+    :title="first ? t('绑定域名并开通') : t('换绑域名')"
     width="520px"
   >
     <div class="mbd">
       <p v-if="first && box.fail_reason" class="dm-note dm-note--bad mbd-top">
-        上一次没有开通成功：{{ box.fail_reason }}。换一个域名再绑定。
+        {{
+          t('上一次没有开通成功：{reason}。换一个域名再绑定。', {
+            reason: box.fail_reason,
+          })
+        }}
       </p>
       <div v-if="!first" class="mb-list mbd-top">
         <div class="mb-list-row">
           <span>
             <b>{{ boxName(box) }}</b>
-            <span class="sc-muted sc-small">现在绑定的域名</span>
+            <span class="sc-muted sc-small">{{ t('现在绑定的域名') }}</span>
           </span>
         </div>
       </div>
 
       <label class="dm-label" for="mbd-domain">
-        {{ first ? '邮箱域名' : '新的域名' }}
+        {{ first ? t('邮箱域名') : t('新的域名') }}
       </label>
       <div class="mbd-row">
         <input
@@ -156,38 +161,52 @@ watch(open, (v) => {
           type="button"
           @click="check"
         >
-          {{ checking ? '检查中' : '检查' }}
+          {{ checking ? t('检查中') : t('检查') }}
         </button>
         <datalist id="mbd-mine">
           <option v-for="d in mine" :key="d" :value="d"></option>
         </datalist>
       </div>
       <p class="dm-hint">
-        邮箱地址会是「名字@这个域名」，一般填主域名（example.com），不用带
-        www。<template v-if="mine.length > 0"
-          >在本平台的域名可以直接从候选里选。</template
-        >
+        {{
+          t(
+            '邮箱地址会是「名字@这个域名」，一般填主域名（example.com），不用带 www。',
+          )
+        }}<template v-if="mine.length > 0">{{
+          t('在本平台的域名可以直接从候选里选。')
+        }}</template>
       </p>
 
       <p v-if="error" class="fm-err">{{ error }}</p>
       <template v-else-if="result && checkedFor === wanted">
         <p v-if="!result.available" class="dm-note dm-note--bad mbd-res">
-          {{ result.unicode_domain || result.domain }} 不能绑定：{{
-            result.reason || '服务商不接受这个域名'
+          {{
+            t('{domain} 不能绑定：{reason}', {
+              domain: result.unicode_domain || result.domain,
+              reason: result.reason || t('服务商不接受这个域名'),
+            })
           }}
         </p>
         <div v-else class="mbd-res mbd-ok">
-          <span class="dm-badge dm-badge--ok">可以绑定</span>
+          <span class="dm-badge dm-badge--ok">{{ t('可以绑定') }}</span>
           <b>{{ result.unicode_domain || result.domain }}</b>
           <p class="sc-muted sc-small">
             <template v-if="result.one_click_dns">
-              这个域名在本平台，开通后可以一键添加解析记录。
+              {{ t('这个域名在本平台，开通后可以一键添加解析记录。') }}
             </template>
             <template v-else-if="result.on_platform">
-              这个域名在本平台，但现在不能一键添加解析；开通后页面上有记录表，照着手工添加。
+              {{
+                t(
+                  '这个域名在本平台，但现在不能一键添加解析；开通后页面上有记录表，照着手工添加。',
+                )
+              }}
             </template>
             <template v-else>
-              这个域名不在本平台。开通后页面上有记录表，到你的域名服务商那里照着添加解析。
+              {{
+                t(
+                  '这个域名不在本平台。开通后页面上有记录表，到你的域名服务商那里照着添加解析。',
+                )
+              }}
             </template>
           </p>
         </div>
@@ -195,24 +214,34 @@ watch(open, (v) => {
 
       <template v-if="first">
         <p class="dm-note dm-note--info mbd-note">
-          绑定后马上向服务商开通，到期时间从开通那天算（{{ box.years }}
-          年）。如果服务商最后不接受这个域名，邮箱会退回「待绑定域名」，可以换一个再绑。
+          {{
+            t(
+              '绑定后马上向服务商开通，到期时间从开通那天算（{n} 年）。如果服务商最后不接受这个域名，邮箱会退回「待绑定域名」，可以换一个再绑。',
+              { n: box.years },
+            )
+          }}
         </p>
         <p v-if="notice" class="dm-note dm-note--warn mbd-note">{{ notice }}</p>
       </template>
       <p v-else class="dm-note dm-note--info mbd-note">
-        换绑不收费，由服务商处理。成功后要给新域名重新添加解析记录，登录地址也会跟着更新。
+        {{
+          t(
+            '换绑不收费，由服务商处理。成功后要给新域名重新添加解析记录，登录地址也会跟着更新。',
+          )
+        }}
       </p>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || checking || !ready"
           type="button"
           @click="submit"
         >
-          {{ first ? '绑定并开通' : '提交换绑' }}
+          {{ first ? t('绑定并开通') : t('提交换绑') }}
         </button>
       </div>
     </div>

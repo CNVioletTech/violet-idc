@@ -8,6 +8,7 @@ import { ElDialog } from 'element-plus';
 
 import { renewDomains } from '#/api/domain';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 
 import { fmtDay, manageable } from './shared';
 
@@ -30,10 +31,10 @@ const rows = computed(() =>
     skip: manageable(d)
       ? d.renew_price
         ? ''
-        : '暂时不能续费'
+        : t('暂时不能续费')
       : d.status === 'redemption'
-        ? '在赎回期，要走赎回'
-        : '现在的状态不能续费',
+        ? t('在赎回期，要走赎回')
+        : t('现在的状态不能续费'),
   })),
 );
 const todo = computed(() => rows.value.filter((r) => !r.skip));
@@ -79,7 +80,7 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="域名续费" width="520px">
+  <ElDialog v-model="open" append-to-body :title="t('域名续费')" width="520px">
     <div class="dr">
       <div class="dr-list">
         <div
@@ -91,15 +92,19 @@ async function submit() {
           <span>
             <b>{{ r.d.unicode_name }}</b>
             <span class="sc-muted sc-small">
-              到期 {{ fmtDay(r.d.expires_at) || '未知' }}
+              {{
+                t('到期 {date}', { date: fmtDay(r.d.expires_at) || t('未知') })
+              }}
             </span>
           </span>
           <span v-if="r.skip" class="sc-small dr-skip">{{ r.skip }}</span>
-          <span v-else>¥{{ money(r.d.renew_price!) }} / 年</span>
+          <span v-else>
+            {{ t('¥{price} / 年', { price: money(r.d.renew_price!) }) }}
+          </span>
         </div>
       </div>
 
-      <div class="dm-label">续几年</div>
+      <div class="dm-label">{{ t('续几年') }}</div>
       <div class="dr-years">
         <button
           v-for="y in 10"
@@ -108,42 +113,49 @@ async function submit() {
           type="button"
           @click="years = y"
         >
-          {{ y }} 年
+          {{ t('{n} 年', { n: y }) }}
         </button>
       </div>
-      <p class="dm-hint">续费后的到期时间不能超过 10 年，超出时会提示。</p>
+      <p class="dm-hint">
+        {{ t('续费后的到期时间不能超过 10 年，超出时会提示。') }}
+      </p>
 
       <label class="dr-coupon">
-        <span class="dm-label">优惠券码</span>
+        <span class="dm-label">{{ t('优惠券码') }}</span>
         <input
           v-model="coupon"
           autocomplete="off"
           class="fm-input"
-          placeholder="有适用于域名的券就填，没有留空"
+          :placeholder="t('有适用于域名的券就填，没有留空')"
         />
       </label>
 
       <div class="dr-box">
         <div class="dm-kv">
-          <span>续费域名</span><span>{{ todo.length }} 个</span>
+          <span>{{ t('续费域名') }}</span>
+          <span>{{ t('{n} 个', { n: todo.length }) }}</span>
         </div>
         <div v-if="after" class="dm-kv">
-          <span>续费后到期</span><span>{{ after }}</span>
+          <span>{{ t('续费后到期') }}</span
+          ><span>{{ after }}</span>
         </div>
         <div class="dm-kv">
-          <span>应付（未用券）</span><b class="dr-total">¥{{ money(total) }}</b>
+          <span>{{ t('应付（未用券）') }}</span
+          ><b class="dr-total">¥{{ money(total) }}</b>
         </div>
       </div>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || todo.length === 0"
           type="button"
           @click="submit"
         >
-          去支付
+          {{ t('去支付') }}
         </button>
       </div>
     </div>
@@ -158,8 +170,8 @@ async function submit() {
 .dr-list {
   max-height: 200px;
   overflow-y: auto;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dr-row {
@@ -168,7 +180,7 @@ async function submit() {
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dr-row:first-child {
@@ -192,7 +204,7 @@ async function submit() {
 
 .dr-skip {
   flex: none;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .dr-years {
@@ -206,15 +218,13 @@ async function submit() {
   padding: 5px 10px;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dr-years button.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .dr-coupon {
@@ -225,13 +235,13 @@ async function submit() {
 .dr-box {
   padding: 4px 14px;
   margin-top: 16px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  background: var(--sc-fill);
+  border-radius: var(--sc-radius);
 }
 
 .dr-total {
   font-size: 22px;
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 </style>

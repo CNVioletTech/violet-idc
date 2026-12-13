@@ -8,6 +8,7 @@ import { IFrameView } from '#/layouts';
 
 import { editionHas } from './edition';
 import { firstLine, lineByKey, loadLines, serviceGroups } from './lines';
+import { MENU_LINK_ICON } from './menu-icons';
 import { ROLE_CUSTOMER } from './mode';
 import { featureInEdition, featureOn, loadSite, menuCustomRaw } from './site';
 
@@ -313,7 +314,8 @@ function linkRoute(link: MenuLink, order: number): null | RouteRecordRaw {
     meta: {
       authority: [ROLE_CUSTOMER],
       ...(link.badge ? { badge: link.badge } : {}),
-      ...(link.parent ? {} : { icon: LinkIcon }),
+      // 顶级链接在窄侧栏上，用大的链环；挂在分组下面的在第二列菜单里，和别的项一样用线性小图标
+      icon: link.parent ? MENU_LINK_ICON : LinkIcon,
       ...(link.mode === 'iframe' ? { iframeSrc: url } : { link: url }),
       order,
       title: link.title,

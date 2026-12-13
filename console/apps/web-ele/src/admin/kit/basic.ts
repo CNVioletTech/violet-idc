@@ -64,7 +64,6 @@ function renderIcon(icon: unknown, style?: unknown) {
  * 标题默认取菜单里这一页的名字；右边可以用 actions 插槽放这一页的主要按钮（新建、导出）。
  * 子页面（某个商品的计价方案）可以用 crumb 插槽在标题上面放一行面包屑。
  * 自己画页头的页面（工作台、详情页）加 bare，不要这条标题。
- * 客户端沿用的那几页外面已经套了标题栏（views/_shared/legacy-page.vue），这里不再画。
  */
 /**
  * 经典版样式的后台（src/admin/shell）里，页面右上角的按钮（新建订单之类）挪进表格工具栏，
@@ -107,7 +106,8 @@ export const KitPage = defineComponent({
       render: () => slots.actions?.(),
     });
     const title = computed(() => {
-      if (props.bare || !isAdminMode() || classic) return '';
+      // 后台在内容区顶上写页面名（列表页画在卡片里最上头）
+      if (props.bare || !isAdminMode()) return '';
       return props.title ?? t(String(route.meta.title ?? ''));
     });
     return () => {
@@ -151,7 +151,12 @@ export const KitCard = defineComponent({
         {
           class: [
             'kit-card',
-            { 'is-bordered': props.bordered, 'is-flex-table': props.flexTable },
+            {
+              // 带标题栏的卡片：简洁皮肤里「整页一张卡片」时页面标题要不要并进卡片，看的就是这个
+              'has-header': !!hasHead,
+              'is-bordered': props.bordered,
+              'is-flex-table': props.flexTable,
+            },
             props.shadow ? `is-shadow-${props.shadow}` : '',
           ],
         },

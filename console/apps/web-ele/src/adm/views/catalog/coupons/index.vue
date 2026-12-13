@@ -399,7 +399,8 @@
     {
       columnKey: 'action',
       label: t('操作'),
-      width: 200,
+      // 编辑 / 发券 / 定向发放 / 删除 四个动作排一行（简洁皮肤的格子左右留白比经典版多 2px，200 会把「删除」挤到第二行）
+      width: 232,
       align: 'center',
       slot: 'action'
     }

@@ -19,7 +19,9 @@ import {
 } from '#/api/domain';
 import { addDomainToCart, getCart, money, removeExtLine } from '#/api/shop';
 import { isGuest, loginLocation } from '#/console/guest';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import CaptchaBox from '#/views/_core/authentication/parts/captcha-box.vue';
 
 import { CHECK_STATUS } from './parts/shared';
@@ -33,6 +35,9 @@ import './parts/domain.css';
  * 两种查法：一个名字配多个后缀；或者一次贴一批域名（最多 50 个）。
  * 访客也能用（套官网页头页脚）：查询前要过人机验证，域名加进本地购物车，结算时再登录。
  * 年限、持有人和 DNS 都在购物车里选，这一页只管查和加车。
+ *
+ * 页签缓存（console/tab-cache.ts）开着：这页不看地址，查到的结果、输到一半的名字切走再回来还在；
+ * 切回来时悄悄把右边「已选域名」按购物车重取一遍（可能在购物车页删过）。这页没有下单、付款的中间状态。
  */
 const guest = isGuest();
 const MAX = 50;
@@ -102,13 +107,13 @@ async function search() {
   const q: Parameters<typeof checkDomains>[0] = {};
   if (mode.value === 'single') {
     if (!singleName.value) {
-      error.value = '先输入想要的名字';
+      error.value = t('先输入想要的名字');
       return;
     }
     q.keyword = singleName.value;
     if (!isFullName.value) {
       if (chosen.value.size === 0) {
-        error.value = '至少选一个后缀';
+        error.value = t('至少选一个后缀');
         return;
       }
       // 按后缀条上的顺序发，结果也是这个顺序
@@ -118,18 +123,21 @@ async function search() {
     }
   } else {
     if (batchCount.value === 0) {
-      error.value = '先填要查的域名，一行一个';
+      error.value = t('先填要查的域名，一行一个');
       return;
     }
     if (batchCount.value > MAX) {
-      error.value = `一次最多查 ${MAX} 个，现在有 ${batchCount.value} 个`;
+      error.value = t('一次最多查 {max} 个，现在有 {n} 个', {
+        max: MAX,
+        n: batchCount.value,
+      });
       return;
     }
     q.names = [batchText.value];
   }
   // 正在要求人机验证、但还没作答
   if (captchaConfig.value && !captcha.value) {
-    error.value = '请先完成下面的人机验证';
+    error.value = t('请先完成下面的人机验证');
     return;
   }
   const answered = !!captcha.value;
@@ -146,11 +154,11 @@ async function search() {
       captchaConfig.value = error_.config;
       captcha.value = null;
       error.value = answered
-        ? '人机验证没有通过，请再试一次'
-        : '查询前请先完成人机验证';
+        ? t('人机验证没有通过，请再试一次')
+        : t('查询前请先完成人机验证');
     } else {
       if (answered) captchaRef.value?.refresh();
-      error.value = error_?.message || '查询失败，请稍后再试';
+      error.value = error_?.message || t('查询失败，请稍后再试');
     }
   } finally {
     searching.value = false;
@@ -170,7 +178,7 @@ async function add(r: CheckResult) {
       unicode_name: r.unicode_name,
     });
     await loadCart();
-    ElMessage.success('已加入购物车');
+    ElMessage.success(t('已加入购物车'));
   } catch {
     /* 失败原因已由请求层提示 */
   } finally {
@@ -218,6 +226,8 @@ const badgeOf = (r: CheckResult) =>
       ? 'warn'
       : 'no';
 
+useTabPage(loadCart);
+
 onMounted(async () => {
   loadCart();
   const [a, list] = await Promise.all([
@@ -234,19 +244,22 @@ onMounted(async () => {
 <template>
   <div class="dq" :class="{ 'dq--guest': guest }">
     <header class="dm-head">
-      <h1>注册域名</h1>
-      <span v-if="avail?.test_mode" class="dm-test">测试环境</span>
+      <h1>{{ t('注册域名') }}</h1>
+      <span v-if="avail?.test_mode" class="dm-test">{{ t('测试环境') }}</span>
       <span class="sc-muted sc-small">
-        查到能注册的就加入购物车，可以和别的产品一起结算。持有人和 DNS
-        在结算时选。
+        {{
+          t(
+            '查到能注册的就加入购物车，可以和别的产品一起结算。持有人和 DNS 在结算时选。',
+          )
+        }}
       </span>
     </header>
 
     <div class="dm-page">
       <section v-if="avail && !avail.available" class="sc-card pg-empty">
         <img alt="" :src="iconUrl('icons-product-4')" />
-        <p>域名注册暂时没有开通</p>
-        <p class="sc-small">开通后可以在这里查询和注册域名。</p>
+        <p>{{ t('域名注册暂时没有开通') }}</p>
+        <p class="sc-small">{{ t('开通后可以在这里查询和注册域名。') }}</p>
       </section>
 
       <div v-else class="dm-two">
@@ -260,7 +273,7 @@ onMounted(async () => {
                 type="button"
                 @click="mode = 'single'"
               >
-                查一个名字
+                {{ t('查一个名字') }}
               </button>
               <button
                 :aria-selected="mode === 'batch'"
@@ -269,7 +282,7 @@ onMounted(async () => {
                 type="button"
                 @click="mode = 'batch'"
               >
-                批量查询
+                {{ t('批量查询') }}
               </button>
             </div>
 
@@ -280,10 +293,10 @@ onMounted(async () => {
             >
               <input
                 v-model="keyword"
-                aria-label="想要的域名"
+                :aria-label="t('想要的域名')"
                 autocomplete="off"
                 maxlength="80"
-                placeholder="输入想要的名字，如 example"
+                :placeholder="t('输入想要的名字，如 example')"
                 spellcheck="false"
               />
               <button
@@ -291,15 +304,15 @@ onMounted(async () => {
                 :disabled="searching"
                 type="submit"
               >
-                {{ searching ? '查询中' : '查询' }}
+                {{ searching ? t('查询中') : t('查询') }}
               </button>
             </form>
             <form v-else class="dq-batch" @submit.prevent="search">
               <textarea
                 v-model="batchText"
-                aria-label="要查的域名"
+                :aria-label="t('要查的域名')"
                 class="dm-area"
-                placeholder="一行一个完整域名，如&#10;example.com&#10;example.net"
+                :placeholder="`${t('一行一个完整域名，如')}\nexample.com\nexample.net`"
                 rows="5"
                 spellcheck="false"
               ></textarea>
@@ -308,14 +321,19 @@ onMounted(async () => {
                   class="sc-small"
                   :class="batchCount > MAX ? 'dq-over' : 'sc-muted'"
                 >
-                  {{ batchCount }} / {{ MAX }} 个，换行、逗号、空格都可以分隔
+                  {{
+                    t('{n} / {max} 个，换行、逗号、空格都可以分隔', {
+                      max: MAX,
+                      n: batchCount,
+                    })
+                  }}
                 </span>
                 <button
                   class="sc-btn sc-btn--pri dm-lg"
                   :disabled="searching"
                   type="submit"
                 >
-                  {{ searching ? '查询中' : '查询' }}
+                  {{ searching ? t('查询中') : t('查询') }}
                 </button>
               </div>
             </form>
@@ -339,7 +357,11 @@ onMounted(async () => {
 
             <div v-if="captchaConfig" class="dq-captcha">
               <div class="sc-small sc-muted">
-                人机验证：{{ guest ? '没登录时' : '查得比较多时' }}要先验证一下
+                {{
+                  guest
+                    ? t('人机验证：没登录时要先验证一下')
+                    : t('人机验证：查得比较多时要先验证一下')
+                }}
               </div>
               <CaptchaBox
                 ref="captchaRef"
@@ -354,10 +376,13 @@ onMounted(async () => {
               <template v-if="results.length > 0">
                 <div class="dq-rhead">
                   <span>
-                    查到 {{ results.length }} 个，{{
-                      results.filter((r) => r.status === 'available').length
+                    {{
+                      t('查到 {n} 个，{ok} 个可以注册', {
+                        n: results.length,
+                        ok: results.filter((r) => r.status === 'available')
+                          .length,
+                      })
                     }}
-                    个可以注册
                   </span>
                   <button
                     v-if="addable > 1"
@@ -365,7 +390,7 @@ onMounted(async () => {
                     type="button"
                     @click="addAll"
                   >
-                    全部加入购物车
+                    {{ t('全部加入购物车') }}
                   </button>
                 </div>
                 <div
@@ -378,19 +403,23 @@ onMounted(async () => {
                   </div>
                   <div>
                     <span class="dm-badge" :class="`dm-badge--${badgeOf(r)}`">
-                      {{ CHECK_STATUS[r.status] ?? r.status }}
+                      {{ t(CHECK_STATUS[r.status] ?? r.status) }}
                     </span>
                   </div>
                   <div class="dq-price">
                     <template v-if="r.status === 'available' && r.prices">
                       ¥{{ money(r.prices.register) }}
-                      <span class="sc-muted sc-small">首年</span>
+                      <span class="sc-muted sc-small">{{ t('首年') }}</span>
                       <s v-if="r.prices.promo_active" class="sc-muted sc-small">
                         ¥{{ money(r.prices.register_original) }}
                       </s>
                       <br />
                       <span class="sc-muted sc-small">
-                        续费 ¥{{ money(r.prices.renew) }} 每年
+                        {{
+                          t('续费 ¥{price} 每年', {
+                            price: money(r.prices.renew),
+                          })
+                        }}
                       </span>
                     </template>
                     <span v-else-if="r.reason" class="sc-muted sc-small">
@@ -407,7 +436,9 @@ onMounted(async () => {
                       @click="add(r)"
                     >
                       {{
-                        pickedNames.has(r.name) ? '已在购物车' : '加入购物车'
+                        pickedNames.has(r.name)
+                          ? t('已在购物车')
+                          : t('加入购物车')
                       }}
                     </button>
                     <RouterLink
@@ -415,7 +446,7 @@ onMounted(async () => {
                       class="sc-link sc-small"
                       to="/domain/list"
                     >
-                      去我的域名
+                      {{ t('去我的域名') }}
                     </RouterLink>
                     <button
                       v-else-if="r.status === 'error'"
@@ -423,38 +454,43 @@ onMounted(async () => {
                       type="button"
                       @click="search"
                     >
-                      重新查询
+                      {{ t('重新查询') }}
                     </button>
                   </div>
                 </div>
               </template>
               <div v-else-if="searched && !searching" class="dq-empty">
-                没有查到结果。检查一下名字，只能用字母、数字、连字符和中文。
+                {{
+                  t(
+                    '没有查到结果。检查一下名字，只能用字母、数字、连字符和中文。',
+                  )
+                }}
               </div>
               <div v-else-if="!searching" class="dq-empty">
                 <img alt="" :src="iconUrl('icons-product-4')" />
-                输入一个名字开始查询。只能用字母、数字、连字符和中文。
+                {{
+                  t('输入一个名字开始查询。只能用字母、数字、连字符和中文。')
+                }}
               </div>
             </div>
           </section>
 
           <section v-if="suffixes.length > 0" class="sc-card dm-sec">
             <h2 class="dm-h2">
-              后缀价格
-              <small
-                >首年价和续费价分开算，注册多年 = 首年价 + 续费价 ×
-                其余年数</small
-              >
+              {{ t('后缀价格') }}
+              <small>{{
+                t('首年价和续费价分开算，注册多年 = 首年价 + 续费价 × 其余年数')
+              }}</small>
             </h2>
             <div class="dq-prices">
               <table class="sc-table">
                 <thead>
                   <tr>
-                    <th>后缀</th>
-                    <th class="is-right">首年</th>
-                    <th class="is-right">续费 / 年</th>
-                    <th class="is-right">转入</th>
-                    <th>可注册年限</th>
+                    <th>{{ t('后缀') }}</th>
+                    <th class="is-right">{{ t('首年') }}</th>
+                    <th class="is-right">{{ t('续费 / 年') }}</th>
+                    <th class="is-right">{{ t('转入') }}</th>
+                    <th>{{ t('可注册年限') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -465,11 +501,11 @@ onMounted(async () => {
                         v-if="s.prices.promo_active"
                         class="sc-hint sc-hint--soon dq-promo"
                       >
-                        特惠
+                        {{ t('特惠') }}
                       </span>
-                      <span v-if="s.is_test" class="dm-test dq-promo"
-                        >测试</span
-                      >
+                      <span v-if="s.is_test" class="dm-test dq-promo">{{
+                        t('测试')
+                      }}</span>
                     </td>
                     <td class="is-right">
                       <b>¥{{ money(s.prices.register) }}</b>
@@ -485,10 +521,15 @@ onMounted(async () => {
                       <template v-if="s.transfer">
                         ¥{{ money(s.prices.transfer) }}
                       </template>
-                      <span v-else class="sc-muted">不支持</span>
+                      <span v-else class="sc-muted">{{ t('不支持') }}</span>
                     </td>
                     <td class="sc-muted">
-                      {{ s.min_years }}–{{ s.max_years }} 年
+                      {{
+                        t('{min}–{max} 年', {
+                          max: s.max_years,
+                          min: s.min_years,
+                        })
+                      }}
                     </td>
                   </tr>
                 </tbody>
@@ -497,19 +538,31 @@ onMounted(async () => {
           </section>
 
           <section class="sc-card">
-            <h2 class="dm-h2">注册流程</h2>
+            <h2 class="dm-h2">{{ t('注册流程') }}</h2>
             <div class="dq-steps">
-              <div>查询并加入购物车<small>没登录也能查、能加车</small></div>
-              <div>结算时选持有人<small>用审核通过的信息模板</small></div>
-              <div>付款<small>余额或在线支付</small></div>
-              <div>提交注册商<small>个别失败只退那一个</small></div>
+              <div>
+                {{ t('查询并加入购物车')
+                }}<small>{{ t('没登录也能查、能加车') }}</small>
+              </div>
+              <div>
+                {{ t('结算时选持有人')
+                }}<small>{{ t('用审核通过的信息模板') }}</small>
+              </div>
+              <div>
+                {{ t('付款') }}<small>{{ t('余额或在线支付') }}</small>
+              </div>
+              <div>
+                {{ t('提交注册商')
+                }}<small>{{ t('个别失败只退那一个') }}</small>
+              </div>
             </div>
           </section>
         </div>
 
         <aside class="sc-card dm-side">
           <h2 class="dm-h2">
-            已选域名 <small>{{ picked.length }} 个</small>
+            {{ t('已选域名') }}
+            <small>{{ t('{n} 个', { n: picked.length }) }}</small>
           </h2>
           <template v-if="picked.length > 0">
             <div class="dq-picked">
@@ -523,21 +576,23 @@ onMounted(async () => {
                   <b>{{ l.payload.unicode_name || l.title }}</b>
                   <div class="sc-muted sc-small">
                     <template v-if="l.unavailable">
-                      {{ l.reason || '不能购买' }}
+                      {{ l.reason || t('不能购买') }}
                     </template>
                     <template v-else-if="l.payload.action === 'transfer'">
-                      转入，含续费 1 年
+                      {{ t('转入，含续费 1 年') }}
                     </template>
                     <template v-else>
                       {{
                         (l.payload.years ?? 1) > 1
-                          ? `${l.payload.years} 年`
-                          : '首年'
+                          ? t('{n} 年', { n: l.payload.years })
+                          : t('首年')
                       }}<template v-if="l.extra?.prices"
-                        >，续费 ¥{{
-                          money(l.extra.prices.renew)
-                        }}
-                        每年</template
+                        >{{ t('，')
+                        }}{{
+                          t('续费 ¥{price} 每年', {
+                            price: money(l.extra.prices.renew),
+                          })
+                        }}</template
                       >
                     </template>
                   </div>
@@ -545,7 +600,7 @@ onMounted(async () => {
                 <div class="dq-pk-r">
                   ¥{{ money(l.amount) }}
                   <button
-                    :aria-label="`移除 ${l.title}`"
+                    :aria-label="t('移除 {name}', { name: l.title })"
                     class="dq-x"
                     type="button"
                     @click="unpick(l)"
@@ -557,29 +612,40 @@ onMounted(async () => {
             </div>
             <div class="dq-pk-foot">
               <div class="dq-sum">
-                <span>域名合计</span><b>¥{{ money(pickedTotal) }}</b>
+                <span>{{ t('域名合计') }}</span
+                ><b>¥{{ money(pickedTotal) }}</b>
               </div>
               <RouterLink class="sc-btn sc-btn--pri dm-lg dq-go" to="/cart">
-                去结算
+                {{ t('去结算') }}
               </RouterLink>
               <div class="dm-hint">
                 <template v-if="others > 0">
-                  购物车里还有 {{ others }} 件其他商品，会一起结算。
+                  {{
+                    t('购物车里还有 {n} 件其他商品，会一起结算。', {
+                      n: others,
+                    })
+                  }}
                 </template>
                 <template v-else-if="guest">
-                  结算时要登录，登录后选持有人和 DNS。
+                  {{ t('结算时要登录，登录后选持有人和 DNS。') }}
                 </template>
-                <template v-else>年限、持有人和 DNS 在结算时选。</template>
+                <template v-else>{{
+                  t('年限、持有人和 DNS 在结算时选。')
+                }}</template>
               </div>
             </div>
           </template>
           <div v-else class="dq-pk-empty">
             <img alt="" :src="iconUrl('icons-product-4')" />
-            还没有选域名<br />在左边查到能注册的，点「加入购物车」
+            {{ t('还没有选域名') }}<br />{{
+              t('在左边查到能注册的，点「加入购物车」')
+            }}
             <div v-if="guest" class="dm-hint">
-              已有账号？<RouterLink :to="loginLocation('/domain/register')"
-                >登录</RouterLink
-              >后可以管理自己的域名。
+              {{ t('已有账号？')
+              }}<RouterLink :to="loginLocation('/domain/register')">{{
+                t('登录')
+              }}</RouterLink
+              >{{ t('后可以管理自己的域名。') }}
             </div>
           </div>
         </aside>
@@ -603,15 +669,15 @@ onMounted(async () => {
 
 .dq-modes {
   display: flex;
-  gap: 4px;
-  padding: 10px 12px 0;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
+  gap: 32px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--sc-split);
 }
 
 .dq-modes button {
-  padding: 6px 12px 8px;
+  padding: 12px 0;
   margin-bottom: -1px;
-  color: hsl(var(--muted-foreground));
+  color: var(--sc-text);
   cursor: pointer;
   background: none;
   border: 0;
@@ -619,8 +685,8 @@ onMounted(async () => {
 }
 
 .dq-modes button.on {
-  font-weight: 600;
   color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
   border-bottom-color: hsl(var(--primary));
 }
 
@@ -639,12 +705,13 @@ onMounted(async () => {
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dq-search input:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .dq-search .dm-lg {
@@ -665,7 +732,7 @@ onMounted(async () => {
 }
 
 .dq-over {
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .dq-tlds {
@@ -680,13 +747,12 @@ onMounted(async () => {
   font-size: 13px;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 99px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dq-tlds button.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
 }
 
@@ -718,10 +784,10 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   padding: 8px 16px;
-  font-size: 12px;
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted) / 45%);
-  border-top: 1px solid hsl(var(--border) / 60%);
+  font-size: 14px;
+  color: var(--sc-text-2);
+  background: var(--sc-fill);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dq-row {
@@ -730,7 +796,7 @@ onMounted(async () => {
   gap: 12px;
   align-items: center;
   padding: 12px 16px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dq-name {
@@ -756,7 +822,7 @@ onMounted(async () => {
   padding: 40px 16px 44px;
   color: hsl(var(--muted-foreground));
   text-align: center;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dq-empty img {
@@ -823,7 +889,7 @@ onMounted(async () => {
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dq-pk b {
@@ -852,12 +918,12 @@ onMounted(async () => {
 }
 
 .dq-x:hover {
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .dq-pk-foot {
   padding: 14px 16px 16px;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split);
 }
 
 .dq-sum {
@@ -871,7 +937,7 @@ onMounted(async () => {
 .dq-sum b {
   font-size: 20px;
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .dq-go {
@@ -911,6 +977,25 @@ onMounted(async () => {
   .dq-steps {
     grid-template-columns: 1fr 1fr;
     gap: 10px;
+  }
+}
+
+@media (width <= 640px) {
+  .dq-modes {
+    gap: 20px;
+    padding: 0 16px;
+  }
+
+  .dq-search {
+    flex-wrap: wrap;
+  }
+
+  .dq-search input {
+    flex-basis: 100%;
+  }
+
+  .dq-search .dm-lg {
+    flex: 1;
   }
 }
 </style>

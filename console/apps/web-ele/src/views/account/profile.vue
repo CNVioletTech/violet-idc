@@ -12,12 +12,16 @@ import {
   MEMBER_ROLE,
   updateTenant,
 } from '#/api/account';
+import { t } from '#/console/i18n';
 import { featureOn } from '#/console/site';
+import { useTabPage } from '#/console/tab-cache';
 
 /**
  * 基本信息：账号概览 + 联系资料。
  * 联系手机 / 邮箱是接收通知用的（续费提醒、工单回复发到这里），
  * 和「安全设置」里用来登录、找回密码的登录手机 / 邮箱是两回事。
+ *
+ * 下面的常量表（REAL_NAME、MEMBER_ROLE）留着中文原文，显示的地方再包一层 t()。
  */
 const loading = ref(true);
 const me = ref<Me | null>(null);
@@ -49,8 +53,10 @@ const canEdit = computed(
 );
 const roleText = computed(() =>
   role.value === 'owner'
-    ? '主账号'
-    : `子账号（${MEMBER_ROLE[role.value]?.text ?? role.value}）`,
+    ? t('主账号')
+    : t('子账号（{role}）', {
+        role: t(MEMBER_ROLE[role.value]?.text ?? role.value),
+      }),
 );
 
 const EMAIL = /^[\w.%+-]+@[\w.-]+\.[a-z]{2,}$/i;
@@ -58,33 +64,33 @@ const PHONE = /^(?:1[3-9]\d{9}|\+\d{8,15})$/;
 const problems = computed(() => ({
   email:
     form.contact_email.trim() && !EMAIL.test(form.contact_email.trim())
-      ? '邮箱格式不对'
+      ? t('邮箱格式不对')
       : '',
-  name: form.name.trim() ? '' : '名称不能为空',
+  name: form.name.trim() ? '' : t('名称不能为空'),
   phone:
     form.contact_phone.trim() &&
     !PHONE.test(form.contact_phone.replaceAll(/[\s-]/g, ''))
-      ? '手机号格式不对'
+      ? t('手机号格式不对')
       : '',
 }));
 const valid = computed(() => Object.values(problems.value).every((p) => !p));
 
-function fill(t: null | Tenant) {
-  form.name = t?.name ?? '';
-  form.contact_name = t?.contact_name ?? '';
-  form.contact_phone = t?.contact_phone ?? '';
-  form.contact_email = t?.contact_email ?? '';
+function fill(d: null | Tenant) {
+  form.name = d?.name ?? '';
+  form.contact_name = d?.contact_name ?? '';
+  form.contact_phone = d?.contact_phone ?? '';
+  form.contact_email = d?.contact_email ?? '';
 }
 
 async function load() {
   loading.value = true;
-  const [m, t, r] = await Promise.allSettled([
+  const [m, d, r] = await Promise.allSettled([
     getMe(),
     getTenant(),
     getMyRole(),
   ]);
   me.value = m.status === 'fulfilled' ? m.value : null;
-  tenant.value = t.status === 'fulfilled' ? t.value : null;
+  tenant.value = d.status === 'fulfilled' ? d.value : null;
   role.value = r.status === 'fulfilled' ? r.value : 'owner';
   fill(tenant.value);
   loading.value = false;
@@ -100,7 +106,7 @@ async function save() {
       contact_phone: form.contact_phone.replaceAll(/[\s-]/g, ''),
       name: form.name.trim(),
     });
-    ElMessage.success('资料已保存');
+    ElMessage.success(t('资料已保存'));
     tenant.value = await getTenant();
     fill(tenant.value);
   } catch {
@@ -110,40 +116,59 @@ async function save() {
   }
 }
 
+/**
+ * 切回页签时悄悄看一眼会变的两样：实名状态、自己的角色。
+ * 表单不重新填：客户可能改了一半还没保存。
+ */
+async function refresh() {
+  const [m, r] = await Promise.allSettled([getMe(), getMyRole()]);
+  if (m.status === 'fulfilled') me.value = m.value;
+  if (r.status === 'fulfilled') role.value = r.value;
+}
+
 onMounted(load);
+useTabPage(refresh);
 </script>
 
 <template>
   <div v-loading="loading" class="pg">
-    <header class="pg-head"><h1>基本信息</h1></header>
+    <header class="pg-head">
+      <h1>{{ t('基本信息') }}</h1>
+    </header>
 
     <section class="sc-card pf-top">
       <span class="pf-avatar">{{ initial }}</span>
       <div class="pf-grow">
         <div class="pf-name">{{ me?.nickname || me?.username }}</div>
         <div class="sc-muted sc-small">
-          账号 {{ me?.username }}，ID {{ me?.user_id }}，{{ roleText }}
+          {{
+            t('账号 {name}，ID {id}，{role}', {
+              id: me?.user_id ?? '',
+              name: me?.username ?? '',
+              role: roleText,
+            })
+          }}
         </div>
       </div>
       <template v-if="featureOn('realname')">
         <span :class="realName.ok ? 'st-ok' : 'st-todo'">{{
-          realName.text
+          t(realName.text)
         }}</span>
         <RouterLink
           v-if="!realName.ok"
           class="sc-btn sc-btn--sm"
           to="/account/realname"
         >
-          去实名
+          {{ t('去实名') }}
         </RouterLink>
       </template>
     </section>
 
     <section class="sc-card pg-sec">
-      <h2>联系资料</h2>
+      <h2>{{ t('联系资料') }}</h2>
       <form class="pad" @submit.prevent="save">
         <div class="fm-row">
-          <label for="pf-name">名称</label>
+          <label for="pf-name">{{ t('名称') }}</label>
           <div>
             <input
               id="pf-name"
@@ -153,11 +178,13 @@ onMounted(load);
               maxlength="60"
             />
             <p v-if="problems.name" class="fm-err">{{ problems.name }}</p>
-            <p v-else class="fm-hint">显示在订单、账单和发票抬头的默认值里。</p>
+            <p v-else class="fm-hint">
+              {{ t('显示在订单、账单和发票抬头的默认值里。') }}
+            </p>
           </div>
         </div>
         <div class="fm-row">
-          <label for="pf-contact">联系人</label>
+          <label for="pf-contact">{{ t('联系人') }}</label>
           <input
             id="pf-contact"
             v-model="form.contact_name"
@@ -167,7 +194,7 @@ onMounted(load);
           />
         </div>
         <div class="fm-row">
-          <label for="pf-phone">联系手机</label>
+          <label for="pf-phone">{{ t('联系手机') }}</label>
           <div>
             <input
               id="pf-phone"
@@ -177,11 +204,13 @@ onMounted(load);
               inputmode="tel"
             />
             <p v-if="problems.phone" class="fm-err">{{ problems.phone }}</p>
-            <p v-else class="fm-hint">到期提醒、欠费通知的短信发到这里。</p>
+            <p v-else class="fm-hint">
+              {{ t('到期提醒、欠费通知的短信发到这里。') }}
+            </p>
           </div>
         </div>
         <div class="fm-row">
-          <label for="pf-email">联系邮箱</label>
+          <label for="pf-email">{{ t('联系邮箱') }}</label>
           <div>
             <input
               id="pf-email"
@@ -192,11 +221,10 @@ onMounted(load);
             />
             <p v-if="problems.email" class="fm-err">{{ problems.email }}</p>
             <p v-else class="fm-hint">
-              账单、工单回复的邮件发到这里。登录用的手机和邮箱在
-              <RouterLink class="sc-link" to="/account/security"
-                >安全设置</RouterLink
-              >
-              里改。
+              {{ t('账单、工单回复的邮件发到这里。') }}
+              <RouterLink class="sc-link" to="/account/security">
+                {{ t('登录用的手机和邮箱在「安全设置」里改') }}
+              </RouterLink>
             </p>
           </div>
         </div>
@@ -209,9 +237,11 @@ onMounted(load);
               :disabled="saving || !valid"
               type="submit"
             >
-              保存
+              {{ t('保存') }}
             </button>
-            <p v-else class="fm-hint">你的角色不能修改资料，请联系主账号。</p>
+            <p v-else class="fm-hint">
+              {{ t('你的角色不能修改资料，请联系主账号。') }}
+            </p>
           </div>
         </div>
       </form>
@@ -222,10 +252,11 @@ onMounted(load);
 <style scoped>
 .pf-top {
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   align-items: center;
-  padding: 16px;
-  margin-bottom: 12px;
+  padding: 16px 24px;
+  margin-bottom: 16px;
 }
 
 .pf-avatar {
@@ -237,7 +268,7 @@ onMounted(load);
   font-size: 20px;
   font-weight: 600;
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 12%);
+  background: hsl(var(--primary) / 10%);
   border-radius: 50%;
 }
 
@@ -249,5 +280,16 @@ onMounted(load);
 .pf-name {
   font-size: 16px;
   font-weight: 600;
+}
+
+.pg-sec > .pad {
+  padding: 24px;
+}
+
+@media (width <= 640px) {
+  .pf-top,
+  .pg-sec > .pad {
+    padding: 16px;
+  }
 }
 </style>

@@ -5,6 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
+import { t } from '#/console/i18n';
 import { usePayPoll } from '#/console/pay-poll';
 import { wechatPay } from '#/utils/wechat-bridge';
 
@@ -17,6 +18,8 @@ import { wechatPay } from '#/utils/wechat-bridge';
  * 微信一直不回话、但查到已经到账的，照样算付完。
  * 客户取消、收银台报失败都写明，可以「重新支付」：再调起的还是这一笔（同一份调起参数），不重新下单。
  * 多久查一次见 console/pay-poll.ts（和扫码框共用）。
+ *
+ * 英文：下面几个默认文案留着中文原文，显示时再过一遍 t()；页面传进来的字过 t() 不会变。
  */
 const props = withDefaults(
   defineProps<{
@@ -63,7 +66,7 @@ const { checking, query, restart, state } = usePayPoll({
   onClosed: () => emit('closed'),
   onDone: () => emit('done'),
   onPending: () =>
-    ElMessage.info({ grouping: true, message: props.pendingText }),
+    ElMessage.info({ grouping: true, message: t(props.pendingText) }),
 });
 
 /** 收银台没开着、这笔也没关：可以再调起一次 */
@@ -119,34 +122,48 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="wb">
-    <h2 class="wb-title">微信支付</h2>
+    <h2 class="wb-title">{{ t('微信支付') }}</h2>
 
-    <p v-if="state === 'closed'" class="wb-main warn">{{ closedText }}</p>
+    <p v-if="state === 'closed'" class="wb-main warn">
+      {{ t(closedText) }}
+    </p>
     <template v-else>
       <p v-if="phase === 'opening'" class="wb-main">
-        正在打开微信收银台，请在弹出的窗口里完成付款。
+        {{ t('正在打开微信收银台，请在弹出的窗口里完成付款。') }}
       </p>
-      <p v-else-if="phase === 'confirming'" class="wb-main">支付结果确认中…</p>
+      <p v-else-if="phase === 'confirming'" class="wb-main">
+        {{ t('支付结果确认中…') }}
+      </p>
       <p v-else-if="phase === 'cancelled'" class="wb-main warn">
-        已取消支付，可以重新支付。
+        {{ t('已取消支付，可以重新支付。') }}
       </p>
       <p v-else-if="phase === 'failed'" class="wb-main warn">
-        微信收银台没有付成，可以重新支付，或者换一种支付方式。
+        {{ t('微信收银台没有付成，可以重新支付，或者换一种支付方式。') }}
       </p>
       <p v-else class="wb-main warn">
-        没有打开微信收银台。请确认是在手机微信里打开的本页，然后重新支付；也可以换一种支付方式。
+        {{
+          t(
+            '没有打开微信收银台。请确认是在手机微信里打开的本页，然后重新支付；也可以换一种支付方式。',
+          )
+        }}
       </p>
 
       <p v-if="phase === 'failed' && failure" class="wb-why sc-small">
-        微信的提示：{{ failure }}
+        {{ t('微信的提示：{text}', { text: failure }) }}
       </p>
       <p v-if="phase === 'confirming'" class="wb-line">
-        微信提示已经付款，正在等到账结果，以到账为准。
+        {{ t('微信提示已经付款，正在等到账结果，以到账为准。') }}
       </p>
       <p v-if="state === 'stale'" class="wb-state sc-small warn">
-        等了很久还没有收到结果，已经不再自动查询。付完了请点下面的按钮再查一次。
+        {{
+          t(
+            '等了很久还没有收到结果，已经不再自动查询。付完了请点下面的按钮再查一次。',
+          )
+        }}
       </p>
-      <p v-else-if="!canRetry" class="wb-state sc-small">{{ waitingText }}</p>
+      <p v-else-if="!canRetry" class="wb-state sc-small">
+        {{ t(waitingText) }}
+      </p>
     </template>
 
     <div class="wb-row">
@@ -156,7 +173,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="openCashier"
       >
-        重新支付
+        {{ t('重新支付') }}
       </button>
       <button
         v-if="state !== 'closed'"
@@ -166,7 +183,7 @@ onBeforeUnmount(() => {
         type="button"
         @click="query(true)"
       >
-        我已完成付款
+        {{ t('我已完成付款') }}
       </button>
       <slot></slot>
     </div>
@@ -190,13 +207,13 @@ onBeforeUnmount(() => {
 .wb-main {
   max-width: 420px;
   margin-top: 6px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.6;
 }
 
 .wb-main.warn {
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .wb-line {
@@ -217,7 +234,7 @@ onBeforeUnmount(() => {
 }
 
 .wb-state.warn {
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .wb-row {

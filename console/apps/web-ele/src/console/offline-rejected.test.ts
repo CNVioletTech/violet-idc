@@ -83,3 +83,23 @@ describe('offlineRejectedText：给客户看的那一句', () => {
     }
   });
 });
+
+describe('驳回提示的写法可以换（用户端传 t，英文下就是英文）', () => {
+  it('给的是带占位符的整句：付款方式、单号、原因都是参数', () => {
+    const seen: Array<[string, unknown]> = [];
+    const say = (text: string, params?: Record<string, unknown>) => {
+      seen.push([text, params]);
+      return text;
+    };
+    offlineRejectedText({ offline_payment_rejected: REJECTED, status: 0 }, say);
+    const last = seen.at(-1)!;
+    expect(last[0]).toBe(
+      '您提交的{payment}已被驳回：{reason}。可以重新付款，或联系客服。',
+    );
+    expect(Object.keys(last[1] as object).toSorted()).toEqual([
+      'payment',
+      'reason',
+    ]);
+    expect(seen.map((s) => s[0])).toContain('线下付款（{detail}）');
+  });
+});

@@ -1,3 +1,7 @@
+import type { Wording } from './pay-action';
+
+import { plainWording } from './pay-action';
+
 /**
  * 订单的「线下付款被驳回」提示（后端 2.6.0.0，对接说明 finance-frontend-api.md 2.4）。
  *
@@ -23,33 +27,52 @@ const METHOD: Record<string, string> = {
   usdt: 'USDT',
 };
 
-/** 驳回原因后面接句号：管理员自己写了句末标点的不再加一个 */
-function sentence(reason: string) {
-  const r = reason.trim().replace(/[。.．!！；;，,\s]+$/u, '');
-  return r ? `：${r}。` : '。';
-}
-
-/** 被驳回的那一笔怎么称呼：线下付款（对公转账，PAY2026…） */
-function paymentName(r: OfflineRejected) {
-  const parts = [METHOD[r.payment_method], r.payment_no].filter(Boolean);
-  return parts.length > 0 ? `线下付款（${parts.join('，')}）` : '线下付款';
+/** 驳回原因：去掉管理员自己写的句末标点（后面统一接句号） */
+function reasonOf(reason: string) {
+  return reason.trim().replace(/[。.．!！；;，,\s]+$/u, '');
 }
 
 /**
  * 给客户看的那一句；没有被驳回的线下付款（或订单不是待支付 / 已取消）返回空串。
  * 待支付：可以重新付款；已取消（没付上、超时取消了）：要重新下单。
+ *
+ * say：怎么把话写出来（console/pay-action.ts 的 Wording）。用户端的页面传 t，英文下就是英文；
+ * 不传出来的是中文原文。每一种情况都是一整句，英文可以自己调语序。
  */
 export function offlineRejectedText(
   order?: null | {
     offline_payment_rejected?: null | OfflineRejected;
     status: number;
   },
+  say: Wording = plainWording,
 ): string {
   const r = order?.offline_payment_rejected;
   if (!order || !r || typeof r !== 'object') return '';
-  const head = `您提交的${paymentName(r)}已被驳回${sentence(String(r.reason ?? ''))}`;
-  if (order.status === 0) return `${head}可以重新付款，或联系客服。`;
-  if (order.status === 2)
-    return `${head}这张订单已取消，还需要的话请重新下单，或联系客服。`;
-  return '';
+  if (order.status !== 0 && order.status !== 2) return '';
+  // 被驳回的那一笔怎么称呼：线下付款（对公转账，PAY2026…）
+  const method = METHOD[r.payment_method];
+  const parts = [method ? say(method) : '', r.payment_no].filter(Boolean);
+  const payment =
+    parts.length > 0
+      ? say('线下付款（{detail}）', { detail: parts.join(say('，')) })
+      : say('线下付款');
+  const reason = reasonOf(String(r.reason ?? ''));
+  if (order.status === 0)
+    return reason
+      ? say('您提交的{payment}已被驳回：{reason}。可以重新付款，或联系客服。', {
+          payment,
+          reason,
+        })
+      : say('您提交的{payment}已被驳回。可以重新付款，或联系客服。', {
+          payment,
+        });
+  return reason
+    ? say(
+        '您提交的{payment}已被驳回：{reason}。这张订单已取消，还需要的话请重新下单，或联系客服。',
+        { payment, reason },
+      )
+    : say(
+        '您提交的{payment}已被驳回。这张订单已取消，还需要的话请重新下单，或联系客服。',
+        { payment },
+      );
 }

@@ -1,19 +1,30 @@
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
+import { Languages } from '@vben/icons';
 import { BasicLayout, UserDropdown } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 
 import { User } from '@element-plus/icons-vue';
 
-import { t } from '#/admin/kit/i18n';
+import { locale, t } from '#/admin/kit/i18n';
 import { adminGroups } from '#/admin/menu';
 import { getCartCount } from '#/api/console';
+import { keepHeaderOnDialog } from '#/console/dialog-shift';
+import { CLIENT_LANGS, switchClientLang } from '#/console/i18n';
 import { ADMIN_HOME, ADMIN_PROFILE, isAdminMode } from '#/console/mode';
 import { loadSite, site, siteInitial } from '#/console/site';
+import { retitleTabs } from '#/console/tab-cache';
 import { useAuthStore } from '#/store';
 import LoginForm from '#/views/_core/authentication/login.vue';
 
@@ -85,15 +96,21 @@ const section = computed(() => {
     );
   }
   const top = route.matched.find((r) => r.meta?.icon && r.path !== '/overview');
-  return String(top?.meta?.title ?? '控制台');
+  // 一级菜单的标题在生成路由时已经换成当前语言（窄侧栏上的短名）
+  return String(top?.meta?.title ?? t('控制台'));
 });
+
+/** 客户端顶栏的语言按钮：点了之后会换成的那种语言 */
+const nextLang = computed(
+  () => CLIENT_LANGS.find((l) => l.key !== locale.value) ?? CLIENT_LANGS[0]!,
+);
 
 // 头像菜单只留「个人中心」，退出按钮由组件自带（与 2.4.0.0 的旧控制台一致）
 const menus = computed(() => [
   {
     handler: () => router.push(admin ? ADMIN_PROFILE : '/account/profile'),
     icon: User,
-    text: admin ? t('个人中心') : '个人中心',
+    text: t('个人中心'),
   },
 ]);
 
@@ -115,7 +132,13 @@ function refreshCart() {
 onMounted(() => {
   loadSite();
   refreshCart();
+  // 客户端刷新后页签是从浏览器里恢复的：标题按现在的语言、现在的菜单名对一遍
+  if (!admin) retitleTabs(router);
+  // 弹窗打开时顶栏不往右挪一个滚动条的宽度（console/dialog-shift.ts）。客户端、管理后台是同一个外壳，都开
+  stopHeaderFix = keepHeaderOnDialog();
 });
+let stopHeaderFix: (() => void) | undefined;
+onBeforeUnmount(() => stopHeaderFix?.());
 // 从选购页、购物车页离开时件数可能变了，换页面就重新取一次（接口很轻）
 watch(() => route.path, refreshCart);
 </script>
@@ -143,11 +166,24 @@ watch(() => route.path, refreshCart);
         <component :is="NotifyBell" />
       </template>
       <template v-else>
-        <RouterLink class="hd-link" to="/billing/overview">费用</RouterLink>
-        <RouterLink class="hd-link" to="/support/tickets">工单</RouterLink>
+        <RouterLink class="hd-link" to="/billing/overview">{{
+          t('费用')
+        }}</RouterLink>
+        <RouterLink class="hd-link" to="/support/tickets">{{
+          t('工单')
+        }}</RouterLink>
         <RouterLink class="hd-cart" to="/cart">
-          购物车<b v-if="cartCount > 0">{{ cartCount }}</b>
+          {{ t('购物车') }}<b v-if="cartCount > 0">{{ cartCount }}</b>
         </RouterLink>
+        <!-- 中英文切换（2026-12 样稿）：只在客户端这一支里，后台有自己的按钮（admin/shell/header-right.vue） -->
+        <button
+          class="hd-lang"
+          :title="nextLang.text"
+          type="button"
+          @click="switchClientLang(nextLang.key)"
+        >
+          <Languages class="size-4" />
+        </button>
       </template>
     </template>
     <template #user-dropdown>
@@ -195,7 +231,7 @@ watch(() => route.path, refreshCart);
           <rect x="1" y="9" width="6" height="6" rx="1.5" />
           <rect x="9" y="9" width="6" height="6" rx="1.5" />
         </svg>
-        全部
+        {{ t('全部') }}
       </button>
     </template>
   </BasicLayout>
@@ -295,6 +331,24 @@ watch(() => route.path, refreshCart);
   text-align: center;
   background: hsl(var(--primary));
   border-radius: 9px;
+}
+
+.hd-lang {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 4px;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.hd-lang:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
 }
 
 .hd-user {

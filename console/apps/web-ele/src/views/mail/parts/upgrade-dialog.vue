@@ -9,6 +9,7 @@ import { ElDialog } from 'element-plus';
 import { listEditions, quoteChange, upgradeMailbox } from '#/api/mail';
 import { ApiError } from '#/api/request';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { fmtDay } from '#/views/domain/parts/shared';
 
 import { boxName } from './shared';
@@ -64,7 +65,7 @@ async function loadQuote() {
       error.value =
         error_ instanceof ApiError && error_.message
           ? error_.message
-          : '报价没有取到，请稍后再试';
+          : t('报价没有取到，请稍后再试');
     }
   } finally {
     if (mine === seq) quoting.value = false;
@@ -107,24 +108,31 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="升级版本" width="560px">
+  <ElDialog v-model="open" append-to-body :title="t('升级版本')" width="560px">
     <div class="mg">
       <div class="mb-list">
         <div class="mb-list-row">
           <span>
             <b>{{ boxName(box) }}</b>
             <span class="sc-muted sc-small">
-              现在是 {{ box.edition_title }} · {{ box.users }} 用户 · 到期
-              {{ fmtDay(box.expires_at) || '未知' }}
+              {{
+                t('现在是 {edition} · {n} 用户 · 到期 {day}', {
+                  day: fmtDay(box.expires_at) || t('未知'),
+                  edition: box.edition_title,
+                  n: box.users,
+                })
+              }}
             </span>
           </span>
           <span v-if="box.prices" class="sc-muted sc-small">
-            ¥{{ money(box.prices.per_user) }} / 用户 / 年
+            {{
+              t('¥{price} / 用户 / 年', { price: money(box.prices.per_user) })
+            }}
           </span>
         </div>
       </div>
 
-      <div class="dm-label">升级到</div>
+      <div class="dm-label">{{ t('升级到') }}</div>
       <div class="dm-radios mg-radios">
         <label
           v-for="o in options"
@@ -143,13 +151,17 @@ async function submit() {
             <template v-if="o.info">
               <br />
               <span class="sc-muted sc-small">
-                ¥{{ money(o.info.prices.per_user) }} / 用户 / 年<template
-                  v-if="o.info.specs.length > 0"
-                  >，{{
+                {{
+                  t('¥{price} / 用户 / 年', {
+                    price: money(o.info.prices.per_user),
+                  })
+                }}<template v-if="o.info.specs.length > 0"
+                  >{{ t('，')
+                  }}{{
                     o.info.specs
                       .slice(0, 2)
                       .map((s) => `${s.label} ${s.value}`)
-                      .join('，')
+                      .join(t('，'))
                   }}</template
                 >
               </span>
@@ -158,43 +170,45 @@ async function submit() {
         </label>
       </div>
       <p class="dm-hint">
-        只能升级，不能降回原来的版本。升级后续费按新版本的价格。
+        {{ t('只能升级，不能降回原来的版本。升级后续费按新版本的价格。') }}
       </p>
 
       <p v-if="noDiff" class="dm-note dm-note--warn mg-note">
-        这两个版本现在没有差价，不能在线升级。请
+        {{ t('这两个版本现在没有差价，不能在线升级。请') }}
         <RouterLink to="/support/tickets" @click="open = false">
-          提交工单
+          {{ t('提交工单') }}
         </RouterLink>
-        联系客服处理。
+        {{ t('联系客服处理。') }}
       </p>
       <template v-else>
         <label class="mb-coupon">
-          <span class="dm-label">优惠券码</span>
+          <span class="dm-label">{{ t('优惠券码') }}</span>
           <input
             v-model="coupon"
             autocomplete="off"
             class="fm-input"
-            placeholder="有适用于企业邮箱的券就填，没有留空"
+            :placeholder="t('有适用于企业邮箱的券就填，没有留空')"
           />
         </label>
 
         <div class="mb-box">
           <div v-if="quote" class="dm-kv">
-            <span>每用户差价</span>
-            <span>¥{{ money(quote.unit_price) }} / 年</span>
+            <span>{{ t('每用户差价') }}</span>
+            <span>{{
+              t('¥{price} / 年', { price: money(quote.unit_price) })
+            }}</span>
           </div>
           <div v-if="quote" class="dm-kv">
-            <span>折算</span>
+            <span>{{ t('折算') }}</span>
             <span>
               {{ quote.formula
               }}<template v-if="quote.days">
-                （剩余 {{ quote.days }} 天）</template
+                {{ t('（剩余 {n} 天）', { n: quote.days }) }}</template
               >
             </span>
           </div>
           <div class="dm-kv">
-            <span>应补差价（未用券）</span>
+            <span>{{ t('应补差价（未用券）') }}</span>
             <b class="mb-total" :class="{ dim: quoting }">
               {{ quote ? `¥${money(quote.amount)}` : '—' }}
             </b>
@@ -205,14 +219,16 @@ async function submit() {
       </template>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || quoting || !quote"
           type="button"
           @click="submit"
         >
-          去支付
+          {{ t('去支付') }}
         </button>
       </div>
     </div>

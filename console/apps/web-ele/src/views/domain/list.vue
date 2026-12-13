@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Domain, DomainOverview, DomainSuffix } from '#/api/domain';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -12,7 +12,9 @@ import {
   listSuffixes,
   setAutoRenew,
 } from '#/api/domain';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
 
@@ -21,6 +23,7 @@ import RenewDialog from './parts/renew-dialog.vue';
 import {
   batchSummary,
   domainStatus,
+  dt,
   dueHint,
   fmtDay,
   manageable,
@@ -48,8 +51,9 @@ const TABS: Array<{
 ];
 
 // 从总览点「30 天内到期」等进来时地址里带着 ?status=，直接落在那个页签上
-const wanted = String(useRoute().query.status ?? '');
-const tab = ref(TABS.some((t) => t.status === wanted) ? wanted : '');
+const route = useRoute();
+const wanted = String(route.query.status ?? '');
+const tab = ref(TABS.some((x) => x.status === wanted) ? wanted : '');
 const keyword = ref('');
 const suffix = ref('');
 const autoRenew = ref<'0' | '1' | ''>('');
@@ -58,15 +62,15 @@ const suffixes = ref<DomainSuffix[]>([]);
 const selected = ref<Set<number>>(new Set());
 const busy = ref(false);
 
-const { limit, load, loading, page, reset, rows, total } = usePaged<Domain>(
-  (p, l) =>
+const { limit, load, loading, page, refresh, reset, rows, total } =
+  usePaged<Domain>((p, l) =>
     listDomains(p, l, {
       auto_renew: autoRenew.value,
       keyword: keyword.value.trim(),
       status: tab.value,
       suffix: suffix.value,
     }),
-);
+  );
 
 const filtered = computed(
   () =>
@@ -137,8 +141,10 @@ async function switchAuto(list: Domain[], enabled: boolean) {
   if (todo.length === 0) {
     ElMessage.info(
       list.length === 1
-        ? '这个域名现在的状态不能设置自动续费'
-        : `选中的域名都已经${enabled ? '开' : '关'}着，或者状态不能设置`,
+        ? t('这个域名现在的状态不能设置自动续费')
+        : enabled
+          ? t('选中的域名都已经开着，或者状态不能设置')
+          : t('选中的域名都已经关着，或者状态不能设置'),
     );
     return;
   }
@@ -146,12 +152,17 @@ async function switchAuto(list: Domain[], enabled: boolean) {
     try {
       await ElMessageBox.confirm(
         enabled
-          ? `给 ${todo.length} 个域名开自动续费？到期前会自动续 1 年，从余额扣款；余额不够时不会续，会发提醒。`
-          : `关掉 ${todo.length} 个域名的自动续费？关掉后到期要自己续费。`,
-        enabled ? '开自动续费' : '关自动续费',
+          ? t(
+              '给 {n} 个域名开自动续费？到期前会自动续 1 年，从余额扣款；余额不够时不会续，会发提醒。',
+              { n: todo.length },
+            )
+          : t('关掉 {n} 个域名的自动续费？关掉后到期要自己续费。', {
+              n: todo.length,
+            }),
+        enabled ? t('开自动续费') : t('关自动续费'),
         {
-          cancelButtonText: '取消',
-          confirmButtonText: enabled ? '开启' : '关闭',
+          cancelButtonText: t('取消'),
+          confirmButtonText: enabled ? t('开启') : t('关闭'),
           type: 'warning',
         },
       );
@@ -167,7 +178,7 @@ async function switchAuto(list: Domain[], enabled: boolean) {
     );
     const sum = batchSummary(
       results,
-      enabled ? '已开自动续费' : '已关自动续费',
+      enabled ? t('已开自动续费') : t('已关自动续费'),
     );
     ElMessage[sum.failed > 0 ? 'warning' : 'success'](sum.text);
     await reload();
@@ -177,6 +188,32 @@ async function switchAuto(list: Domain[], enabled: boolean) {
     busy.value = false;
   }
 }
+
+/**
+ * 页签缓存（console/tab-cache.ts）：切回来时悄悄重取当前页和页签上的数量，筛选、页码、勾选都不动。
+ * 从总览点「30 天内到期」这类链接进来时地址带着 ?status=：页面已经缓存着的话不会重新打开，
+ * 所以看着地址落到那个页签上；地址是别的页签的（这一页正被缓存着）不理。
+ */
+const { isMine } = useTabPage(() => {
+  refresh();
+  getDomainOverview()
+    .then((o) => (overview.value = o))
+    .catch(() => {});
+});
+watch(
+  () => route.query.status,
+  (s) => {
+    if (!isMine() || s === undefined) return;
+    const next = String(s);
+    if (next !== tab.value && TABS.some((x) => x.status === next)) pick(next);
+  },
+);
+
+// 切到别的页签时把弹窗收起来（弹窗挂在页面外面，不关会盖在别的页面上）
+onDeactivated(() => {
+  renewOpen.value = false;
+  nsOpen.value = false;
+});
 
 onMounted(() => {
   reload();
@@ -189,63 +226,68 @@ onMounted(() => {
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>域名列表</h1>
-      <span class="sc-muted sc-small">域名</span>
+      <h1>{{ t('域名列表') }}</h1>
+      <span class="sc-muted sc-small">{{ t('域名') }}</span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="reload">刷新</button>
-      <RouterLink class="sc-btn" to="/domain/transfer">域名转入</RouterLink>
+      <button class="sc-btn" type="button" @click="reload">
+        {{ t('刷新') }}
+      </button>
+      <RouterLink class="sc-btn" to="/domain/transfer">{{
+        t('域名转入')
+      }}</RouterLink>
       <RouterLink class="sc-btn sc-btn--pri" to="/domain/register">
-        注册域名
+        {{ t('注册域名') }}
       </RouterLink>
     </header>
 
     <section v-loading="loading" class="sc-card pg-card">
       <div class="pg-tabs dl-tabs" role="tablist">
         <button
-          v-for="t in TABS"
-          :key="t.status"
-          :aria-selected="tab === t.status"
-          :class="{ on: tab === t.status }"
+          v-for="tb in TABS"
+          :key="tb.status"
+          :aria-selected="tab === tb.status"
+          :class="{ on: tab === tb.status }"
           role="tab"
           type="button"
-          @click="pick(t.status)"
+          @click="pick(tb.status)"
         >
-          {{ t.text }}<b v-if="t.count && overview">{{ overview[t.count] }}</b>
+          {{ t(tb.text)
+          }}<b v-if="tb.count && overview">{{ overview[tb.count] }}</b>
         </button>
       </div>
 
       <div class="dm-bar">
         <input
           v-model="keyword"
-          aria-label="搜索域名"
+          :aria-label="t('搜索域名')"
           class="dm-search"
-          placeholder="按域名搜索，回车确认"
+          :placeholder="t('按域名搜索，回车确认')"
           @keyup.enter="refilter"
         />
         <select
           v-model="suffix"
-          aria-label="按后缀筛选"
+          :aria-label="t('按后缀筛选')"
           class="dm-select"
           @change="refilter"
         >
-          <option value="">全部后缀</option>
+          <option value="">{{ t('全部后缀') }}</option>
           <option v-for="s in suffixes" :key="s.suffix" :value="s.suffix">
             {{ s.suffix }}
           </option>
         </select>
         <select
           v-model="autoRenew"
-          aria-label="按自动续费筛选"
+          :aria-label="t('按自动续费筛选')"
           class="dm-select"
           @change="refilter"
         >
-          <option value="">自动续费：全部</option>
-          <option value="1">已开自动续费</option>
-          <option value="0">没开自动续费</option>
+          <option value="">{{ t('自动续费：全部') }}</option>
+          <option value="1">{{ t('已开自动续费') }}</option>
+          <option value="0">{{ t('没开自动续费') }}</option>
         </select>
         <span class="sp"></span>
         <span v-if="selected.size > 0" class="sc-muted sc-small">
-          已选 {{ selected.size }} 个
+          {{ t('已选 {n} 个', { n: selected.size }) }}
         </span>
         <button
           class="sc-btn sc-btn--sm"
@@ -253,7 +295,7 @@ onMounted(() => {
           type="button"
           @click="openRenew(picked)"
         >
-          续费
+          {{ t('续费') }}
         </button>
         <button
           class="sc-btn sc-btn--sm"
@@ -261,7 +303,7 @@ onMounted(() => {
           type="button"
           @click="openNs(picked)"
         >
-          改 DNS
+          {{ t('改 DNS') }}
         </button>
         <button
           class="sc-btn sc-btn--sm"
@@ -269,7 +311,7 @@ onMounted(() => {
           type="button"
           @click="switchAuto(picked, true)"
         >
-          开自动续费
+          {{ t('开自动续费') }}
         </button>
         <button
           class="sc-btn sc-btn--sm"
@@ -277,17 +319,17 @@ onMounted(() => {
           type="button"
           @click="switchAuto(picked, false)"
         >
-          关自动续费
+          {{ t('关自动续费') }}
         </button>
       </div>
 
       <div v-if="rows.length > 0" class="pg-scroll">
-        <table class="sc-table dl-table">
+        <table class="sc-table sc-cards dl-table">
           <thead>
             <tr>
               <th class="dm-check-col">
                 <input
-                  aria-label="全选这一页"
+                  :aria-label="t('全选这一页')"
                   :checked="allChecked"
                   type="checkbox"
                   @change="
@@ -295,13 +337,13 @@ onMounted(() => {
                   "
                 />
               </th>
-              <th>域名</th>
-              <th>状态</th>
-              <th>到期时间</th>
-              <th>自动续费</th>
-              <th>DNS 服务器</th>
-              <th>持有人</th>
-              <th class="is-right">操作</th>
+              <th>{{ dt('域名') }}</th>
+              <th>{{ t('状态') }}</th>
+              <th>{{ t('到期时间') }}</th>
+              <th>{{ t('自动续费') }}</th>
+              <th>{{ t('DNS 服务器') }}</th>
+              <th>{{ t('持有人') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -312,7 +354,7 @@ onMounted(() => {
             >
               <td class="dm-check-col">
                 <input
-                  :aria-label="`选择 ${d.unicode_name}`"
+                  :aria-label="t('选择 {name}', { name: d.unicode_name })"
                   :checked="selected.has(d.id)"
                   type="checkbox"
                   @change="
@@ -320,36 +362,42 @@ onMounted(() => {
                   "
                 />
               </td>
-              <td>
+              <td class="c-main">
                 <RouterLink class="dm-name" :to="`/domain/list/${d.id}`">
                   {{ d.unicode_name }}
                 </RouterLink>
                 <div class="sc-muted sc-small">
-                  {{ d.source === 'transfer' ? '转入' : '注册'
-                  }}<template v-if="d.registered_at"
-                    >于 {{ fmtDay(d.registered_at) }}</template
-                  >
+                  <template v-if="d.registered_at">
+                    {{
+                      d.source === 'transfer'
+                        ? t('转入于 {date}', { date: fmtDay(d.registered_at) })
+                        : t('注册于 {date}', { date: fmtDay(d.registered_at) })
+                    }}
+                  </template>
+                  <template v-else>
+                    {{ d.source === 'transfer' ? t('转入') : dt('注册') }}
+                  </template>
                 </div>
               </td>
-              <td>
+              <td class="c-state">
                 <span
                   class="sc-tag"
                   :class="`sc-tag--${domainStatus(d.status).kind}`"
                 >
-                  {{ domainStatus(d.status).text }}
+                  {{ t(domainStatus(d.status).text) }}
                 </span>
               </td>
-              <td>
-                {{ fmtDay(d.expires_at) || '—' }}
+              <td :data-label="t('到期时间')">
+                <span>{{ fmtDay(d.expires_at) || '—' }}</span>
                 <div v-if="dueHint(d)">
                   <span class="sc-hint" :class="`sc-hint--${dueHint(d)!.kind}`">
                     {{ dueHint(d)!.text }}
                   </span>
                 </div>
               </td>
-              <td>
+              <td :data-label="t('自动续费')">
                 <button
-                  :aria-label="`${d.unicode_name} 的自动续费`"
+                  :aria-label="t('{name} 的自动续费', { name: d.unicode_name })"
                   :aria-pressed="d.auto_renew"
                   class="sc-switch"
                   :class="{ on: d.auto_renew }"
@@ -358,27 +406,29 @@ onMounted(() => {
                   @click="switchAuto([d], !d.auto_renew)"
                 ></button>
               </td>
-              <td>
+              <td :data-label="t('DNS 服务器')">
                 <template v-if="d.dns_mode === 'custom'">
                   <span class="sc-mono">{{ d.name_servers?.[0] }}</span>
                   <div
                     v-if="(d.name_servers?.length ?? 0) > 1"
                     class="sc-muted sc-small"
                   >
-                    等 {{ d.name_servers.length }} 个
+                    {{ t('等 {n} 个', { n: d.name_servers.length }) }}
                   </div>
                 </template>
-                <span v-else class="sc-muted">注册商默认</span>
+                <span v-else class="sc-muted">{{ t('注册商默认') }}</span>
               </td>
-              <td>{{ d.contact_owner || '—' }}</td>
-              <td>
+              <td :data-label="t('持有人')">
+                <span>{{ d.contact_owner || '—' }}</span>
+              </td>
+              <td class="c-ops">
                 <div class="pg-acts">
                   <RouterLink
                     v-if="d.status === 'redemption'"
                     class="sc-link"
                     :to="`/domain/list/${d.id}`"
                   >
-                    赎回
+                    {{ t('赎回') }}
                   </RouterLink>
                   <button
                     v-else
@@ -387,7 +437,7 @@ onMounted(() => {
                     type="button"
                     @click="openRenew([d])"
                   >
-                    续费
+                    {{ t('续费') }}
                   </button>
                   <button
                     class="sc-link"
@@ -397,10 +447,10 @@ onMounted(() => {
                     type="button"
                     @click="openNs([d])"
                   >
-                    改 DNS
+                    {{ t('改 DNS') }}
                   </button>
                   <RouterLink class="sc-link" :to="`/domain/list/${d.id}`">
-                    管理
+                    {{ t('管理') }}
                   </RouterLink>
                 </div>
               </td>
@@ -412,15 +462,17 @@ onMounted(() => {
       <div v-else-if="!loading" class="pg-empty">
         <template v-if="!filtered">
           <img alt="" :src="iconUrl('icons-product-4')" />
-          <p>还没有域名</p>
+          <p>{{ t('还没有域名') }}</p>
           <p class="sc-small">
-            注册或转入的域名会出现在这里，可以续费、改 DNS、设置解析。
+            {{
+              t('注册或转入的域名会出现在这里，可以续费、改 DNS、设置解析。')
+            }}
           </p>
           <RouterLink class="sc-btn sc-btn--pri" to="/domain/register">
-            注册域名
+            {{ t('注册域名') }}
           </RouterLink>
         </template>
-        <template v-else>这个筛选下没有域名。</template>
+        <template v-else>{{ t('这个筛选下没有域名。') }}</template>
       </div>
 
       <Pager v-model:page="page" :limit="limit" :total="total" />
@@ -439,5 +491,33 @@ onMounted(() => {
 
 .dl-table {
   min-width: 980px;
+}
+
+@media (width <= 640px) {
+  /* 卡片里：勾选框在左上角，域名往右让一点；开关不被拉成一整行宽 */
+  .dl-table td.dm-check-col {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    width: auto;
+    padding: 0;
+  }
+
+  .dl-table td.c-main {
+    padding-left: 28px;
+  }
+
+  /* 「DNS 服务器」五个字加空格，小标题列放宽一点不折行 */
+  .dl-table {
+    --sc-cards-label: 6.5em;
+  }
+
+  .dl-table td .sc-switch {
+    justify-self: start;
+  }
+
+  .dl-bar-n {
+    flex-basis: 100%;
+  }
 }
 </style>

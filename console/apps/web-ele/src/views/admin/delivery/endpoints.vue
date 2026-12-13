@@ -84,7 +84,7 @@ const HEALTH: Record<
   { text: string; type: 'danger' | 'info' | 'success' | 'warning' }
 > = {
   error: { text: '失败', type: 'danger' },
-  ok: { text: '正常', type: 'success' },
+  ok: { text: '探测:正常', type: 'success' },
   timeout: { text: '超时', type: 'danger' },
   unknown: { text: '未探测', type: 'info' },
   unsupported: { text: '不支持探测', type: 'info' },

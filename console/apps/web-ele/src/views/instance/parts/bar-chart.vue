@@ -1,5 +1,7 @@
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+
+import { t } from '#/console/i18n';
 
 import { niceTicks } from './shared';
 
@@ -28,36 +30,64 @@ const ticks = computed(() =>
 const top = computed(() => ticks.value.at(-1) || 1);
 const pct = (v: number) =>
   `${Math.max(0, Math.min(100, (Math.max(0, v) / top.value) * 100))}%`;
-/** 天数多时隔几个写一个日期，最后一个总写 */
+/**
+ * 点（手机上是按）一根柱子，把它的说明（title）写在图的上沿；再点一下或点别的柱子换掉 / 收起。
+ * 鼠标停上去的浏览器提示手机上出不来，原来手机上只看得到最高那天和今天的数。
+ */
+const picked = ref(-1);
+function pick(i: number) {
+  if (!props.items[i]?.title) return;
+  picked.value = picked.value === i ? -1 : i;
+}
+watch(
+  () => props.items,
+  () => {
+    picked.value = -1;
+  },
+);
+
+/**
+ * 天数多时隔几个写一个日期，最后一个总写。最后一个带着「今天」比别的长、往左伸（见样式），
+ * 所以隔着写的时候紧挨在它前面的那一个不写，免得两个日期叠在一起（手机上会）。
+ */
 const every = computed(() => Math.max(1, Math.ceil(props.items.length / 12)));
-const showLabel = (i: number) =>
-  i % every.value === 0 || i === props.items.length - 1;
+function showLabel(i: number) {
+  const last = props.items.length - 1;
+  if (i === last) return true;
+  if (i % every.value !== 0) return false;
+  return every.value === 1 || last - i > every.value * 1.5;
+}
 </script>
 
 <template>
   <div v-if="items.length > 0" class="bc">
     <div class="bc-y" aria-hidden="true">
       <div class="bc-y-in">
-        <span v-for="t in ticks" :key="t" :style="{ bottom: pct(t) }">
-          {{ t }}<template v-if="t === top && unit"> {{ unit }}</template>
+        <span v-for="v in ticks" :key="v" :style="{ bottom: pct(v) }">
+          {{ v }}<template v-if="v === top && unit"> {{ unit }}</template>
         </span>
       </div>
     </div>
     <div class="bc-main">
       <div class="bc-plot">
+        <div v-if="items[picked]?.title" class="bc-pick">
+          {{ items[picked]!.title }}
+        </div>
         <div class="bc-area">
           <i
-            v-for="t in ticks"
-            :key="`g${t}`"
+            v-for="v in ticks"
+            :key="`g${v}`"
             aria-hidden="true"
             class="bc-grid"
-            :style="{ bottom: pct(t) }"
+            :style="{ bottom: pct(v) }"
           ></i>
           <div
             v-for="(b, i) in items"
             :key="i"
             class="bc-col"
+            :class="{ 'is-picked': picked === i }"
             :title="b.title || undefined"
+            @click="pick(i)"
           >
             <div
               class="bc-bar"
@@ -70,13 +100,13 @@ const showLabel = (i: number) =>
         </div>
       </div>
       <div class="bc-x">
-        <span v-for="(b, i) in items" :key="i">{{
-          showLabel(i) ? b.label : ''
-        }}</span>
+        <span v-for="(b, i) in items" :key="i"
+          ><em>{{ showLabel(i) ? b.label : '' }}</em></span
+        >
       </div>
     </div>
   </div>
-  <div v-else class="bc-empty">暂时没有数据</div>
+  <div v-else class="bc-empty">{{ t('暂时没有数据') }}</div>
 </template>
 
 <style scoped>
@@ -122,10 +152,11 @@ const showLabel = (i: number) =>
 }
 
 .bc-plot {
+  position: relative;
   flex: 1;
   min-height: 0;
   padding-top: 18px;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid #f0f0f0;
 }
 
 .bc-area {
@@ -141,7 +172,7 @@ const showLabel = (i: number) =>
   right: 0;
   left: 0;
   height: 1px;
-  background: hsl(var(--border) / 70%);
+  background: #f0f0f0;
 }
 
 .bc-col {
@@ -160,7 +191,29 @@ const showLabel = (i: number) =>
   max-width: 48px;
   min-height: 1px;
   background: hsl(var(--primary));
-  border-radius: 3px 3px 0 0;
+  border-radius: 2px 2px 0 0;
+}
+
+.bc-col.is-picked .bc-bar {
+  outline: 2px solid hsl(var(--primary) / 35%);
+  outline-offset: 1px;
+}
+
+/* 点中的那一天的说明：盖在图的上沿（柱顶小字那一行），一行放不下就折行 */
+.bc-pick {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  padding: 2px 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: hsl(var(--foreground));
+  text-align: center;
+  background: hsl(var(--background) / 92%);
+  border: 1px solid #f0f0f0;
+  border-radius: 2px;
 }
 
 .bc-bar.is-dim {
@@ -191,6 +244,24 @@ const showLabel = (i: number) =>
   overflow: visible;
   text-align: center;
   white-space: nowrap;
+}
+
+.bc-x em {
+  font-style: normal;
+}
+
+/*
+ * 最后一个日期（「12-13 今天」）比一根柱子宽时往左边伸，不伸出卡片右边（手机上会被切掉）；
+ * 放得下时照旧居中（两边 auto 的外边距在放不下时归零，这时按靠右排）。
+ */
+.bc-x span:last-child {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.bc-x span:last-child em {
+  flex: none;
+  margin: 0 auto;
 }
 
 .bc-empty {

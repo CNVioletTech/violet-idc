@@ -12,11 +12,11 @@
   align-items: center;
   padding: 14px 16px;
   background: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split);
 }
 
 .dm-head h1 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -33,11 +33,12 @@
 /* 只启用了测试注册商时的小标记 */
 .dm-test {
   padding: 0 6px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 3px;
+  color: var(--sc-warn);
+  background: var(--sc-warn-bg);
+  border: 1px solid var(--sc-warn-bd);
+  border-radius: var(--sc-radius);
 }
 
 .dm-page {
@@ -50,22 +51,22 @@
 .dm-two {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 12px;
+  gap: 16px;
   align-items: start;
 }
 
 .dm-sec {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
-/* 卡片标题：14px 加粗，右边可以带一句小字或链接 */
+/* 卡片标题：16px 加粗，右边可以带一句小字或链接 */
 .dm-h2 {
   display: flex;
   gap: 12px;
   align-items: baseline;
   justify-content: space-between;
-  padding: 14px 16px 0;
-  font-size: 14px;
+  padding: 16px 16px 0;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -99,32 +100,34 @@
   font-size: 15px;
 }
 
-/* 提示条 */
+/* 提示条：和公共的 sc-alert 一个样子（Ant Design 的 Alert），正文色、浅底、细边 */
 .dm-note {
-  padding: 10px 12px;
-  font-size: 13px;
-  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--sc-text);
+  border: 1px solid transparent;
+  border-radius: var(--sc-radius);
 }
 
 .dm-note--warn {
-  color: #b4540a;
-  background: #fdf1e3;
+  background: #fffbe6;
+  border-color: #ffe58f;
 }
 
 .dm-note--info {
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
 }
 
 .dm-note--bad {
-  color: #c62f2f;
-  background: #fdecec;
+  background: var(--sc-err-bg);
+  border-color: var(--sc-err-bd);
 }
 
 .dm-note a,
 .dm-note button {
-  color: inherit;
-  text-decoration: underline;
+  color: hsl(var(--primary));
 }
 
 .dm-hint {
@@ -136,38 +139,44 @@
 /* 方角的小标签：可以注册 / 已被注册 */
 .dm-badge {
   display: inline-block;
-  padding: 1px 8px;
+  padding: 0 7px;
   font-size: 12px;
+  line-height: 20px;
   white-space: nowrap;
-  border-radius: 3px;
+  border: 1px solid transparent;
+  border-radius: var(--sc-radius);
 }
 
 .dm-badge--ok {
-  color: #18794e;
-  background: #e8f5ee;
+  color: var(--sc-ok);
+  background: var(--sc-ok-bg);
+  border-color: var(--sc-ok-bd);
 }
 
 .dm-badge--no {
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted));
+  color: var(--sc-text-2);
+  background: var(--sc-fill);
+  border-color: var(--sc-line);
 }
 
 .dm-badge--warn {
-  color: #b4540a;
-  background: #fdf1e3;
+  color: var(--sc-warn);
+  background: var(--sc-warn-bg);
+  border-color: var(--sc-warn-bd);
 }
 
 /* 行内的类型标记：域名 */
 .dm-kind {
   padding: 0 6px;
   margin-right: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 18px;
   color: hsl(var(--primary));
   white-space: nowrap;
-  background: hsl(var(--primary) / 9%);
-  border-radius: 3px;
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius);
 }
 
 /* 可选卡片：持有人模板、DNS 方式 */
@@ -184,19 +193,18 @@
   align-items: flex-start;
   padding: 10px 12px;
   cursor: pointer;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dm-radio.on {
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
 }
 
 .dm-radio.off {
   color: hsl(var(--muted-foreground));
   cursor: not-allowed;
-  background: hsl(var(--muted) / 45%);
+  background: #f5f5f5;
 }
 
 .dm-radio input {
@@ -214,8 +222,8 @@
 
 .dm-label {
   margin: 14px 0 6px;
-  font-size: 12px;
-  color: hsl(var(--muted-foreground));
+  font-size: 14px;
+  color: var(--sc-text);
 }
 
 .dm-label:first-child {
@@ -245,12 +253,13 @@
   resize: vertical;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dm-area:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .dm-select {
@@ -261,12 +270,13 @@
   cursor: pointer;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dm-select:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 /* 列表上方的筛选条 */
@@ -275,7 +285,7 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  padding: 12px;
+  padding: 16px 24px;
 }
 
 .dm-bar .sp {
@@ -290,22 +300,28 @@
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .dm-search:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .dm-name {
-  font-weight: 600;
+  font-weight: 500;
   color: hsl(var(--foreground));
   word-break: break-all;
 }
 
-a.dm-name:hover {
+/* 能点进详情的域名：主色链接（和实例列表的名称一样） */
+a.dm-name {
   color: hsl(var(--primary));
+}
+
+a.dm-name:hover {
+  color: hsl(var(--primary) / 80%);
 }
 
 .dm-check-col {
@@ -325,8 +341,8 @@ a.dm-name:hover {
   align-items: baseline;
   justify-content: space-between;
   padding: 8px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  font-size: 14px;
+  border-top: 1px solid var(--sc-split);
 }
 
 .dm-kv:first-child {
@@ -346,7 +362,7 @@ a.dm-name:hover {
 
 .dm-money {
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 /* 弹窗里的按钮行 */
@@ -369,7 +385,23 @@ a.dm-name:hover {
 
 @media (width <= 640px) {
   .dm-page {
-    padding: 12px;
+    padding: 8px;
+  }
+
+  .dm-two {
+    gap: 8px;
+  }
+
+  .dm-sec {
+    margin-bottom: 8px;
+  }
+
+  .dm-bar {
+    padding: 12px 16px;
+  }
+
+  .dm-search {
+    width: 100%;
   }
 
   /* 标题右边的说明太长时换到标题下面，不把标题挤成一个字一行 */

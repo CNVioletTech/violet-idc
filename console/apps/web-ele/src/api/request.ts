@@ -102,7 +102,8 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
   client.addRequestInterceptor({
     fulfilled: async (config) => {
       config.headers['X-Requested-With'] = 'XMLHttpRequest';
-      // 后端只有 zh / en 两套文案。客户端固定中文；管理后台切成英文时后端的提示也回英文
+      // 后端只有 zh / en 两套文案，按这个请求头回提示。界面切成英文时（管理后台、客户端都是同一个 locale，
+      // 各记各的，见 admin/kit/i18n.ts、console/i18n.ts）后端的提示也回英文
       config.headers['Accept-Language'] =
         adminLocale.value === 'en' ? 'en' : 'zh';
       return config;

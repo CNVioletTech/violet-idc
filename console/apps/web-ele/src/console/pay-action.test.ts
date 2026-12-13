@@ -391,3 +391,24 @@ describe('payStep：微信里要换到浏览器付 pay_mode=open_in_browser（�
     });
   });
 });
+
+describe('scanGuide 的写法可以换（用户端传 t，英文下就是英文）', () => {
+  // 假的翻译函数：把整句和参数原样记下来，看得出给的是「带占位符的整句」而不是拼好的半句
+  const say = (text: string, params?: Record<string, unknown>) =>
+    params ? `<${text}|${Object.values(params).join(',')}>` : `<${text}>`;
+
+  it('应用名、标题、说明都过这个函数，说明是带 {name} 的整句', () => {
+    const g = scanGuide('wechat', false, false, false, say);
+    expect(g.title).toBe('<{name}扫码支付|<微信>>');
+    expect(g.lines).toEqual([
+      '<打开手机{name}，用「扫一扫」扫上面的二维码完成付款。|<微信>>',
+    ]);
+  });
+
+  it('不传时和原来一字不差', () => {
+    expect(scanGuide('alipay', false).lines).toEqual([
+      '打开手机支付宝，用「扫一扫」扫上面的二维码完成付款。',
+    ]);
+    expect(scanGuide('', false).title).toBe('扫码支付');
+  });
+});

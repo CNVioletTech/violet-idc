@@ -15,11 +15,14 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   ref,
   watch,
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+
+import { useTabbarStore } from '@vben/stores';
 
 import { ElMessage, ElMessageBox } from 'element-plus';
 
@@ -43,13 +46,16 @@ import {
   setCustomerNote,
   terminateInstance,
 } from '#/api/instance';
+import { t } from '#/console/i18n';
 import { groupIconUrl, iconUrl, useLine } from '#/console/lines';
 import { clientGroups } from '#/console/menu-custom';
 import { placeText } from '#/console/route-text';
 import { featureOn } from '#/console/site';
+import { useTabPage } from '#/console/tab-cache';
 import ChangeDialog from '#/views/billing/parts/change-dialog.vue';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
 
+import { actorOf } from './activity-text';
 import ActionRunner from './parts/action-runner.vue';
 import BarChart from './parts/bar-chart.vue';
 import BillTab from './parts/bill-tab.vue';
@@ -96,6 +102,10 @@ import TransferDialog from './parts/transfer-dialog.vue';
  * 没迁的页签先放一句说明，按钮先不摆，免得点了没反应。
  *
  * 按钮和页签都按驱动能力显示：驱动不支持的（比如证书类没有电源）不出现。
+ *
+ * 文案走 t('中文原文')（console/i18n.ts，英文词条在 console/lang/en-instance.ts）：
+ * 常量表（页签名、时间段、POWER_TEXT、STATE_TEXT、RESCUE_TIP）留着中文原文，显示的地方再包一层 t()；
+ * parts/shared.ts 里拼句子的函数（剩余天数、规格、同步中、操作名……）把 t 传进去，拿回来的就是当前语言的整句。
  */
 type Tab =
   | 'bill'
@@ -109,7 +119,14 @@ type Tab =
 
 const route = useRoute();
 const router = useRouter();
-const id = computed(() => Number(route.params.id));
+/**
+ * 这一页是哪台实例：页面打开时地址上的那个，之后不跟着地址变。
+ * 页签按路径分，一个页面实例一辈子对应一台；页签缓存着这一页时（客户在看别的页签）全局地址会变成别的页面的，
+ * 跟着变的话定时刷新、切回来的刷新都会取错实例。
+ */
+const ownId = Number(route.params.id);
+const ownPath = route.path;
+const id = computed(() => ownId);
 
 const loading = ref(true);
 const missing = ref(false);
@@ -148,28 +165,55 @@ const usable = computed(() => inst.value?.status === 1);
 /** 已暂停时后端给的原因（写给客户看的话）；没有就是空串，见 suspendReason */
 const whySuspended = computed(() => suspendReason(inst.value));
 /** 本地已恢复 / 已变配、上游还没同步好时的「同步中」；没有是 null，见 syncPending */
-const syncing = computed(() => syncPending(inst.value));
+const syncing = computed(() => syncPending(inst.value, t));
 /** 到期卡上常显的剩余天数（#110 A5） */
-const hint = computed(() => (inst.value ? remainHint(inst.value) : null));
+const hint = computed(() => (inst.value ? remainHint(inst.value, t) : null));
 /**
  * 规格：实例规格里认得出就用它；认不出（#110 G2，老魔方财务的规格键是上游配置项 id）用主机信息里渠道回报的
  * cpu / memory_mb / disk_gb；都没有，大字退回商品名、「规格」写「见商品」
  */
-const fromHost = computed(() => hostSpec(host.value?.raw));
+const fromHost = computed(() => hostSpec(host.value?.raw, t));
 const spec = computed(
-  () => specSummary(inst.value?.specs ?? null) || fromHost.value.summary,
+  () => specSummary(inst.value?.specs ?? null, t) || fromHost.value.summary,
 );
 const specMore = computed(
-  () => specDetail(inst.value?.specs ?? null) || fromHost.value.detail,
+  () => specDetail(inst.value?.specs ?? null, t) || fromHost.value.detail,
 );
 /**
  * 规格补全（#110 A4）：快照 / 备份额度、IP 数、网络类型、流量额度，有就显示。
  * 快照 / 备份额度只在驱动的快照 / 备份能力开着时显示（能力关了页签都没有）
  */
 const extras = computed(() =>
-  specExtras(inst.value?.specs, host.value?.raw?.specs, caps.value),
+  specExtras(inst.value?.specs, host.value?.raw?.specs, caps.value, t),
 );
 const extrasItems = computed(() => specExtrasItems(extras.value));
+/** 计费方式那一句：「包年包月 按月」，两段各自过词表 */
+const billingText = (unknown = '') => {
+  const it = inst.value;
+  if (!it) return '';
+  const type = BILLING_TYPE[it.billing_type];
+  const cycle = it.billing_type === 1 ? CYCLE[it.billing_cycle] : '';
+  return [type ? t(type) : unknown, cycle ? t(cycle) : '']
+    .filter(Boolean)
+    .join(' ');
+};
+
+/**
+ * 多页签开着时，把这一页的页签标题换成实例名（不然开几台都叫「实例详情」分不清）。
+ * 页签栏关着时仓库里没有这一页的页签，setTabTitle 找不到就什么都不做；
+ * 没有名字不设；取仓库出错（比如单测里没装 pinia）也不影响页面。
+ */
+function nameTab(name?: string) {
+  // 地址已经是别的页面的了（这一页被页签缓存着）：不设，不然会把别的页签改了名
+  if (!name || route.path !== ownPath) return;
+  try {
+    const tabs = useTabbarStore();
+    tabs.setUpdateTime();
+    void tabs.setTabTitle(route, name);
+  } catch {
+    /* 页签标题只是锦上添花 */
+  }
+}
 
 const TABS = computed(() => {
   const c = caps.value;
@@ -202,9 +246,9 @@ const heroIcon = computed(() =>
 
 /** 点过的页签才加载内容：快照、防火墙这些每个都要向上游取数据，没必要一进详情全拉一遍 */
 const visited = ref<Set<Tab>>(new Set(['overview']));
-watch(tab, (t) => {
-  if (!visited.value.has(t)) visited.value = new Set(visited.value).add(t);
-  if (t === 'monitor') loadDaily();
+watch(tab, (k) => {
+  if (!visited.value.has(k)) visited.value = new Set(visited.value).add(k);
+  if (k === 'monitor') loadDaily();
 });
 
 /** 页签里做了操作（建快照、重装等）之后，刷新操作记录和电源状态 */
@@ -224,7 +268,8 @@ const pwdLoading = ref(false);
 const loginBlk = ref<HTMLElement>();
 const loginHl = ref(false);
 async function focusLogin() {
-  if (route.query.login !== '1') return;
+  // 只认自己地址上的 ?login=1：这一页被页签缓存着、在后台重新取数时，地址是别的页面的
+  if (route.path !== ownPath || route.query.login !== '1') return;
   await nextTick();
   if (!loginBlk.value) return;
   loginBlk.value.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -247,7 +292,7 @@ async function togglePassword() {
   try {
     const p = await getCredentials(id.value);
     if (p) password.value = p;
-    else ElMessage.info('上游没有提供密码，可以用「重置密码」生成一个');
+    else ElMessage.info(t('上游没有提供密码，可以用「重置密码」生成一个'));
   } catch {
     /* 已提示 */
   } finally {
@@ -255,11 +300,12 @@ async function togglePassword() {
   }
 }
 
-function copy(text: string, what: string) {
+/** done：复制成功后提示的整句（已经过了词表的） */
+function copy(text: string, done: string) {
   navigator.clipboard
     ?.writeText(text)
-    .then(() => ElMessage.success(`已复制${what}`))
-    .catch(() => ElMessage.warning('复制失败，请手动选择复制'));
+    .then(() => ElMessage.success(done))
+    .catch(() => ElMessage.warning(t('复制失败，请手动选择复制')));
 }
 
 async function copyPassword() {
@@ -271,8 +317,8 @@ async function copyPassword() {
       return;
     }
   }
-  if (p) copy(p, '密码');
-  else ElMessage.info('上游没有提供密码，可以用「重置密码」生成一个');
+  if (p) copy(p, t('已复制密码'));
+  else ElMessage.info(t('上游没有提供密码，可以用「重置密码」生成一个'));
 }
 
 /* ---------- 监控 ---------- */
@@ -294,9 +340,16 @@ function last<T>(a: T[]) {
 }
 const fix = (n: number, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : '0');
 
+/** 监控点的时间（秒级时间戳；个别渠道给毫秒）→「12-12 14:05」，悬浮提示框里用 */
+const stamp = (v: number) =>
+  v
+    ? fmtDate(new Date(v > 1e12 ? v : v * 1000).toISOString(), true).slice(5)
+    : '';
+
 function series(list: MetricPoint[]) {
   return {
     cpu: list.map((p) => p.cpu),
+    times: list.map((p) => stamp(p.time)),
     /** 硬盘读 / 写，MB/s（#110 A6）；老后端没这两个字段按 0 */
     diskRead: list.map((p) => (p.disk_read ?? 0) / MB),
     diskWrite: list.map((p) => (p.disk_write ?? 0) / MB),
@@ -332,23 +385,29 @@ const daily = ref<null | TrafficUsage>(null);
 let dailyAsked = false;
 const canTraffic = () => caps.value.traffic && inst.value?.status === 1;
 
-async function loadTraffic() {
-  traffic.value = null;
-  if (!canTraffic()) return;
+/** quiet：切回页签时悄悄重取，先不清空（取不到就留着原来的），免得流量块闪一下 */
+async function loadTraffic(quiet = false) {
+  if (!quiet) traffic.value = null;
+  if (!canTraffic()) {
+    traffic.value = null;
+    return;
+  }
   try {
     traffic.value = await getTraffic(id.value, false);
   } catch {
-    /* 不显示 */
+    /* 不显示（悄悄重取时留着原来的） */
   }
 }
 
-async function loadDaily() {
-  if (dailyAsked || !canTraffic()) return;
+/** again：已经取过的再取一次（切回页签时用），取不到留着原来的 */
+async function loadDaily(again = false) {
+  if (again ? !dailyAsked : dailyAsked) return;
+  if (!canTraffic()) return;
   dailyAsked = true;
   try {
     daily.value = await getTraffic(id.value, true);
   } catch {
-    daily.value = null;
+    if (!again) daily.value = null;
   }
 }
 
@@ -364,28 +423,35 @@ const ticketTo = computed(() => ({
   path: TICKETS,
   query: {
     new: '1',
-    title: `加流量：${inst.value?.name || inst.value?.instance_no || ''}`,
+    title: t('加流量：{name}', {
+      name: inst.value?.name || inst.value?.instance_no || '',
+    }),
   },
 }));
 
 const today = () => fmtDate(new Date().toISOString());
 /** 每日流量的柱：进 + 出；今天还没过完，淡色；最高那天和今天在柱上写数 */
 const dailyBars = computed(() => {
-  const t = daily.value;
-  if (!t?.daily_supported || !t.daily?.length) return [];
+  const u = daily.value;
+  if (!u?.daily_supported || !u.daily?.length) return [];
   const now = today();
-  const vals = t.daily.map(
+  const vals = u.daily.map(
     (d) => (Number(d.in_gb) || 0) + (Number(d.out_gb) || 0),
   );
   const max = Math.max(...vals);
-  return t.daily.map((d, i) => {
+  return u.daily.map((d, i) => {
     const v = vals[i]!;
     const isToday = d.date === now;
+    const day = d.date.slice(5);
     return {
       dim: isToday,
-      label: `${d.date.slice(5)}${isToday ? ' 今天' : ''}`,
+      label: isToday ? t('{date} 今天', { date: day }) : day,
       tag: (v === max && v > 0) || isToday ? fmtGB(v) : '',
-      title: `${d.date}：进 ${fmtGB(Number(d.in_gb) || 0)}，出 ${fmtGB(Number(d.out_gb) || 0)}`,
+      title: t('{date}：进 {in}，出 {out}', {
+        date: d.date,
+        in: fmtGB(Number(d.in_gb) || 0),
+        out: fmtGB(Number(d.out_gb) || 0),
+      }),
       value: v,
     };
   });
@@ -396,7 +462,10 @@ const dailySum = computed(() =>
 const dailyRange = computed(() => {
   const d = daily.value?.daily ?? [];
   return d.length > 0
-    ? `${d[0]!.date.slice(5)} 至 ${d.at(-1)!.date.slice(5)}`
+    ? t('{from} 至 {to}', {
+        from: d[0]!.date.slice(5),
+        to: d.at(-1)!.date.slice(5),
+      })
     : '';
 });
 
@@ -432,16 +501,21 @@ async function loadRemote() {
 async function doPower(action: PowerAction) {
   const name = inst.value?.name ?? '';
   const warn: Partial<Record<PowerAction, string>> = {
-    hard_reboot: `「${name}」会立即硬重启：不等系统响应、直接断电重启，未保存的数据会丢失。只在系统卡死、普通重启没反应时使用。`,
-    hard_stop: '相当于直接断电，未保存的数据会丢失。只在系统没有响应时使用。',
-    reboot: `「${name}」重启期间服务会中断，一般一分钟内恢复。`,
-    stop: `「${name}」关机后服务会中断，计费不会停止。`,
+    hard_reboot: t(
+      '「{name}」会立即硬重启：不等系统响应、直接断电重启，未保存的数据会丢失。只在系统卡死、普通重启没反应时使用。',
+      { name },
+    ),
+    hard_stop: t(
+      '相当于直接断电，未保存的数据会丢失。只在系统没有响应时使用。',
+    ),
+    reboot: t('「{name}」重启期间服务会中断，一般一分钟内恢复。', { name }),
+    stop: t('「{name}」关机后服务会中断，计费不会停止。', { name }),
   };
   if (warn[action]) {
     try {
-      await ElMessageBox.confirm(warn[action]!, POWER_TEXT[action], {
-        cancelButtonText: '取消',
-        confirmButtonText: POWER_TEXT[action],
+      await ElMessageBox.confirm(warn[action]!, t(POWER_TEXT[action]), {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t(POWER_TEXT[action]),
         type: 'warning',
       });
     } catch {
@@ -451,7 +525,9 @@ async function doPower(action: PowerAction) {
   acting.value = action;
   try {
     await powerInstance(id.value, action);
-    ElMessage.success(`已发送${POWER_TEXT[action]}指令`);
+    ElMessage.success(
+      t('已发送{action}指令', { action: t(POWER_TEXT[action]) }),
+    );
     // 指令是异步执行的：先按预期显示，几秒后再向上游确认一次
     if (action === 'start') remote.value = 'running';
     else if (action === 'stop' || action === 'hard_stop')
@@ -475,7 +551,7 @@ async function openConsole() {
     const url = await getConsoleUrl(id.value);
     if (url && win) win.location.href = url;
     else win?.close();
-    if (!url) ElMessage.warning('这台实例暂时不能远程登录');
+    if (!url) ElMessage.warning(t('这台实例暂时不能远程登录'));
   } catch {
     win?.close();
   }
@@ -485,9 +561,13 @@ async function doResetPassword() {
   menuOpen.value = false;
   try {
     await ElMessageBox.confirm(
-      '会生成一个新的系统登录密码，旧密码立即失效。',
-      '重置密码',
-      { cancelButtonText: '取消', confirmButtonText: '重置', type: 'warning' },
+      t('会生成一个新的系统登录密码，旧密码立即失效。'),
+      t('重置密码'),
+      {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('重置'),
+        type: 'warning',
+      },
     );
   } catch {
     return;
@@ -495,9 +575,9 @@ async function doResetPassword() {
   try {
     const p = await resetPassword(id.value);
     password.value = '';
-    await ElMessageBox.alert(p, '新密码（只显示这一次，请立即保存）', {
-      confirmButtonText: '复制并关闭',
-    }).then(() => copy(p, '新密码'));
+    await ElMessageBox.alert(p, t('新密码（只显示这一次，请立即保存）'), {
+      confirmButtonText: t('复制并关闭'),
+    }).then(() => copy(p, t('已复制新密码')));
     loadLogs();
   } catch {
     /* 取消或已提示 */
@@ -521,12 +601,15 @@ async function doTerminate() {
   const name = inst.value?.name ?? '';
   try {
     await ElMessageBox.prompt(
-      `退订后「${name}」立即终止，上面的数据全部删除，不能恢复。退款按商品的退款规则计算。确认的话，请输入实例名称 ${name}`,
-      '退订实例',
+      t(
+        '退订后「{name}」立即终止，上面的数据全部删除，不能恢复。退款按商品的退款规则计算。确认的话，请输入实例名称 {name}',
+        { name },
+      ),
+      t('退订实例'),
       {
-        cancelButtonText: '不退订',
-        confirmButtonText: '退订并删除数据',
-        inputErrorMessage: '名称不一致',
+        cancelButtonText: t('不退订'),
+        confirmButtonText: t('退订并删除数据'),
+        inputErrorMessage: t('名称不一致'),
         inputPlaceholder: name,
         inputValidator: (v) => v === name,
         type: 'warning',
@@ -537,7 +620,7 @@ async function doTerminate() {
   }
   try {
     await terminateInstance(id.value);
-    ElMessage.success('已退订');
+    ElMessage.success(t('已退订'));
     router.push(listPath.value);
   } catch {
     /* 已提示 */
@@ -552,7 +635,7 @@ async function toggleAuto() {
   try {
     await setAutoRenew(id.value, on);
     inst.value = { ...inst.value, auto_renew: on ? 1 : 0 };
-    ElMessage.success(on ? '已开启自动续费' : '已关闭自动续费');
+    ElMessage.success(on ? t('已开启自动续费') : t('已关闭自动续费'));
   } catch {
     /* 已提示 */
   } finally {
@@ -569,15 +652,17 @@ async function editNote() {
   let value: string;
   try {
     const r = await ElMessageBox.prompt(
-      `给这台实例写个备注，方便认出它。最多 ${CUSTOMER_NOTE_MAX} 个字，留空就是清空备注。`,
-      '编辑备注',
+      t('给这台实例写个备注，方便认出它。最多 {n} 个字，留空就是清空备注。', {
+        n: CUSTOMER_NOTE_MAX,
+      }),
+      t('编辑备注'),
       {
-        cancelButtonText: '取消',
-        confirmButtonText: '保存',
-        inputPlaceholder: '例如：生产库，别乱重启',
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('保存'),
+        inputPlaceholder: t('例如：生产库，别乱重启'),
         inputValidator: (v) =>
           noteLength(v ?? '') <= CUSTOMER_NOTE_MAX ||
-          `最多 ${CUSTOMER_NOTE_MAX} 个字`,
+          t('最多 {n} 个字', { n: CUSTOMER_NOTE_MAX }),
         inputValue: note.value,
       },
     );
@@ -589,7 +674,7 @@ async function editNote() {
   try {
     const saved = await setCustomerNote(id.value, value);
     if (inst.value) inst.value = { ...inst.value, customer_note: saved };
-    ElMessage.success(saved ? '备注已保存' : '备注已清空');
+    ElMessage.success(saved ? t('备注已保存') : t('备注已清空'));
     loadLogs();
   } catch {
     /* 已提示 */
@@ -646,7 +731,7 @@ async function openPanel() {
   if (panelUrl.value) {
     const w = window.open(panelUrl.value, '_blank');
     if (w) w.opener = null;
-    else ElMessage.warning(BLOCKED);
+    else ElMessage.warning(t(BLOCKED));
     return;
   }
   const act = panelAct.value;
@@ -671,8 +756,8 @@ async function openPanel() {
     return;
   }
   win?.close();
-  if (url) ElMessage.warning(BLOCKED);
-  else if (!failed) ElMessage.warning('暂时打不开面板，请稍后再试');
+  if (url) ElMessage.warning(t(BLOCKED));
+  else if (!failed) ElMessage.warning(t('暂时打不开面板，请稍后再试'));
 }
 
 /* ---------- 续费价（#110 A5） ---------- */
@@ -682,18 +767,21 @@ async function openPanel() {
  */
 const renewPrice = ref('');
 let renewSeq = 0;
-async function loadRenewPrice() {
+/** quiet：切回页签时悄悄重算，先不清空（算不出来就留着原来的） */
+async function loadRenewPrice(quiet = false) {
   const mine = ++renewSeq;
-  renewPrice.value = '';
+  if (!quiet) renewPrice.value = '';
   const it = inst.value;
-  if (!it || it.billing_type !== 1 || it.status === 0 || it.status === 4)
+  if (!it || it.billing_type !== 1 || it.status === 0 || it.status === 4) {
+    renewPrice.value = '';
     return;
+  }
   try {
     const p = await previewRenew(it.id, 1);
     if (mine === renewSeq)
-      renewPrice.value = renewPriceText(p, it.billing_cycle);
+      renewPrice.value = renewPriceText(p, it.billing_cycle, t);
   } catch {
-    /* 不显示 */
+    /* 不显示（悄悄重算时留着原来的） */
   }
 }
 
@@ -782,6 +870,8 @@ async function load() {
     loading.value = false;
     return;
   }
+  // 取回来的还是地址上这一台（没在等的时候切走）才改页签标题
+  if (inst.value?.id === id.value) nameTab(inst.value.name);
   // 其余几项互不依赖，哪个失败都不影响别的
   const [h, c] = await Promise.allSettled([
     getHost(id.value),
@@ -807,6 +897,63 @@ async function load() {
   }
 }
 
+/**
+ * 切回这个页签时悄悄刷新：只换实例的状态、主机信息、能力、最近操作，以及 2.6.1 加的那几样
+ * （续费价、插件动作、流量；监控页签点开过的话连监控曲线和每日流量一起），
+ * 页内页签、监控时间段、填了一半的东西、滚动位置都不动；取不到就留着原来的。
+ */
+async function refresh() {
+  if (!inst.value || missing.value) return;
+  try {
+    const [it, h, c] = await Promise.all([
+      getInstance(id.value),
+      getHost(id.value).catch(() => host.value),
+      getCapabilities(id.value).catch(() => caps.value),
+    ]);
+    if (!it) return;
+    inst.value = it;
+    host.value = h;
+    caps.value = c;
+    nameTab(it.name);
+    watchPending();
+    loadRemote();
+    loadLogs();
+    loadRenewPrice(true);
+    loadActions();
+    loadTraffic(true);
+    loadDaily(true);
+    refreshMetrics();
+  } catch {
+    /* 下次切回来再取 */
+  }
+}
+/** 悄悄重取监控曲线：概览的小图（最近 1 小时）总取；监控页签点开过才取它选着的时间段 */
+async function refreshMetrics() {
+  if (!caps.value.metrics_history) return;
+  try {
+    const hourList = await getMetrics(id.value, 'hour');
+    hourPoints.value = hourList;
+    if (frame.value === 'hour') points.value = hourList;
+    else if (visited.value.has('monitor'))
+      points.value = await getMetrics(id.value, frame.value);
+  } catch {
+    /* 留着原来的 */
+  }
+}
+useTabPage(refresh);
+/**
+ * 这一页被页签缓存到后台时（切到别的页签、按了浏览器后退）：「更多」菜单、续费 / 变配 / 过户 / 插件动作的弹窗、
+ * 确认框都挂在 body 上，不收起来会盖在别的页面上
+ */
+onDeactivated(() => {
+  menuOpen.value = false;
+  renewOpen.value = false;
+  changeOpen.value = false;
+  transferOpen.value = false;
+  runner.value?.close();
+  ElMessageBox.close();
+});
+
 function closeMenu(e: MouseEvent) {
   if (!(e.target as HTMLElement).closest?.('.id-more')) menuOpen.value = false;
 }
@@ -828,14 +975,18 @@ watch(id, (v, old) => {
 <template>
   <div v-loading="loading" class="id">
     <nav class="id-crumb">
-      <RouterLink :to="listPath">{{ listTitle }}</RouterLink>
+      <RouterLink :to="listPath">{{ t(listTitle) }}</RouterLink>
       <template v-if="inst"> / {{ inst.name }}</template>
     </nav>
 
     <div v-if="missing" class="sc-card id-missing">
-      <p>没有找到这台实例</p>
-      <p class="sc-small sc-muted">它可能已经退订，或者不属于当前账号。</p>
-      <RouterLink class="sc-btn" :to="listPath">回到实例列表</RouterLink>
+      <p>{{ t('没有找到这台实例') }}</p>
+      <p class="sc-small sc-muted">
+        {{ t('它可能已经退订，或者不属于当前账号。') }}
+      </p>
+      <RouterLink class="sc-btn" :to="listPath">
+        {{ t('回到实例列表') }}
+      </RouterLink>
     </div>
 
     <template v-else-if="inst">
@@ -845,14 +996,14 @@ watch(id, (v, old) => {
           <h1>
             {{ inst.name || `#${inst.id}` }}
             <span class="sc-tag" :class="`sc-tag--${state}`">{{
-              STATE_TEXT[state]
+              t(STATE_TEXT[state])
             }}</span>
             <button
-              aria-label="刷新状态"
+              :aria-label="t('刷新状态')"
               class="id-refresh"
               :class="{ 'is-spinning': refreshing }"
               :disabled="refreshing"
-              title="刷新状态"
+              :title="t('刷新状态')"
               type="button"
               @click="refreshState"
             >
@@ -872,7 +1023,7 @@ watch(id, (v, old) => {
           </h1>
           <!-- 客户备注（#110 A2）：客户自己写，和管理员内部备注分开 -->
           <div class="id-cnote">
-            <span class="sc-muted">备注：</span>
+            <span class="sc-muted">{{ t('备注：') }}</span>
             <span
               class="id-cnote__text"
               :class="{ 'sc-muted': !note }"
@@ -890,7 +1041,7 @@ watch(id, (v, old) => {
                 <path d="M4 20h4L19 9l-4-4L4 16z" />
                 <path d="m13.5 6.5 4 4" />
               </svg>
-              编辑
+              {{ t('编辑') }}
             </button>
           </div>
           <div class="id-meta">
@@ -918,17 +1069,17 @@ watch(id, (v, old) => {
             type="button"
             @click="openConsole"
           >
-            远程登录
+            {{ t('远程登录') }}
           </button>
           <button
             v-if="canPanel"
             class="sc-btn"
             :disabled="!usable || panelBusy"
-            title="新窗口打开上游面板 / Web SSH"
+            :title="t('新窗口打开上游面板 / Web SSH')"
             type="button"
             @click="openPanel"
           >
-            在线连接
+            {{ t('在线连接') }}
             <svg aria-hidden="true" class="id-ext" viewBox="0 0 24 24">
               <path d="M14 4h6v6" />
               <path d="m20 4-9 9" />
@@ -941,29 +1092,29 @@ watch(id, (v, old) => {
             <button
               class="sc-btn"
               :disabled="!usable || state !== 'off' || acting !== ''"
-              :title="rescuing ? RESCUE_TIP : undefined"
+              :title="rescuing ? t(RESCUE_TIP) : undefined"
               type="button"
               @click="doPower('start')"
             >
-              开机
+              {{ t('开机') }}
             </button>
             <button
               class="sc-btn"
               :disabled="!usable || state !== 'running' || acting !== ''"
-              :title="rescuing ? RESCUE_TIP : undefined"
+              :title="rescuing ? t(RESCUE_TIP) : undefined"
               type="button"
               @click="doPower('stop')"
             >
-              关机
+              {{ t('关机') }}
             </button>
             <button
               class="sc-btn"
               :disabled="!usable || state !== 'running' || acting !== ''"
-              :title="rescuing ? RESCUE_TIP : undefined"
+              :title="rescuing ? t(RESCUE_TIP) : undefined"
               type="button"
               @click="doPower('reboot')"
             >
-              重启
+              {{ t('重启') }}
             </button>
           </template>
           <button
@@ -972,7 +1123,7 @@ watch(id, (v, old) => {
             type="button"
             @click="renewOpen = true"
           >
-            续费
+            {{ t('续费') }}
           </button>
           <span class="id-more">
             <button
@@ -982,7 +1133,7 @@ watch(id, (v, old) => {
               type="button"
               @click="menuOpen = !menuOpen"
             >
-              更多
+              {{ t('更多') }}
             </button>
             <div v-show="menuOpen" class="id-menu" role="menu">
               <template v-if="usable && inst.billing_type === 1">
@@ -991,14 +1142,14 @@ watch(id, (v, old) => {
                   type="button"
                   @click="openChange('upgrade')"
                 >
-                  升级配置
+                  {{ t('升级配置') }}
                 </button>
                 <button
                   role="menuitem"
                   type="button"
                   @click="openChange('downgrade')"
                 >
-                  降低配置
+                  {{ t('降低配置') }}
                 </button>
               </template>
               <button
@@ -1007,7 +1158,7 @@ watch(id, (v, old) => {
                 type="button"
                 @click="doResetPassword"
               >
-                重置密码
+                {{ t('重置密码') }}
               </button>
               <button
                 v-if="
@@ -1019,7 +1170,7 @@ watch(id, (v, old) => {
                 type="button"
                 @click="openTransfer"
               >
-                过户
+                {{ t('过户') }}
               </button>
               <!-- 插件自定义动作（#110 A12）：只有接口回的、客户能用的；当前不能用的置灰、写原因 -->
               <template v-if="usable && menuActs.length > 0">
@@ -1047,8 +1198,8 @@ watch(id, (v, old) => {
                 type="button"
                 @click="hardStop"
               >
-                硬关机
-                <small v-if="rescuing">{{ RESCUE_TIP }}</small>
+                {{ t('硬关机') }}
+                <small v-if="rescuing">{{ t(RESCUE_TIP) }}</small>
               </button>
               <button
                 v-if="caps.power_hard && usable"
@@ -1058,9 +1209,9 @@ watch(id, (v, old) => {
                 type="button"
                 @click="hardReboot"
               >
-                硬重启
+                {{ t('硬重启') }}
                 <small>{{
-                  rescuing ? RESCUE_TIP : '不等系统响应，直接断电重启'
+                  rescuing ? t(RESCUE_TIP) : t('不等系统响应，直接断电重启')
                 }}</small>
               </button>
               <button
@@ -1070,7 +1221,7 @@ watch(id, (v, old) => {
                 type="button"
                 @click="doTerminate"
               >
-                退订
+                {{ t('退订') }}
               </button>
             </div>
           </span>
@@ -1088,82 +1239,97 @@ watch(id, (v, old) => {
       />
 
       <p v-if="inst.status === 0" class="id-note id-note--pending">
-        这台实例还在开通，开好以后才能开关机、远程登录。一般几分钟内开好，这个页面会自己刷新。
+        {{
+          t(
+            '这台实例还在开通，开好以后才能开关机、远程登录。一般几分钟内开好，这个页面会自己刷新。',
+          )
+        }}
       </p>
       <!-- 已暂停且后端给了原因（#100）：写明原因。管理员暂停、流量超额的续费也恢复不了，所以不再说「续费后才能…」 -->
       <p v-else-if="whySuspended" class="id-note">
-        <b>已暂停：</b><span class="id-note__reason">{{ whySuspended }}</span>
-        <span class="id-note__more">暂停期间不能开关机和远程登录。</span>
+        <b>{{ t('已暂停：') }}</b
+        ><span class="id-note__reason">{{ whySuspended }}</span>
+        <span class="id-note__more">{{
+          t('暂停期间不能开关机和远程登录。')
+        }}</span>
       </p>
       <p v-else-if="!usable" class="id-note">
-        这台实例{{ STATE_TEXT[state] }}，续费后才能开关机和远程登录。
+        {{
+          t('这台实例{state}，续费后才能开关机和远程登录。', {
+            state: t(STATE_TEXT[state]).toLowerCase(),
+          })
+        }}
       </p>
       <!-- 救援中（#110 B2）：写明为什么开关机、重装都不能点，退出救援在「系统」页签 -->
       <p v-if="rescuing" class="id-note id-note--rescue">
-        <b>{{ RESCUE_TIP }}：</b
-        >实例正在救援系统里，开机、关机、重启、硬关机、硬重启、重装系统都先停用；远程登录照常。
+        <b>{{ t(RESCUE_TIP) }}{{ t('：') }}</b
+        >{{
+          t(
+            '实例正在救援系统里，开机、关机、重启、硬关机、硬重启、重装系统都先停用；远程登录照常。',
+          )
+        }}
         <button
           v-if="caps.rescue"
           class="sc-link"
           type="button"
           @click="tab = 'system'"
         >
-          去「系统」退出救援
+          {{ t('去「系统」退出救援') }}
         </button>
       </p>
       <!-- 同步中：本地已经恢复 / 已按新配置计费，上游还在同步。和上面几条不互斥（变配可能发生在任何状态） -->
       <p v-if="syncing" class="id-note id-note--pending id-note--sync">
-        {{ syncing.tip }}。
+        {{ syncing.tip }}{{ t('。') }}
         <span v-if="syncing.since" class="id-note__since">
-          （{{ syncing.since }} 开始同步）
+          {{ t('（{time} 开始同步）', { time: syncing.since }) }}
         </span>
       </p>
 
       <section class="id-facts">
         <div class="sc-card id-fact">
-          <div class="k">公网 IP</div>
+          <div class="k">{{ t('公网 IP') }}</div>
           <div class="v">
             <template v-if="host?.main_ip">
               <span class="sc-mono id-ip">{{ host.main_ip }}</span>
               <button
                 class="sc-link sc-small"
                 type="button"
-                @click="copy(host.main_ip, ' IP')"
+                @click="copy(host.main_ip, t('已复制 IP'))"
               >
-                复制
+                {{ t('复制') }}
               </button>
             </template>
-            <span v-else class="sc-muted">未分配</span>
+            <span v-else class="sc-muted">{{ t('未分配') }}</span>
           </div>
           <div class="s">
             {{
               host?.extra_ips?.length
-                ? `另有 ${host.extra_ips.length} 个附加 IP`
-                : '没有附加 IP'
+                ? t('另有 {n} 个附加 IP', { n: host.extra_ips.length })
+                : t('没有附加 IP')
             }}
           </div>
         </div>
         <div class="sc-card id-fact">
-          <div class="k">配置</div>
+          <div class="k">{{ t('配置') }}</div>
           <div class="v">{{ spec || inst.product_name }}</div>
           <div class="s">{{ specMore || (spec ? inst.product_name : '') }}</div>
           <!-- 一项一段：段里不折开（「附加 IP 2 个」不会拆成两行），只在段与段之间换行 -->
           <div v-if="extrasItems.length > 0" class="s id-extras">
-            <span v-for="t in extrasItems" :key="t">{{ t }}</span>
+            <span v-for="x in extrasItems" :key="x">{{ x }}</span>
           </div>
         </div>
         <div class="sc-card id-fact">
-          <div class="k">到期</div>
+          <div class="k">{{ t('到期') }}</div>
           <div class="v">
-            {{ fmtDate(inst.expire_at) || '长期有效' }}
+            {{ fmtDate(inst.expire_at) || t('长期有效') }}
             <span v-if="hint" class="sc-hint" :class="`sc-hint--${hint.kind}`">
               {{ hint.text }}
             </span>
           </div>
           <div v-if="inst.expire_at" class="s id-auto">
-            自动续费
+            {{ t('自动续费') }}
             <button
-              aria-label="自动续费"
+              :aria-label="t('自动续费')"
               :aria-checked="Boolean(inst.auto_renew)"
               class="id-switch"
               :class="{ on: inst.auto_renew }"
@@ -1172,36 +1338,31 @@ watch(id, (v, old) => {
               type="button"
               @click="toggleAuto"
             ></button>
-            {{ inst.auto_renew ? '到期前从余额扣款' : '未开启' }}
+            {{ inst.auto_renew ? t('到期前从余额扣款') : t('未开启') }}
           </div>
           <div v-if="renewPrice" class="s id-renew-price">
-            续费价 {{ renewPrice }}
+            {{ t('续费价 {price}', { price: renewPrice }) }}
           </div>
         </div>
         <div class="sc-card id-fact">
-          <div class="k">开通时间</div>
+          <div class="k">{{ t('开通时间') }}</div>
           <div class="v">{{ fmtDate(inst.start_at || inst.created_at) }}</div>
-          <div class="s">
-            {{ BILLING_TYPE[inst.billing_type] ?? '' }}
-            {{
-              inst.billing_type === 1 ? (CYCLE[inst.billing_cycle] ?? '') : ''
-            }}
-          </div>
+          <div class="s">{{ billingText() }}</div>
         </div>
       </section>
 
       <section class="sc-card">
         <div class="id-tabs" role="tablist">
           <button
-            v-for="t in TABS"
-            :key="t.key"
-            :aria-selected="tab === t.key"
-            :class="{ on: tab === t.key }"
+            v-for="tb in TABS"
+            :key="tb.key"
+            :aria-selected="tab === tb.key"
+            :class="{ on: tab === tb.key }"
             role="tab"
             type="button"
-            @click="tab = t.key"
+            @click="tab = tb.key"
           >
-            {{ t.text }}
+            {{ t(tb.text) }}
           </button>
         </div>
 
@@ -1215,18 +1376,18 @@ watch(id, (v, old) => {
                 class="id-blk"
                 :class="{ 'id-blk--hl': loginHl }"
               >
-                <h3>登录信息</h3>
+                <h3>{{ t('登录信息') }}</h3>
                 <div class="id-kvs">
                   <div class="id-kv">
-                    <span>用户名</span>
+                    <span>{{ t('用户名') }}</span>
                     <span class="sc-mono">{{ host.username || 'root' }}</span>
                   </div>
                   <div class="id-kv">
-                    <span>端口</span
+                    <span>{{ t('端口') }}</span
                     ><span class="sc-mono">{{ host.port || 22 }}</span>
                   </div>
                   <div class="id-kv">
-                    <span>密码</span>
+                    <span>{{ t('密码') }}</span>
                     <span v-if="host.has_password || password">
                       <span class="sc-mono">{{
                         password || '••••••••••'
@@ -1237,32 +1398,33 @@ watch(id, (v, old) => {
                         type="button"
                         @click="togglePassword"
                       >
-                        {{ password ? '隐藏' : '显示' }}
+                        {{ password ? t('隐藏') : t('显示') }}
                       </button>
                       <button
                         class="sc-link sc-small"
                         type="button"
                         @click="copyPassword"
                       >
-                        复制
+                        {{ t('复制') }}
                       </button>
                     </span>
                     <span v-else class="sc-muted">
-                      上游没有提供<template v-if="caps.reset_password"
-                        >，可在「更多」里重置</template
-                      >
+                      {{ t('上游没有提供')
+                      }}<template v-if="caps.reset_password">{{
+                        t('，可在「更多」里重置')
+                      }}</template>
                     </span>
                   </div>
                   <div v-if="sshCmd" class="id-kv">
-                    <span>连接命令</span>
+                    <span>{{ t('连接命令') }}</span>
                     <span>
                       <span class="sc-mono">{{ sshCmd }}</span>
                       <button
                         class="sc-link sc-small"
                         type="button"
-                        @click="copy(sshCmd, '连接命令')"
+                        @click="copy(sshCmd, t('已复制连接命令'))"
                       >
-                        复制
+                        {{ t('复制') }}
                       </button>
                     </span>
                   </div>
@@ -1270,26 +1432,20 @@ watch(id, (v, old) => {
               </div>
 
               <div class="id-blk">
-                <h3>配置与计费</h3>
+                <h3>{{ t('配置与计费') }}</h3>
                 <div class="id-kvs">
                   <div class="id-kv">
-                    <span>商品</span><span>{{ inst.product_name || '—' }}</span>
+                    <span>{{ t('商品') }}</span
+                    ><span>{{ inst.product_name || '—' }}</span>
                   </div>
                   <div class="id-kv">
-                    <span>计费方式</span>
-                    <span>
-                      {{ BILLING_TYPE[inst.billing_type] ?? '未知' }}
-                      {{
-                        inst.billing_type === 1
-                          ? (CYCLE[inst.billing_cycle] ?? '')
-                          : ''
-                      }}
-                    </span>
+                    <span>{{ t('计费方式') }}</span>
+                    <span>{{ billingText(t('未知')) }}</span>
                   </div>
                   <!-- 有地域就写（#110 S1，没归线路的也写）；有线路时另起一行写线路 -->
                   <template v-if="inst.route_name || inst.region_name">
                     <div class="id-kv">
-                      <span>地域</span>
+                      <span>{{ t('地域') }}</span>
                       <span>
                         <RegionFlag :code="inst.region_country_code" />{{
                           placeText({
@@ -1300,29 +1456,31 @@ watch(id, (v, old) => {
                       </span>
                     </div>
                     <div v-if="inst.route_name" class="id-kv">
-                      <span>线路</span><span>{{ inst.route_name }}</span>
+                      <span>{{ t('线路') }}</span
+                      ><span>{{ inst.route_name }}</span>
                     </div>
                   </template>
                   <div class="id-kv">
-                    <span>规格</span><span>{{ spec || '见商品' }}</span>
+                    <span>{{ t('规格') }}</span
+                    ><span>{{ spec || t('见商品') }}</span>
                   </div>
                   <div class="id-kv">
-                    <span>系统</span>
+                    <span>{{ t('系统') }}</span>
                     <span>
                       <OsIcon :name="host?.os_name" />
-                      <template v-if="!host?.os_name">未知</template>
+                      <template v-if="!host?.os_name">{{ t('未知') }}</template>
                     </span>
                   </div>
                   <div class="id-kv">
-                    <span>开通时间</span>
+                    <span>{{ t('开通时间') }}</span>
                     <span>{{
                       fmtDate(inst.start_at || inst.created_at, true)
                     }}</span>
                   </div>
                   <div class="id-kv">
-                    <span>到期时间</span>
+                    <span>{{ t('到期时间') }}</span>
                     <span>{{
-                      fmtDate(inst.expire_at, true) || '长期有效'
+                      fmtDate(inst.expire_at, true) || t('长期有效')
                     }}</span>
                   </div>
                   <div v-for="e in extras" :key="e.key" class="id-kv">
@@ -1330,7 +1488,8 @@ watch(id, (v, old) => {
                     ><span>{{ e.text }}</span>
                   </div>
                   <div v-if="renewPrice" class="id-kv">
-                    <span>续费价格</span><span>{{ renewPrice }}</span>
+                    <span>{{ t('续费价格') }}</span
+                    ><span>{{ renewPrice }}</span>
                   </div>
                 </div>
               </div>
@@ -1339,14 +1498,15 @@ watch(id, (v, old) => {
             <div>
               <div v-if="caps.metrics_history" class="id-blk">
                 <h3>
-                  当前负载
+                  {{ t('当前负载') }}
                   <span>
-                    最近 1 小时，<button
+                    {{ t('最近 1 小时，')
+                    }}<button
                       class="sc-link"
                       type="button"
                       @click="tab = 'monitor'"
                     >
-                      看监控
+                      {{ t('看监控') }}
                     </button>
                   </span>
                 </h3>
@@ -1355,54 +1515,74 @@ watch(id, (v, old) => {
                     <span>CPU</span><b>{{ fix(last(hour.cpu) ?? 0, 0) }}%</b>
                   </div>
                   <div class="c">
-                    <LineChart :max="100" :values="hour.cpu" />
+                    <LineChart
+                      :digits="0"
+                      :labels="hour.times"
+                      :max="100"
+                      unit="%"
+                      :values="hour.cpu"
+                    />
                   </div>
                 </div>
                 <div class="id-meter">
                   <div class="t">
-                    <span>内存</span>
+                    <span>{{ t('内存') }}</span>
                     <b
                       >{{ fix(last(hour.mem) ?? 0) }} /
                       {{ fix(hour.memTotal) }} GB</b
                     >
                   </div>
                   <div class="c">
-                    <LineChart :max="hour.memTotal" :values="hour.mem" />
+                    <LineChart
+                      :labels="hour.times"
+                      :max="hour.memTotal"
+                      unit="GB"
+                      :values="hour.mem"
+                    />
                   </div>
                 </div>
                 <div class="id-meter">
                   <div class="t">
-                    <span>出网带宽</span
+                    <span>{{ t('出网带宽') }}</span
                     ><b>{{ fix(last(hour.netOut) ?? 0) }} Mbps</b>
                   </div>
-                  <div class="c"><LineChart :values="hour.netOut" /></div>
+                  <div class="c">
+                    <LineChart
+                      :labels="hour.times"
+                      unit="Mbps"
+                      :values="hour.netOut"
+                    />
+                  </div>
                 </div>
               </div>
 
               <!-- 流量（#110 B5）：已用 / 剩余 + 进度条；只有额度时只写额度 -->
               <div v-if="tv" class="id-blk id-traffic">
                 <h3>
-                  流量
+                  {{ t('流量') }}
                   <span v-if="tv.used !== null && tv.quota > 0">
-                    本周期额度 {{ fmtGB(tv.quota) }}
+                    {{ t('本周期额度 {v}', { v: fmtGB(tv.quota) }) }}
                   </span>
                 </h3>
                 <div class="id-traffic__body">
                   <div class="id-traffic__nums">
                     <div v-if="tv.used !== null">
-                      <span>已用</span><b>{{ fmtGB(tv.used) }}</b>
+                      <span>{{ t('已用') }}</span
+                      ><b>{{ fmtGB(tv.used) }}</b>
                     </div>
                     <div v-if="tv.remaining !== null">
-                      <span>剩余</span><b>{{ fmtGB(tv.remaining) }}</b>
+                      <span>{{ t('剩余') }}</span
+                      ><b>{{ fmtGB(tv.remaining) }}</b>
                     </div>
                     <div v-if="tv.used === null">
-                      <span>本周期额度</span><b>{{ fmtGB(tv.quota) }}</b>
+                      <span>{{ t('本周期额度') }}</span
+                      ><b>{{ fmtGB(tv.quota) }}</b>
                     </div>
                   </div>
                   <template v-if="tv.percent !== null">
                     <div
                       :aria-valuenow="Math.round(tv.percent)"
-                      aria-label="流量已用"
+                      :aria-label="t('流量已用')"
                       aria-valuemax="100"
                       aria-valuemin="0"
                       class="id-traffic__bar"
@@ -1414,26 +1594,29 @@ watch(id, (v, old) => {
                       ></i>
                     </div>
                     <div class="id-traffic__meta">
-                      已用 {{ Number(fix(tv.percent)) }}%
+                      {{ t('已用 {v}%', { v: Number(fix(tv.percent)) }) }}
                       <template
                         v-if="traffic?.daily_supported && caps.metrics_history"
                       >
-                        · 按天明细见<button
+                        · {{ `${t('按天明细见')} `
+                        }}<button
                           class="sc-link"
                           type="button"
                           @click="tab = 'monitor'"
                         >
-                          「监控」
+                          {{ t('「监控」') }}
                         </button>
                       </template>
                     </div>
+                    <!-- 一句话拆成「前半句 + 提工单」：有「我的工单」菜单时后半截是链接 -->
                     <p v-if="tv.warn" class="id-traffic__warn">
-                      流量快用完了，需要加流量请<RouterLink
+                      {{ t('流量快用完了，需要加流量请')
+                      }}<RouterLink
                         v-if="ticketsOn"
                         class="sc-link"
                         :to="ticketTo"
-                        >提工单</RouterLink
-                      ><template v-else>提工单</template>
+                        >{{ t('提工单') }}</RouterLink
+                      ><template v-else>{{ t('提工单') }}</template>
                     </p>
                   </template>
                 </div>
@@ -1441,10 +1624,10 @@ watch(id, (v, old) => {
 
               <div class="id-blk">
                 <h3>
-                  最近操作
+                  {{ t('最近操作') }}
                   <span>
                     <button class="sc-link" type="button" @click="tab = 'logs'">
-                      全部
+                      {{ t('全部') }}
                     </button>
                   </span>
                 </h3>
@@ -1452,14 +1635,14 @@ watch(id, (v, old) => {
                   <li v-for="l in logs.slice(0, 4)" :key="l.id">
                     <time>{{ fmtDate(l.created_at, true).slice(5) }}</time>
                     <span>{{
-                      actionText(l.action, actionLabels, l.params)
+                      actionText(l.action, actionLabels, l.params, t)
                     }}</span>
                     <span :class="l.result === 'ok' ? 'ok' : 'fail'">
-                      {{ l.result === 'ok' ? '成功' : '失败' }}
+                      {{ l.result === 'ok' ? t('成功') : t('失败') }}
                     </span>
                   </li>
                 </ul>
-                <p v-else class="id-none">还没有操作记录。</p>
+                <p v-else class="id-none">{{ t('还没有操作记录。') }}</p>
               </div>
             </div>
           </div>
@@ -1475,64 +1658,115 @@ watch(id, (v, old) => {
               type="button"
               @click="frame = f.key"
             >
-              {{ f.text }}
+              {{ t(f.text) }}
             </button>
           </div>
           <div class="id-charts">
             <div class="id-chart">
               <h3>
-                CPU 使用率 <span>峰值 {{ fix(peak(mon.cpu), 0) }}%</span>
+                {{ t('CPU 使用率') }}
+                <span>{{
+                  t('峰值 {v}', { v: `${fix(peak(mon.cpu), 0)}%` })
+                }}</span>
               </h3>
-              <div class="c"><LineChart :max="100" :values="mon.cpu" /></div>
+              <div class="c">
+                <LineChart
+                  :digits="0"
+                  :labels="mon.times"
+                  :max="100"
+                  unit="%"
+                  :values="mon.cpu"
+                />
+              </div>
             </div>
             <div class="id-chart">
               <h3>
-                内存使用 <span>峰值 {{ fix(peak(mon.mem)) }} GB</span>
+                {{ t('内存使用') }}
+                <span>{{
+                  t('峰值 {v}', { v: `${fix(peak(mon.mem))} GB` })
+                }}</span>
               </h3>
               <div class="c">
-                <LineChart :max="mon.memTotal" :values="mon.mem" />
+                <LineChart
+                  :labels="mon.times"
+                  :max="mon.memTotal"
+                  unit="GB"
+                  :values="mon.mem"
+                />
               </div>
             </div>
             <!-- 硬盘 IO 读 / 写（#110 A6）、网卡出 / 入两条线（#110 A7）：两两并排四张图 -->
             <div class="id-chart">
               <h3>
-                硬盘 IO
+                {{ t('硬盘 IO') }}
                 <span>
-                  读峰值 {{ fix(peak(mon.diskRead)) }} MB/s，写峰值
-                  {{ fix(peak(mon.diskWrite)) }} MB/s
+                  {{
+                    t('读峰值 {read} MB/s，写峰值 {write} MB/s', {
+                      read: fix(peak(mon.diskRead)),
+                      write: fix(peak(mon.diskWrite)),
+                    })
+                  }}
                 </span>
               </h3>
               <div class="id-legend">
-                <span><i></i>读</span><span><i class="b"></i>写</span>
+                <span><i></i>{{ t('读') }}</span
+                ><span><i class="b"></i>{{ t('写') }}</span>
               </div>
               <div class="c">
-                <LineChart :values="mon.diskRead" :values2="mon.diskWrite" />
+                <LineChart
+                  :labels="mon.times"
+                  :name="t('读')"
+                  :name2="t('写')"
+                  unit="MB/s"
+                  :values="mon.diskRead"
+                  :values2="mon.diskWrite"
+                />
               </div>
             </div>
             <div class="id-chart">
               <h3>
-                网卡带宽
+                {{ t('网卡带宽') }}
                 <span>
-                  出峰值 {{ fix(peak(mon.netOut)) }} Mbps，进峰值
-                  {{ fix(peak(mon.netIn)) }} Mbps
+                  {{
+                    t('出峰值 {out} Mbps，进峰值 {in} Mbps', {
+                      in: fix(peak(mon.netIn)),
+                      out: fix(peak(mon.netOut)),
+                    })
+                  }}
                 </span>
               </h3>
               <div class="id-legend">
-                <span><i></i>出网</span><span><i class="b"></i>入网</span>
+                <span><i></i>{{ t('出网') }}</span
+                ><span><i class="b"></i>{{ t('入网') }}</span>
               </div>
               <div class="c">
-                <LineChart :values="mon.netOut" :values2="mon.netIn" />
+                <LineChart
+                  :labels="mon.times"
+                  :name="t('出网')"
+                  :name2="t('入网')"
+                  unit="Mbps"
+                  :values="mon.netOut"
+                  :values2="mon.netIn"
+                />
               </div>
             </div>
             <!-- 每日流量（#110 B5）：线路有按天数据才画 -->
             <div v-if="dailyBars.length > 0" class="id-chart id-chart--wide">
               <h3>
-                每日流量
+                {{ t('每日流量') }}
                 <span>
-                  {{ dailyRange }}，合计 {{ fmtGB(dailySum)
-                  }}<template v-if="(daily?.quota_gb ?? 0) > 0">
-                    / 额度 {{ fmtGB(daily!.quota_gb) }}</template
-                  >
+                  {{
+                    (daily?.quota_gb ?? 0) > 0
+                      ? t('{range}，合计 {sum} / 额度 {quota}', {
+                          quota: fmtGB(daily!.quota_gb),
+                          range: dailyRange,
+                          sum: fmtGB(dailySum),
+                        })
+                      : t('{range}，合计 {sum}', {
+                          range: dailyRange,
+                          sum: fmtGB(dailySum),
+                        })
+                  }}
                 </span>
               </h3>
               <div class="c c--bars">
@@ -1545,21 +1779,23 @@ watch(id, (v, old) => {
         <!-- 操作记录 -->
         <div v-show="tab === 'logs'" class="id-pane id-pane--flush">
           <div v-if="logs.length > 0" class="id-scroll">
-            <table class="sc-table">
+            <table class="sc-table sc-cards">
               <thead>
                 <tr>
-                  <th>时间</th>
-                  <th>操作</th>
-                  <th>结果</th>
-                  <th>操作人</th>
-                  <th>来源 IP</th>
+                  <th>{{ t('时间') }}</th>
+                  <th>{{ t('操作') }}</th>
+                  <th>{{ t('结果') }}</th>
+                  <th>{{ t('操作人') }}</th>
+                  <th>{{ t('来源 IP') }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="l in logs" :key="l.id">
-                  <td>{{ fmtDate(l.created_at, true) }}</td>
-                  <td>
-                    {{ actionText(l.action, actionLabels, l.params) }}
+                  <td :data-label="t('时间')">
+                    <span>{{ fmtDate(l.created_at, true) }}</span>
+                  </td>
+                  <td class="c-main">
+                    {{ actionText(l.action, actionLabels, l.params, t) }}
                     <div
                       v-if="l.result !== 'ok' && l.error"
                       class="sc-small sc-muted"
@@ -1567,30 +1803,45 @@ watch(id, (v, old) => {
                       {{ l.error }}
                     </div>
                   </td>
-                  <td>
+                  <td class="c-state">
                     <span
                       class="sc-hint"
                       :class="
                         l.result === 'ok' ? 'sc-hint--auto' : 'sc-hint--expired'
                       "
                     >
-                      {{ l.result === 'ok' ? '成功' : '失败' }}
+                      {{ l.result === 'ok' ? t('成功') : t('失败') }}
                     </span>
                   </td>
-                  <td>{{ l.actor_name || '系统' }}</td>
-                  <td class="sc-mono">{{ l.ip }}</td>
+                  <td :data-label="t('操作人')">
+                    <!--
+                      和产品线操作记录页同一套写法：客户自己做的、没记名字的写「本账号」，不写「系统」。
+                      不传用户 ID：跨实例那个接口不给 ID，那边写的是「本账号」，这里传了就成「用户 #1」，两页又不一样
+                    -->
+                    <span>{{
+                      actorOf({ name: l.actor_name, type: l.actor_type })
+                    }}</span>
+                  </td>
+                  <td class="sc-mono" :data-label="t('来源 IP')">
+                    <span>{{ l.ip || '—' }}</span>
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p v-else class="id-none">还没有操作记录。</p>
+          <p v-else class="id-none">{{ t('还没有操作记录。') }}</p>
           <p v-if="logTotal > logs.length" class="id-none sc-small">
-            只显示最近 {{ logs.length }} 条，共 {{ logTotal }} 条。
+            {{
+              t('只显示最近 {n} 条，共 {total} 条。', {
+                n: logs.length,
+                total: logTotal,
+              })
+            }}
             <RouterLink
               class="sc-link"
               :to="`${base}/activities?instance=${inst.id}`"
             >
-              查看全部
+              {{ t('查看全部') }}
             </RouterLink>
           </p>
         </div>
@@ -1634,9 +1885,13 @@ watch(id, (v, old) => {
 
         <!-- 还没迁过来的页签 -->
         <div v-if="PENDING[tab]" class="id-pane id-pending">
-          <p>这个页签还在迁移</p>
+          <p>{{ t('这个页签还在迁移') }}</p>
           <p class="sc-small sc-muted">
-            {{ PENDING[tab] }}，暂时请到旧版控制台操作。
+            {{
+              t('{what}，暂时请到旧版控制台操作。', {
+                what: t(PENDING[tab] ?? ''),
+              })
+            }}
           </p>
         </div>
       </section>
@@ -1645,16 +1900,31 @@ watch(id, (v, old) => {
 </template>
 
 <style scoped>
+/*
+ * 2026-12 样稿：照小诺（Ant Design）的详情页——面包屑、白卡片无边框、要点放在浅灰统计块里、
+ * 线条页签、带边框的描述列表（左边浅灰标签格）、提示条是 Ant Design 的 Alert。
+ */
 .id {
   min-height: 240px;
-  padding: 16px;
+  padding: 12px;
   font-size: 14px;
 }
 
 .id-crumb {
-  margin-bottom: 10px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  padding: 0 4px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+}
+
+.id-crumb a {
+  color: rgb(0 0 0 / 45%);
+  transition: color 0.2s;
+}
+
+.id-crumb a:hover {
+  color: rgb(0 0 0 / 88%);
 }
 
 .id-missing {
@@ -1671,20 +1941,18 @@ watch(id, (v, old) => {
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 18px 20px;
+  padding: 24px;
   margin-bottom: 12px;
-  background: linear-gradient(
-    100deg,
-    hsl(var(--card)) 0 55%,
-    hsl(var(--primary) / 9%) 100%
-  );
 }
 
 .id-hero > img {
   flex: none;
-  width: 64px;
-  height: 64px;
+  width: 56px;
+  height: 56px;
+  padding: 6px;
   object-fit: contain;
+  background: #e6f4ff;
+  border-radius: 2px;
 }
 
 .id-title {
@@ -1694,11 +1962,12 @@ watch(id, (v, old) => {
 .id-title h1 {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 12px;
   align-items: center;
   font-size: 20px;
   font-weight: 600;
   line-height: 1.4;
+  overflow-wrap: break-word;
 }
 
 /* 状态旁的刷新按钮（#110 A3） */
@@ -1708,16 +1977,19 @@ watch(id, (v, old) => {
   width: 26px;
   height: 26px;
   padding: 0;
-  color: hsl(var(--muted-foreground));
+  color: rgb(0 0 0 / 45%);
   cursor: pointer;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9d9d9;
+  border-radius: 2px;
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
 .id-refresh:hover {
-  color: hsl(var(--primary));
-  border-color: hsl(var(--primary));
+  color: hsl(var(--primary) / 80%);
+  border-color: hsl(var(--primary) / 80%);
 }
 
 .id-refresh:disabled {
@@ -1788,9 +2060,9 @@ watch(id, (v, old) => {
 .id-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 2px;
-  font-size: 13px;
+  gap: 4px 16px;
+  margin-top: 4px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -1820,6 +2092,7 @@ watch(id, (v, old) => {
   position: relative;
 }
 
+/* 「更多」下拉：Ant Design 的下拉菜单（无边框、柔和阴影） */
 .id-menu {
   position: absolute;
   top: 36px;
@@ -1827,63 +2100,89 @@ watch(id, (v, old) => {
   z-index: 20;
   min-width: 150px;
   padding: 4px;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgb(23 26 33 / 12%);
+  background: #fff;
+  border-radius: 4px;
+  box-shadow:
+    0 6px 16px 0 rgb(0 0 0 / 8%),
+    0 3px 6px -4px rgb(0 0 0 / 12%),
+    0 9px 28px 8px rgb(0 0 0 / 5%);
 }
 
 .id-menu button {
   display: block;
   width: 100%;
-  padding: 7px 10px;
+  padding: 5px 12px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
   text-align: left;
   cursor: pointer;
   background: none;
   border: 0;
-  border-radius: 4px;
+  border-radius: 2px;
 }
 
 .id-menu button:hover {
-  background: hsl(var(--muted));
+  background: rgb(0 0 0 / 4%);
 }
 
 .id-menu button.danger {
-  color: #c62f2f;
+  color: #ff4d4f;
 }
 
+.id-menu button.danger:hover {
+  color: #fff;
+  background: #ff4d4f;
+}
+
+/* 当前不能用的（救援中的硬关机、插件说不可用的动作）：置灰，鼠标移上去不变色 */
 .id-menu button:disabled {
+  color: rgb(0 0 0 / 25%);
   cursor: not-allowed;
-  opacity: 0.55;
 }
 
-.id-menu button:disabled:hover {
+.id-menu button:disabled:hover,
+.id-menu button.danger:disabled:hover {
+  color: rgb(0 0 0 / 25%);
   background: none;
 }
 
+/* 插件动作上下的分隔线（Ant Design 下拉菜单的分隔线） */
 .id-menu-sep {
   height: 1px;
-  margin: 4px 6px;
-  background: hsl(var(--border));
+  margin: 4px 0;
+  background: #f0f0f0;
 }
 
 .id-menu-sep:first-child {
   display: none;
 }
 
+/* 菜单项下面的小字说明（硬重启是干什么的、为什么现在不能点） */
 .id-menu button small {
   display: block;
   font-size: 12px;
-  color: hsl(var(--muted-foreground));
+  line-height: 18px;
+  color: rgb(0 0 0 / 45%);
 }
 
+.id-menu button.danger:not(:disabled):hover small {
+  color: rgb(255 255 255 / 85%);
+}
+
+.id-menu button:disabled small {
+  color: rgb(0 0 0 / 25%);
+}
+
+/* 提示条：Ant Design 的警告 Alert（浅黄底、黄边、深色字） */
 .id-note {
-  padding: 10px 12px;
+  padding: 8px 15px;
   margin-bottom: 12px;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: 2px;
 }
 
 /* 暂停原因：管理员填的说明可能分了行，照原样分行 */
@@ -1898,49 +2197,62 @@ watch(id, (v, old) => {
 }
 
 .id-blk--hl {
-  border-radius: 8px;
+  border-radius: 2px;
   box-shadow: 0 0 0 2px hsl(var(--primary) / 45%);
   transition: box-shadow 0.3s;
 }
 
+/* 救援中：紫色的 Alert（和「救援中」状态标签一个色），同样是浅底 + 细边 + 深色字 */
 .id-note--rescue {
-  color: #5b21b6;
-  background: #f1eafe;
+  background: #f9f0ff;
+  border-color: #d3adf7;
+}
+
+.id-note--rescue b {
+  color: #531dab;
 }
 
 .id-note--rescue .sc-link {
   margin-left: 6px;
 }
 
+/* 开通中 / 同步中：信息 Alert（浅主色底、主色边） */
 .id-note--pending {
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 8%);
+  color: rgb(0 0 0 / 88%);
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
 }
 
 .id-note__since {
   opacity: 0.8;
 }
 
-/* 四个要点 */
+/* 四个要点：一张白卡片里排四个浅灰统计块（和总览的待办一个样子） */
 .id-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
+  padding: 24px;
   margin-bottom: 12px;
+  background: #fff;
+  border-radius: 2px;
 }
 
-.id-fact {
-  padding: 12px 16px;
+/* 四个要点块不带底色，直接坐在白卡片上（主人第二轮意见：跟总览的统计块一致） */
+.id-facts .id-fact {
+  padding: 8px 12px;
+  background: transparent;
 }
 
-.id-fact .k,
-.id-fact .s {
-  font-size: 12px;
+.id-fact .k {
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
 .id-fact .s {
-  min-height: 19px;
+  min-height: 20px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
 }
 
 .id-fact .v {
@@ -1948,7 +2260,8 @@ watch(id, (v, old) => {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  font-size: 18px;
+  margin: 2px 0;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -1974,10 +2287,11 @@ watch(id, (v, old) => {
   content: '·';
 }
 
-/* 剩余天数离到期还早时（#110 A5） */
-.sc-hint--left {
+/* 剩余天数离到期还早时（#110 A5）：主色的带边框小标签，和另外三种（红 / 绿 / 橙）一个做法 */
+.id .sc-hint.sc-hint--left {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
 }
 
 .id-ip {
@@ -1990,28 +2304,31 @@ watch(id, (v, old) => {
   align-items: center;
 }
 
+/* 开关：Ant Design 的小号开关（28×16） */
 .id-switch {
   position: relative;
   flex: none;
-  width: 34px;
-  height: 20px;
+  width: 28px;
+  height: 16px;
   padding: 0;
   cursor: pointer;
-  background: #c9ced8;
+  background: rgb(0 0 0 / 25%);
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
+  transition: background 0.2s;
 }
 
 .id-switch::after {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   content: '';
   background: #fff;
   border-radius: 50%;
-  transition: left 0.15s;
+  box-shadow: 0 2px 4px 0 rgb(0 35 11 / 20%);
+  transition: left 0.2s;
 }
 
 .id-switch.on {
@@ -2019,7 +2336,7 @@ watch(id, (v, old) => {
 }
 
 .id-switch.on::after {
-  left: 16px;
+  left: 14px;
 }
 
 .id-switch:disabled {
@@ -2027,34 +2344,39 @@ watch(id, (v, old) => {
   opacity: 0.6;
 }
 
-/* 页签 */
+/* 页签：Ant Design 的线条页签（字不加粗、间距 32px、下面 2px 主色条） */
 .id-tabs {
   display: flex;
-  gap: 4px;
-  padding: 0 12px;
+  gap: 32px;
+  padding: 0 24px;
   overflow: auto hidden;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid #f0f0f0;
 }
 
 .id-tabs button {
-  padding: 11px 12px;
+  padding: 12px 0;
   margin-bottom: -1px;
-  color: hsl(var(--muted-foreground));
+  color: rgb(0 0 0 / 88%);
   white-space: nowrap;
   cursor: pointer;
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
+  transition: color 0.2s;
+}
+
+.id-tabs button:hover {
+  color: hsl(var(--primary) / 80%);
 }
 
 .id-tabs button.on {
-  font-weight: 600;
   color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
   border-bottom-color: hsl(var(--primary));
 }
 
 .id-pane {
-  padding: 16px;
+  padding: 24px;
 }
 
 .id-pane--flush {
@@ -2064,13 +2386,12 @@ watch(id, (v, old) => {
 .id-cols {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: 24px;
 }
 
+/* 页签里的小块：标题行在上（16px 加粗），下面是内容 */
 .id-blk {
-  margin-bottom: 12px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  margin-bottom: 24px;
 }
 
 .id-blk:last-child {
@@ -2081,37 +2402,44 @@ watch(id, (v, old) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  font-size: 14px;
+  margin-bottom: 12px;
+  font-size: 16px;
   font-weight: 600;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
+  line-height: 24px;
 }
 
 .id-blk > h3 span {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
   color: hsl(var(--muted-foreground));
 }
 
+/* 描述列表：Ant Design 带边框的样子，左边浅灰标签格，两组并排 */
 .id-kvs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 24px;
-  padding: 6px 16px 10px;
+  overflow: hidden;
+  border: 1px solid #f0f0f0;
+  border-radius: 2px;
 }
 
 .id-kv {
   display: grid;
-  grid-template-columns: 76px 1fr;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 0;
-  font-size: 13px;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
+  grid-template-columns: 112px 1fr;
+  align-items: stretch;
+  margin: 0 -1px -1px 0;
+  font-size: 14px;
+  border-right: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
 }
 
 .id-kv > span:first-child {
-  color: hsl(var(--muted-foreground));
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  color: rgb(0 0 0 / 88%);
+  background: #fafafa;
+  border-right: 1px solid #f0f0f0;
 }
 
 .id-kv > span:last-child {
@@ -2120,22 +2448,30 @@ watch(id, (v, old) => {
   gap: 6px;
   align-items: center;
   min-width: 0;
+  padding: 12px 16px;
   overflow-wrap: anywhere;
 }
 
+/* 负载、最近操作：带边框的小卡片 */
 .id-meter {
   padding: 12px 16px;
-  border-bottom: 1px solid hsl(var(--border) / 60%);
+  border: 1px solid #f0f0f0;
+  border-bottom: 0;
+}
+
+.id-meter:first-of-type {
+  border-radius: 2px 2px 0 0;
 }
 
 .id-meter:last-child {
-  border-bottom: 0;
+  border-bottom: 1px solid #f0f0f0;
+  border-radius: 0 0 2px 2px;
 }
 
 .id-meter .t {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .id-meter .t b {
@@ -2147,28 +2483,56 @@ watch(id, (v, old) => {
   margin-top: 6px;
 }
 
+/* 最近操作：时间线（空心圆点加竖线），成功绿点、失败红点 */
 .id-feed {
-  padding: 4px 16px 10px;
+  padding: 4px 0 0;
   margin: 0;
   list-style: none;
 }
 
 .id-feed li {
+  position: relative;
   display: flex;
-  gap: 10px;
-  padding: 8px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  gap: 12px;
+  padding: 0 0 16px 24px;
+  font-size: 14px;
+  line-height: 22px;
 }
 
-.id-feed li:first-child {
-  border-top: 0;
+.id-feed li::before {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  content: '';
+  background: #fff;
+  border: 2px solid #52c41a;
+  border-radius: 50%;
+}
+
+.id-feed li:has(.fail)::before {
+  border-color: #ff4d4f;
+}
+
+.id-feed li::after {
+  position: absolute;
+  top: 18px;
+  bottom: 2px;
+  left: 4px;
+  content: '';
+  border-left: 2px solid #f0f0f0;
+}
+
+.id-feed li:last-child::after {
+  display: none;
 }
 
 .id-feed time {
   min-width: 82px;
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
@@ -2179,38 +2543,57 @@ watch(id, (v, old) => {
 }
 
 .id-feed .ok {
-  color: #18794e;
+  color: #389e0d;
 }
 
 .id-feed .fail {
-  color: #c62f2f;
+  color: #cf1322;
 }
 
 .id-none {
-  padding: 18px 16px;
-  font-size: 13px;
+  padding: 20px 24px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
-/* 监控 */
+.id-blk .id-none {
+  padding: 8px 0;
+}
+
+/* 监控：时间段是一组连在一起的按钮（Ant Design 的单选按钮组） */
 .id-range {
   display: flex;
-  gap: 4px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .id-range button {
-  padding: 3px 12px;
-  font-size: 13px;
+  position: relative;
+  height: 32px;
+  padding: 0 15px;
+  margin-left: -1px;
+  font-size: 14px;
   cursor: pointer;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9d9d9;
+  border-radius: 0;
+}
+
+.id-range button:first-child {
+  margin-left: 0;
+  border-radius: 2px 0 0 2px;
+}
+
+.id-range button:last-child {
+  border-radius: 0 2px 2px 0;
+}
+
+.id-range button:hover {
+  color: hsl(var(--primary));
 }
 
 .id-range button.on {
+  z-index: 1;
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
 }
 
@@ -2221,9 +2604,9 @@ watch(id, (v, old) => {
 }
 
 .id-chart {
-  padding: 12px 16px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid #f0f0f0;
+  border-radius: 2px;
 }
 
 .id-chart h3 {
@@ -2231,12 +2614,12 @@ watch(id, (v, old) => {
   flex-wrap: wrap;
   gap: 4px 12px;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .id-chart h3 span {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 400;
   color: hsl(var(--muted-foreground));
 }
@@ -2258,6 +2641,8 @@ watch(id, (v, old) => {
 /* 概览的流量块（#110 B5） */
 .id-traffic__body {
   padding: 12px 16px 14px;
+  border: 1px solid #f0f0f0;
+  border-radius: 2px;
 }
 
 .id-traffic__nums {
@@ -2267,7 +2652,7 @@ watch(id, (v, old) => {
 
 .id-traffic__nums span {
   display: block;
-  font-size: 12px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -2277,41 +2662,44 @@ watch(id, (v, old) => {
 }
 
 .id-traffic__bar {
-  height: 6px;
+  height: 8px;
   margin-top: 12px;
   overflow: hidden;
-  background: hsl(var(--muted));
-  border-radius: 3px;
+  background: rgb(0 0 0 / 6%);
+  border-radius: 100px;
 }
 
 .id-traffic__bar i {
   display: block;
   height: 100%;
   background: hsl(var(--primary));
-  border-radius: 3px;
+  border-radius: 100px;
 }
 
 .id-traffic__bar i.warn {
-  background: #d9480f;
+  background: #faad14;
 }
 
 .id-traffic__meta {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: hsl(var(--muted-foreground));
 }
 
 .id-traffic__meta .sc-link {
-  font-size: 12px;
+  font-size: 13px;
 }
 
+/* 流量快用完：Ant Design 的警告 Alert */
 .id-traffic__warn {
-  padding: 6px 10px;
-  margin-top: 8px;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 6px;
+  padding: 8px 12px;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: 2px;
 }
 
 /* 两条线的图例：颜色和 line-chart.vue 的 .lc-line / .lc-line2 一致 */
@@ -2348,15 +2736,21 @@ watch(id, (v, old) => {
   text-align: center;
 }
 
+/* 英文标签比中文长（Extra IP quota、Renewal price）：标签格放宽 */
+:global(html[lang^='en']) .id-kv {
+  grid-template-columns: 152px 1fr;
+}
+
 @media (width <= 1100px) {
   .id-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* minmax(0, 1fr) 而不是 1fr：1fr 的下限是内容宽，柱状图会把这一列撑得比屏幕宽，右边被切 */
   .id-cols,
   .id-charts,
   .id-kvs {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .id-hero {
@@ -2370,8 +2764,89 @@ watch(id, (v, old) => {
 }
 
 @media (width <= 640px) {
+  .id {
+    padding: 8px;
+  }
+
+  /* 操作记录在手机上拆成一条一张卡（公共的 sc-cards），外面这层不再左右滑 */
+  .id-scroll:has(> .sc-cards) {
+    overflow-x: visible;
+  }
+
+  .id-cnote__text {
+    max-width: 46vw;
+  }
+
+  .id-traffic__nums {
+    gap: 24px;
+  }
+
+  .id-chart {
+    padding: 12px;
+  }
+
+  .id-hero {
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .id-hero > img {
+    width: 48px;
+    height: 48px;
+  }
+
+  .id-title {
+    flex: 1;
+  }
+
+  /* 名称和右边按钮之间的弹性空白：手机上按钮已经折到下一行，空白不要再和名称分宽度 */
+  .id-sp {
+    display: none;
+  }
+
+  .id-title h1 {
+    font-size: 18px;
+  }
+
+  /* 手机上要点两个一排（小诺手机版统计块的样子） */
   .id-facts {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .id-facts .id-fact {
+    padding: 12px;
+  }
+
+  .id-fact .v {
+    font-size: 16px;
+  }
+
+  .id-ip {
+    font-size: 14px;
+  }
+
+  .id-tabs {
+    gap: 24px;
+    padding: 0 16px;
+  }
+
+  .id-pane {
+    padding: 16px;
+  }
+
+  .id-kv {
+    grid-template-columns: 112px 1fr;
+  }
+
+  :global(html[lang^='en']) .id-kv {
+    grid-template-columns: 128px 1fr;
+  }
+
+  .id-kv > span:first-child,
+  .id-kv > span:last-child {
+    padding: 10px 12px;
   }
 }
 </style>

@@ -668,7 +668,7 @@
                       v-for="(txt, code) in CYCLE_OPTIONS"
                       :key="code"
                       :value="code"
-                      :label="txt"
+                      :label="$t(txt)"
                     />
                   </el-select>
                 </el-form-item>

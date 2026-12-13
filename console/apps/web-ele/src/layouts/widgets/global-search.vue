@@ -213,8 +213,9 @@ const pages = computed<Row[]>(() => {
         href: it.href,
         icon,
         key: `page:${it.path}`,
-        subtitle: g.title,
-        title: it.title,
+        // 客户端切成英文时名称过词表（搜的也是翻过的名字）；运营自己起的名字词表里没有，原样
+        subtitle: t(g.title),
+        title: t(it.title),
         to: it.href ? undefined : it.path,
       });
   }
@@ -235,7 +236,7 @@ const sections = computed<Section[]>(() => {
   if (pageHits.value.length > 0)
     out.push({
       key: 'page',
-      label: props.admin ? t('菜单') : '服务',
+      label: props.admin ? t('菜单') : t('服务'),
       rows: pageHits.value,
     });
   if (answered.value !== q.value) return out;
@@ -417,7 +418,7 @@ const hotkey = isMac ? '⌘K' : 'Ctrl K';
 const placeholder = computed(() =>
   props.admin
     ? t('搜索客户、实例、订单、工单')
-    : '搜索实例名、IP、域名、订单号',
+    : t('搜索实例名、IP、域名、订单号'),
 );
 
 /** 没输入时下拉里放几个例子，告诉人能搜什么。域名、邮箱这两类只在那条产品线开着时才提 */
@@ -475,12 +476,7 @@ defineExpose({ show });
 <template>
   <div ref="box" class="gs" :class="{ open }">
     <!-- 手机宽度下顶栏放不下输入框，只留一个放大镜，点了再展开 -->
-    <button
-      :aria-label="admin ? t('搜索') : '搜索'"
-      class="gs-fab"
-      type="button"
-      @click="show"
-    >
+    <button :aria-label="t('搜索')" class="gs-fab" type="button" @click="show">
       <svg viewBox="0 0 16 16" aria-hidden="true">
         <circle
           cx="7"
@@ -521,7 +517,7 @@ defineExpose({ show });
         v-model="keyword"
         :aria-expanded="open"
         aria-autocomplete="list"
-        :aria-label="admin ? t('全局搜索') : '全局搜索'"
+        :aria-label="t('全局搜索')"
         autocomplete="off"
         maxlength="64"
         :placeholder="placeholder"
@@ -533,7 +529,7 @@ defineExpose({ show });
       <kbd v-if="!open">{{ hotkey }}</kbd>
       <button
         v-else
-        :aria-label="admin ? t('关闭') : '关闭'"
+        :aria-label="t('关闭')"
         class="gs-x"
         type="button"
         @mousedown.prevent
@@ -554,9 +550,7 @@ defineExpose({ show });
         <template v-if="q === ''">
           <ul class="gs-hints">
             <li v-for="h in HINTS" :key="h.text">
-              <img alt="" :src="iconUrl(h.icon)" />{{
-                admin ? t(h.text) : h.text
-              }}
+              <img alt="" :src="iconUrl(h.icon)" />{{ t(h.text) }}
             </li>
           </ul>
           <button
@@ -575,7 +569,7 @@ defineExpose({ show });
               <rect x="1" y="9" width="6" height="6" rx="1.5" />
               <rect x="9" y="9" width="6" height="6" rx="1.5" />
             </svg>
-            全部产品与服务
+            {{ t('全部产品与服务') }}
           </button>
         </template>
 
@@ -603,26 +597,26 @@ defineExpose({ show });
             </button>
           </div>
           <p v-if="loading" class="gs-note">
-            {{ admin ? t('正在搜索…') : '正在搜索…' }}
+            {{ t('正在搜索…') }}
           </p>
           <p v-else-if="failed && flat.length === 0" class="gs-note">
-            {{
-              admin ? t('搜索没有成功，请稍后再试') : '搜索没有成功，请稍后再试'
-            }}
+            {{ t('搜索没有成功，请稍后再试') }}
           </p>
           <p v-else-if="nothing" class="gs-note">
             {{
               admin
                 ? t('没有找到「{v1}」', { v1: q })
-                : `没有找到「${q}」。换个词试试，比如实例名的一部分。`
+                : t('没有找到「{v1}」。换个词试试，比如实例名的一部分。', {
+                    v1: q,
+                  })
             }}
           </p>
         </template>
 
         <footer class="gs-foot">
-          <span><kbd>↑</kbd><kbd>↓</kbd>{{ admin ? t('选择') : '选择' }}</span>
-          <span><kbd>↵</kbd>{{ admin ? t('打开') : '打开' }}</span>
-          <span><kbd>Esc</kbd>{{ admin ? t('关闭') : '关闭' }}</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd>{{ t('选择') }}</span>
+          <span><kbd>↵</kbd>{{ t('打开') }}</span>
+          <span><kbd>Esc</kbd>{{ t('关闭') }}</span>
         </footer>
       </div>
     </Teleport>

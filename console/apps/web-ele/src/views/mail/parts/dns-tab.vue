@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 
 import { applyMailDns, getMailDns } from '#/api/mail';
+import { t } from '#/console/i18n';
 import { iconUrl, lineOn } from '#/console/lines';
 
 import { copyText } from './shared';
@@ -45,7 +46,7 @@ const blind = computed(
 /** 后端给的原因可能不带句号（「…请按下表添加」），接后面那句之前补上 */
 const blindReason = computed(() => {
   const r = (
-    dns.value?.reason || '这个域名的解析不在本平台，平台查不到现状。'
+    dns.value?.reason || t('这个域名的解析不在本平台，平台查不到现状。')
   ).trim();
   return /[。！？.!?]$/.test(r) ? r : `${r}。`;
 });
@@ -82,8 +83,8 @@ async function apply() {
     const bad = applied.value.filter((r) => !r.ok).length;
     ElMessage[bad > 0 ? 'warning' : 'success'](
       bad > 0
-        ? `添加了 ${added} 条，${bad} 条没加上，原因见下面`
-        : `添加了 ${added} 条记录，各地生效要等一会儿`,
+        ? t('添加了 {added} 条，{bad} 条没加上，原因见下面', { added, bad })
+        : t('添加了 {added} 条记录，各地生效要等一会儿', { added }),
     );
     await load();
   } catch {
@@ -94,8 +95,8 @@ async function apply() {
 }
 
 async function copy(text: string) {
-  if (await copyText(text)) ElMessage.success('已复制记录值');
-  else ElMessage.warning('复制失败，请手动选择复制');
+  if (await copyText(text)) ElMessage.success(t('已复制记录值'));
+  else ElMessage.warning(t('复制失败，请手动选择复制'));
 }
 
 onMounted(load);
@@ -120,26 +121,32 @@ watch(
         />
         <div>
           <template v-if="blind">
-            <b>把下面的记录加到 {{ dns.unicode_domain || dns.domain }}</b>
+            <b>{{
+              t('把下面的记录加到 {domain}', {
+                domain: dns.unicode_domain || dns.domain,
+              })
+            }}</b>
             <p class="sc-muted sc-small">
-              {{ blindReason }}加好以后才能正常收发信。
+              {{ blindReason }}{{ t('加好以后才能正常收发信。') }}
             </p>
           </template>
           <template v-else-if="missingMust === 0">
-            <b>收发信需要的记录都已经添加</b>
+            <b>{{ t('收发信需要的记录都已经添加') }}</b>
             <p class="sc-muted sc-small">
-              刚加的记录各地生效要等一会儿，一般几分钟到几小时。
+              {{ t('刚加的记录各地生效要等一会儿，一般几分钟到几小时。') }}
             </p>
           </template>
           <template v-else>
-            <b>还有 {{ missingMust }} 条必须的记录没加好</b>
+            <b>{{ t('还有 {n} 条必须的记录没加好', { n: missingMust }) }}</b>
             <p class="sc-muted sc-small">
               <template v-if="dns.one_click">
-                域名在本平台，可以一键添加缺的记录；已有的记录不会改动。
+                {{
+                  t('域名在本平台，可以一键添加缺的记录；已有的记录不会改动。')
+                }}
               </template>
               <template v-else>
-                {{ dns.reason || '现在不能一键添加。' }}
-                照下面的表手工添加。
+                {{ dns.reason || t('现在不能一键添加。') }}
+                {{ t('照下面的表手工添加。') }}
               </template>
             </p>
           </template>
@@ -152,50 +159,56 @@ watch(
             type="button"
             @click="apply"
           >
-            {{ applying ? '正在添加' : '一键添加' }}
+            {{ applying ? t('正在添加') : t('一键添加') }}
           </button>
           <RouterLink v-if="domainRecords" class="sc-btn" :to="domainRecords">
-            去域名解析
+            {{ t('去域名解析') }}
           </RouterLink>
-          <button class="sc-btn" type="button" @click="load">重新检查</button>
+          <button class="sc-btn" type="button" @click="load">
+            {{ t('重新检查') }}
+          </button>
         </div>
       </div>
 
       <div class="tb-blk mdn-blk">
         <h3>
-          解析记录
+          {{ t('解析记录') }}
           <span>
-            共 {{ records.length }} 条<template v-if="count('ok') > 0"
-              >，已添加 {{ count('ok') }} 条</template
-            ><template v-if="count('conflict') > 0"
-              >，{{ count('conflict') }} 条主机记录被占</template
-            >
+            {{ t('共 {n} 条', { n: records.length })
+            }}<template v-if="count('ok') > 0">{{
+              t('，已添加 {n} 条', { n: count('ok') })
+            }}</template
+            ><template v-if="count('conflict') > 0">{{
+              t('，{n} 条主机记录被占', { n: count('conflict') })
+            }}</template>
           </span>
         </h3>
         <div class="tb-scroll">
-          <table class="sc-table mdn-table">
+          <table class="sc-table sc-cards mdn-table">
             <thead>
               <tr>
-                <th>用途</th>
-                <th>主机记录</th>
-                <th>类型</th>
-                <th>记录值</th>
-                <th>优先级</th>
+                <th>{{ t('用途') }}</th>
+                <th>{{ t('主机记录') }}</th>
+                <th>{{ t('类型') }}</th>
+                <th>{{ t('记录值') }}</th>
+                <th>{{ t('优先级') }}</th>
                 <th>TTL</th>
-                <th>状态</th>
+                <th>{{ t('状态') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(r, i) in records" :key="i">
-                <td>
+                <td class="c-main">
                   {{ r.purpose_label || r.purpose }}
                   <div v-if="r.optional" class="sc-muted sc-small">
-                    可选，不加也能收发信
+                    {{ t('可选，不加也能收发信') }}
                   </div>
                 </td>
-                <td class="sc-mono">{{ r.host }}</td>
-                <td>{{ r.type }}</td>
-                <td>
+                <td class="sc-mono" :data-label="t('主机记录')">
+                  {{ r.host }}
+                </td>
+                <td :data-label="t('类型')">{{ r.type }}</td>
+                <td :data-label="t('记录值')">
                   <span class="mb-copy">
                     <code>{{ r.value }}</code>
                     <button
@@ -203,18 +216,24 @@ watch(
                       type="button"
                       @click="copy(r.value)"
                     >
-                      复制
+                      {{ t('复制') }}
                     </button>
                   </span>
                   <div v-if="r.status === 'conflict'" class="mdn-conflict">
-                    现在是 {{ r.current || '别的记录' }}，要先删掉它
+                    {{
+                      t('现在是 {what}，要先删掉它', {
+                        what: r.current || t('别的记录'),
+                      })
+                    }}
                   </div>
                 </td>
-                <td>{{ r.type === 'MX' ? (r.priority ?? '—') : '—' }}</td>
-                <td>{{ r.ttl || '默认' }}</td>
-                <td>
+                <td :data-label="t('优先级')">
+                  {{ r.type === 'MX' ? (r.priority ?? '—') : '—' }}
+                </td>
+                <td data-label="TTL">{{ r.ttl || t('默认') }}</td>
+                <td class="c-state">
                   <span class="dm-badge" :class="STATUS[r.status]?.cls">
-                    {{ STATUS[r.status]?.text ?? r.status }}
+                    {{ t(STATUS[r.status]?.text ?? r.status) }}
                   </span>
                 </td>
               </tr>
@@ -226,18 +245,23 @@ watch(
       <!-- 一键添加的结果：哪条加上了、哪条没加上 -->
       <div v-if="applied.some((r) => !r.ok)" class="dm-note dm-note--warn">
         <div v-for="(r, i) in applied.filter((x) => !x.ok)" :key="i">
-          {{ r.host }} {{ r.type }}：{{ r.message || '没有加上' }}
+          {{ r.host }} {{ r.type }}{{ t('：') }}{{ r.message || t('没有加上') }}
         </div>
       </div>
       <p class="dm-hint">
-        主机记录「@」表示域名本身。记录值照原样填，不要加引号或多余的空格；MX
-        记录要填优先级。
+        {{
+          t(
+            '主机记录「@」表示域名本身。记录值照原样填，不要加引号或多余的空格；MX 记录要填优先级。',
+          )
+        }}
       </p>
     </template>
 
     <div v-else-if="!loading && failed" class="tb-none">
-      解析记录没有取到。
-      <button class="sc-link" type="button" @click="load">再试一次</button>
+      {{ t('解析记录没有取到。') }}
+      <button class="sc-link" type="button" @click="load">
+        {{ t('再试一次') }}
+      </button>
     </div>
   </div>
 </template>
@@ -253,16 +277,19 @@ watch(
   align-items: center;
   padding: 12px 16px;
   margin-bottom: 12px;
-  background: #fdf1e3;
-  border-radius: 8px;
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius);
 }
 
 .mdn-top--ok {
-  background: #e8f5ee;
+  background: var(--sc-ok-bg);
+  border-color: var(--sc-ok-bd);
 }
 
 .mdn-top--info {
-  background: hsl(var(--primary) / 7%);
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
 }
 
 .mdn-top > img {
@@ -298,7 +325,7 @@ watch(
 
 .mdn-conflict {
   font-size: 12px;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 @media (width <= 700px) {

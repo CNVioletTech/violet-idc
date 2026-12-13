@@ -6,10 +6,26 @@ import type {
   DomainStatus,
 } from '#/api/domain';
 
+import { t } from '#/console/i18n';
+
 /**
  * 域名各页面共用的对照表和小函数：状态怎么显示、时间怎么写、DNS 服务器怎么校验。
  * 状态值与后端一致（docs/domain-api.md）。
+ *
+ * 中英文：对照表（DOMAIN_STATUS、TASK_ACTION……）里留着中文原文，页面显示时再包一层 t()；
+ * 拼句子的几个函数（dueHint、serversError、contactBlock、batchSummary）直接给出当前语言的整句，页面不用再包。
  */
+
+/**
+ * 域名这边的 t()：同一个中文词在别的页面是另一个意思时（「注册」在登录记录里是注册账号，
+ * 「过户」在实例页是把实例转给别的账号），英文不能共用一条。这类词在词表里另记一条 'domain:原文'
+ * （console/lang/en-domain.ts 末尾），这里先查它，没有再照常查。中文下两种都按原文显示。
+ */
+export function dt(text: string) {
+  const key = `domain:${text}`;
+  const own = t(key);
+  return own === key ? t(text) : own;
+}
 
 /** 标签的颜色类，对应 styles/console.css 里的 sc-tag--* */
 type TagKind = 'expired' | 'off' | 'running' | 'suspended';
@@ -79,6 +95,13 @@ export const TASK_ACTION: Record<string, string> = {
   transfer: '转入',
 };
 
+/**
+ * 一条操作显示成什么：后端给了名字（action_label）就用它，没给按 TASK_ACTION。
+ * 词表里有的换成当前语言，没有的原样显示。
+ */
+export const taskAction = (x: { action: string; action_label?: string }) =>
+  dt(x.action_label || TASK_ACTION[x.action] || x.action);
+
 /** 域名订单行的状态 */
 export const ITEM_STATUS: Record<string, { kind: TagKind; text: string }> = {
   cancelled: { kind: 'off', text: '已取消' },
@@ -147,14 +170,17 @@ export interface DueHint {
 /** 到期那一栏的小标签：已过期几天 / 自动续费 / N 天后到期（30 天内） */
 export function dueHint(d: Domain): DueHint | null {
   if (d.days_left === null || d.days_left === undefined) return null;
-  if (d.status === 'redemption') return { kind: 'expired', text: '赎回期' };
+  if (d.status === 'redemption') return { kind: 'expired', text: t('赎回期') };
   if (d.days_left < 0)
-    return { kind: 'expired', text: `已过期 ${-d.days_left} 天` };
-  if (d.auto_renew) return { kind: 'auto', text: '自动续费' };
+    return { kind: 'expired', text: t('已过期 {n} 天', { n: -d.days_left }) };
+  if (d.auto_renew) return { kind: 'auto', text: t('自动续费') };
   if (d.days_left <= 30)
     return {
       kind: 'soon',
-      text: d.days_left === 0 ? '今天到期' : `${d.days_left} 天后到期`,
+      text:
+        d.days_left === 0
+          ? t('今天到期')
+          : t('{n} 天后到期', { n: d.days_left }),
     };
   return null;
 }
@@ -180,10 +206,12 @@ const HOST_RE =
 
 /** DNS 服务器填得对不对：2 到 8 个主机名。对了返回空串，不对返回提示 */
 export function serversError(list: string[]) {
-  if (list.length < 2) return '至少填 2 个 DNS 服务器';
-  if (list.length > 8) return '最多填 8 个 DNS 服务器';
+  if (list.length < 2) return t('至少填 2 个 DNS 服务器');
+  if (list.length > 8) return t('最多填 8 个 DNS 服务器');
   const bad = list.find((s) => !HOST_RE.test(s));
-  return bad ? `「${bad}」不是主机名，要写成 ns1.example.com 这样` : '';
+  return bad
+    ? t('「{host}」不是主机名，要写成 ns1.example.com 这样', { host: bad })
+    : '';
 }
 
 /**
@@ -192,31 +220,42 @@ export function serversError(list: string[]) {
  */
 export function contactBlock(c: Contact, registrars: string[]) {
   const need = registrars.length > 0 ? registrars : [];
-  if (need.length === 0) return c.usable ? '' : '还没有通过实名审核';
+  if (need.length === 0) return c.usable ? '' : t('还没有通过实名审核');
   for (const r of need) {
     const row = c.registrars.find((x) => x.registrar === r);
     if (row?.status === 'approved') continue;
     const title = row?.registrar_title || r;
-    return `在${title}${contactStatus(row?.status ?? 'draft').text}`;
+    return t('在{registrar}{status}', {
+      registrar: title,
+      status: t(contactStatus(row?.status ?? 'draft').text),
+    });
   }
   return '';
 }
 
-/** 批量操作的结果汇成一句话 */
+/** 批量操作的结果汇成一句话。done 是「已提交」「已续费」这类说法，调用的地方自己按当前语言给 */
 export function batchSummary(
   results: Array<{ message?: string; name: string; ok: boolean }>,
   done: string,
 ) {
   const ok = results.filter((r) => r.ok).length;
   const failed = results.filter((r) => !r.ok);
-  const parts = [`${ok} 个${done}`];
+  const parts = [t('{n} 个{done}', { done, n: ok })];
   if (failed.length > 0) {
+    const names = failed
+      .slice(0, 3)
+      .map((r) =>
+        t('{name}（{reason}）', {
+          name: r.name,
+          reason: r.message || t('失败'),
+        }),
+      )
+      .join(t('、'));
     parts.push(
-      `${failed.length} 个没成功：${failed
-        .slice(0, 3)
-        .map((r) => `${r.name}（${r.message || '失败'}）`)
-        .join('、')}${failed.length > 3 ? ' 等' : ''}`,
+      failed.length > 3
+        ? t('{n} 个没成功：{names} 等', { n: failed.length, names })
+        : t('{n} 个没成功：{names}', { n: failed.length, names }),
     );
   }
-  return { failed: failed.length, text: parts.join('，') };
+  return { failed: failed.length, text: parts.join(t('，')) };
 }

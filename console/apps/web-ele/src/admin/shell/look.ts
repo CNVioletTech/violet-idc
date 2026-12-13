@@ -12,9 +12,12 @@ import { merge } from '@vben/utils';
 
 import { overridesPreferences } from '#/preferences';
 
-// 经典版样式的规则都挂在 html.adm-shell 下面，客户端没有这个类，跟着入口一起加载：
+// 后台外壳的样式都挂在 html.adm-shell 下面，客户端没有这个类，跟着入口一起加载：
 // 等外壳组件加载完再上样式的话，顶部菜单会按没上样式时的宽度算放得下几项
 import './shell.css';
+// 后台的样子（「简洁」：白底、细边线、小圆角），规则都挂在 html.adm-shell.adm-skin-clean 下面，要压在 shell.css 后面。
+// 2026-12 起后台只有这一套样子（经典、清新、现代、极光、深蓝科技几套旧皮肤都去掉了），这个类在后台身份下一直带着
+import './skin-clean.css';
 
 /**
  * 管理后台的外观（经典版样式）。
@@ -31,9 +34,6 @@ import './shell.css';
 
 /** 页签显示风格：对应经典版的 默认 / 圆点 / 标签 / 卡片 */
 export type AdminTabStyle = 'card' | 'default' | 'dot' | 'tag';
-
-/** 皮肤：自己配的几套颜色（不用图片），见 shell.css 的 adm-skin-* */
-export type AdminSkin = 'aurora' | 'classic' | 'fresh' | 'modern' | 'tech';
 
 /** 路由切换动画 */
 export type AdminTransition =
@@ -84,8 +84,6 @@ export interface AdminLook {
   keepAlive: boolean;
   /** Logo 置于顶栏（左侧菜单时：顶栏通栏，logo 在顶栏最左边） */
   logoInHeader: boolean;
-  /** 皮肤 */
-  skin: AdminSkin;
   /** 混合菜单分割：顶栏放菜单组，侧栏放这一组的页面 */
   split: boolean;
   /** 刷新保留页签 */
@@ -119,7 +117,6 @@ export const DEFAULT_LOOK: AdminLook = {
   fixedHeader: true,
   keepAlive: false,
   logoInHeader: false,
-  skin: 'classic',
   split: true,
   tabPersist: false,
   transition: 'fade-slide',
@@ -131,19 +128,28 @@ const KEY = 'smart-adm-look';
  * 存下来的外观是第几版。面板一改就整份存下来，所以存的东西里总带着当时的默认导航模式：
  *  - 第 2 版（2.6.0.0）默认「混合菜单」，顶栏放 9 个入口；
  *  - 第 3 版（2.6.0.1）菜单回到经典版排法，默认「左侧菜单」。
- * 读到老版本时导航模式回到现在的默认（左侧一列），其余选择（颜色、页签风格……）照旧；
- * 升级以后再在面板里选的导航模式照常记着。
+ *  - 第 4 版（2026-12 换样子）不再有皮肤：后台只有「简洁」一套样子，「皮肤背景」这一项没有了。
+ * 读到第 2 版和更早的，导航模式回到现在的默认（左侧一列），其余选择（颜色、页签风格……）照旧；
+ * 升级以后再在面板里选的导航模式照常记着（第 3 版存的导航模式也照旧）。
+ * 不管哪一版，存着的皮肤（多数是「经典主题」，也有选了极光、深蓝科技的）读出来直接丢掉：
+ * 所有人一律是简洁的样子，不用管理员做任何操作；主题色、暗黑、导航模式、页签风格、是否折叠这些原样保留。
+ * 下次在面板里改任何一项，存回去的就是不带皮肤的新格式。
  */
-const LOOK_VERSION = 3;
+const LOOK_VERSION = 4;
+
+/** 导航模式还作数的版本：第 3 版起默认就是左侧一列，那以后存的导航模式是管理员自己选的 */
+const LAYOUT_KEPT_SINCE = 3;
 
 function readSaved(): Partial<AdminLook> {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
     if (!v || typeof v !== 'object') return {};
-    if (v.v !== LOOK_VERSION) {
+    if (!(Number(v.v) >= LAYOUT_KEPT_SINCE)) {
       delete v.layout;
       delete v.split;
     }
+    // 旧皮肤名（classic / fresh / modern / aurora / tech / clean）：不再认，丢掉
+    delete v.skin;
     delete v.v;
     return v;
   } catch {
@@ -177,8 +183,8 @@ const ADMIN_BASE: DeepPartial<Preferences> = {
   // 页脚两行：链接一行、版权一行（admin/shell/admin-footer.vue）
   footer: { height: 76 },
   header: {
-    // 经典版顶栏 54px
-    height: 54,
+    // 顶栏 48px
+    height: 48,
   },
   logo: {
     enable: true,
@@ -200,7 +206,7 @@ const ADMIN_BASE: DeepPartial<Preferences> = {
   },
   tabbar: {
     draggable: true,
-    height: 40,
+    height: 38,
     // 搬来的页面大多在打开时取数，切回页签时重新加载更稳妥
     keepAlive: false,
     // 换一个管理员登录不该看到上一个人开着的页面
@@ -293,7 +299,11 @@ export function layoutOf(l: AdminLook) {
   return l.logoInHeader ? 'header-sidebar-nav' : 'sidebar-nav';
 }
 
+/** 顶栏、页签栏的高度（48 / 38px） */
+const SHELL_SIZE = { header: 48, tabbar: 38 } as const;
+
 function lookPreferences(l: AdminLook): DeepPartial<Preferences> {
+  const size = SHELL_SIZE;
   return {
     app: {
       colorWeakMode: l.weak,
@@ -302,13 +312,17 @@ function lookPreferences(l: AdminLook): DeepPartial<Preferences> {
     },
     copyright: { enable: l.footer },
     footer: { enable: l.footer, fixed: false },
-    header: { mode: l.fixedHeader ? 'fixed' : 'static' },
+    header: {
+      height: size.header,
+      mode: l.fixedHeader ? 'fixed' : 'static',
+    },
     navigation: { accordion: l.unique, split: l.split },
     // 混合菜单里点顶栏上的菜单组要直接进页面，由 top-nav.ts 处理；不用 Vben 的 autoActivateChild：
     // 它在侧栏里把菜单组也当成「展开就跳」，左侧一列时点开一组会被带到这一组的第一页，地址上的参数也会被冲掉
     sidebar: { collapsed: l.collapsed },
     tabbar: {
       enable: l.tabs,
+      height: size.tabbar,
       keepAlive: l.keepAlive,
       persist: l.tabPersist,
       showIcon: l.tabIcon,
@@ -404,9 +418,8 @@ function syncClasses(on: boolean) {
   cl.toggle('adm-colorful', on && look.colorful);
   cl.toggle('adm-no-tabs', on && !look.tabs);
   cl.toggle('adm-logo-only', on && siteIdentity.logoOnly);
-  for (const s of ['aurora', 'classic', 'fresh', 'modern', 'tech'] as const) {
-    cl.toggle(`adm-skin-${s}`, on && look.skin === s);
-  }
+  // 后台只有一套样子，它的规则都挂在这个类下面（skin-clean.css）
+  cl.toggle('adm-skin-clean', on);
 }
 
 let adminLookOn = false;

@@ -23,11 +23,13 @@
           </h1>
           <div class="kit-hero__meta">
             <span class="sc-mono">{{ ticket.ticket_no }}</span>
-            <span>用户 {{ ticket.user_name || ticket.user_id }}</span>
+            <span>{{
+              $t('用户 {v1}', { v1: ticket.user_name || ticket.user_id })
+            }}</span>
             <span v-if="ticket.category_name"
               >分类 {{ ticket.category_name }}</span
             >
-            <span>创建于 {{ ticket.created_at }}</span>
+            <span>{{ $t('创建于 {v1}', { v1: ticket.created_at }) }}</span>
             <span v-if="ticket.rating" class="tk-rate">
               {{ $t('用户评价') }}
               <el-rate :model-value="ticket.rating" disabled size="small" />

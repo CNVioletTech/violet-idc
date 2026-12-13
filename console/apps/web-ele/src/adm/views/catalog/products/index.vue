@@ -38,6 +38,9 @@
           :pager-count="5"
           :total="categories.length"
         />
+        <div v-if="categories.length > CAT_PAGE_SIZE" class="prod-cat-total">
+          {{ t('共 {v1} 个', { v1: categories.length }) }}
+        </div>
         <!-- 2.6.0.0 加的三样放在分类树下面，不占筛选栏（待定单 #24：1440 宽时筛选栏一行排得下） -->
         <div v-if="sources.length || canDeleted" class="prod-cat-more">
           <!-- 需求表 #16：按上游来源（对接平台 + 接入点）筛，批量导入的那批能一次筛出来 -->
@@ -1139,8 +1142,8 @@
             kind === 'delete'
               ? t('删除')
               : kind === 'offline'
-                ? t('下架')
-                : t('上架'),
+                ? t('按钮:下架')
+                : t('按钮:上架'),
           cancelButtonText: t('取消')
         }
       );
@@ -1377,7 +1380,7 @@
         distinguishCancelAndClose: true,
         showCancelButton: offline || canInstances,
         confirmButtonText: offline
-          ? t('下架')
+          ? t('按钮:下架')
           : canInstances
             ? t('查看在用实例')
             : t('知道了'),
@@ -1583,7 +1586,7 @@
     width: 220px;
     max-width: 220px;
     // 右边表格没几条的时候，分类这块也要放得下一页分类（10 个）加翻页和下面的筛选，不用滚
-    min-height: 540px;
+    min-height: 560px;
     overflow: hidden;
 
     // 分类卡片的高度跟着右边的表格卡片走，不让分类树把整行撑高：里面这块脱出来铺满卡片
@@ -1609,7 +1612,16 @@
   .prod-cat-pager {
     flex: none;
     justify-content: center;
-    padding: 8px 0 6px;
+    padding: 8px 0 2px;
+  }
+  // 翻页下面的「共 N 个」（一级分类的个数）
+  .prod-cat-total {
+    flex: none;
+    padding: 0 0 6px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--el-text-color-secondary);
+    text-align: center;
   }
   // 选择器写这么长是为了压过皮肤里给翻页按钮定的 30px（admin/shell/skin-clean.css）
   .prod-layout .prod-cat .prod-cat-pager.el-pagination {

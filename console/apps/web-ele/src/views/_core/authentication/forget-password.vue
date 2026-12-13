@@ -14,8 +14,10 @@ import {
   resetPassword,
   sendAuthCode,
 } from '#/api/auth';
+import { t } from '#/console/i18n';
 
 import CaptchaBox from './parts/captcha-box.vue';
+import { TARGET_TEXT, targetKind } from './parts/target-text';
 import { useCountdown } from './parts/use-countdown';
 
 import './parts/auth.css';
@@ -38,25 +40,25 @@ const channel = computed<Channel>(() => {
   if (byEmail.value && !bySms.value) return 'email';
   return form.target.includes('@') ? 'email' : 'sms';
 });
-const label = computed(() => {
-  if (bySms.value && byEmail.value) return '手机号或邮箱';
-  return byEmail.value ? '邮箱' : '手机号';
-});
+/** 输入框的叫法和它的几句提示（parts/target-text.ts），留中文原文，显示时包 t() */
+const targetText = computed(
+  () => TARGET_TEXT[targetKind(bySms.value, byEmail.value)],
+);
 const needCaptcha = computed(() => Boolean(options.value?.captcha.send_code));
 
 function targetProblem() {
-  const t = form.target.trim();
-  if (!t) return `请输入账号绑定的${label.value}`;
-  if (channel.value === 'email' ? !isEmail(t) : !isPhone(t))
-    return `${label.value}格式不对`;
+  const target = form.target.trim();
+  if (!target) return targetText.value.boundNeed;
+  if (channel.value === 'email' ? !isEmail(target) : !isPhone(target))
+    return targetText.value.bad;
   return '';
 }
 
 async function sendCode() {
   const p = targetProblem();
-  if (p) return ElMessage.warning(p);
+  if (p) return ElMessage.warning(t(p));
   if (needCaptcha.value && !captcha.value)
-    return ElMessage.warning('请先完成人机验证');
+    return ElMessage.warning(t('请先完成人机验证'));
   const ok = await cd.run(() =>
     sendAuthCode({
       captcha: captcha.value,
@@ -65,7 +67,7 @@ async function sendCode() {
       target: form.target.trim(),
     }),
   );
-  if (ok) ElMessage.success('验证码已发送');
+  if (ok) ElMessage.success(t('验证码已发送'));
   if (needCaptcha.value) captchaRef.value?.refresh();
 }
 
@@ -75,7 +77,7 @@ async function submit() {
     (form.code.trim() ? '' : '请输入验证码') ||
     passwordProblem(form.password) ||
     (form.again === form.password ? '' : '两次输入的新密码不一致');
-  if (p) return ElMessage.warning(p);
+  if (p) return ElMessage.warning(t(p));
   busy.value = true;
   try {
     await resetPassword({
@@ -84,7 +86,7 @@ async function submit() {
       new_password: form.password,
       target: form.target.trim(),
     });
-    ElMessage.success('密码已重置，请用新密码登录');
+    ElMessage.success(t('密码已重置，请用新密码登录'));
     router.push('/auth/login');
   } catch {
     /* 验证码不对等原因已由请求层提示 */
@@ -100,17 +102,17 @@ onMounted(async () => {
 
 <template>
   <form class="af" @submit.prevent="submit">
-    <h2>找回密码</h2>
-    <p class="af-sub">用账号绑定的{{ label }}收验证码，然后设置新密码</p>
+    <h2>{{ t('找回密码') }}</h2>
+    <p class="af-sub">{{ t(targetText.boundSub) }}</p>
 
     <template v-if="options">
       <p v-if="!bySms && !byEmail" class="af-block">
-        这个站点没有开通自助找回密码，请联系客服重置。
+        {{ t('这个站点没有开通自助找回密码，请联系客服重置。') }}
       </p>
 
       <template v-else>
         <label class="af-field">
-          <span>{{ label }}</span>
+          <span>{{ t(targetText.label) }}</span>
           <input
             v-model="form.target"
             autocomplete="username"
@@ -118,7 +120,7 @@ onMounted(async () => {
           />
         </label>
         <div v-if="needCaptcha" class="af-field">
-          <span>人机验证</span>
+          <span>{{ t('人机验证') }}</span>
           <CaptchaBox
             ref="captchaRef"
             v-model="captcha"
@@ -126,7 +128,7 @@ onMounted(async () => {
           />
         </div>
         <label class="af-field">
-          <span>验证码</span>
+          <span>{{ t('验证码') }}</span>
           <span class="af-code">
             <input
               v-model="form.code"
@@ -143,24 +145,24 @@ onMounted(async () => {
             >
               {{
                 cd.seconds.value > 0
-                  ? `${cd.seconds.value} 秒后重发`
-                  : '发送验证码'
+                  ? t('{n} 秒后重发', { n: cd.seconds.value })
+                  : t('发送验证码')
               }}
             </button>
           </span>
         </label>
         <label class="af-field">
-          <span>新密码</span>
+          <span>{{ t('新密码') }}</span>
           <input
             v-model="form.password"
             autocomplete="new-password"
             class="fm-input"
-            placeholder="至少 8 位，同时有字母和数字"
+            :placeholder="t('至少 8 位，同时有字母和数字')"
             type="password"
           />
         </label>
         <label class="af-field">
-          <span>再输一次新密码</span>
+          <span>{{ t('再输一次新密码') }}</span>
           <input
             v-model="form.again"
             autocomplete="new-password"
@@ -173,12 +175,12 @@ onMounted(async () => {
           :disabled="busy"
           type="submit"
         >
-          重置密码
+          {{ t('重置密码') }}
         </button>
       </template>
 
       <div class="af-links">
-        <RouterLink to="/auth/login">想起来了，去登录</RouterLink>
+        <RouterLink to="/auth/login">{{ t('想起来了，去登录') }}</RouterLink>
       </div>
     </template>
   </form>

@@ -1,6 +1,7 @@
 import type { AdminMenuNode } from '#/admin/menu-custom';
 
 import { t } from '#/admin/kit';
+import { pageTitle } from '#/admin/kit/i18n';
 import { adminMenuScope, adminMenuTree } from '#/admin/menu-custom';
 import { loadLinesForAdmin } from '#/console/lines';
 import {
@@ -98,7 +99,7 @@ export function rawMenusOf(scope: 'admin' | 'user'): Menu[] {
         ...(n.children ? { children: walk(n.children) } : {}),
         icon: n.icon,
         path: n.path,
-        title: t(n.title),
+        title: pageTitle(n.title),
       }));
     return walk(adminMenuTree());
   }

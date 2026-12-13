@@ -116,7 +116,7 @@ async function toggle(row: AdminAccessKey) {
         : t('恢复 {v1}', { v1: row.key_id }),
       {
         cancelButtonText: t('取消'),
-        confirmButtonText: off ? t('停用') : t('恢复'),
+        confirmButtonText: off ? t('按钮:停用') : t('恢复'),
         type: 'warning',
       },
     );
@@ -357,7 +357,7 @@ onMounted(async () => {
             :type="row.status === 1 ? 'danger' : 'primary'"
             @click="toggle(row)"
           >
-            {{ row.status === 1 ? t('停用') : t('恢复') }}
+            {{ row.status === 1 ? t('按钮:停用') : t('恢复') }}
           </ElButton>
           <ElButton
             v-if="hasPermission('admin:access-keys:logs:get')"

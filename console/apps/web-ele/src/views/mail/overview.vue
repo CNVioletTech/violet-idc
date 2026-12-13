@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Mailbox, MailLine, MailOverview, MailTask } from '#/api/mail';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onDeactivated, onMounted, ref } from 'vue';
 
 import {
   getMailLine,
@@ -9,7 +9,9 @@ import {
   listMailboxes,
   listMailTasks,
 } from '#/api/mail';
+import { t } from '#/console/i18n';
 import { iconUrl, lineOn } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDay, fmtTime, taskStatus } from '#/views/domain/parts/shared';
 
 import BindDialog from './parts/bind-dialog.vue';
@@ -37,8 +39,9 @@ const pendings = ref<Mailbox[]>([]);
 const dues = ref<Mailbox[]>([]);
 const tasks = ref<MailTask[]>([]);
 
-async function load() {
-  loading.value = true;
+/** quiet：页签切回来时悄悄重取，不转圈；这一次没取到的那一样留着原来的 */
+async function load(quiet = false) {
+  if (!quiet) loading.value = true;
   const [o, p, d, t, l] = await Promise.allSettled([
     getMailOverview(),
     listMailboxes(1, 5, { status: 'pending_domain' }),
@@ -46,6 +49,14 @@ async function load() {
     listMailTasks(1, 6),
     getMailLine(),
   ]);
+  if (quiet) {
+    if (o.status === 'fulfilled') ov.value = o.value;
+    if (p.status === 'fulfilled') pendings.value = p.value.list;
+    if (d.status === 'fulfilled') dues.value = d.value.list;
+    if (t.status === 'fulfilled') tasks.value = t.value.list;
+    if (l.status === 'fulfilled') line.value = l.value;
+    return;
+  }
   ov.value = o.status === 'fulfilled' ? o.value : null;
   pendings.value = p.status === 'fulfilled' ? p.value.list : [];
   dues.value = d.status === 'fulfilled' ? d.value.list : [];
@@ -120,21 +131,32 @@ const STEPS = [
   },
 ];
 
-onMounted(load);
+onMounted(() => load());
+// 页签缓存（console/tab-cache.ts）：这一页不看地址；切回来悄悄把数字和几张小表重取一遍
+useTabPage(() => load(true));
+// 被缓存到后台时把弹窗收起来，免得盖在别的页面上
+onDeactivated(() => {
+  renewOpen.value = false;
+  bindOpen.value = false;
+});
 </script>
 
 <template>
   <div class="pg do">
     <header class="pg-head">
       <img alt="" class="do-ic" :src="iconUrl('icons-product-mail')" />
-      <h1>企业邮箱</h1>
-      <span class="sc-muted sc-small">总览</span>
-      <span v-if="line?.test_mode" class="dm-test">测试环境</span>
+      <h1>{{ t('企业邮箱') }}</h1>
+      <span class="sc-muted sc-small">{{ t('总览') }}</span>
+      <span v-if="line?.test_mode" class="dm-test">{{ t('测试环境') }}</span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="load">刷新</button>
-      <RouterLink class="sc-btn" to="/mail/list">邮箱列表</RouterLink>
+      <button class="sc-btn" type="button" @click="load()">
+        {{ t('刷新') }}
+      </button>
+      <RouterLink class="sc-btn" to="/mail/list">{{
+        t('邮箱列表')
+      }}</RouterLink>
       <RouterLink class="sc-btn sc-btn--pri" to="/mail/buy">
-        购买邮箱
+        {{ t('购买邮箱') }}
       </RouterLink>
     </header>
 
@@ -143,20 +165,24 @@ onMounted(load);
       <template v-if="fresh">
         <section class="sc-card do-hello mo-hello">
           <div>
-            <h2>还没有企业邮箱，开通第一个</h2>
+            <h2>{{ t('还没有企业邮箱，开通第一个') }}</h2>
             <p class="sc-muted">
-              用自己的域名做邮箱地址，按用户数和年限购买。可以先买，之后再绑定域名。
+              {{
+                t(
+                  '用自己的域名做邮箱地址，按用户数和年限购买。可以先买，之后再绑定域名。',
+                )
+              }}
             </p>
             <div class="do-hello-act">
               <RouterLink class="sc-btn sc-btn--pri" to="/mail/buy">
-                购买邮箱
+                {{ t('购买邮箱') }}
               </RouterLink>
               <RouterLink
                 v-if="lineOn('domain')"
                 class="sc-btn"
                 to="/domain/register"
               >
-                还没有域名，先注册一个
+                {{ t('还没有域名，先注册一个') }}
               </RouterLink>
             </div>
           </div>
@@ -171,8 +197,8 @@ onMounted(load);
           >
             <img alt="" :src="iconUrl(s.icon)" />
             <span>
-              <b>{{ i + 1 }}. {{ s.title }}</b>
-              <span class="sc-muted sc-small">{{ s.text }}</span>
+              <b>{{ i + 1 }}. {{ t(s.title) }}</b>
+              <span class="sc-muted sc-small">{{ t(s.text) }}</span>
             </span>
           </RouterLink>
         </div>
@@ -186,9 +212,11 @@ onMounted(load);
         <section v-if="pendings.length > 0" class="sc-card mo-pending">
           <img alt="" :src="iconUrl('icons-product-4')" />
           <div class="mo-pending-main">
-            <b>有 {{ ov.pending_domain }} 个邮箱已付款，还没绑定域名</b>
+            <b>{{
+              t('有 {n} 个邮箱已付款，还没绑定域名', { n: ov.pending_domain })
+            }}</b>
             <p class="sc-muted sc-small">
-              绑定域名后才开通，到期时间从开通那天算。
+              {{ t('绑定域名后才开通，到期时间从开通那天算。') }}
             </p>
           </div>
           <div class="mo-pending-list">
@@ -199,14 +227,19 @@ onMounted(load);
               type="button"
               @click="bind(m)"
             >
-              {{ m.edition_title }} · {{ m.users }} 用户，去绑定
+              {{
+                t('{edition} · {n} 用户，去绑定', {
+                  edition: m.edition_title,
+                  n: m.users,
+                })
+              }}
             </button>
             <RouterLink
               v-if="ov.pending_domain > 3"
               class="sc-link sc-small"
               :to="{ path: '/mail/list', query: { status: 'pending_domain' } }"
             >
-              全部 {{ ov.pending_domain }} 个
+              {{ t('全部 {n} 个', { n: ov.pending_domain }) }}
             </RouterLink>
           </div>
         </section>
@@ -214,17 +247,24 @@ onMounted(load);
         <div class="do-top">
           <section class="sc-card do-count mo-count">
             <div>
-              <div class="sc-muted sc-small">邮箱数量</div>
-              <div class="do-num">{{ total }}<small>个</small></div>
+              <div class="sc-muted sc-small">{{ t('邮箱数量') }}</div>
+              <div class="do-num">
+                {{ total }}<small>{{ t('个') }}</small>
+              </div>
               <div class="sc-muted sc-small">
-                共 {{ ov.users }} 个用户，开了自动续费 {{ ov.auto_renew }} 个
+                {{
+                  t('共 {users} 个用户，开了自动续费 {n} 个', {
+                    n: ov.auto_renew,
+                    users: ov.users,
+                  })
+                }}
               </div>
             </div>
             <img alt="" :src="iconUrl('icons-product-mail')" />
           </section>
 
           <section class="sc-card do-state">
-            <h2>状态分布</h2>
+            <h2>{{ t('状态分布') }}</h2>
             <div class="do-state-in">
               <svg aria-hidden="true" viewBox="0 0 100 100">
                 <circle class="do-ring" cx="50" cy="50" :r="R" />
@@ -242,12 +282,12 @@ onMounted(load);
                   transform="rotate(-90 50 50)"
                 />
                 <text class="do-ring-n" x="50" y="50">{{ total }}</text>
-                <text class="do-ring-u" x="50" y="64">个</text>
+                <text class="do-ring-u" x="50" y="64">{{ t('个') }}</text>
               </svg>
               <ul>
                 <li v-for="s in states" :key="s.text">
                   <i :style="{ background: s.color }"></i>
-                  <span>{{ s.text }}</span>
+                  <span>{{ t(s.text) }}</span>
                   <b>{{ s.count }}</b>
                   <span class="sc-muted sc-small">{{ s.percent }}%</span>
                 </li>
@@ -256,7 +296,7 @@ onMounted(load);
           </section>
 
           <section class="sc-card do-care">
-            <h2>需要留意</h2>
+            <h2>{{ t('需要留意') }}</h2>
             <RouterLink
               class="do-care-row"
               :to="{ path: '/mail/list', query: { status: 'pending_domain' } }"
@@ -266,9 +306,11 @@ onMounted(load);
                 <b :class="{ hot: ov.pending_domain > 0 }">{{
                   ov.pending_domain
                 }}</b>
-                <span class="sc-muted sc-small">已付款，待绑定域名</span>
+                <span class="sc-muted sc-small">{{
+                  t('已付款，待绑定域名')
+                }}</span>
               </span>
-              <span class="do-go">去绑定</span>
+              <span class="do-go">{{ t('去绑定') }}</span>
             </RouterLink>
             <RouterLink
               class="do-care-row"
@@ -277,9 +319,9 @@ onMounted(load);
               <img alt="" :src="iconUrl('icons-promo-5')" />
               <span>
                 <b :class="{ hot: ov.expiring_30 > 0 }">{{ ov.expiring_30 }}</b>
-                <span class="sc-muted sc-small">30 天内到期</span>
+                <span class="sc-muted sc-small">{{ t('30 天内到期') }}</span>
               </span>
-              <span class="do-go">去续费</span>
+              <span class="do-go">{{ t('去续费') }}</span>
             </RouterLink>
             <RouterLink
               class="do-care-row"
@@ -288,17 +330,19 @@ onMounted(load);
               <img alt="" :src="iconUrl('icons-promo-2')" />
               <span>
                 <b :class="{ hot: ov.expired > 0 }">{{ ov.expired }}</b>
-                <span class="sc-muted sc-small">已过期，过了保留期会关闭</span>
+                <span class="sc-muted sc-small">{{
+                  t('已过期，过了保留期会关闭')
+                }}</span>
               </span>
-              <span class="do-go">去续费</span>
+              <span class="do-go">{{ t('去续费') }}</span>
             </RouterLink>
             <RouterLink class="do-care-row" to="/mail/tasks">
               <img alt="" :src="iconUrl('icons-feature-2')" />
               <span>
                 <b>{{ ov.tasks_active }}</b>
-                <span class="sc-muted sc-small">操作正在处理</span>
+                <span class="sc-muted sc-small">{{ t('操作正在处理') }}</span>
               </span>
-              <span class="do-go">看进度</span>
+              <span class="do-go">{{ t('看进度') }}</span>
             </RouterLink>
           </section>
         </div>
@@ -306,34 +350,45 @@ onMounted(load);
         <div class="do-two">
           <section class="sc-card">
             <header class="do-head">
-              <h2>即将到期<small>未来 30 天</small></h2>
+              <h2>
+                {{ t('即将到期') }}<small>{{ t('未来 30 天') }}</small>
+              </h2>
               <RouterLink
                 :to="{ path: '/mail/list', query: { status: 'expiring' } }"
               >
-                全部
+                {{ t('全部') }}
               </RouterLink>
             </header>
             <div v-if="dues.length > 0" class="pg-scroll">
-              <table class="sc-table">
+              <table class="sc-table sc-cards mo-dues">
                 <thead>
                   <tr>
-                    <th>邮箱域名</th>
-                    <th>版本 / 用户数</th>
-                    <th>到期时间</th>
-                    <th>状态</th>
-                    <th class="is-right">操作</th>
+                    <th>{{ t('邮箱域名') }}</th>
+                    <th>{{ t('版本 / 用户数') }}</th>
+                    <th>{{ t('到期时间') }}</th>
+                    <th>{{ t('状态') }}</th>
+                    <th class="is-right">{{ t('操作') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="m in dues" :key="m.id">
-                    <td>
+                    <td class="c-main">
                       <RouterLink class="dm-name" :to="`/mail/list/${m.id}`">
                         {{ boxName(m) }}
                       </RouterLink>
                     </td>
-                    <td>{{ m.edition_title }} · {{ m.users }} 用户</td>
-                    <td>{{ fmtDay(m.expires_at) }}</td>
-                    <td>
+                    <td :data-label="t('版本 / 用户数')">
+                      {{
+                        t('{edition} · {n} 用户', {
+                          edition: m.edition_title,
+                          n: m.users,
+                        })
+                      }}
+                    </td>
+                    <td :data-label="t('到期时间')">
+                      {{ fmtDay(m.expires_at) }}
+                    </td>
+                    <td class="c-state">
                       <span
                         v-if="mailDueHint(m)"
                         class="sc-hint"
@@ -342,7 +397,7 @@ onMounted(load);
                         {{ mailDueHint(m)!.text }}
                       </span>
                     </td>
-                    <td class="is-right">
+                    <td class="c-ops is-right">
                       <button
                         class="sc-link"
                         :disabled="
@@ -351,52 +406,57 @@ onMounted(load);
                         type="button"
                         @click="renew(m)"
                       >
-                        续费
+                        {{ t('续费') }}
                       </button>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p v-else class="do-quiet">未来 30 天没有要到期的邮箱。</p>
+            <p v-else class="do-quiet">
+              {{ t('未来 30 天没有要到期的邮箱。') }}
+            </p>
           </section>
 
           <section class="sc-card">
             <header class="do-head">
-              <h2>最近操作</h2>
-              <RouterLink to="/mail/tasks">全部</RouterLink>
+              <h2>{{ t('最近操作') }}</h2>
+              <RouterLink to="/mail/tasks">{{ t('全部') }}</RouterLink>
             </header>
             <ul v-if="tasks.length > 0" class="do-feed">
-              <li v-for="t in tasks" :key="t.id">
+              <li v-for="row in tasks" :key="row.id">
                 <span class="do-feed-main">
-                  <b>{{ t.domain || '未绑定域名' }}</b>
+                  <b>{{ row.domain || t('未绑定域名') }}</b>
                   <span class="sc-muted sc-small">
-                    {{ t.action_label || MAIL_ACTION[t.action] }} ·
-                    {{ fmtTime(t.created_at) }}
+                    {{ t(row.action_label || MAIL_ACTION[row.action] || '') }} ·
+                    {{ fmtTime(row.created_at) }}
                   </span>
                 </span>
                 <span
                   class="sc-tag"
-                  :class="`sc-tag--${taskStatus(t.status).kind}`"
+                  :class="`sc-tag--${taskStatus(row.status).kind}`"
                 >
-                  {{ taskStatus(t.status).text }}
+                  {{ t(taskStatus(row.status).text) }}
                 </span>
               </li>
             </ul>
-            <p v-else class="do-quiet">还没有操作记录。</p>
+            <p v-else class="do-quiet">{{ t('还没有操作记录。') }}</p>
           </section>
         </div>
 
         <div class="do-links">
           <RouterLink class="sc-card do-link" to="/mail/buy">
             <img alt="" :src="iconUrl('icons-product-mail')" />
-            <span><b>购买邮箱</b><small>选版本、用户数和年限</small></span>
+            <span
+              ><b>{{ t('购买邮箱') }}</b
+              ><small>{{ t('选版本、用户数和年限') }}</small></span
+            >
           </RouterLink>
           <RouterLink class="sc-card do-link" to="/mail/list">
             <img alt="" :src="iconUrl('icons-feature-6')" />
             <span>
-              <b>邮箱列表</b>
-              <small>登录邮箱、续费、加用户、绑定域名</small>
+              <b>{{ t('邮箱列表') }}</b>
+              <small>{{ t('登录邮箱、续费、加用户、绑定域名') }}</small>
             </span>
           </RouterLink>
           <RouterLink
@@ -406,19 +466,25 @@ onMounted(load);
           >
             <img alt="" :src="iconUrl('icons-product-4')" />
             <span
-              ><b>我的域名</b><small>在本平台的域名可以一键加解析</small></span
+              ><b>{{ t('我的域名') }}</b
+              ><small>{{ t('在本平台的域名可以一键加解析') }}</small></span
             >
           </RouterLink>
           <RouterLink class="sc-card do-link" to="/mail/tasks">
             <img alt="" :src="iconUrl('icons-promo-6')" />
-            <span><b>操作记录</b><small>开通、续费、升级的进度</small></span>
+            <span
+              ><b>{{ t('操作记录') }}</b
+              ><small>{{ t('开通、续费、升级的进度') }}</small></span
+            >
           </RouterLink>
         </div>
       </template>
 
       <section v-else-if="!loading" class="sc-card pg-empty">
-        <p>邮箱数据没有取到</p>
-        <button class="sc-btn" type="button" @click="load">再试一次</button>
+        <p>{{ t('邮箱数据没有取到') }}</p>
+        <button class="sc-btn" type="button" @click="load()">
+          {{ t('再试一次') }}
+        </button>
       </section>
     </div>
 
@@ -428,7 +494,7 @@ onMounted(load);
       v-model="bindOpen"
       :box="bindTarget"
       :notice="notice"
-      @done="load"
+      @done="load()"
     />
   </div>
 </template>
@@ -459,8 +525,8 @@ onMounted(load);
   align-items: center;
   padding: 12px 16px;
   margin-bottom: 12px;
-  background: #fdf1e3;
-  border-color: #f3cfa2;
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
 }
 
 .mo-pending > img {
@@ -477,7 +543,6 @@ onMounted(load);
 
 .mo-pending-main b {
   font-weight: 600;
-  color: #8a3f06;
 }
 
 .mo-pending-list {

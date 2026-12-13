@@ -90,10 +90,11 @@ const onPromo = computed(
 // 注册商和同步时间收进别的格子的第二行
 const columns: Columns = [
   { type: 'selection', width: 44 },
-  { label: t('后缀'), minWidth: 190, slot: 'suffix' },
+  { label: t('后缀'), minWidth: 170, slot: 'suffix' },
   {
     label: t('成本（首年 / 续费 / 转入 / 赎回）'),
-    minWidth: 210,
+    // 四个价格排一行（150.00 这种三位数的赎回价原来会折到第二行）
+    minWidth: 244,
     slot: 'cost',
   },
   { label: t('加价规则'), minWidth: 120, slot: 'markup' },
@@ -102,7 +103,7 @@ const columns: Columns = [
     minWidth: 220,
     slot: 'price',
   },
-  { label: t('特惠'), minWidth: 150, slot: 'promo' },
+  { label: t('特惠'), minWidth: 140, slot: 'promo' },
   { align: 'center', label: t('在售'), slot: 'enabled', width: 70 },
   { align: 'right', label: t('操作'), slot: 'action', width: 110 },
 ];

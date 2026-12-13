@@ -70,12 +70,12 @@ const suspended = ref(0);
 
 // 列宽加起来不超过 1440 屏上的可用宽度（约 1130）：订单号收在上游任务号下面
 const taskColumns: Columns = [
-  { label: t('域名 / 任务号'), minWidth: 172, slot: 'name' },
+  { label: t('域名 / 任务号'), minWidth: 196, slot: 'name' },
   { label: t('客户'), minWidth: 124, slot: 'tenant' },
   { label: t('操作类型'), slot: 'act', width: 86 },
   { label: t('状态'), slot: 'status', width: 86 },
-  { label: t('失败原因'), minWidth: 180, slot: 'error' },
-  { label: t('上游任务号 / 订单号'), minWidth: 172, slot: 'upstream' },
+  { label: t('失败原因'), minWidth: 160, slot: 'error' },
+  { label: t('上游任务号 / 订单号'), minWidth: 160, slot: 'upstream' },
   { label: t('创建 / 完成'), slot: 'time', width: 150 },
   { align: 'right', label: t('操作'), slot: 'action', width: 160 },
 ];

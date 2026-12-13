@@ -279,33 +279,46 @@ beforeEach(() => {
   );
 });
 
-describe('后台实例列表：「上游到期」列', () => {
-  it('表头有「上游到期」，排在「到期时间」后面', async () => {
+describe('后台实例列表：上游到期（并在「到期 / 上游到期」那一列里）', () => {
+  it('表头：上游到期和本地到期并成一列「到期 / 上游到期」，不再单独占一列', async () => {
     const unmount = await mountPage();
     const heads = [...document.body.querySelectorAll('.head .th')].map((e) =>
       text(e)
     );
-    expect(heads).toContain('上游到期');
-    expect(heads.indexOf('上游到期')).toBe(heads.indexOf('到期时间') + 1);
+    expect(heads).toEqual([
+      '实例 / 商品',
+      '租户',
+      '线路 / 可用区',
+      '状态',
+      'IP / 渠道开通',
+      '到期 / 上游到期',
+      '操作'
+    ]);
     unmount();
   });
 
-  it('列宽：加了这一列以后，所有列加起来（实例名称按最小宽度）不超过 1792——1920 宽的屏收起左边菜单后不用横向滚动', async () => {
-    // 这张表列多，操作列固定在右边：总宽一超过表格宽度，最后几列（到期时间、上游到期）就被挡住，要横向滚动才看得到。
-    // 没加这一列时一共 1575，1920 宽的屏（展开菜单时表格宽 1626）刚好放满；加了以后展开菜单时放不下，
-    // 至少保证收起菜单后（表格宽 1792）能一眼看全。以后给这张表加列、加宽，先看这条。
+  it('列宽：所有列加起来（实例按最小宽度）不超过 1120——1440 宽的屏展开左边菜单时不用横向滚动', async () => {
+    // 2026-12 主人定：1440 宽要一屏放下。原来 11 列 1781，现在并成 7 列。
+    // 1440 宽、展开菜单时表格能用的宽度约 1120。以后给这张表加列、加宽，先看这条。
     const unmount = await mountPage();
     const widths = [...document.body.querySelectorAll('.head .th')].map((e) =>
       Number((e as HTMLElement).dataset.width)
     );
     expect(widths.every((w) => w > 0), '有的列没写宽度').toBe(true);
-    expect(widths.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(1792);
+    expect(widths.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(1120);
+    unmount();
+  });
+
+  it('并掉的列信息都还在：实例名下面是「#ID · 商品」', async () => {
+    const unmount = await mountPage();
+    const c = cell(1, 'name')!;
+    expect(text(c.querySelector('.inst-sub'))).toContain('#1');
     unmount();
   });
 
   it('读到过上游到期的：显示上游到期时间，下面小字「读取于 …」', async () => {
     const unmount = await mountPage();
-    const c = cell(2, 'upstream_expire_at')!;
+    const c = cell(2, 'expire_at')!.querySelector('.inst-upbox')!;
     expect(text(c.querySelector('.inst-up'))).toBe(
       fmtTime('2026-12-28 19:09:22')
     );
@@ -318,16 +331,16 @@ describe('后台实例列表：「上游到期」列', () => {
   it('上游先到期的（后端给的 upstream_first）：上游到期时间标红，「到期时间」那一格下面带「上游先到期」标签；不是的不标', async () => {
     const unmount = await mountPage();
     for (const id of [1, 6]) {
-      const up = cell(id, 'upstream_expire_at')!;
+      const up = cell(id, 'expire_at')!.querySelector('.inst-upbox')!;
       expect([id, up.querySelector('.inst-up')!.classList.contains('is-first')]).toEqual([id, true]);
-      // 标签在本地到期时间下面（不滚动就看得到），「上游到期」那一格里不再放
+      // 标签在本地到期时间下面；上游到期那两行里不再放标签
       expect([id, text(cell(id, 'expire_at')!.querySelector('.inst-expire-up .el-tag'))]).toEqual([id, '上游先到期']);
       expect([id, up.querySelector('.el-tag')]).toEqual([id, null]);
     }
     // 上游比本地晚半小时的、已终止的（上游更早，但后端不算）、上游不限期的、没有上游的：都不标红、不带标签
     for (const id of [2, 5, 3, 4]) {
-      const up = cell(id, 'upstream_expire_at')!;
-      expect([id, up.querySelector('.inst-up.is-first')]).toEqual([id, null]);
+      const up = cell(id, 'expire_at')!.querySelector('.inst-upbox');
+      expect([id, up?.querySelector('.inst-up.is-first') ?? null]).toEqual([id, null]);
       expect([id, cell(id, 'expire_at')!.querySelector('.inst-expire-up')]).toEqual([id, null]);
     }
     unmount();
@@ -353,7 +366,7 @@ describe('后台实例列表：「上游到期」列', () => {
   it('红色的上游到期时间上也带同一句说明（title）；不是上游先到期的不带', async () => {
     const unmount = await mountPage();
     expect(
-      cell(1, 'upstream_expire_at')!.querySelector('.inst-up')!.getAttribute('title')
+      cell(1, 'expire_at')!.querySelector('.inst-up')!.getAttribute('title')
     ).toBe(
       `上游 ${fmtTime('2027-01-07 18:39:22')} 就到期，比本地早 10 天。` +
         '客户以为还没到期，上游可能先停机。请到上游续费，或者核对本地的到期时间。'
@@ -361,14 +374,14 @@ describe('后台实例列表：「上游到期」列', () => {
     for (const id of [2, 5, 3])
       expect([
         id,
-        cell(id, 'upstream_expire_at')!.querySelector('.inst-up')!.hasAttribute('title')
+        cell(id, 'expire_at')!.querySelector('.inst-up')!.hasAttribute('title')
       ]).toEqual([id, false]);
     unmount();
   });
 
   it('上游不限期的写「上游不限期」，读取时间照样有', async () => {
     const unmount = await mountPage();
-    const c = cell(3, 'upstream_expire_at')!;
+    const c = cell(3, 'expire_at')!.querySelector('.inst-upbox')!;
     expect(text(c.querySelector('.inst-up'))).toBe('上游不限期');
     expect(text(c.querySelector('.inst-up-read'))).toBe(
       `读取于 ${fmtTime('2026-12-07 18:39:22')}`
@@ -378,7 +391,7 @@ describe('后台实例列表：「上游到期」列', () => {
 
   it('没有上游的实例这一格空着', async () => {
     const unmount = await mountPage();
-    expect(text(cell(4, 'upstream_expire_at'))).toBe('');
+    expect(cell(4, 'expire_at')!.querySelector('.inst-upbox')).toBeNull();
     unmount();
   });
 
@@ -395,7 +408,7 @@ describe('后台实例列表：「上游到期」列', () => {
     );
     const unmount = await mountPage();
     for (const r of ROWS)
-      expect([r.id, text(cell(r.id, 'upstream_expire_at'))]).toEqual([r.id, '']);
+      expect([r.id, cell(r.id, 'expire_at')!.querySelector('.inst-upbox')]).toEqual([r.id, null]);
     expect(kit.error).not.toHaveBeenCalled();
     unmount();
   });

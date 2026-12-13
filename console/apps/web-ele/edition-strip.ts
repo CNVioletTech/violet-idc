@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 export const COMMERCIAL_PAGES: Record<string, string[]> = {
   access_key: ['views/account/access-keys.vue', 'views/admin/access-keys.vue'],
   analytics: [
-    'adm/views/resource/insight/index.vue',
+    // 客户端的资源洞察（2026-12 按用户端写法重写的那一份）
+    'views/billing/insight.vue',
     'adm/views/customer/health/index.vue',
     'adm/views/analytics/reports/index.vue',
     'adm/views/ops/insight/index.vue',
@@ -30,7 +31,7 @@ export const COMMERCIAL_PAGES: Record<string, string[]> = {
   ],
   classic_console: ['views/admin/sys/console-ui.vue'],
   contract: [
-    'adm/views/account/contracts/index.vue',
+    'views/account/contracts.vue',
     'adm/views/finance/contracts/index.vue',
   ],
   domain: [
@@ -73,11 +74,11 @@ export const COMMERCIAL_PAGES: Record<string, string[]> = {
     'views/admin/catalog/parts/product-realname.vue',
   ],
   referral: [
-    'adm/views/market/referral/index.vue',
+    'views/billing/referral.vue',
     'adm/views/finance/referral/index.vue',
   ],
   reseller: [
-    'adm/views/market/reseller/index.vue',
+    'views/billing/reseller.vue',
     'adm/views/customer/reseller/index.vue',
     'adm/views/ops/openapi/index.vue',
     'adm/views/logs/api/index.vue',

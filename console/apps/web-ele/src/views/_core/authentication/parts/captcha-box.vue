@@ -8,6 +8,7 @@ import type {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 import { getCaptchaChallenge } from '#/api/auth';
+import { locale, t } from '#/console/i18n';
 
 /**
  * 人机验证。按后台配置渲染其中一种：
@@ -98,17 +99,17 @@ function loadScript(src: string) {
     s.addEventListener('load', () => resolve());
     s.addEventListener('error', () => {
       delete scripts[src];
-      reject(new Error('验证组件加载失败，请检查网络后重试'));
+      reject(new Error(t('验证组件加载失败，请检查网络后重试')));
     });
     document.head.append(s);
   });
   return scripts[src]!;
 }
 
-function setToken(t: string) {
-  token.value = t;
-  model.value = t ? { captcha_token: t } : null;
-  if (t) emit('verified');
+function setToken(value: string) {
+  token.value = value;
+  model.value = value ? { captcha_token: value } : null;
+  if (value) emit('verified');
 }
 
 const geetestProduct = computed(() => props.config?.params?.product || 'bind');
@@ -116,7 +117,7 @@ const geetestProduct = computed(() => props.config?.params?.product || 'bind');
 async function initGeetest() {
   const id = props.config?.params?.captcha_id;
   if (!id) {
-    widgetError.value = '人机验证没有配置完整，请联系客服';
+    widgetError.value = t('人机验证没有配置完整，请联系客服');
     return;
   }
   widgetLoading.value = true;
@@ -125,9 +126,14 @@ async function initGeetest() {
     await loadScript('https://static.geetest.com/v4/gt4.js');
     await new Promise<void>((resolve, reject) => {
       if (!w.initGeetest4)
-        return reject(new Error('验证组件没有就绪，请刷新页面'));
+        return reject(new Error(t('验证组件没有就绪，请刷新页面')));
       w.initGeetest4(
-        { captchaId: id, language: 'zho', product: geetestProduct.value },
+        {
+          captchaId: id,
+          // 极验自己的界面语言跟着页面走
+          language: locale.value === 'en' ? 'eng' : 'zho',
+          product: geetestProduct.value,
+        },
         (c: any) => {
           geetest = c;
           c.onReady(() => resolve());
@@ -136,7 +142,7 @@ async function initGeetest() {
             setToken(r ? JSON.stringify(r) : '');
           });
           c.onError((err: any) => {
-            widgetError.value = err?.msg || '验证组件出错了，请重试';
+            widgetError.value = err?.msg || t('验证组件出错了，请重试');
             reject(new Error(widgetError.value));
           });
           if (geetestProduct.value !== 'bind' && widgetRef.value)
@@ -145,7 +151,7 @@ async function initGeetest() {
       );
     });
   } catch (error: any) {
-    widgetError.value = error?.message || '验证组件加载失败';
+    widgetError.value = error?.message || t('验证组件加载失败');
   } finally {
     widgetLoading.value = false;
   }
@@ -160,7 +166,7 @@ async function showGeetest() {
 async function initTurnstile() {
   const key = props.config?.params?.site_key;
   if (!key) {
-    widgetError.value = '人机验证没有配置完整，请联系客服';
+    widgetError.value = t('人机验证没有配置完整，请联系客服');
     return;
   }
   try {
@@ -169,18 +175,20 @@ async function initTurnstile() {
     );
     await nextTick();
     if (!w.turnstile || !widgetRef.value)
-      throw new Error('验证组件没有就绪，请刷新页面');
+      throw new Error(t('验证组件没有就绪，请刷新页面'));
     turnstileId = w.turnstile.render(widgetRef.value, {
-      callback: (t: string) => setToken(t),
+      callback: (value: string) => setToken(value),
       'error-callback': () => {
-        widgetError.value = '验证没有通过，请重试';
+        widgetError.value = t('验证没有通过，请重试');
         setToken('');
       },
       'expired-callback': () => setToken(''),
+      // 英文页面让 Turnstile 自己的界面也出英文；中文下不传，和原来一样由它自己定
+      ...(locale.value === 'en' ? { language: 'en' } : {}),
       sitekey: key,
     });
   } catch (error: any) {
-    widgetError.value = error?.message || '验证组件加载失败';
+    widgetError.value = error?.message || t('验证组件加载失败');
   }
 }
 
@@ -221,20 +229,24 @@ defineExpose({ refresh });
       <div class="cb-row">
         <input
           v-model="answer"
-          aria-label="验证码"
+          :aria-label="t('验证码')"
           autocomplete="off"
           class="fm-input"
           maxlength="16"
-          :placeholder="challenge.prompt || '输入图中的验证码'"
+          :placeholder="challenge.prompt || t('输入图中的验证码')"
           @input="sync"
         />
         <button
-          aria-label="看不清，换一张"
+          :aria-label="t('看不清，换一张')"
           class="cb-img"
           type="button"
           @click="refresh"
         >
-          <img v-if="challenge.image" :src="challenge.image" alt="验证码图片" />
+          <img
+            v-if="challenge.image"
+            :alt="t('验证码图片')"
+            :src="challenge.image"
+          />
         </button>
       </div>
     </template>
@@ -243,15 +255,19 @@ defineExpose({ refresh });
       <div class="cb-head">
         <img v-if="challenge.thumb" :src="challenge.thumb" alt="" />
         <span>{{ challenge.prompt }}</span>
-        <button class="sc-link" type="button" @click="clearClicks">重选</button>
-        <button class="sc-link" type="button" @click="refresh">换一张</button>
+        <button class="sc-link" type="button" @click="clearClicks">
+          {{ t('重选') }}
+        </button>
+        <button class="sc-link" type="button" @click="refresh">
+          {{ t('换一张') }}
+        </button>
       </div>
       <!-- 点选题没有键盘操作的替代方式，这是题型本身的限制 -->
       <div class="cb-canvas" @click="onImageClick">
         <img
           ref="imgRef"
           :src="challenge.image"
-          alt="按提示依次点击图中的目标"
+          :alt="t('按提示依次点击图中的目标')"
           draggable="false"
         />
         <span
@@ -270,7 +286,7 @@ defineExpose({ refresh });
       type="button"
       @click="refresh"
     >
-      {{ failed ? '验证码加载失败，点这里重试' : '正在加载验证码…' }}
+      {{ failed ? t('验证码加载失败，点这里重试') : t('正在加载验证码…') }}
     </button>
 
     <template v-else-if="provider === 'geetest'">
@@ -283,7 +299,9 @@ defineExpose({ refresh });
         type="button"
         @click="showGeetest"
       >
-        {{ token ? '人机验证已通过' : widgetError || '点这里完成人机验证' }}
+        {{
+          token ? t('人机验证已通过') : widgetError || t('点这里完成人机验证')
+        }}
       </button>
     </template>
 
@@ -292,7 +310,7 @@ defineExpose({ refresh });
       <p v-if="widgetError" class="fm-err">{{ widgetError }}</p>
     </template>
 
-    <p v-else class="fm-err">人机验证没有配置，请联系客服</p>
+    <p v-else class="fm-err">{{ t('人机验证没有配置，请联系客服') }}</p>
   </div>
 </template>
 
@@ -380,5 +398,18 @@ defineExpose({ refresh });
 .cb-wide.done {
   color: #18794e;
   border-color: #18794e;
+}
+
+/* 用户端照样稿：直角、灰边、样稿的绿。后台（网页根上有 adm-shell）和后台入口登录页（框在 .al-card 里）保持上面原来的样子 */
+:global(html:not(.adm-shell) .cb:not(.al-card .cb) .cb-img),
+:global(html:not(.adm-shell) .cb:not(.al-card .cb) .cb-canvas) {
+  border-color: #d9d9d9;
+  border-radius: 2px;
+}
+
+:global(html:not(.adm-shell) .cb:not(.al-card .cb) .cb-wide.done) {
+  color: #389e0d;
+  background: #f6ffed;
+  border-color: #b7eb8f;
 }
 </style>

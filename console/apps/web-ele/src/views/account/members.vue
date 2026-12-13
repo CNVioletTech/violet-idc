@@ -13,10 +13,15 @@ import {
   MEMBER_ROLE,
   updateMemberRole,
 } from '#/api/account';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
-/** 子账号与权限：给同事开独立的登录账号，按角色限制能做什么。只有主账号和管理员能管理 */
+/**
+ * 子账号与权限：给同事开独立的登录账号，按角色限制能做什么。只有主账号和管理员能管理。
+ * 角色名和说明（api/account.ts 的 MEMBER_ROLE）留着中文原文，显示的地方包 t()。
+ */
 const loading = ref(true);
 const role = ref('owner');
 const members = ref<Member[]>([]);
@@ -36,10 +41,10 @@ const form = reactive({
 
 const problem = computed(() => {
   if (!/^\w{4,32}$/.test(form.username.trim()))
-    return '登录名要 4 到 32 位，只能用字母、数字和下划线';
-  if (form.password.length < 8) return '密码至少 8 位';
+    return t('登录名要 4 到 32 位，只能用字母、数字和下划线');
+  if (form.password.length < 8) return t('密码至少 8 位');
   if (!/[a-z]/i.test(form.password) || !/\d/.test(form.password))
-    return '密码要同时有字母和数字';
+    return t('密码要同时有字母和数字');
   return '';
 });
 
@@ -54,6 +59,16 @@ async function load() {
     }
   }
   loading.value = false;
+}
+
+/** 切回页签时悄悄重取一遍（不转圈，取不到就留着原来的） */
+async function refresh() {
+  try {
+    role.value = await getMyRole();
+    if (canManage.value) members.value = await listMembers();
+  } catch {
+    /* 留着原来的 */
+  }
 }
 
 function openAdd() {
@@ -80,7 +95,7 @@ async function submit() {
       username: form.username.trim(),
     });
     dialog.value = false;
-    ElMessage.success('子账号已创建，把登录名和密码告诉对方即可');
+    ElMessage.success(t('子账号已创建，把登录名和密码告诉对方即可'));
     load();
   } catch {
     /* 登录名已被占用等原因已由请求层提示 */
@@ -94,7 +109,12 @@ async function changeRole(m: Member, next: string) {
   try {
     await updateMemberRole(m.id, next);
     m.role = next;
-    ElMessage.success(`${m.username} 的角色已改为${MEMBER_ROLE[next]?.text}`);
+    ElMessage.success(
+      t('{name} 的角色已改为{role}', {
+        name: m.username,
+        role: t(MEMBER_ROLE[next]?.text ?? next),
+      }),
+    );
   } catch {
     /* 已提示 */
   }
@@ -103,16 +123,22 @@ async function changeRole(m: Member, next: string) {
 async function remove(m: Member) {
   try {
     await ElMessageBox.confirm(
-      `删除子账号「${m.username}」？删除后这个账号不能再登录。`,
-      '删除子账号',
-      { cancelButtonText: '取消', confirmButtonText: '删除', type: 'warning' },
+      t('删除子账号「{name}」？删除后这个账号不能再登录。', {
+        name: m.username,
+      }),
+      t('删除子账号'),
+      {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('删除'),
+        type: 'warning',
+      },
     );
   } catch {
     return;
   }
   try {
     await deleteMember(m.id);
-    ElMessage.success('子账号已删除');
+    ElMessage.success(t('子账号已删除'));
     load();
   } catch {
     /* 已提示 */
@@ -120,12 +146,13 @@ async function remove(m: Member) {
 }
 
 onMounted(load);
+useTabPage(refresh);
 </script>
 
 <template>
   <div v-loading="loading" class="pg">
     <header class="pg-head">
-      <h1>子账号与权限</h1>
+      <h1>{{ t('子账号与权限') }}</h1>
       <span class="sp"></span>
       <button
         v-if="canManage"
@@ -133,44 +160,50 @@ onMounted(load);
         type="button"
         @click="openAdd"
       >
-        添加子账号
+        {{ t('添加子账号') }}
       </button>
     </header>
 
     <section v-if="!canManage && !loading" class="sc-card pg-empty">
-      <p>只有主账号和管理员可以管理子账号</p>
+      <p>{{ t('只有主账号和管理员可以管理子账号') }}</p>
       <p class="sc-small">
-        你现在的角色是{{ MEMBER_ROLE[role]?.text ?? role }}。
+        {{
+          t('你现在的角色是{role}。', {
+            role: t(MEMBER_ROLE[role]?.text ?? role),
+          })
+        }}
       </p>
     </section>
 
     <template v-else-if="!loading">
-      <div class="mb-roles">
-        <div v-for="r in ROLES" :key="r" class="sc-card">
-          <b>{{ MEMBER_ROLE[r]!.text }}</b>
-          <span class="sc-muted sc-small">{{ MEMBER_ROLE[r]!.desc }}</span>
+      <div class="sc-card mb-roles">
+        <div v-for="r in ROLES" :key="r">
+          <b>{{ t(MEMBER_ROLE[r]!.text) }}</b>
+          <span class="sc-muted sc-small">{{ t(MEMBER_ROLE[r]!.desc) }}</span>
         </div>
       </div>
 
       <section class="sc-card pg-card">
         <div v-if="members.length > 0" class="pg-scroll">
-          <table class="sc-table" style="min-width: 640px">
+          <table class="sc-table sc-cards" style="min-width: 640px">
             <thead>
               <tr>
-                <th>登录名</th>
-                <th>备注名</th>
-                <th>角色</th>
-                <th>创建时间</th>
-                <th class="is-right">操作</th>
+                <th>{{ t('登录名') }}</th>
+                <th>{{ t('备注名') }}</th>
+                <th>{{ t('角色') }}</th>
+                <th>{{ t('创建时间') }}</th>
+                <th class="is-right">{{ t('操作') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="m in members" :key="m.id">
-                <td class="sc-mono">{{ m.username }}</td>
-                <td>{{ m.nickname || '无' }}</td>
-                <td>
+                <td class="sc-mono c-main">{{ m.username }}</td>
+                <td :data-label="t('备注名')">
+                  <span>{{ m.nickname || t('无') }}</span>
+                </td>
+                <td :data-label="t('角色')">
                   <select
-                    :aria-label="`${m.username} 的角色`"
+                    :aria-label="t('{name} 的角色', { name: m.username })"
                     class="mb-select"
                     :value="m.role"
                     @change="
@@ -178,15 +211,17 @@ onMounted(load);
                     "
                   >
                     <option v-for="r in ROLES" :key="r" :value="r">
-                      {{ MEMBER_ROLE[r]!.text }}
+                      {{ t(MEMBER_ROLE[r]!.text) }}
                     </option>
                   </select>
                 </td>
-                <td>{{ fmtDate(m.created_at, true) }}</td>
-                <td>
+                <td :data-label="t('创建时间')">
+                  <span>{{ fmtDate(m.created_at, true) }}</span>
+                </td>
+                <td class="c-ops">
                   <div class="pg-acts">
                     <button class="sc-link" type="button" @click="remove(m)">
-                      删除
+                      {{ t('删除') }}
                     </button>
                   </div>
                 </td>
@@ -196,21 +231,26 @@ onMounted(load);
         </div>
         <div v-else class="pg-empty">
           <img :src="iconUrl('icons-feature-6')" alt="" />
-          <p>还没有子账号</p>
+          <p>{{ t('还没有子账号') }}</p>
           <p class="sc-small">
-            给财务、运维同事各开一个账号，不用共用主账号的密码。
+            {{ t('给财务、运维同事各开一个账号，不用共用主账号的密码。') }}
           </p>
           <button class="sc-btn sc-btn--pri" type="button" @click="openAdd">
-            添加子账号
+            {{ t('添加子账号') }}
           </button>
         </div>
       </section>
     </template>
 
-    <ElDialog v-model="dialog" append-to-body title="添加子账号" width="460px">
+    <ElDialog
+      v-model="dialog"
+      append-to-body
+      :title="t('添加子账号')"
+      width="460px"
+    >
       <form @submit.prevent="submit">
         <div class="fm-row mb-form">
-          <label for="mb-user">登录名</label>
+          <label for="mb-user">{{ t('登录名') }}</label>
           <div>
             <input
               id="mb-user"
@@ -220,12 +260,12 @@ onMounted(load);
               maxlength="32"
             />
             <p class="fm-hint">
-              4 到 32 位，字母、数字、下划线。创建后不能改。
+              {{ t('4 到 32 位，字母、数字、下划线。创建后不能改。') }}
             </p>
           </div>
         </div>
         <div class="fm-row mb-form">
-          <label for="mb-pass">初始密码</label>
+          <label for="mb-pass">{{ t('初始密码') }}</label>
           <div>
             <input
               id="mb-pass"
@@ -234,21 +274,21 @@ onMounted(load);
               class="fm-input"
               type="password"
             />
-            <p class="fm-hint">至少 8 位，同时有字母和数字。</p>
+            <p class="fm-hint">{{ t('至少 8 位，同时有字母和数字。') }}</p>
           </div>
         </div>
         <div class="fm-row mb-form">
-          <label for="mb-nick">备注名</label>
+          <label for="mb-nick">{{ t('备注名') }}</label>
           <input
             id="mb-nick"
             v-model="form.nickname"
             class="fm-input"
             maxlength="30"
-            placeholder="选填，如 财务小王"
+            :placeholder="t('选填，如 财务小王')"
           />
         </div>
         <div class="fm-row mb-form">
-          <span class="fm-label">角色</span>
+          <span class="fm-label">{{ t('角色') }}</span>
           <div>
             <div class="fm-seg">
               <button
@@ -258,18 +298,18 @@ onMounted(load);
                 type="button"
                 @click="form.role = r"
               >
-                {{ MEMBER_ROLE[r]!.text }}
+                {{ t(MEMBER_ROLE[r]!.text) }}
               </button>
             </div>
-            <p class="fm-hint">{{ MEMBER_ROLE[form.role]?.desc }}</p>
+            <p class="fm-hint">{{ t(MEMBER_ROLE[form.role]?.desc ?? '') }}</p>
           </div>
         </div>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="dialog = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-            创建
+            {{ t('创建') }}
           </button>
         </div>
       </form>
@@ -278,18 +318,24 @@ onMounted(load);
 </template>
 
 <style scoped>
+/* 三种角色的说明：一张白卡片里并排三格，格子之间一条竖线，没有底色 */
 .mb-roles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  padding: 16px 0;
+  margin-bottom: 16px;
 }
 
 .mb-roles > div {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 12px 16px;
+  gap: 4px;
+  padding: 0 24px;
+  border-left: 1px solid var(--sc-split);
+}
+
+.mb-roles > div:first-child {
+  border-left: 0;
 }
 
 .mb-roles b {
@@ -297,20 +343,46 @@ onMounted(load);
 }
 
 .mb-select {
-  height: 30px;
+  height: 32px;
   padding: 0 8px;
   color: inherit;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
 }
 
 .mb-form {
   grid-template-columns: 84px 1fr;
 }
 
+html[lang^='en'] .mb-form {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
 @media (width <= 720px) {
   .mb-roles {
+    grid-template-columns: 1fr;
+    padding: 4px 16px;
+  }
+
+  .mb-roles > div {
+    padding: 10px 0;
+    border-top: 1px solid var(--sc-split);
+    border-left: 0;
+  }
+
+  .mb-roles > div:first-child {
+    border-top: 0;
+  }
+
+  .mb-select {
+    justify-self: start;
+  }
+}
+
+@media (width <= 640px) {
+  .mb-form {
     grid-template-columns: 1fr;
   }
 }

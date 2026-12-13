@@ -10,6 +10,7 @@ import { getStoreBlocks, parseDesc, parseTagline } from '#/api/storefront';
 import { editionHas } from '#/console/edition';
 import { loginLocation } from '#/console/guest';
 import { guestCartCount } from '#/console/guest-cart';
+import { CLIENT_LANGS, locale, switchClientLang, t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { htmlToLines } from '#/utils/html-lines';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
@@ -191,6 +192,11 @@ watch(
 
 const loginTo = computed(() => loginLocation(route.fullPath));
 
+/** 语言按钮：点了之后会换成的那种语言（这一页不显示外壳的那条导航，按钮放在商品切换栏上） */
+const nextLang = computed(
+  () => CLIENT_LANGS.find((l) => l.key !== locale.value) ?? CLIENT_LANGS[0]!,
+);
+
 onMounted(() => {
   load();
   loadExtras();
@@ -200,10 +206,10 @@ onMounted(() => {
 <template>
   <div v-loading="loading" class="gb">
     <div v-if="missing" class="gb-in gb-missing">
-      <p>这个商品不存在或已下架</p>
-      <RouterLink class="gb-btn gb-btn--line" to="/buy"
-        >看看其它商品</RouterLink
-      >
+      <p>{{ t('这个商品不存在或已下架') }}</p>
+      <RouterLink class="gb-btn gb-btn--line" to="/buy">{{
+        t('看看其它商品')
+      }}</RouterLink>
     </div>
 
     <template v-else-if="product">
@@ -211,9 +217,9 @@ onMounted(() => {
         <div class="gb-in">
           <div>
             <div class="gb-crumb">
-              <a href="/">首页</a> /
+              <a href="/">{{ t('首页') }}</a> /
               <RouterLink to="/buy">{{
-                categoryName || '全部商品'
+                categoryName || t('全部商品')
               }}</RouterLink>
               / {{ product.name }}
             </div>
@@ -229,7 +235,9 @@ onMounted(() => {
 
       <nav class="gb-nav">
         <div class="gb-in">
-          <RouterLink class="gb-nav-all" to="/buy">全部商品</RouterLink>
+          <RouterLink class="gb-nav-all" to="/buy">{{
+            t('全部商品')
+          }}</RouterLink>
           <RouterLink
             v-for="p in siblings"
             :key="p.id"
@@ -239,9 +247,20 @@ onMounted(() => {
             {{ p.name }}
           </RouterLink>
           <span class="gb-sp"></span>
-          <RouterLink class="gb-nav-cart" to="/cart">
-            购物车<b v-if="guestCartCount > 0">{{ guestCartCount }}</b>
-          </RouterLink>
+          <span class="gb-nav-end">
+            <RouterLink class="gb-nav-cart" to="/cart">
+              {{ t('购物车')
+              }}<b v-if="guestCartCount > 0">{{ guestCartCount }}</b>
+            </RouterLink>
+            <button
+              class="gb-lang"
+              :title="nextLang.text"
+              type="button"
+              @click="switchClientLang(nextLang.key)"
+            >
+              {{ nextLang.text }}
+            </button>
+          </span>
         </div>
       </nav>
 
@@ -249,23 +268,26 @@ onMounted(() => {
         <div class="gb-panel">
           <!-- 分类停用 / 删掉了：目录里已经看不到这个商品，知道地址还能打开这一页。先说清楚不能买 -->
           <p v-if="offSale" class="gb-off" role="alert">
-            {{ OFF_SALE_TEXT }}，不能加入购物车或下单。
-            <RouterLink to="/buy">看看其它商品</RouterLink>
+            {{ t(OFF_SALE_TEXT) }}{{ t('，不能加入购物车或下单。') }}
+            <RouterLink to="/buy">{{ t('看看其它商品') }}</RouterLink>
           </p>
           <p class="gb-guest">
-            现在显示的是访客价，<RouterLink :to="loginTo">登录</RouterLink
-            >后按{{
-              editionHas('membership') ? '你的会员等级' : '你的账号'
-            }}计价，还能用优惠券。
+            {{ t('现在显示的是访客价，')
+            }}<RouterLink :to="loginTo">{{ t('登录') }}</RouterLink
+            >{{
+              editionHas('membership')
+                ? t('后按你的会员等级计价，还能用优惠券。')
+                : t('后按你的账号计价，还能用优惠券。')
+            }}
           </p>
 
           <!-- 线路没取到：不知道商品勾没勾线路，不当成老商品——说清楚、给重试，取到之前不让提交 -->
           <div v-if="placementsFailed" class="gb-opt" role="alert">
-            <span class="k">线路</span>
+            <span class="k">{{ t('线路') }}</span>
             <p class="gb-hint gb-need">
-              线路信息没有取到，暂时不能加入购物车或下单。
+              {{ t('线路信息没有取到，暂时不能加入购物车或下单。') }}
               <button class="gb-retry" type="button" @click="load()">
-                重试
+                {{ t('重试') }}
               </button>
             </p>
           </div>
@@ -275,12 +297,14 @@ onMounted(() => {
               {{ routeChanged }}
             </p>
             <div v-if="placeRegions.length === 0" class="gb-opt">
-              <span class="k">线路</span>
-              <p class="gb-hint">这个商品暂时没有可选的线路，请联系客服。</p>
+              <span class="k">{{ t('线路') }}</span>
+              <p class="gb-hint">
+                {{ t('这个商品暂时没有可选的线路，请联系客服。') }}
+              </p>
             </div>
             <template v-else>
               <div class="gb-opt">
-                <span class="k">地域</span>
+                <span class="k">{{ t('地域') }}</span>
                 <div class="gb-seg">
                   <button
                     v-for="r in placeRegions"
@@ -291,12 +315,12 @@ onMounted(() => {
                     @click="pickRegion(r.id)"
                   >
                     {{ r.name }}
-                    <small v-if="!regionBuyable(r)">暂无可售</small>
+                    <small v-if="!regionBuyable(r)">{{ t('暂无可售') }}</small>
                   </button>
                 </div>
               </div>
               <div class="gb-opt">
-                <span class="k">可用区</span>
+                <span class="k">{{ t('可用区') }}</span>
                 <div class="gb-seg">
                   <button
                     v-for="z in placeZones"
@@ -307,13 +331,15 @@ onMounted(() => {
                     @click="pickZone(z.id)"
                   >
                     {{ z.name }}
-                    <small v-if="z.sold_out">售罄</small>
-                    <small v-else-if="!zoneBuyable(z)">暂无可售</small>
+                    <small v-if="z.sold_out">{{ t('售罄') }}</small>
+                    <small v-else-if="!zoneBuyable(z)">{{
+                      t('暂无可售')
+                    }}</small>
                   </button>
                 </div>
               </div>
               <div class="gb-opt">
-                <span class="k">线路</span>
+                <span class="k">{{ t('线路') }}</span>
                 <div>
                   <div class="gb-seg">
                     <button
@@ -333,11 +359,15 @@ onMounted(() => {
                     </button>
                   </div>
                   <p class="gb-hint">
-                    购买后不能更换地域和线路，选离你的用户近的。
+                    {{ t('购买后不能更换地域和线路，选离你的用户近的。') }}
                   </p>
                   <!-- 实名要求可能来自商品、可用区或全站开关（后端按「商品 → 可用区 → 全站」算好了，2.6.0.0 起商品也能单独设） -->
                   <p v-if="needRealname" class="gb-hint gb-need">
-                    这个商品或所选可用区要求先完成实名认证，登录后付款前要先认证。
+                    {{
+                      t(
+                        '这个商品或所选可用区要求先完成实名认证，登录后付款前要先认证。',
+                      )
+                    }}
                   </p>
                 </div>
               </div>
@@ -345,7 +375,7 @@ onMounted(() => {
           </template>
 
           <div v-if="regions.length > 0" class="gb-opt">
-            <span class="k">地域</span>
+            <span class="k">{{ t('地域') }}</span>
             <div>
               <div class="gb-seg">
                 <button
@@ -358,128 +388,138 @@ onMounted(() => {
                   {{ r.name }}
                 </button>
               </div>
-              <p class="gb-hint">购买后不能更换地域，选离你的用户近的。</p>
+              <p class="gb-hint">
+                {{ t('购买后不能更换地域，选离你的用户近的。') }}
+              </p>
             </div>
           </div>
 
-          <div v-for="t in visibleSpecs" :key="t.code" class="gb-opt">
-            <span class="k">{{ t.name }}</span>
+          <div v-for="sp in visibleSpecs" :key="sp.code" class="gb-opt">
+            <span class="k">{{ sp.name }}</span>
             <div>
               <!-- 系统选项多（老财务上游的系统是一项规格，几十个）：先选系统，再选版本 -->
-              <div v-if="isGroupedOs(t)" class="gb-osgroup">
+              <div v-if="isGroupedOs(sp)" class="gb-osgroup">
                 <div class="gb-oses">
                   <button
-                    v-for="g in osGroupsOf(t)"
+                    v-for="g in osGroupsOf(sp)"
                     :key="g.family"
-                    :aria-pressed="specFamily(t) === g.family"
+                    :aria-pressed="specFamily(sp) === g.family"
                     type="button"
-                    @click="pickSpecFamily(t, g.family)"
+                    @click="pickSpecFamily(sp, g.family)"
                   >
                     <OsIcon bare :name="g.family" :size="30" />
                     <span>
                       <b>{{ g.family }}</b>
                       <small>{{
-                        specFamily(t) === g.family
-                          ? specText(t)
-                          : `${g.items.length} 个版本`
+                        specFamily(sp) === g.family
+                          ? specText(sp)
+                          : t('{n} 个版本', { n: g.items.length })
                       }}</small>
                     </span>
                   </button>
                 </div>
                 <div class="gb-seg">
                   <button
-                    v-for="v in specVersions(t)"
+                    v-for="v in specVersions(sp)"
                     :key="v.item.id"
                     :aria-pressed="
-                      String(specs[t.code]) === String(v.item.value)
+                      String(specs[sp.code]) === String(v.item.value)
                     "
                     type="button"
-                    @click="specs[t.code] = String(v.item.value)"
+                    @click="specs[sp.code] = String(v.item.value)"
                   >
                     {{ v.version }}
                   </button>
                 </div>
               </div>
-              <div v-else-if="t.options?.length" class="gb-seg">
+              <div v-else-if="sp.options?.length" class="gb-seg">
                 <button
-                  v-for="o in optionsOf(t)"
+                  v-for="o in optionsOf(sp)"
                   :key="o.id"
-                  :aria-pressed="String(specs[t.code]) === String(o.value)"
+                  :aria-pressed="String(specs[sp.code]) === String(o.value)"
                   type="button"
-                  @click="specs[t.code] = String(o.value)"
+                  @click="specs[sp.code] = String(o.value)"
                 >
                   {{ o.label }}
                 </button>
               </div>
               <template v-else>
                 <!-- 有上限的数值用滑杆加数字框，没有上限的只给加减 -->
-                <div v-if="hi(t) > 0" class="gb-slider">
+                <div v-if="hi(sp) > 0" class="gb-slider">
                   <input
-                    :aria-label="t.name"
-                    :max="hi(t)"
-                    :min="lo(t)"
-                    :step="stepOf(t)"
+                    :aria-label="sp.name"
+                    :max="hi(sp)"
+                    :min="lo(sp)"
+                    :step="stepOf(sp)"
                     type="range"
-                    :value="specs[t.code]"
+                    :value="specs[sp.code]"
                     @input="
                       setSpec(
-                        t,
+                        sp,
                         Number(($event.target as HTMLInputElement).value),
                       )
                     "
                   />
                   <label>
                     <input
-                      :aria-label="`${t.name}，直接输入`"
+                      :aria-label="t('{name}，直接输入', { name: sp.name })"
                       inputmode="numeric"
-                      :value="specs[t.code]"
+                      :value="specs[sp.code]"
                       @change="
                         setSpec(
-                          t,
+                          sp,
                           Number(($event.target as HTMLInputElement).value),
                         )
                       "
                     />
-                    <span v-if="t.unit">{{ t.unit }}</span>
+                    <span v-if="sp.unit">{{ sp.unit }}</span>
                   </label>
                 </div>
                 <template v-else>
                   <span class="gb-qty">
                     <button
-                      :aria-label="`减少${t.name}`"
+                      :aria-label="t('减少{name}', { name: sp.name })"
                       type="button"
-                      @click="stepSpec(t, -1)"
+                      @click="stepSpec(sp, -1)"
                     >
                       −
                     </button>
                     <input
-                      :aria-label="t.name"
+                      :aria-label="sp.name"
                       inputmode="numeric"
-                      :value="specs[t.code]"
+                      :value="specs[sp.code]"
                       @change="
                         setSpec(
-                          t,
+                          sp,
                           Number(($event.target as HTMLInputElement).value),
                         )
                       "
                     />
                     <button
-                      :aria-label="`增加${t.name}`"
+                      :aria-label="t('增加{name}', { name: sp.name })"
                       type="button"
-                      @click="stepSpec(t, 1)"
+                      @click="stepSpec(sp, 1)"
                     >
                       +
                     </button>
                   </span>
-                  <span v-if="t.unit" class="gb-unit">{{ t.unit }}</span>
+                  <span v-if="sp.unit" class="gb-unit">{{ sp.unit }}</span>
                 </template>
                 <p class="gb-hint">
-                  可选 {{ lo(t)
-                  }}<template v-if="hi(t) > 0"> 到 {{ hi(t) }}</template>
-                  {{ t.unit
-                  }}<template v-if="stepOf(t) > 1"
-                    >，每次 {{ stepOf(t) }}</template
-                  >
+                  {{
+                    hi(sp) > 0
+                      ? t('可选 {min} 到 {max} {unit}', {
+                          max: hi(sp),
+                          min: lo(sp),
+                          unit: sp.unit ?? '',
+                        })
+                      : t('可选 {min} {unit}', {
+                          min: lo(sp),
+                          unit: sp.unit ?? '',
+                        })
+                  }}<template v-if="stepOf(sp) > 1">{{
+                    t('，每次 {n}', { n: stepOf(sp) })
+                  }}</template>
                 </p>
               </template>
             </div>
@@ -487,7 +527,7 @@ onMounted(() => {
 
           <template v-if="images.length > 0">
             <div class="gb-opt">
-              <span class="k">操作系统</span>
+              <span class="k">{{ t('操作系统') }}</span>
               <div class="gb-oses">
                 <button
                   v-for="f in families"
@@ -502,14 +542,14 @@ onMounted(() => {
                     <small>{{
                       form.osFamily === f && pickedImage
                         ? imageVersion(pickedImage)
-                        : `${versionCount(f)} 个版本`
+                        : t('{n} 个版本', { n: versionCount(f) })
                     }}</small>
                   </span>
                 </button>
               </div>
             </div>
             <div class="gb-opt">
-              <span class="k">版本</span>
+              <span class="k">{{ t('版本') }}</span>
               <div class="gb-seg">
                 <button
                   v-for="v in versions"
@@ -526,7 +566,7 @@ onMounted(() => {
 
           <div v-for="f in fields" :key="f.key" class="gb-opt">
             <label class="k" :for="`gf-${f.key}`"
-              >{{ f.label }}<i v-if="f.required">必填</i></label
+              >{{ f.label }}<i v-if="f.required">{{ t('必填') }}</i></label
             >
             <div>
               <div v-if="f.type === 'select'" class="gb-seg">
@@ -556,7 +596,7 @@ onMounted(() => {
                 v-model="inputs[f.key]"
                 autocomplete="off"
                 class="gb-field"
-                :placeholder="f.required ? '' : '留空自动生成'"
+                :placeholder="f.required ? '' : t('留空自动生成')"
                 :type="f.type === 'password' ? 'password' : 'text'"
               />
               <p v-if="f.help" class="gb-hint">{{ f.help }}</p>
@@ -564,7 +604,7 @@ onMounted(() => {
           </div>
 
           <div v-if="addons.length > 0" class="gb-opt">
-            <span class="k">增值服务</span>
+            <span class="k">{{ t('增值服务') }}</span>
             <div class="gb-seg gb-seg--wide">
               <button
                 v-for="a in addons"
@@ -574,10 +614,11 @@ onMounted(() => {
                 type="button"
                 @click="toggleAddon(a)"
               >
-                {{ a.name }}<template v-if="a.required">（必选）</template>
+                {{ a.name
+                }}<template v-if="a.required">{{ t('（必选）') }}</template>
                 <small>
                   ¥{{ money(a.price) }}
-                  {{ a.billing_type === 3 ? '一次' : '每周期' }}
+                  {{ a.billing_type === 3 ? t('一次') : t('每周期') }}
                   <template v-if="a.description"
                     >· {{ a.description }}</template
                   >
@@ -587,7 +628,7 @@ onMounted(() => {
           </div>
 
           <div class="gb-opt">
-            <span class="k">购买时长</span>
+            <span class="k">{{ t('购买时长') }}</span>
             <div>
               <div v-if="cycles.length > 0" class="gb-seg">
                 <button
@@ -597,28 +638,28 @@ onMounted(() => {
                   type="button"
                   @click="form.cycle = c.value"
                 >
-                  {{ c.text }}
+                  {{ t(c.text) }}
                 </button>
               </div>
               <p v-else class="gb-hint">
-                这个商品暂时没有可买的周期，请联系客服。
+                {{ t('这个商品暂时没有可买的周期，请联系客服。') }}
               </p>
             </div>
           </div>
 
           <div class="gb-opt">
-            <span class="k">数量</span>
+            <span class="k">{{ t('数量') }}</span>
             <div>
               <span class="gb-qty">
                 <button
-                  aria-label="减少数量"
+                  :aria-label="t('减少数量')"
                   type="button"
                   @click="setQuantity(form.quantity - 1)"
                 >
                   −
                 </button>
                 <input
-                  aria-label="数量"
+                  :aria-label="t('数量')"
                   inputmode="numeric"
                   :value="form.quantity"
                   @change="
@@ -628,14 +669,14 @@ onMounted(() => {
                   "
                 />
                 <button
-                  aria-label="增加数量"
+                  :aria-label="t('增加数量')"
                   type="button"
                   @click="setQuantity(form.quantity + 1)"
                 >
                   +
                 </button>
               </span>
-              <span class="gb-unit">最多 {{ MAX_QTY }}</span>
+              <span class="gb-unit">{{ t('最多 {n}', { n: MAX_QTY }) }}</span>
             </div>
           </div>
         </div>
@@ -645,34 +686,34 @@ onMounted(() => {
             <h3>{{ product.name }}</h3>
             <p>
               <template v-if="categoryName">{{ categoryName }} · </template
-              >配置清单
+              >{{ t('配置清单') }}
             </p>
             <img alt="" :src="productIcon(`${categoryName} ${product.name}`)" />
           </div>
           <div class="gb-sum-mid">
             <dl class="gb-lines">
               <template v-if="routeMode">
-                <dt>地域</dt>
-                <dd>{{ placeRegion?.name || '未选' }}</dd>
-                <dt>可用区</dt>
-                <dd>{{ placeZone?.name || '未选' }}</dd>
-                <dt>线路</dt>
-                <dd>{{ placeRoute?.name || '未选' }}</dd>
+                <dt>{{ t('地域') }}</dt>
+                <dd>{{ placeRegion?.name || t('未选') }}</dd>
+                <dt>{{ t('可用区') }}</dt>
+                <dd>{{ placeZone?.name || t('未选') }}</dd>
+                <dt>{{ t('线路') }}</dt>
+                <dd>{{ placeRoute?.name || t('未选') }}</dd>
               </template>
               <template v-if="regions.length > 0">
-                <dt>地域</dt>
+                <dt>{{ t('地域') }}</dt>
                 <dd>{{ regions.find((r) => r.id === form.regionId)?.name }}</dd>
               </template>
-              <template v-for="t in visibleSpecs" :key="t.code">
-                <dt>{{ t.name }}</dt>
-                <dd>{{ specText(t) }}</dd>
+              <template v-for="sp in visibleSpecs" :key="sp.code">
+                <dt>{{ sp.name }}</dt>
+                <dd>{{ specText(sp) }}</dd>
               </template>
               <template v-if="pickedImage">
-                <dt>系统</dt>
+                <dt>{{ t('系统') }}</dt>
                 <dd>{{ imageVersion(pickedImage) }}</dd>
               </template>
-              <dt>时长与数量</dt>
-              <dd>{{ cycleText || '未选' }} × {{ form.quantity }}</dd>
+              <dt>{{ t('时长与数量') }}</dt>
+              <dd>{{ t(cycleText) || t('未选') }} × {{ form.quantity }}</dd>
             </dl>
             <dl v-if="price" class="gb-lines gb-fees">
               <template v-for="l in lines" :key="l.name">
@@ -684,14 +725,14 @@ onMounted(() => {
                 <dd>¥{{ money(addonAmount(a)) }}</dd>
               </template>
               <template v-if="saved > 0">
-                <dt>优惠</dt>
+                <dt>{{ t('优惠') }}</dt>
                 <dd class="off">−¥{{ money(saved) }}</dd>
               </template>
             </dl>
             <div class="gb-total">
               <span>
                 <s v-if="saved > 0">¥{{ money(originalTotal) }}</s
-                >合计
+                >{{ t('合计') }}
               </span>
               <span class="gb-price" :class="{ dim: quoting }">
                 <template v-if="price"><i>¥</i>{{ money(total) }}</template>
@@ -706,7 +747,7 @@ onMounted(() => {
                 type="button"
                 @click="submit('buy')"
               >
-                立即购买
+                {{ t('立即购买') }}
               </button>
               <button
                 class="gb-btn gb-btn--line"
@@ -714,12 +755,14 @@ onMounted(() => {
                 type="button"
                 @click="submit('cart')"
               >
-                {{ editingLine ? '保存到购物车' : '加入购物车' }}
+                {{ editingLine ? t('保存到购物车') : t('加入购物车') }}
               </button>
             </div>
-            <p v-if="offSale" class="gb-after gb-need">{{ OFF_SALE_TEXT }}</p>
+            <p v-if="offSale" class="gb-after gb-need">
+              {{ t(OFF_SALE_TEXT) }}
+            </p>
             <p v-else class="gb-after">
-              下一步需要登录或注册，选好的配置会保留
+              {{ t('下一步需要登录或注册，选好的配置会保留') }}
             </p>
             <div v-if="blocks.guarantees.length > 0" class="gb-safe">
               <span v-for="g in blocks.guarantees.slice(0, 3)" :key="g"
@@ -737,7 +780,7 @@ onMounted(() => {
         class="gb-in gb-detail"
       >
         <template v-if="blocks.features.length > 0">
-          <h3>产品优势</h3>
+          <h3>{{ t('产品优势') }}</h3>
           <div class="gb-adv">
             <div v-for="(f, i) in blocks.features" :key="f.title">
               <img
@@ -752,15 +795,15 @@ onMounted(() => {
         </template>
 
         <template v-if="table.show">
-          <h3>规格与价格</h3>
+          <h3>{{ t('规格与价格') }}</h3>
           <div class="gb-table">
             <table>
               <thead>
                 <tr>
-                  <th>商品</th>
-                  <th v-if="table.region">地区</th>
+                  <th>{{ t('商品') }}</th>
+                  <th v-if="table.region">{{ t('地区') }}</th>
                   <th v-for="c in table.cols" :key="c">{{ c }}</th>
-                  <th>价格</th>
+                  <th>{{ t('价格') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -778,11 +821,14 @@ onMounted(() => {
                   <td v-for="c in table.cols" :key="c">{{ cell(r, c) }}</td>
                   <td class="p">
                     <template v-if="r.item.price">
-                      ¥{{ money(r.item.price)
-                      }}<template v-if="cycleUnit(r.item.cycle)"
-                        >/{{ cycleUnit(r.item.cycle) }}</template
-                      >
-                      起
+                      {{
+                        cycleUnit(r.item.cycle)
+                          ? t('¥{price}/{unit} 起', {
+                              price: money(r.item.price),
+                              unit: t(cycleUnit(r.item.cycle)),
+                            })
+                          : t('¥{price} 起', { price: money(r.item.price) })
+                      }}
                     </template>
                   </td>
                 </tr>
@@ -792,7 +838,7 @@ onMounted(() => {
         </template>
 
         <template v-if="blocks.faqs.length > 0">
-          <h3>常见问题</h3>
+          <h3>{{ t('常见问题') }}</h3>
           <div class="gb-faq">
             <details v-for="(f, i) in blocks.faqs" :key="f.q" :open="i === 0">
               <summary>{{ f.q }}</summary>
@@ -805,7 +851,7 @@ onMounted(() => {
       <!-- 手机上清单排到配置下面去了，底部固定一条，随时能下单 -->
       <div class="gb-mbar">
         <div>
-          <small>合计</small>
+          <small>{{ t('合计') }}</small>
           <span class="gb-price" :class="{ dim: quoting }">
             <template v-if="price"><i>¥</i>{{ money(total) }}</template>
             <template v-else>—</template>
@@ -817,7 +863,7 @@ onMounted(() => {
           type="button"
           @click="submit('cart')"
         >
-          {{ editingLine ? '保存' : '加入购物车' }}
+          {{ editingLine ? t('保存') : t('加入购物车') }}
         </button>
         <button
           class="gb-btn gb-btn--pri"
@@ -825,7 +871,7 @@ onMounted(() => {
           type="button"
           @click="submit('buy')"
         >
-          {{ offSale ? '暂不可购买' : '立即购买' }}
+          {{ offSale ? t('暂不可购买') : t('立即购买') }}
         </button>
       </div>
     </template>
@@ -834,9 +880,9 @@ onMounted(() => {
 
 <style scoped>
 /*
- * 数值来自官网样式表「选购页」一节（smart 仓库 internal/storefront/assets/css/site.css），
- * 和原型 reports/storefront-2026-11.prototype.html?page=buy 是同一套。
- * --g-* 变量由外壳 layouts/guest.vue 提供。
+ * 版式（头图、切换栏、配置面板、吸顶清单、手机底部购买条）沿用原型 reports/storefront-2026-11.prototype.html?page=buy。
+ * 2026-12 换样子：圆角、底色、选中的样子改成和登录后的配置页（configure.vue）一路——直角、白底细线、
+ * 不铺渐变和彩色淡底、选中只描主色边。--g-* 变量由外壳 layouts/guest.vue 提供（那里已换成样稿的中性灰）。
  */
 .gb {
   min-height: 320px;
@@ -867,11 +913,7 @@ onMounted(() => {
 .gb-top {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--g-brand) 10%, #fff),
-    color-mix(in oklab, var(--g-brand) 4%, #fff)
-  );
+  background: #fff;
   border-bottom: 1px solid var(--g-line);
 }
 
@@ -895,8 +937,8 @@ onMounted(() => {
 
 .gb-top h1 {
   margin: 0 0 10px;
-  font-size: 34px;
-  font-weight: 700;
+  font-size: 30px;
+  font-weight: 600;
   line-height: 1.3;
 }
 
@@ -920,10 +962,11 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 500;
   line-height: 22px;
-  color: var(--g-brand-ink);
+  color: var(--g-ink);
   white-space: nowrap;
-  background: var(--g-brand-soft);
-  border-radius: 5px;
+  background: #fafafa;
+  border: 1px solid var(--g-line-2);
+  border-radius: var(--sc-radius);
 }
 
 .gb-top img {
@@ -979,6 +1022,31 @@ onMounted(() => {
   flex: 1;
 }
 
+.gb-nav-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.gb-lang {
+  flex: none;
+  padding: 0 8px;
+  margin-left: 8px;
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--g-ink-2);
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--g-line-2);
+  border-radius: var(--sc-radius);
+}
+
+.gb-lang:hover {
+  color: var(--g-brand);
+  border-color: var(--g-brand);
+}
+
 .gb-nav-cart b {
   display: inline-block;
   min-width: 18px;
@@ -1007,16 +1075,18 @@ onMounted(() => {
   padding: 8px 28px 18px;
   background: #fff;
   border: 1px solid var(--g-line);
-  border-radius: 16px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-guest {
   padding: 12px 14px;
   margin: 18px 0 6px;
-  font-size: 13px;
-  color: var(--g-ink-2);
-  background: var(--g-brand-soft);
-  border-radius: 10px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--g-ink);
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius);
 }
 
 .gb-guest a {
@@ -1027,10 +1097,12 @@ onMounted(() => {
 .gb-off {
   padding: 12px 14px;
   margin: 18px 0 0;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf0e1;
-  border-radius: 10px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--g-ink);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius);
 }
 
 .gb-off a {
@@ -1060,7 +1132,7 @@ onMounted(() => {
   display: block;
   font-size: 11px;
   font-style: normal;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .gb-seg {
@@ -1077,7 +1149,7 @@ onMounted(() => {
   cursor: pointer;
   background: #fff;
   border: 1px solid var(--g-line-2);
-  border-radius: 10px;
+  border-radius: var(--sc-radius);
   transition:
     border-color 0.15s,
     background 0.15s;
@@ -1112,27 +1184,8 @@ onMounted(() => {
 
 .gb-seg button[aria-pressed='true'],
 .gb-oses button[aria-pressed='true'] {
-  font-weight: 600;
-  color: var(--g-brand-ink);
-  background: var(--g-brand-soft);
+  color: var(--g-brand);
   border-color: var(--g-brand);
-  box-shadow: 0 0 0 1px var(--g-brand) inset;
-}
-
-.gb-seg button[aria-pressed='true']::after,
-.gb-oses button[aria-pressed='true']::after {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 16px;
-  font-size: 10px;
-  color: #fff;
-  content: '✓';
-  background: var(--g-brand);
-  border-radius: 8px 0 9px;
 }
 
 /* 规格里的操作系统分组：上面一排系统，下面这一族的版本 */
@@ -1183,9 +1236,9 @@ onMounted(() => {
 }
 
 .gb-seg button.off {
+  color: rgb(0 0 0 / 45%);
   cursor: not-allowed;
-  background: #f4f5f7;
-  opacity: 0.65;
+  background: #fafafa;
 }
 
 .gb-seg button.off:hover {
@@ -1199,13 +1252,14 @@ onMounted(() => {
   font-size: 11px;
   font-style: normal;
   line-height: 18px;
-  color: #b4540a;
-  background: #fdf0e1;
-  border-radius: 3px;
+  color: var(--sc-warn);
+  background: var(--sc-warn-bg);
+  border: 1px solid var(--sc-warn-bd);
+  border-radius: var(--sc-radius);
 }
 
 .gb-need {
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .gb-retry {
@@ -1240,7 +1294,7 @@ onMounted(() => {
   color: var(--g-ink-3);
   background: #fff;
   border: 1px solid var(--g-line-2);
-  border-radius: 8px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-slider label input {
@@ -1259,7 +1313,7 @@ onMounted(() => {
   overflow: hidden;
   vertical-align: middle;
   border: 1px solid var(--g-line-2);
-  border-radius: 8px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-qty button {
@@ -1293,7 +1347,7 @@ onMounted(() => {
   outline: 0;
   background: #fff;
   border: 1px solid var(--g-line-2);
-  border-radius: 8px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-field:focus {
@@ -1307,34 +1361,29 @@ onMounted(() => {
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--g-line);
-  border-radius: 16px;
-  box-shadow: var(--g-shadow);
+  border-radius: var(--sc-radius);
 }
 
 .gb-sum-top {
   position: relative;
   padding: 20px 22px;
   overflow: hidden;
-  color: #fff;
-  background: linear-gradient(
-    140deg,
-    color-mix(in oklab, var(--g-brand) 78%, #fff),
-    var(--g-brand) 60%,
-    color-mix(in oklab, var(--g-brand) 62%, #000)
-  );
+  color: var(--g-ink);
+  background: #fff;
+  border-bottom: 1px solid var(--g-line);
 }
 
 .gb-sum-top h3 {
   padding-right: 96px;
   margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .gb-sum-top p {
   margin: 0;
   font-size: 13px;
-  opacity: 0.8;
+  color: var(--g-ink-3);
 }
 
 .gb-sum-top img {
@@ -1374,7 +1423,7 @@ onMounted(() => {
 }
 
 .gb-lines dd.off {
-  color: #18794e;
+  color: var(--sc-ok);
 }
 
 .gb-total {
@@ -1421,7 +1470,7 @@ onMounted(() => {
 .gb-err {
   margin-top: 8px;
   font-size: 12px;
-  color: #c62f2f;
+  color: #ff4d4f;
 }
 
 .gb-acts {
@@ -1435,19 +1484,18 @@ onMounted(() => {
   gap: 8px;
   align-items: center;
   justify-content: center;
-  height: 46px;
-  padding: 0 26px;
-  font-size: 15px;
-  font-weight: 600;
+  height: 40px;
+  padding: 0 24px;
+  font-size: 16px;
+  font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--sc-radius);
   transition:
-    transform 0.15s,
-    box-shadow 0.15s,
-    border-color 0.15s,
-    color 0.15s;
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
 }
 
 .gb-btn:disabled {
@@ -1457,17 +1505,12 @@ onMounted(() => {
 
 .gb-btn--pri {
   color: #fff;
-  background: linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--g-brand) 78%, #fff),
-    var(--g-brand) 60%
-  );
-  box-shadow: 0 10px 24px -12px var(--g-brand);
+  background: var(--g-brand);
+  box-shadow: 0 2px 0 hsl(var(--primary) / 10%);
 }
 
 .gb-btn--pri:hover:not(:disabled) {
-  box-shadow: 0 14px 28px -12px var(--g-brand);
-  transform: translateY(-1px);
+  background: hsl(var(--primary) / 85%);
 }
 
 .gb-btn--line {
@@ -1489,7 +1532,7 @@ onMounted(() => {
 }
 
 .gb-after.gb-need {
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .gb-safe {
@@ -1529,7 +1572,7 @@ onMounted(() => {
   padding: 22px;
   background: #fff;
   border: 1px solid var(--g-line);
-  border-radius: 14px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-adv img {
@@ -1555,7 +1598,7 @@ onMounted(() => {
   overflow: auto;
   background: #fff;
   border: 1px solid var(--g-line);
-  border-radius: 12px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-table table {
@@ -1591,7 +1634,7 @@ onMounted(() => {
 }
 
 .gb-table tr.on td {
-  background: var(--g-brand-soft);
+  background: hsl(var(--primary) / 6%);
 }
 
 .gb-faq details {
@@ -1599,7 +1642,7 @@ onMounted(() => {
   margin-bottom: 10px;
   background: #fff;
   border: 1px solid var(--g-line);
-  border-radius: 12px;
+  border-radius: var(--sc-radius);
 }
 
 .gb-faq summary {
@@ -1649,11 +1692,14 @@ onMounted(() => {
     display: none;
   }
 
-  /* 商品多了这一条要横着滑，购物车入口钉在右边，不跟着滑出去 */
-  .gb-nav-cart {
+  /* 商品多了这一条要横着滑，购物车入口和语言按钮钉在右边，不跟着滑出去 */
+  .gb-nav-end {
     position: sticky;
-    right: 0;
-    padding-right: 0 !important;
+
+    /* 钉到屏幕最右边：把这一条右边的留白也盖住，滑过去的商品名不从留白里露出来 */
+    right: calc(-1 * clamp(16px, 4vw, 48px));
+    padding-right: clamp(16px, 4vw, 48px);
+    padding-left: 14px;
     background: linear-gradient(90deg, transparent, #fff 14px);
   }
 
@@ -1724,7 +1770,6 @@ onMounted(() => {
     padding: 10px 16px;
     background: rgb(255 255 255 / 96%);
     border-top: 1px solid var(--g-line);
-    box-shadow: 0 -8px 20px -12px rgb(15 26 51 / 20%);
     backdrop-filter: blur(10px);
   }
 

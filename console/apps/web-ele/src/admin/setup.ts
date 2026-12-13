@@ -5,7 +5,9 @@ import type { AdminLang } from './kit/i18n';
 
 import { loadLocaleMessages } from '@vben/locales';
 
-import { savedAdminLang, setLocale, t } from './kit/i18n';
+import { savedClientLang, setClientLocale } from '#/console/i18n';
+
+import { pageTitle, savedAdminLang, setLocale } from './kit/i18n';
 
 /**
  * 管理后台才需要的全局准备：把 Element Plus 的组件和后台基础组件注册成全局组件
@@ -48,27 +50,35 @@ export function ensureAdminSetup(): Promise<void> {
 }
 
 /**
- * 这个地址的页面要不要后台那套全局组件：管理后台的专属入口，
- * 以及从旧控制台搬来的两个独立页面（公开的服务状态页、第三方应用授权确认页）。
+ * 这个地址的页面要不要后台那套全局组件：管理后台的专属入口。
+ * （公开的服务状态页、第三方应用授权确认页 2026-12 起是用户端写法的新页面，不再需要这套组件。）
  */
-export const isAdminEntry = (path: string) =>
-  path.startsWith('/e/') || path === '/status' || path === '/oauth/authorize';
+export const isAdminEntry = (path: string) => path.startsWith('/e/');
 
 /**
  * 让界面语言和「现在是不是管理后台」对上。每次换页面前调，状态没变时什么都不做。
  *
- * 管理后台用管理员上次选的语言（中文或英文）；客户端只出中文——
- * 同一个标签页从后台退出、再以客户身份登录时，要把语言切回中文。
+ * 管理后台用管理员上次选的语言（中文或英文）；客户端用客户自己选的（console/i18n.ts，
+ * 2026-12 样稿起客户端也能切英文，两边各记各的、词表各用各的）——
+ * 同一个标签页从后台退出、再以客户身份登录时，语言要换成客户端那边选的。
  * 外壳自带的文字（退出登录、分页、日期控件这些）跟着一起切：只改这次页面加载里的显示，
- * 不写进偏好设置，否则会带到客户端去。
+ * 不写进偏好设置，否则会带到另一边去。
  */
-let applied: AdminLang = 'zh_CN';
+let applied: { admin: boolean; lang: AdminLang } = {
+  admin: false,
+  lang: 'zh_CN',
+};
 
 export async function syncAdminLang(adminSide: boolean) {
-  const want: AdminLang = adminSide ? savedAdminLang() : 'zh_CN';
-  if (want === applied) return;
-  applied = want;
-  await setLocale(want);
+  const want: AdminLang = adminSide ? savedAdminLang() : savedClientLang();
+  // 中文不用词表，两边一样；英文两边词表不同，换了边要重新套
+  if (
+    want === applied.lang &&
+    (want === 'zh_CN' || adminSide === applied.admin)
+  )
+    return;
+  applied = { admin: adminSide, lang: want };
+  await (adminSide ? setLocale(want) : setClientLocale(want));
   try {
     await loadLocaleMessages(want === 'en' ? 'en-US' : 'zh-CN');
   } catch {
@@ -92,7 +102,7 @@ export function localizeAdminRoutes(
       // 侧栏是经典版样式的一列宽菜单（admin/shell），菜单组用全称，英文也放得下
       const next = {
         ...route,
-        meta: { ...route.meta, title: t(title) },
+        meta: { ...route.meta, title: pageTitle(title) },
       } as RouteRecordRaw;
       if (route.children?.length) next.children = walk(route.children, false);
       return next;

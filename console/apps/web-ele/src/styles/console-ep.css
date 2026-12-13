@@ -1,0 +1,298 @@
+/*
+ * 用户端的 Element Plus 主题：照小诺（Ant Design 风格）的样子调弹窗、确认框、提示、按钮、输入框、
+ * 下拉菜单、表格、标签、抽屉、分页。由 console.css 引入。
+ *
+ * 只在用户端身份下生效：
+ *   - 管理后台的 <html> 上有 adm-shell 类（src/admin/shell/look.ts），这里一律排除；
+ *   - 管理员入口登录页（/e/<入口码>）登录前还没有 adm-shell，用页面上的 .al-card 认出来，也排除。
+ * 不支持 :has() 的旧浏览器整段不生效，退回 Element Plus 原来的样子，不影响使用。
+ *
+ * 颜色和尺寸取 Ant Design 的默认值；圆角取小诺演示站的默认值（关掉「圆角风格」时是 2px）。
+ * 变量挂在 body 上：Vben 把 Element Plus 的变量写在 :root 上，body 上重设一遍，
+ * 弹窗、提示这些挂到 body 下的组件都从 body 继承，盖得过去。
+ */
+
+/* ---------- 全局变量 ---------- */
+html:not(.adm-shell, :has(.al-card)) body {
+  --el-border-radius-base: 2px;
+  --el-border-radius-small: 2px;
+  --el-border-color: #d9d9d9;
+  --el-border-color-hover: hsl(var(--primary));
+  --el-border-color-light: #f0f0f0;
+  --el-border-color-lighter: #f0f0f0;
+  --el-border-color-extra-light: #f5f5f5;
+  --el-text-color-primary: rgb(0 0 0 / 88%);
+  --el-text-color-regular: rgb(0 0 0 / 88%);
+  --el-text-color-secondary: rgb(0 0 0 / 45%);
+  --el-text-color-placeholder: rgb(0 0 0 / 25%);
+  --el-fill-color-light: #fafafa;
+  --el-fill-color-lighter: #fafafa;
+  --el-mask-color: rgb(255 255 255 / 65%);
+  --el-overlay-color-lighter: rgb(0 0 0 / 45%);
+  --el-box-shadow:
+    0 6px 16px 0 rgb(0 0 0 / 8%), 0 3px 6px -4px rgb(0 0 0 / 12%),
+    0 9px 28px 8px rgb(0 0 0 / 5%);
+  --el-box-shadow-light: var(--el-box-shadow);
+
+  /* 状态色：Ant Design 的绿、金、红（成功 / 警告 / 错误） */
+  --el-color-success: #52c41a;
+  --el-color-success-light-3: #95de64;
+  --el-color-success-light-5: #b7eb8f;
+  --el-color-success-light-7: #d9f7be;
+  --el-color-success-light-8: #d9f7be;
+  --el-color-success-light-9: #f6ffed;
+  --el-color-success-dark-2: #389e0d;
+  --el-color-warning: #faad14;
+  --el-color-warning-light-3: #ffd666;
+  --el-color-warning-light-5: #ffe58f;
+  --el-color-warning-light-7: #fff1b8;
+  --el-color-warning-light-8: #fff1b8;
+  --el-color-warning-light-9: #fffbe6;
+  --el-color-warning-dark-2: #d48806;
+  --el-color-danger: #ff4d4f;
+  --el-color-danger-light-3: #ff7875;
+  --el-color-danger-light-5: #ffa39e;
+  --el-color-danger-light-7: #ffccc7;
+  --el-color-danger-light-8: #ffccc7;
+  --el-color-danger-light-9: #fff2f0;
+  --el-color-danger-dark-2: #d9363e;
+  --el-color-error: #ff4d4f;
+  --el-color-error-light-3: #ff7875;
+  --el-color-error-light-5: #ffa39e;
+  --el-color-error-light-7: #ffccc7;
+  --el-color-error-light-8: #ffccc7;
+  --el-color-error-light-9: #fff2f0;
+  --el-color-error-dark-2: #d9363e;
+}
+
+/* ---------- 按钮 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-button {
+  --el-button-border-color: #d9d9d9;
+
+  font-weight: 400;
+  box-shadow: 0 2px 0 rgb(0 0 0 / 2%);
+}
+
+/* 默认按钮：悬停是白底、主色边框和文字（Element Plus 原来是浅主色底） */
+html:not(.adm-shell, :has(.al-card))
+  .el-button:not(
+    .el-button--primary,
+    .el-button--success,
+    .el-button--warning,
+    .el-button--danger,
+    .el-button--info,
+    .is-text,
+    .is-link
+  ) {
+  --el-button-hover-bg-color: #fff;
+  --el-button-hover-border-color: var(--el-color-primary-light-3);
+  --el-button-hover-text-color: var(--el-color-primary-light-3);
+  --el-button-active-bg-color: #fff;
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-active-text-color: var(--el-color-primary-dark-2);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-button--primary:not(.is-plain) {
+  box-shadow: 0 2px 0 hsl(var(--primary) / 10%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-button.is-text,
+html:not(.adm-shell, :has(.al-card)) .el-button.is-link {
+  box-shadow: none;
+}
+
+/* ---------- 输入框、下拉选择：聚焦时外面一圈浅主色光晕 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-input__wrapper.is-focus,
+html:not(.adm-shell, :has(.al-card)) .el-select__wrapper.is-focused,
+html:not(.adm-shell, :has(.al-card)) .el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px var(--el-color-primary) inset,
+    0 0 0 2px hsl(var(--primary) / 12%);
+}
+
+/* ---------- 弹窗 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-dialog {
+  --el-dialog-border-radius: 4px;
+  --el-dialog-padding-primary: 20px;
+  --el-dialog-title-font-size: 16px;
+
+  padding: 20px 24px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dialog__header {
+  padding-bottom: 12px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dialog__title {
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dialog__footer {
+  padding-top: 16px;
+}
+
+/* 右上角的关闭：灰色叉，悬停加浅灰底 */
+html:not(.adm-shell, :has(.al-card)) .el-dialog__headerbtn,
+html:not(.adm-shell, :has(.al-card)) .el-message-box__headerbtn {
+  top: 16px;
+  right: 16px;
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dialog__headerbtn:hover,
+html:not(.adm-shell, :has(.al-card)) .el-message-box__headerbtn:hover {
+  background: rgb(0 0 0 / 6%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dialog__headerbtn .el-dialog__close,
+html:not(.adm-shell, :has(.al-card))
+  .el-message-box__headerbtn
+  .el-message-box__close {
+  color: rgb(0 0 0 / 45%);
+}
+
+html:not(.adm-shell, :has(.al-card))
+  .el-dialog__headerbtn:hover
+  .el-dialog__close,
+html:not(.adm-shell, :has(.al-card))
+  .el-message-box__headerbtn:hover
+  .el-message-box__close {
+  color: rgb(0 0 0 / 88%);
+}
+
+/* ---------- 确认框 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-message-box {
+  --el-messagebox-border-radius: 4px;
+  --el-messagebox-font-size: 16px;
+  --el-messagebox-padding-primary: 12px;
+
+  padding: 20px 24px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-message-box__title {
+  font-weight: 600;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-message-box__btns {
+  padding-top: 20px;
+}
+
+/* ---------- 顶部提示：白底、阴影、彩色图标、深色文字 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-message {
+  --el-message-bg-color: #fff;
+  --el-message-border-color: transparent;
+  --el-message-padding: 9px 12px;
+
+  border-radius: 4px;
+  box-shadow:
+    0 6px 16px 0 rgb(0 0 0 / 8%),
+    0 3px 6px -4px rgb(0 0 0 / 12%),
+    0 9px 28px 8px rgb(0 0 0 / 5%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-message .el-message__content {
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+}
+
+/* ---------- 下拉菜单、浮层 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-popper.is-light {
+  border: 0;
+  border-radius: 4px;
+  box-shadow:
+    0 6px 16px 0 rgb(0 0 0 / 8%),
+    0 3px 6px -4px rgb(0 0 0 / 12%),
+    0 9px 28px 8px rgb(0 0 0 / 5%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-popper.is-light .el-popper__arrow {
+  display: none;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dropdown-menu {
+  padding: 4px;
+  border-radius: 4px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-dropdown-menu__item {
+  padding: 5px 12px;
+  line-height: 22px;
+  color: rgb(0 0 0 / 88%);
+  border-radius: 2px;
+}
+
+html:not(.adm-shell, :has(.al-card))
+  .el-dropdown-menu__item:not(.is-disabled):hover,
+html:not(.adm-shell, :has(.al-card))
+  .el-dropdown-menu__item:not(.is-disabled):focus {
+  color: rgb(0 0 0 / 88%);
+  background: rgb(0 0 0 / 4%);
+}
+
+/* ---------- 表格（用户端借用的旧页面用 el-table） ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-table {
+  --el-table-header-bg-color: #fafafa;
+  --el-table-header-text-color: rgb(0 0 0 / 88%);
+  --el-table-border-color: #f0f0f0;
+  --el-table-row-hover-bg-color: #fafafa;
+  --el-table-text-color: rgb(0 0 0 / 88%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-table th.el-table__cell {
+  font-weight: 600;
+}
+
+/* ---------- 标签、提示条、卡片、抽屉、分页 ---------- */
+html:not(.adm-shell, :has(.al-card)) .el-tag {
+  --el-tag-border-radius: 2px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-alert {
+  --el-alert-border-radius-base: 2px;
+
+  border: 1px solid transparent;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-alert--info.is-light {
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 25%);
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-alert--success.is-light {
+  border-color: #b7eb8f;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-alert--warning.is-light {
+  border-color: #ffe58f;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-alert--error.is-light {
+  border-color: #ffccc7;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-card {
+  --el-card-border-radius: 2px;
+  --el-card-border-color: #f0f0f0;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-drawer__header {
+  padding: 16px 24px;
+  margin-bottom: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: rgb(0 0 0 / 88%);
+  border-bottom: 1px solid #f0f0f0;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-drawer__body {
+  padding: 24px;
+}
+
+html:not(.adm-shell, :has(.al-card)) .el-pager li.is-active {
+  font-weight: 600;
+  border: 1px solid var(--el-color-primary);
+  border-radius: 2px;
+}

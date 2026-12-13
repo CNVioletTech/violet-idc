@@ -1,6 +1,10 @@
+import type { Wording } from './pay-action';
+
 import type { PayScene } from '#/utils/device';
 
 import { payScene } from '#/utils/device';
+
+import { plainWording } from './pay-action';
 
 /**
  * 付款请求（充值、付订单）里和设备、页面有关的几项（需求表 #4，约定见
@@ -119,21 +123,24 @@ const CODE_ERRORS = /errcode=(?:40029|40163|42003)(?!\d)/;
  *   加微信的原话。重新授权也换不到，客户点多少次都一样，所以照原话显示，不引导客户重试。
  * - 别的原因（下单被微信拒了之类）也照后端的原话。
  *
+ * say：怎么把话写出来（console/pay-action.ts 的 Wording）。用户端的页面传 console/i18n.ts 的 t，英文下就是英文；
+ * 不传出来的是中文原文，和原来一字不差。后端的原话（微信说的那一截、普通失败的 message）不翻，照样带上。
+ *
  * 兜底：还没有 60815 的后端，授权失效回的也是普通失败码。这时原话是「网页授权…errcode=40029 / 40163 / 42003」
  * 的照样认作授权失效；别的 errcode 不认（那是配置问题）。
  */
-export function oauthFailText(e: unknown): string {
+export function oauthFailText(e: unknown, say: Wording = plainWording): string {
   // 只认后端回的业务失败（api/request.ts 的 ApiError）；网络断了之类的没有给客户看的原话
   const failed = (e as any)?.name === 'ApiError' ? (e as any) : null;
   const detail = String(failed?.data?.error ?? '');
   const expired =
     Number(failed?.code) === PAY_AUTH_EXPIRED ||
-    (detail.includes('网页授权') && CODE_ERRORS.test(detail));
+    (detail.includes('网页授权') && CODE_ERRORS.test(detail)); // i18n-skip 认后端原话里的字，不是给人看的
   if (expired) {
     const said = detail.replace(/^网页授权已失效[:：]\s*/, '');
     return said
-      ? `微信授权已失效，请重新点击支付（${said}）`
-      : '微信授权已失效，请重新点击支付';
+      ? say('微信授权已失效，请重新点击支付（{said}）', { said })
+      : say('微信授权已失效，请重新点击支付');
   }
-  return String(failed?.message ?? '') || '没有付成，请重新点击支付';
+  return String(failed?.message ?? '') || say('没有付成，请重新点击支付');
 }

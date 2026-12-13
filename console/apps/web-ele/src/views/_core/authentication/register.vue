@@ -13,6 +13,7 @@ import {
   passwordProblem,
   sendAuthCode,
 } from '#/api/auth';
+import { t } from '#/console/i18n';
 import { readBack } from '#/console/mode';
 import { useAuthStore } from '#/store';
 
@@ -243,14 +244,14 @@ async function sendCode(channel: Channel) {
   const target = (channel === 'email' ? form.email : form.phone).trim();
   if (!target)
     return ElMessage.warning(
-      channel === 'email' ? '请先填写邮箱' : '请先填写手机号',
+      channel === 'email' ? t('请先填写邮箱') : t('请先填写手机号'),
     );
   if (channel === 'email' ? !isEmail(target) : !isPhone(target))
     return ElMessage.warning(
-      channel === 'email' ? '邮箱格式不对' : '手机号格式不对',
+      channel === 'email' ? t('邮箱格式不对') : t('手机号格式不对'),
     );
   if (options.value?.captcha.send_code && !captcha.value)
-    return ElMessage.warning('请先完成人机验证');
+    return ElMessage.warning(t('请先完成人机验证'));
   const cd = channel === 'email' ? emailCd : smsCd;
   const ok = await cd.run(() =>
     sendAuthCode({
@@ -261,7 +262,7 @@ async function sendCode(channel: Channel) {
     }),
   );
   if (ok) {
-    ElMessage.success('验证码已发送');
+    ElMessage.success(t('验证码已发送'));
     // 记下短信发到了哪个号：这次发码做过人机验证，注册时就不用再做（见 captchaDoneBySms）
     if (channel === 'sms' && options.value?.captcha.send_code)
       smsSentTo.value = target;
@@ -272,7 +273,7 @@ async function sendCode(channel: Channel) {
 
 async function submit() {
   const p = problem();
-  if (p) return ElMessage.warning(p);
+  if (p) return ElMessage.warning(t(p));
   const body: Record<string, unknown> = {
     password: form.password,
     username: form.username.trim(),
@@ -312,18 +313,20 @@ onMounted(async () => {
 
 <template>
   <form class="af" @submit.prevent="submit">
-    <h2>注册账号</h2>
-    <p class="af-sub">注册后直接进入控制台</p>
-    <p v-if="refCode" class="af-notice">推广码 {{ refCode }} 已自动填入</p>
+    <h2>{{ t('注册账号') }}</h2>
+    <p class="af-sub">{{ t('注册后直接进入控制台') }}</p>
+    <p v-if="refCode" class="af-notice">
+      {{ t('推广码 {code} 已自动填入', { code: refCode }) }}
+    </p>
 
     <template v-if="options">
       <p v-if="!options.register.enabled" class="af-block">
-        这个站点没有开放自助注册，请联系客服开通账号。
+        {{ t('这个站点没有开放自助注册，请联系客服开通账号。') }}
       </p>
 
       <template v-else>
         <label class="af-field">
-          <span>用户名</span>
+          <span>{{ t('用户名') }}</span>
           <input
             v-model="form.username"
             autocomplete="username"
@@ -332,17 +335,17 @@ onMounted(async () => {
           />
         </label>
         <label class="af-field">
-          <span>密码</span>
+          <span>{{ t('密码') }}</span>
           <input
             v-model="form.password"
             autocomplete="new-password"
             class="fm-input"
-            placeholder="至少 8 位，同时有字母和数字"
+            :placeholder="t('至少 8 位，同时有字母和数字')"
             type="password"
           />
         </label>
         <label class="af-field">
-          <span>再输一次密码</span>
+          <span>{{ t('再输一次密码') }}</span>
           <input
             v-model="form.again"
             autocomplete="new-password"
@@ -353,7 +356,9 @@ onMounted(async () => {
 
         <template v-if="showEmail">
           <label class="af-field">
-            <span>邮箱<i v-if="!emailRequired">选填</i></span>
+            <span
+              >{{ t('邮箱') }}<i v-if="!emailRequired">{{ t('选填') }}</i></span
+            >
             <input
               v-model="form.email"
               autocomplete="email"
@@ -364,7 +369,10 @@ onMounted(async () => {
         </template>
         <template v-if="showPhone">
           <label class="af-field">
-            <span>手机号<i v-if="!phoneRequired">选填</i></span>
+            <span
+              >{{ t('手机号')
+              }}<i v-if="!phoneRequired">{{ t('选填') }}</i></span
+            >
             <input
               v-model="form.phone"
               autocomplete="tel"
@@ -375,19 +383,23 @@ onMounted(async () => {
         </template>
 
         <div v-if="needCaptcha" class="af-field">
-          <span>人机验证</span>
+          <span>{{ t('人机验证') }}</span>
           <CaptchaBox
             ref="captchaRef"
             v-model="captcha"
             :config="options.captcha"
           />
           <p v-if="showSmsCaptchaHint" class="fm-hint">
-            短信验证码已发送，注册时不用再做人机验证；再发验证码时才需要。
+            {{
+              t(
+                '短信验证码已发送，注册时不用再做人机验证；再发验证码时才需要。',
+              )
+            }}
           </p>
         </div>
 
         <label v-if="showEmail && form.email.trim()" class="af-field">
-          <span>邮箱验证码</span>
+          <span>{{ t('邮箱验证码') }}</span>
           <span class="af-code">
             <input
               v-model="form.emailCode"
@@ -404,14 +416,14 @@ onMounted(async () => {
             >
               {{
                 emailCd.seconds.value > 0
-                  ? `${emailCd.seconds.value} 秒后重发`
-                  : '发送验证码'
+                  ? t('{n} 秒后重发', { n: emailCd.seconds.value })
+                  : t('发送验证码')
               }}
             </button>
           </span>
         </label>
         <label v-if="showPhone && form.phone.trim()" class="af-field">
-          <span>短信验证码</span>
+          <span>{{ t('短信验证码') }}</span>
           <span class="af-code">
             <input
               v-model="form.smsCode"
@@ -428,8 +440,8 @@ onMounted(async () => {
             >
               {{
                 smsCd.seconds.value > 0
-                  ? `${smsCd.seconds.value} 秒后重发`
-                  : '发送验证码'
+                  ? t('{n} 秒后重发', { n: smsCd.seconds.value })
+                  : t('发送验证码')
               }}
             </button>
           </span>
@@ -438,9 +450,13 @@ onMounted(async () => {
         <label v-if="mustAgree" class="af-agree">
           <input v-model="form.agree" type="checkbox" />
           <span>
-            我已阅读并同意<template v-for="a in agreements" :key="a.id"
-              >《{{ a.title }}》</template
-            ><template v-if="agreements.length === 0">用户协议</template>
+            {{ t('我已阅读并同意')
+            }}<template v-for="a in agreements" :key="a.id">{{
+              t('《{title}》', { title: a.title })
+            }}</template
+            ><template v-if="agreements.length === 0">{{
+              t('用户协议')
+            }}</template>
           </span>
         </label>
 
@@ -449,13 +465,13 @@ onMounted(async () => {
           :disabled="authStore.loginLoading"
           type="submit"
         >
-          {{ authStore.loginLoading ? '正在注册…' : '注册' }}
+          {{ authStore.loginLoading ? t('正在注册…') : t('注册') }}
         </button>
       </template>
 
       <div class="af-links">
         <RouterLink :to="{ path: '/auth/login', query: carry }">
-          已有账号，去登录
+          {{ t('已有账号，去登录') }}
         </RouterLink>
       </div>
     </template>

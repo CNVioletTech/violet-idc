@@ -472,7 +472,7 @@ export const enBiz: Record<string, string> = {
   出账失败: 'Billing failed',
   初始密码: 'Initial password',
   初始配置: 'Initial setup',
-  处理: 'Handle',
+  处理: 'Process',
   处理中: 'In progress',
   触发: 'Trigger',
   触发方式: 'Trigger',
@@ -619,7 +619,7 @@ export const enBiz: Record<string, string> = {
   登录时间: 'Login time',
   登录信息: 'Login details',
   登录账号: 'Login account',
-  登录注册设置: 'Login & Sign-up Settings',
+  登录注册设置: 'Sign-in & sign-up',
   '等待支付结果…付款完成后会自动关闭并开通':
     'Waiting for payment result… this closes automatically and provisioning starts once paid',
   '等待支付结果…付款完成后余额自动到账':
@@ -921,7 +921,7 @@ export const enBiz: Record<string, string> = {
   '公司/资料': 'Company / documents',
   公司名称: 'Company name',
   公网IP: 'Public IP',
-  功能: 'Feature',
+  功能: 'Add-ons',
   功能开关: 'Feature switches',
   供应商地址: 'Supplier URL',
   共: 'total',
@@ -2084,12 +2084,12 @@ export const enBiz: Record<string, string> = {
   上级菜单: 'Parent menu',
   上级分类: 'Parent category',
   上级组织: 'Parent organization',
-  上架: 'List',
+  上架: 'On sale',
   上架与定价配置: 'Listing & pricing',
   上午好: 'Good morning',
   上限: 'Limit',
   上一步: 'Back',
-  上游: 'Upstreams',
+  上游: 'Upstream',
   '上游按 {a} 标价，已按汇率 1 {a} = {r} {b} 折算成本位币再加价':
     'Upstream prices are in {a}; converted at 1 {a} = {r} {b} before markup',
   上游标准价: 'Upstream standard',
@@ -2574,7 +2574,7 @@ export const enBiz: Record<string, string> = {
   下单: 'Order',
   下单当时: 'at order time',
   下单失败: 'Failed to place the order',
-  下架: 'Unlist',
+  下架: 'Unlisted',
   下拉选项: 'Dropdown options',
   '下列任务全部不会自动执行：出账、扣款、欠费停机、到期提醒都不会发生。设置 APP_BILLING_JOBS_ENABLED=true 并重启服务后恢复。手动补跑不受影响。':
     'None of the jobs below will run automatically — no invoicing, no charging, no suspension for non-payment, no expiry reminders. Set APP_BILLING_JOBS_ENABLED=true and restart the service to resume. Manual runs still work.',
@@ -3235,7 +3235,7 @@ export const enBiz: Record<string, string> = {
   '这一栏是对外的经营性声明（可用性、节点数、客户数），官网**默认不显示**，也不带任何内置默认值 ——这些数字只有你能确认。填好并打开下面的开关才会出现在首页。':
     'This section makes public business claims (availability, node count, customer count). It is **hidden by default** and ships with no built-in values — only you can verify these numbers. Fill them in and turn on the switch below for them to appear on the homepage.',
   真实姓名: 'Full name',
-  正常: 'Operational',
+  正常: 'Active',
   正充值负扣款: 'Positive = top-up, negative = deduction',
   '正数加收，负数减免': 'Positive adds a charge, negative grants a reduction',
   正文: 'Body',
@@ -3260,7 +3260,7 @@ export const enBiz: Record<string, string> = {
   '支持 Markdown': 'Markdown supported',
   '支持 Markdown 文本': 'Markdown supported',
   '支持余额 / 支付宝 / 微信': 'Balance / Alipay / WeChat Pay accepted',
-  支付: 'Pay',
+  支付: 'Payment',
   '支付 / 资源开通 / 通知 / AI大模型等能力以插件形式提供，装即用、卸即走':
     'Payments, provisioning, notifications and AI models are provided as plugins — install to use, uninstall to remove',
   支付宝: 'Alipay',
@@ -3709,7 +3709,7 @@ export const enBiz: Record<string, string> = {
   '最多 3 条，显示在登录页品牌区标语下方。不填则不显示。':
     'Up to 3, shown under the slogan in the sign-in brand area. Leave empty to hide.',
   // ---- 渠道码 / 平台只读 API（2026-11）----
-  渠道码: 'Channel codes',
+  渠道码: 'Channel code',
   '平台只读 API': 'Platform read-only API',
   渠道名称: 'Channel name',
   渠道来源: 'Channel',

@@ -53,8 +53,11 @@ vi.mock('#/admin/kit', () => ({
   hasPermission: (p: string) => env.perms.has(p),
   KitMessage: kitMessage,
   useI18n: () => ({
+    // 和中文下一样：带用法前缀的 key（t('按钮:下架')）显示冒号后面的字
     t: (s: string, p?: Record<string, any>) =>
-      s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? ''))
+      s
+        .replace(/^按钮:/, '')
+        .replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? ''))
   })
 }));
 vi.mock('#/console/edition', () => ({

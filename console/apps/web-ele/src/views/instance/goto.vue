@@ -5,6 +5,7 @@ import { onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { listHostBriefs, listInstances } from '#/api/instance';
+import { t } from '#/console/i18n';
 import { firstLine, lineByKey, lineGroups, loadLines } from '#/console/lines';
 
 /**
@@ -81,9 +82,13 @@ onMounted(async () => {
 <template>
   <div v-loading="!stuck" class="pg">
     <section v-if="stuck" class="sc-card pg-empty">
-      <p>没有可以查看实例的业务</p>
-      <p class="sc-small">可能还没有购买过产品，或者对应的业务已经下线。</p>
-      <RouterLink class="sc-btn" to="/overview">回到总览</RouterLink>
+      <p>{{ t('没有可以查看实例的业务') }}</p>
+      <p class="sc-small">
+        {{ t('可能还没有购买过产品，或者对应的业务已经下线。') }}
+      </p>
+      <RouterLink class="sc-btn" to="/overview">
+        {{ t('回到总览') }}
+      </RouterLink>
     </section>
   </div>
 </template>

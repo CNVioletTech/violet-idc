@@ -1,11 +1,12 @@
 <script lang="ts" setup>
 import type { Transfer, TransferReason } from '#/api/transfer';
 
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onDeactivated, reactive, ref, watch } from 'vue';
 
 import { ElDialog } from 'element-plus';
 
 import { checkTransfer, createTransfer, reasonsOf } from '#/api/transfer';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 
 import { fmtDate } from './shared';
@@ -57,7 +58,7 @@ watch(open, async (v) => {
     reasons.value = d.transferable ? [] : d.reasons;
     // 说不能过户却没给原因：给一句兜底的，别让人对着空白发愣
     if (!d.transferable && d.reasons.length === 0)
-      reasons.value = [{ code: 0, message: '这台实例现在不能过户' }];
+      reasons.value = [{ code: 0, message: t('这台实例现在不能过户') }];
   } catch (error_) {
     const message = (error_ as Error)?.message;
     if (message) reasons.value = [{ code: 0, message }];
@@ -67,11 +68,16 @@ watch(open, async (v) => {
   }
 });
 
+// 用它的页面（实例详情、实例列表）开着页签缓存：弹窗挂在 body 上，页面被切到后台时收起来
+onDeactivated(() => {
+  open.value = false;
+});
+
 async function submit() {
   if (!props.instance || busy.value) return;
   const target = form.target.trim();
   if (!target) {
-    error.value = '请填写对方的账号、手机或邮箱';
+    error.value = t('请填写对方的账号、手机或邮箱');
     return;
   }
   busy.value = true;
@@ -87,7 +93,7 @@ async function submit() {
   } catch (error_) {
     const list = reasonsOf(error_);
     if (list.length > 0) reasons.value = list;
-    else error.value = (error_ as Error)?.message || '过户失败，请稍后再试';
+    else error.value = (error_ as Error)?.message || t('过户失败，请稍后再试');
   } finally {
     busy.value = false;
   }
@@ -95,7 +101,7 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="实例过户" width="520px">
+  <ElDialog v-model="open" append-to-body :title="t('实例过户')" width="520px">
     <div v-if="instance" class="tf">
       <div class="tf-inst">
         <img :src="iconUrl('icons-feature-2')" alt="" />
@@ -104,7 +110,10 @@ async function submit() {
           <div class="sc-muted sc-small">
             {{ instance.product_name
             }}<template v-if="instance.expire_at">
-              · {{ fmtDate(instance.expire_at) }} 到期</template
+              ·
+              {{
+                t('{date} 到期', { date: fmtDate(instance.expire_at) })
+              }}</template
             >
           </div>
         </div>
@@ -113,24 +122,30 @@ async function submit() {
       <!-- 已发起 -->
       <template v-if="done">
         <div class="tf-ok">
-          <b>已发起过户</b>
+          <b>{{ t('已发起过户') }}</b>
           <p>
-            单号 <span class="sc-mono">{{ done.transfer_no }}</span
-            >。对方在 {{ fmtDate(done.deadline, true) }} 前接受才生效，
-            到时没处理会自动失效。
+            {{ t('单号') }}
+            <span class="sc-mono">{{ done.transfer_no }}</span
+            >{{
+              t('。对方在 {time} 前接受才生效，到时没处理会自动失效。', {
+                time: fmtDate(done.deadline, true),
+              })
+            }}
           </p>
-          <p>对方处理之前，你可以在「账号中心 › 实例过户」里撤回。</p>
+          <p>
+            {{ t('对方处理之前，你可以在「账号中心 › 实例过户」里撤回。') }}
+          </p>
         </div>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="open = false">
-            关闭
+            {{ t('关闭') }}
           </button>
           <RouterLink
             class="sc-btn sc-btn--pri"
             to="/account/transfers?tab=outgoing"
             @click="open = false"
           >
-            查看过户记录
+            {{ t('查看过户记录') }}
           </RouterLink>
         </div>
       </template>
@@ -140,26 +155,30 @@ async function submit() {
       <!-- 不能过户 -->
       <template v-else-if="blocked">
         <div class="tf-block">
-          <b>这台实例现在不能过户</b>
+          <b>{{ t('这台实例现在不能过户') }}</b>
           <ul>
             <li v-for="(r, i) in reasons" :key="i">{{ r.message }}</li>
           </ul>
         </div>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="open = false">
-            知道了
+            {{ t('知道了') }}
           </button>
         </div>
       </template>
 
       <form v-else @submit.prevent="submit">
         <ul class="tf-notes">
-          <li>对方接受后，实例连同附加 IP、自动续费设置一起转给对方。</li>
-          <li>只含这台实例、还没付过款的待支付账单会作废。</li>
-          <li>对方 72 小时内没处理会自动失效；处理之前你可以撤回。</li>
+          <li>
+            {{ t('对方接受后，实例连同附加 IP、自动续费设置一起转给对方。') }}
+          </li>
+          <li>{{ t('只含这台实例、还没付过款的待支付账单会作废。') }}</li>
+          <li>
+            {{ t('对方 72 小时内没处理会自动失效；处理之前你可以撤回。') }}
+          </li>
         </ul>
         <div class="fm-row tf-row">
-          <label for="tf-target">转给谁</label>
+          <label for="tf-target">{{ t('转给谁') }}</label>
           <div>
             <input
               id="tf-target"
@@ -167,36 +186,40 @@ async function submit() {
               autocomplete="off"
               class="fm-input"
               maxlength="100"
-              placeholder="对方的登录账号、手机号或邮箱"
+              :placeholder="t('对方的登录账号、手机号或邮箱')"
             />
             <p v-if="error" class="fm-err">{{ error }}</p>
             <p v-else class="fm-hint">
-              对方要先在本站注册。填错了不会转到别人名下：对方不接受就不生效。
+              {{
+                t(
+                  '对方要先在本站注册。填错了不会转到别人名下：对方不接受就不生效。',
+                )
+              }}
             </p>
           </div>
         </div>
         <div class="fm-row tf-row">
-          <label for="tf-remark">留言</label>
+          <label for="tf-remark">{{ t('留言') }}</label>
           <div>
             <textarea
               id="tf-remark"
               v-model="form.remark"
               class="fm-input"
               maxlength="200"
-              placeholder="选填，对方看得到"
+              :placeholder="t('选填，对方看得到')"
               rows="2"
             ></textarea>
           </div>
         </div>
         <p v-if="checkFailed" class="fm-hint">
-          没能提前检查这台实例能不能过户，提交时会再检查一次。
+          {{ t('没能提前检查这台实例能不能过户，提交时会再检查一次。') }}
         </p>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="open = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-            发起过户
+            {{ t('发起过户') }}
           </button>
         </div>
       </form>
@@ -215,14 +238,19 @@ async function submit() {
   align-items: center;
   padding: 10px 12px;
   margin-bottom: 14px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
 .tf-inst img {
   width: 40px;
   height: 40px;
   object-fit: contain;
+}
+
+.tf-inst > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tf-inst b {
@@ -243,14 +271,21 @@ async function submit() {
 }
 
 .tf-row {
-  grid-template-columns: 64px 1fr;
+  grid-template-columns: 64px minmax(0, 1fr);
 }
 
+/* 英文标签比中文长（Transfer to） */
+:global(html[lang^='en'] .tf-row) {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+
+/* 不能过户的原因、已发起：Ant Design 的提示条（橙 / 绿，带边框） */
 .tf-block {
   padding: 12px 14px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 8px;
+  color: var(--sc-text);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius);
 }
 
 .tf-block b {
@@ -267,9 +302,10 @@ async function submit() {
 
 .tf-ok {
   padding: 12px 14px;
-  color: #18794e;
-  background: #e8f5ee;
-  border-radius: 8px;
+  color: var(--sc-text);
+  background: var(--sc-ok-bg);
+  border: 1px solid var(--sc-ok-bd);
+  border-radius: var(--sc-radius);
 }
 
 .tf-ok b {
@@ -279,5 +315,12 @@ async function submit() {
 .tf-ok p {
   margin-top: 4px;
   font-size: 13px;
+}
+
+@media (width <= 640px) {
+  .tf-row,
+  :global(html[lang^='en'] .tf-row) {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

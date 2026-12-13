@@ -36,6 +36,25 @@ export function usePaged<T>(
     }
   }
 
+  /**
+   * 悄悄重新取当前这一页：不转圈，取不到就留着原来的。
+   * 页签缓存的页面切回来时用（console/tab-cache.ts 的 useTabPage(refresh)）。
+   */
+  async function refresh() {
+    const mine = ++seq;
+    try {
+      const d = await fetcher(page.value, limit);
+      if (mine !== seq) return;
+      rows.value = d.list;
+      total.value = d.count;
+    } catch {
+      /* 留着原来的 */
+    } finally {
+      // 正转着圈的那次取数被这次顶掉了：圈要收掉
+      if (mine === seq) loading.value = false;
+    }
+  }
+
   /** 筛选条件变了：回到第一页重新取 */
   function reset() {
     if (page.value === 1) load();
@@ -44,5 +63,5 @@ export function usePaged<T>(
 
   watch(page, load);
 
-  return { limit, load, loading, page, reset, rows, total };
+  return { limit, load, loading, page, refresh, reset, rows, total };
 }

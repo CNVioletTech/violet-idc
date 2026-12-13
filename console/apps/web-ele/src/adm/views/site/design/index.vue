@@ -47,7 +47,12 @@
               $t('新增轮播')
             }}</el-button>
             <span class="design-count"
-              >已启用 {{ activeBanners }} / {{ banners.length }}</span
+              >{{
+                $t('已启用 {v1} / {v2}', {
+                  v1: activeBanners,
+                  v2: banners.length
+                })
+              }}</span
             >
             <span class="design-count">{{ $t('官网最多显示 5 张') }}</span>
           </div>

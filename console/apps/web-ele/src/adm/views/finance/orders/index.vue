@@ -54,6 +54,16 @@
             <el-button @click="resetWhere">{{ $t('重置') }}</el-button>
           </el-space>
         </template>
+        <!--
+          手机上「操作」列不固定（固定了会盖掉半屏），要把表格划到最右头才点得到「详情」；
+          所以手机上订单号本身可以点，直接打开订单详情。电脑上还是普通文字。
+        -->
+        <template #orderNo="{ row }">
+          <a v-if="narrow" class="ord-no-link" @click="openDetail(row)">{{
+            row.order_no
+          }}</a>
+          <template v-else>{{ row.order_no }}</template>
+        </template>
         <!-- 租户：名字点了去用户详情，下面小字「ID n」（需求 #11） -->
         <template #tenant="{ row }">
           <TenantCell
@@ -156,6 +166,7 @@
 <script setup lang="ts">
   import { ref, reactive, computed, watch } from 'vue';
   import { useRoute } from 'vue-router';
+  import { useMediaQuery } from '@vueuse/core';
   import { useLive } from '@/utils/live';
   import { useI18n } from '#/admin/kit';
   import { listPublicCurrencies, type CurrencyRow } from '@/api/smart/currency';
@@ -234,12 +245,17 @@
     order_no: (route.query.order_no as string) || undefined
   });
 
+  /** 手机宽度（和公用表格取消固定列用的是同一个界线） */
+  const narrow = useMediaQuery('(max-width: 768px)');
+
+  // 列宽（2026-12 主人定）：电脑 1440 宽时九列要一屏放下，「创建时间」不能被固定的操作列挡住。
+  // 1440 宽、侧栏展开时表格能用的宽度约 1120px，下面各列加起来 1106；更窄的屏照旧横向滚动。
   const columns = computed<Columns>(() => [
-    { prop: 'order_no', label: t('订单号'), minWidth: 180 },
+    { prop: 'order_no', label: t('订单号'), minWidth: 160, slot: 'orderNo' },
     {
       columnKey: 'tenant',
       label: t('租户'),
-      minWidth: 120,
+      minWidth: 104,
       slot: 'tenant',
       // 这一格是两行（名字 + ID），名字自己截断并带 title，不用表格的溢出提示
       showOverflowTooltip: false
@@ -247,28 +263,28 @@
     {
       prop: 'product_name',
       label: t('商品'),
-      minWidth: 130,
+      minWidth: 112,
       formatter: (r: any) => r.product_name || '-'
     },
     {
       columnKey: 'orderType',
       label: t('类型'),
       slot: 'orderType',
-      width: 80,
+      width: 64,
       align: 'center'
     },
     {
       columnKey: 'payable',
       prop: 'payable_amount',
       label: t('应付(元)'),
-      width: 150,
+      width: 108,
       align: 'right',
       slot: 'payable'
     },
     {
       prop: 'paid_amount',
       label: t('已付(元)'),
-      width: 110,
+      width: 88,
       align: 'right',
       className: 'num-cell',
       formatter: (r: any) => fmtMoney(r.paid_amount)
@@ -283,14 +299,14 @@
     {
       prop: 'created_at',
       label: t('创建时间'),
-      width: 165,
+      width: 172,
       formatter: (r: any) => fmtTime(r.created_at)
     },
     {
       columnKey: 'action',
       label: t('操作'),
       // 待支付一行有 详情/改价/余额扣款/取消 四个动作
-      width: 230,
+      width: 208,
       align: 'center',
       slot: 'action'
     }
@@ -389,6 +405,11 @@
 
 <style lang="scss" scoped>
   // 待支付的应付金额是催收依据，突出显示
+  .ord-no-link {
+    color: hsl(var(--primary));
+    cursor: pointer;
+  }
+
   .ord-payable {
     font-variant-numeric: tabular-nums;
     &.is-due {

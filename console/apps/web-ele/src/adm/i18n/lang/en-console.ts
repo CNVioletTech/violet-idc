@@ -8,6 +8,70 @@
  * key 一样是中文原文。两份有同一个 key 时以这里的为准。
  */
 export const enConsole: Record<string, string> = {
+  // ---- 状态、类型常量表里原来没有译文的几条（admin/enum-i18n.ts，2026-12 后台全量第 1 批） ----
+  在线核验: 'Online check',
+  人工审批: 'Manual review',
+  满减: 'Amount off',
+  免费试用: 'Free trial',
+  加购: 'Add-on',
+  // ---- 商品与定价这一组旧页面里没过词表的几句 ----
+  '商品 #{v1} 的规格模板': 'Spec templates of product #{v1}',
+  '商品 #{v1} 的计价方案': 'Pricing plans of product #{v1}',
+  // ---- 交易与账务这一组旧页面里没过词表的几句（支付方式、流水类型） ----
+  银行转账: 'Bank transfer',
+  转账: 'Transfer',
+  手工处理: 'Manual',
+  // ---- 资源与实例这一组旧页面里没过词表的几句（第 2 批） ----
+  '剩 {v1} 天': '{v1} days left',
+  两年付: 'Biennially',
+  三年付: 'Triennially',
+  // ---- 客服支持、消息与通知、平台运维、官网管理这几组旧页面里没过词表的几句（第 3 批） ----
+  '用户 {v1}': 'User {v1}',
+  '在线用户（{v1}）': 'Online users ({v1})',
+  '已启用 {v1} / {v2}': '{v1} / {v2} enabled',
+  编号: 'No.',
+  模板标题: 'Template title',
+  模板内容: 'Template content',
+  用户下单时可选的收款渠道: 'Payment channels customers can choose at checkout',
+  '支付成功后自动开通、变更云资源':
+    'Provision and change cloud resources automatically after payment',
+  '订单、告警、工单等消息的发送通道':
+    'Delivery channels for order, alert and ticket messages',
+  '用户在线实名核验渠道。按次向平台收费，免费次数与超出后的收费金额在这里配':
+    'Online identity verification channels. Billed to the platform per check; set the free quota and the per-check price here',
+  '大模型等增值能力，填好 API Key 并启用后生效':
+    'Add-on capabilities such as LLMs; takes effect once the API key is filled in and the plugin is enabled',
+  '域名从哪家注册商买。启用后到「域名业务 › 后缀与价格」同步后缀；外部插件会经手客户的实名证件，启用时要确认':
+    'Which registrar domains are bought from. After enabling, sync TLDs under Domains › TLDs & pricing. External plugins handle customer ID documents, so confirm before enabling',
+  '登录 / 注册 / 发送验证码前的人机验证。内置图形验证码开箱即用；极验、Turnstile 启用并填好密钥后，在「登录注册设置」里选用':
+    'Human verification before login, sign-up and sending codes. The built-in image captcha works out of the box; Geetest and Turnstile can be selected under Sign-in & sign-up once enabled and configured',
+  // ---- 日志中心旧页面里没过词表的几句（第 3 批）：登录日志的登录方式、失败原因 ----
+  账号密码: 'Password',
+  '密码+双因子': 'Password + 2FA',
+  管理员模拟登录: 'Admin impersonation',
+  注册即登录: 'Sign-up login',
+  用户名不存在: 'Unknown username',
+  密码错误: 'Wrong password',
+  账号已锁定: 'Account locked',
+  账号状态已锁定: 'Account status locked',
+  账号被禁用: 'Account disabled',
+  双因子动态码错误: 'Wrong 2FA code',
+  'HTTP / 业务码': 'HTTP / code',
+  // ---- 服务实例列表合并列以后的表头（2026-12，1440 宽一屏放下） ----
+  '实例 / 商品': 'Instance / product',
+  'IP / 渠道开通': 'IP / provisioning',
+  '到期 / 上游到期': 'Expires / upstream',
+  // ---- 客户管理这一组旧页面里没过词表的几句 ----
+  密钥与调用: 'Keys & calls',
+  月结对账单: 'Monthly statements',
+  '频率 {v1}/分': 'Rate {v1}/min',
+  默认300: 'default 300',
+  单笔: 'Per order',
+  单日: 'Per day',
+  '{v1} 单': '{v1} orders',
+  当前筛选下暂无健康客户: 'No healthy customers under this filter',
+  当前没有需要观察的客户: 'No customers to watch right now',
+  当前没有高风险客户: 'No high-risk customers right now',
   // ---- 经典版样式的外壳：顶栏、主题风格设置面板、表格工具栏（2026-12） ----
   切换到亮色: 'Switch to light mode',
   切换到暗色: 'Switch to dark mode',
@@ -18,7 +82,6 @@ export const enConsole: Record<string, string> = {
   退出全屏: 'Exit full screen',
   主题设置: 'Theme',
   常用布局: 'Layouts',
-  皮肤背景: 'Skins',
   亮色侧栏: 'Light sidebar',
   暗色侧栏: 'Dark sidebar',
   亮色顶栏: 'Light header',
@@ -70,11 +133,6 @@ export const enConsole: Record<string, string> = {
   卡片页签: 'Card tabs',
   上下布局: 'Header on top',
   内容固定宽度: 'Fixed-width content',
-  经典主题: 'Classic',
-  清新主题: 'Fresh',
-  现代主题: 'Modern',
-  极光渐变: 'Aurora',
-  深蓝科技: 'Deep blue',
   '{v1} 资源域 · {v2} 区域': '{v1} resource domains · {v2} regions',
   密度: 'Density',
   列设置: 'Columns',
@@ -1108,7 +1166,7 @@ export const enConsole: Record<string, string> = {
   资源与实例: 'Resources',
   分类与资源类型: 'Categories & types',
   返佣结算: 'Commissions',
-  登录注册设置: 'Login & sign-up',
+  登录注册设置: 'Sign-in & sign-up',
   '平台只读 API': 'Read-only API',
 
   // ---- 2.6.0.1 设置总览（原设置中心改成只查不改）、系统配置页补的两句 ----
@@ -1127,7 +1185,7 @@ export const enConsole: Record<string, string> = {
   你的角色进不去这一页: 'Your role cannot open that page',
   '没有搜到，换个词试试': 'Nothing found. Try another word.',
   '官网管理 › 内容管理（站点信息页签）': 'Website › Content (Site info tab)',
-  '系统管理 › 登录注册设置': 'System › Login & sign-up',
+  '系统管理 › 登录注册设置': 'System › Sign-in & sign-up',
   '系统管理 › 系统配置': 'System › Settings',
   '客户管理 / 平台运维 / 系统管理': 'Customers / Platform Ops / System',
   '界面上改不了的（只能改环境变量或写死在程序里）':
@@ -1148,7 +1206,7 @@ export const enConsole: Record<string, string> = {
     'Payment methods (Alipay, WeChat Pay, bank transfer…)',
   人机验证用哪个服务: 'Which service does the human verification',
   '在哪些地方要验证，在「登录注册设置」里':
-    'Where verification is required is set in Login & sign-up',
+    'Where verification is required is set in Sign-in & sign-up',
   '后台和用户端菜单的改名、隐藏、排序、自定义链接':
     'Renaming, hiding, ordering and custom links of the admin and client menus',
   '单个可用区的实名、备案、IP 白名单':
@@ -1735,7 +1793,7 @@ export const enConsole: Record<string, string> = {
   "物理服务器": "Dedicated servers",
   "裸金属": "Bare metal",
   "已下线": "Offline",
-  "新购": "New orders",
+  "新购": "New purchase",
   "前台显示": "Show in store",
   "仅会员": "Members only",
   "仅代理商": "Resellers only",
@@ -1793,10 +1851,10 @@ export const enConsole: Record<string, string> = {
   "关闭「{v1}」的续费": "Turn off renewal for \"{v1}\"",
   "关闭续费": "Turn off renewal",
   "已打开": "Turned on",
-  "已停止新购：选购页标「停售」，直接购买、购物车、开放接口都买不了；已买的实例续费、升级不受影响。": "New orders stopped: the store shows \"Not for sale\", and direct purchase, cart and the open API are all rejected. Renewals and upgrades of existing instances are not affected.",
+  "已停止新购：选购页标「停售」，直接购买、购物车、开放接口都买不了；已买的实例续费、升级不受影响。": "New purchases stopped: the store shows \"Not for sale\", and direct purchase, cart and the open API are all rejected. Renewals and upgrades of existing instances are not affected.",
   "已停止续费：客户手动续费和自动续费都停，管理员仍可在后台续费。": "Renewal stopped: both manual and automatic renewal stop for customers; administrators can still renew in the admin console.",
   "已停止升级：客户不能升级配置，降级不受影响。": "Upgrades stopped: customers cannot upgrade; downgrades are not affected.",
-  "选购页不再列出这条线路。注意：这只是不列出，知道链接仍能买；要彻底不让买请关「新购」。": "The store no longer lists this route. Note: it is only hidden; anyone with the link can still buy it. To stop sales completely, turn off New orders.",
+  "选购页不再列出这条线路。注意：这只是不列出，知道链接仍能买；要彻底不让买请关「新购」。": "The store no longer lists this route. Note: it is only hidden; anyone with the link can still buy it. To stop sales completely, turn off New purchase.",
   "已停用：选购页不列出、不能新购；已买实例的续费、升级只看各自的开关。": "Disabled: not listed in the store and cannot be bought; renewals and upgrades of existing instances follow their own switches.",
   "请选择所属可用区": "Please select a zone",
   "请填写线路名称": "Please enter a route name",
@@ -1809,7 +1867,7 @@ export const enConsole: Record<string, string> = {
   "。先去这些商品的「可售范围」里取消勾选；实例终止后才能删。": ". Remove it from these products' sellable routes first; it can be deleted after the instances are terminated.",
   "删不掉「{v1}」": "Cannot delete \"{v1}\"",
   "关掉后选购页不列出这条线路。": "When off, the store does not list this route.",
-  "这只是不列出，知道链接仍能买；要彻底不让买请关「新购」。": "It is only hidden; anyone with the link can still buy it. To stop sales completely, turn off New orders.",
+  "这只是不列出，知道链接仍能买；要彻底不让买请关「新购」。": "It is only hidden; anyone with the link can still buy it. To stop sales completely, turn off New purchase.",
   "关掉后直接购买、购物车（加购和结算）、开放接口下单都被拒，选购页列出但标「停售」；已买实例的续费、升级不受影响。": "When off, direct purchase, the cart (adding and checkout) and open API orders are rejected; the store lists the route as \"Not for sale\". Renewals and upgrades of existing instances are not affected.",
   "关掉后客户不能升级配置（升级试算也拒）；降级、管理员的操作不受影响。": "When off, customers cannot upgrade (upgrade quotes are also rejected); downgrades and administrator actions are not affected.",
   "关掉后客户手动续费和自动续费都停（自动续费到期不扣费，按没开处理：置过期并停机），到期提醒里会写明该线路已停止续费。": "When off, both manual and automatic renewal stop for customers (auto-renewal does not charge at expiry and is treated as off: the instance expires and stops); expiry reminders say renewal is stopped for this route.",
@@ -1874,7 +1932,7 @@ export const enConsole: Record<string, string> = {
   "待开通：客户选的是「{v1}」。手工交付的商品请按这个位置开机。": "Pending provisioning: the customer chose \"{v1}\". For manual-delivery products, provision the server at this location.",
   "没记可用区": "No zone recorded",
   "选线路": "Select a route",
-  "已停止新购": "New orders stopped",
+  "已停止新购": "New purchases stopped",
   "请选择线路": "Please select a route",
   "代客下单越过线路限制": "Bypass route limits",
   "确定下单": "Place order",
@@ -1991,6 +2049,28 @@ export const enConsole: Record<string, string> = {
   // ---- 2.6.1 实例详情补缺口（#110）：管理端实例详情只读显示客户备注 ----
   客户备注: 'Customer note',
   客户没写: 'None',
+  // ---- 2.6.2 发版前改词：同一个中文按用法分开的英文。key 带「用法:」前缀，中文在 admin/kit/i18n.ts 的 USAGE_ZH 里 ----
+  // 不带前缀的「冻结 / 停用 / 启用 / 上架 / 下架」是状态（Frozen / Disabled / Enabled / On sale / Unlisted），按钮上是动作
+  '按钮:冻结': 'Freeze',
+  '按钮:停用': 'Disable',
+  '按钮:启用': 'Enable',
+  '按钮:上架': 'Put on sale',
+  '按钮:下架': 'Unlist',
+  // 「订单」单独用是菜单、页签（Orders）；写在单号前面当前缀时是一张单
+  '单据:订单': 'Order',
+  // 「正常」用在租户、账号、域名上是 Active；探测结果（接入点、可用区连不连得上）是 Operational
+  '探测:正常': 'Operational',
+};
+
+/**
+ * 菜单、页签上的页面名和页面里的字段名是同一个中文、英文要不一样的：页面名用复数（Admins），
+ * 字段名、角色名用单数（Admin）。这里只放页面名，按中文标题给；没有的按普通词条。
+ */
+export const enPageTitle: Record<string, string> = {
+  管理员: 'Admins',
+  接入点: 'Endpoints',
+  镜像: 'Images',
+  渠道码: 'Channel codes',
 };
 
 /**

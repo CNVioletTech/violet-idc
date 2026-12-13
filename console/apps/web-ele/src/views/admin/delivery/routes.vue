@@ -53,6 +53,7 @@ import {
 } from 'element-plus';
 
 import { hasPermission, KitCard, KitMessage, KitPage, t } from '#/admin/kit';
+import { locale } from '#/admin/kit/i18n';
 import {
   VISIBILITY_HELP,
   VISIBILITY_TEXT,
@@ -81,6 +82,15 @@ defineOptions({ name: 'AdminDeliveryRoutes' });
 const route = useRoute();
 const router = useRouter();
 
+/**
+ * 四个开关列的宽度。中文表头两到四个字（前台显示 / 新购 / 升级 / 续费）；
+ * 英文（Show in store / New orders / Upgrade / Renew）放不下会截成「Ne…」，英文下放宽。
+ */
+function switchWidth(key: string) {
+  const en = locale.value === 'en';
+  if (key === 'show_front') return en ? 124 : 86;
+  return en ? 98 : 64;
+}
 const can = {
   create: hasPermission('admin:routes:post'),
   delete: hasPermission('admin:routes::delete'),
@@ -834,7 +844,7 @@ onMounted(async () => {
           v-for="s in ROUTE_SWITCHES.filter((x) => x.column)"
           :key="s.key"
           align="center"
-          :width="s.key === 'show_front' ? 86 : 64"
+          :width="switchWidth(s.key)"
         >
           <template #header>
             <ElTooltip placement="top" :show-after="200">

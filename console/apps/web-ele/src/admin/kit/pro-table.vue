@@ -31,7 +31,7 @@ import { adminLookActive } from '#/admin/shell/look';
 
 import { groupArt } from './art';
 import { KIT_PAGE_ACTIONS } from './basic';
-import { t } from './i18n';
+import { locale, t } from './i18n';
 
 /**
  * 后台的数据表格：状态页签（可选）+ 工具栏（放筛选条件和按钮）+ 表格 + 分页。
@@ -227,6 +227,28 @@ const narrow = useMediaQuery('(max-width: 768px)');
 const isActionColumn = (col: Columns[number]) =>
   col.columnKey === 'action' || col.slot === 'action';
 
+/**
+ * 英文下放宽写死宽度的窄列：页面里的宽度是按中文定的。
+ * 操作列（两三个字一个按钮）英文（Details、Reset password）放不下会折成两三行，放宽到 1.3 倍
+ * （130px 以内、只放两个动作的放宽到 1.5 倍：「改价 删除」→ Adjust price / Delete）；
+ * 只放一个状态 / 类型标签的列（「正常」→ Operational）标签会压到隔壁那一列上，放宽到 1.4 倍。
+ * 只放宽 180px 以内的：再宽的操作列是按「动作最多的那种行」留的宽度，多数行本来就有富余，
+ * 再放宽只会白白盖住旁边的列（订单管理、商品管理），个别行放不下时折成两行。
+ */
+function enWiderColumn(width: unknown, times: number): Record<string, any> {
+  const n = Number(width);
+  if (locale.value !== 'en' || !width || !Number.isFinite(n) || n > 180)
+    return {};
+  return { width: Math.round(n * times) };
+}
+
+/** 是不是放状态 / 类型标签（或一个开关）的列：用插槽画、名字里带 status / state / type / enabled / auto 的 */
+const isTagColumn = (col: Columns[number]) =>
+  !!col.slot &&
+  /status|state|type|realname|enabled|auto/i.test(
+    `${col.slot} ${col.columnKey ?? ''}`,
+  );
+
 /** 传给列组件的属性：去掉表格自己用的那几个 */
 function columnProps(col: Columns[number]): Record<string, any> {
   const { formatter, headerSlot: _headerSlot, slot, ...rest } = col;
@@ -238,6 +260,11 @@ function columnProps(col: Columns[number]): Record<string, any> {
       ? { fixed: 'right', showOverflowTooltip: false }
       : {}),
     ...rest,
+    ...(isActionColumn(col)
+      ? enWiderColumn(rest.width, Number(rest.width) <= 130 ? 1.5 : 1.3)
+      : isTagColumn(col)
+        ? enWiderColumn(rest.width, 1.4)
+        : {}),
     ...(narrow.value ? { fixed: false } : {}),
     // 用插槽的列不走 formatter
     ...(slot ? {} : { formatter }),

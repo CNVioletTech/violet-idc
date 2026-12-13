@@ -2,7 +2,7 @@
 <template>
   <kit-page
     :flex-table="true"
-    :title="'商品 #' + productId + ' 的计价方案'"
+    :title="$t('商品 #{v1} 的计价方案', { v1: productId })"
   >
     <template #crumb>
       <RouterLink to="/catalog/products">{{ $t('商品管理') }}</RouterLink>

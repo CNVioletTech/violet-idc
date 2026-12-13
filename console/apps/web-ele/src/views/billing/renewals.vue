@@ -6,7 +6,9 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 
 import { listInstances, setAutoRenew } from '#/api/instance';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import {
   BILLING_TYPE,
   CYCLE,
@@ -56,19 +58,20 @@ const TABS: Array<{
 
 const counts = computed(() =>
   Object.fromEntries(
-    TABS.map((t) => [t.key, all.value.filter((r) => t.test(r)).length]),
+    TABS.map((tb) => [tb.key, all.value.filter((r) => tb.test(r)).length]),
   ),
 );
 const rows = computed(() =>
-  all.value.filter((r) => TABS.find((t) => t.key === filter.value)!.test(r)),
+  all.value.filter((r) => TABS.find((tb) => tb.key === filter.value)!.test(r)),
 );
 /** 列出来的行里有没有写着暂停原因的：有的话表格放宽，免得「状态」一列多出来的字把别的列挤窄 */
 const hasWhy = computed(() =>
   rows.value.some((it) => suspendReason(it) !== ''),
 );
 
-async function load() {
-  loading.value = true;
+/** quiet：页签切回来时悄悄重新取，不转圈，取不到就留着原来的 */
+async function load(quiet = false) {
+  if (!quiet) loading.value = true;
   try {
     const { list } = await listInstances({ exclude_terminated: true });
     // 只有包周期的服务才需要续费；按到期时间从近到远排
@@ -79,10 +82,20 @@ async function load() {
           new Date(a.expire_at).getTime() - new Date(b.expire_at).getTime(),
       );
   } catch {
-    all.value = [];
+    if (!quiet) all.value = [];
   } finally {
     loading.value = false;
   }
+}
+
+/** 到期那一栏小标签上的字（哪一种由 expireHint 定，这里按当前语言写出来；和实例列表同一套词条） */
+function hintText(it: Instance) {
+  const h = expireHint(it);
+  if (!h) return '';
+  const d = daysLeft(it.expire_at) ?? 0;
+  if (h.kind === 'expired') return t('已过期 {n} 天', { n: -d });
+  if (h.kind === 'auto') return t('自动续费');
+  return d === 0 ? t('今天到期') : t('{n} 天后到期', { n: d });
 }
 
 function renew(it: Instance) {
@@ -98,7 +111,9 @@ async function toggleAuto(it: Instance) {
     await setAutoRenew(it.id, on);
     it.auto_renew = on ? 1 : 0;
     ElMessage.success(
-      on ? `${it.name} 已开启自动续费` : `${it.name} 已关闭自动续费`,
+      on
+        ? t('{name} 已开启自动续费', { name: it.name })
+        : t('{name} 已关闭自动续费', { name: it.name }),
     );
   } catch {
     /* 已提示 */
@@ -109,55 +124,63 @@ async function toggleAuto(it: Instance) {
   }
 }
 
-onMounted(load);
+onMounted(() => load());
+// 页签缓存：切回来时悄悄重新取（到期日、自动续费可能在别的页签里改过），选着的筛选不动
+useTabPage(() => load(true));
 </script>
 
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>续费管理</h1>
+      <h1>{{ t('续费管理') }}</h1>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="load">刷新</button>
+      <button class="sc-btn" type="button" @click="load()">
+        {{ t('刷新') }}
+      </button>
     </header>
 
-    <p class="rw-note">
-      开启自动续费后，到期前会按当前续费价从余额扣款续一个周期；余额不够不会成功，会再提醒你。
+    <p class="sc-alert">
+      {{
+        t(
+          '开启自动续费后，到期前会按当前续费价从余额扣款续一个周期；余额不够不会成功，会再提醒你。',
+        )
+      }}
     </p>
 
     <section v-loading="loading" class="sc-card pg-card">
       <div class="pg-tabs" role="tablist">
         <button
-          v-for="t in TABS"
-          :key="t.key"
-          :aria-selected="filter === t.key"
-          :class="{ on: filter === t.key }"
+          v-for="tb in TABS"
+          :key="tb.key"
+          :aria-selected="filter === tb.key"
+          :class="{ on: filter === tb.key }"
           role="tab"
           type="button"
-          @click="filter = t.key"
+          @click="filter = tb.key"
         >
-          {{ t.text }} {{ counts[t.key] }}
+          {{ t(tb.text) }} {{ counts[tb.key] }}
         </button>
       </div>
 
       <div v-if="rows.length > 0" class="pg-scroll">
         <table
-          class="sc-table"
+          class="sc-table sc-cards"
           :style="{ minWidth: hasWhy ? '970px' : '860px' }"
         >
           <thead>
             <tr>
-              <th>名称 / 编号</th>
-              <th>商品</th>
-              <th>状态</th>
-              <th>计费方式</th>
-              <th>到期</th>
-              <th>自动续费</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('名称 / 编号') }}</th>
+              <th>{{ t('商品') }}</th>
+              <th>{{ t('状态') }}</th>
+              <th>{{ t('计费方式') }}</th>
+              <th>{{ t('到期') }}</th>
+              <th>{{ t('自动续费') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="it in rows" :key="it.id">
-              <td>
+              <td class="c-main">
                 <RouterLink class="rw-name" :to="`/instances/${it.id}`">
                   {{ it.name || `#${it.id}` }}
                 </RouterLink>
@@ -165,14 +188,16 @@ onMounted(load);
                   {{ it.instance_no }}
                 </div>
               </td>
-              <td>{{ it.product_name }}</td>
-              <td>
+              <td :data-label="t('商品')">
+                <span>{{ it.product_name }}</span>
+              </td>
+              <td class="rw-state" :data-label="t('状态')">
                 <span
                   class="sc-tag"
                   :class="`sc-tag--${viewState(it)}`"
                   :title="suspendReason(it) || undefined"
                 >
-                  {{ STATE_TEXT[viewState(it)] }}
+                  {{ t(STATE_TEXT[viewState(it)]) }}
                 </span>
                 <!-- 已暂停的写明原因（#100），和实例列表一样：管理员暂停的续费也恢复不了，在这里就让客户知道 -->
                 <div
@@ -183,25 +208,29 @@ onMounted(load);
                   {{ suspendReason(it) }}
                 </div>
               </td>
-              <td>
-                {{ BILLING_TYPE[it.billing_type] }}
-                {{ CYCLE[it.billing_cycle] ?? '' }}
-              </td>
-              <td>
-                {{ fmtDate(it.expire_at) }}
-                <span
-                  v-if="expireHint(it)"
-                  class="sc-hint"
-                  :class="`sc-hint--${expireHint(it)!.kind}`"
-                >
-                  {{ expireHint(it)!.text }}
+              <td :data-label="t('计费方式')">
+                <span>
+                  {{ t(BILLING_TYPE[it.billing_type] ?? '') }}
+                  {{ t(CYCLE[it.billing_cycle] ?? '') }}
                 </span>
               </td>
-              <td>
+              <td :data-label="t('到期')">
+                <span>
+                  {{ fmtDate(it.expire_at) }}
+                  <span
+                    v-if="expireHint(it)"
+                    class="sc-hint"
+                    :class="`sc-hint--${expireHint(it)!.kind}`"
+                  >
+                    {{ hintText(it) }}
+                  </span>
+                </span>
+              </td>
+              <td :data-label="t('自动续费')">
                 <button
                   :aria-checked="Boolean(it.auto_renew)"
-                  :aria-label="`${it.name} 自动续费`"
-                  class="rw-switch"
+                  :aria-label="t('{name} 自动续费', { name: it.name })"
+                  class="sc-switch"
                   :class="{ on: it.auto_renew }"
                   :disabled="busy.has(it.id)"
                   role="switch"
@@ -209,7 +238,7 @@ onMounted(load);
                   @click="toggleAuto(it)"
                 ></button>
               </td>
-              <td>
+              <td class="c-ops">
                 <div class="pg-acts">
                   <!-- 开通中的（刚付款、还没开好）先不给续费：到期日开好以后才算数 -->
                   <button
@@ -218,7 +247,7 @@ onMounted(load);
                     type="button"
                     @click="renew(it)"
                   >
-                    续费
+                    {{ t('续费') }}
                   </button>
                 </div>
               </td>
@@ -230,7 +259,9 @@ onMounted(load);
       <div v-else-if="!loading" class="pg-empty">
         <img :src="iconUrl('icons-promo-6')" alt="" />
         <p>
-          {{ all.length === 0 ? '没有需要续费的服务' : '这个筛选下没有服务' }}
+          {{
+            all.length === 0 ? t('没有需要续费的服务') : t('这个筛选下没有服务')
+          }}
         </p>
       </div>
     </section>
@@ -240,19 +271,12 @@ onMounted(load);
 </template>
 
 <style scoped>
-.rw-note {
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
-}
-
 .rw-name {
-  font-weight: 600;
-  color: hsl(var(--foreground));
+  color: hsl(var(--primary));
 }
 
 .rw-name:hover {
-  color: hsl(var(--primary));
+  color: hsl(var(--primary) / 80%);
 }
 
 /* 暂停原因：固定 14 个字宽、最多两行（后端的几句固定说明都放得下），再长的截断 */
@@ -265,40 +289,22 @@ onMounted(load);
   -webkit-box-orient: vertical;
 }
 
-.rw-switch {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  vertical-align: middle;
-  cursor: pointer;
-  background: #c9ced8;
-  border: 0;
-  border-radius: 10px;
-}
-
-.rw-switch::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  content: '';
-  background: #fff;
-  border-radius: 50%;
-  transition: left 0.15s;
-}
-
-.rw-switch.on {
-  background: hsl(var(--primary));
-}
-
-.rw-switch.on::after {
-  left: 16px;
-}
-
-.rw-switch:disabled {
+.sc-switch:disabled {
   cursor: wait;
-  opacity: 0.6;
+}
+
+@media (width <= 640px) {
+  .rw-why {
+    width: auto;
+  }
+
+  /* 卡片里开关靠左，不被拉成一整行宽 */
+  .sc-cards td .sc-switch {
+    place-self: center start;
+  }
+
+  .sc-cards td.rw-state > .sc-tag {
+    justify-self: start;
+  }
 }
 </style>

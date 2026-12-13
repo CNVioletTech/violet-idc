@@ -40,7 +40,7 @@
               <el-option
                 v-for="(v, k) in LOGIN_TYPES"
                 :key="k"
-                :label="v.text"
+                :label="tr(v.text)"
                 :value="Number(k)"
               />
             </el-select>
@@ -67,7 +67,7 @@
         </template>
         <template #result="{ row }">
           <el-tag size="small" :type="rs(row.result).type as any">{{
-            rs(row.result).text
+            tr(rs(row.result).text)
           }}</el-tag>
         </template>
         <template #failReason="{ row }">
@@ -78,7 +78,7 @@
         </template>
         <template #loginType="{ row }">
           <el-tag size="small" :type="lt(row.loginType).type as any">{{
-            lt(row.loginType).text
+            tr(lt(row.loginType).text)
           }}</el-tag>
         </template>
         <template #ip="{ row }">

@@ -119,7 +119,7 @@
                 v-permission="'admin:tenants::freeze:post'"
                 type="danger"
                 :underline="false"
-                >{{ $t('冻结') }}</el-link
+                >{{ $t('按钮:冻结') }}</el-link
               ></template
             >
           </el-popconfirm>

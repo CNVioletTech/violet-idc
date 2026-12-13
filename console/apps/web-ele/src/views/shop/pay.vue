@@ -16,6 +16,7 @@ import {
   payOrder,
   payUsable,
 } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { offlineRejectedText } from '#/console/offline-rejected';
 import {
@@ -104,7 +105,7 @@ async function loadRejected() {
   if (!id) return;
   try {
     const o = await getOrder(id, true);
-    if (order.value?.id === id) rejectedNote.value = offlineRejectedText(o);
+    if (order.value?.id === id) rejectedNote.value = offlineRejectedText(o, t);
   } catch {
     /* 只是少一句提示，不影响付款 */
   }
@@ -157,7 +158,7 @@ async function load() {
 async function pay(oauthCode = '') {
   if (!order.value) return;
   if (method.value === 'balance' && !enough.value) {
-    ElMessage.warning('余额不够付这张订单，请先充值或换一种支付方式');
+    ElMessage.warning(t('余额不够付这张订单，请先充值或换一种支付方式'));
     return;
   }
   busy.value = true;
@@ -175,7 +176,7 @@ async function pay(oauthCode = '') {
     switch (step.kind) {
       case 'broken': {
         ElMessage.error(
-          '这次支付没有发起成功，请重新点击支付，或者换一种支付方式',
+          t('这次支付没有发起成功，请重新点击支付，或者换一种支付方式'),
         );
         break;
       }
@@ -199,7 +200,7 @@ async function pay(oauthCode = '') {
       case 'oauth': {
         // 微信 JSAPI 的第一步：整页跳去微信做网页授权，授权完微信跳回本页（地址里带着支付方式和 code）。
         // 这一步后端没有建支付单：不出码、不查订单。已经带着授权码了还叫去授权的话不跟着来回跳
-        if (oauthCode) ElMessage.error('微信授权没有完成，请重新点击支付');
+        if (oauthCode) ElMessage.error(t('微信授权没有完成，请重新点击支付'));
         else window.location.href = step.url;
         break;
       }
@@ -214,7 +215,7 @@ async function pay(oauthCode = '') {
           content: step.content,
           openUrl,
           paymentNo: r.payment_no ?? '',
-          ...scanGuide(app, isMobileDevice(), isWechatBrowser(), !!openUrl),
+          ...scanGuide(app, isMobileDevice(), isWechatBrowser(), !!openUrl, t),
         };
         break;
       }
@@ -234,7 +235,7 @@ async function pay(oauthCode = '') {
     }
   } catch (error) {
     // 平时失败原因已由请求层提示；带着授权码的那一次由这里提示（多半是授权码过期，再点一次就好）
-    if (oauthCode) ElMessage.error(oauthFailText(error));
+    if (oauthCode) ElMessage.error(oauthFailText(error, t));
   } finally {
     busy.value = false;
   }
@@ -263,14 +264,15 @@ async function checkPaid(): Promise<ScanResult> {
  * 没说（不分产品的渠道、老后端）照旧：微信是在本页扫码，别的是跳走
  */
 function methodNote(m: PayMethod) {
-  if (m.manual) return '线下付款，人工确认后开通';
+  if (m.manual) return t('线下付款，人工确认后开通');
   if (needsBrowser(payScene(), m.product))
-    return '微信里打不开支付宝，点支付后按提示换到浏览器里付款';
+    return t('微信里打不开支付宝，点支付后按提示换到浏览器里付款');
+  // productWay 给的是中文原文（console/pay-action.ts），这里按当前语言写出来
   const way = productWay(m.product);
-  if (way) return `${way}，付完自动开通`;
+  if (way) return t('{way}，付完自动开通', { way: t(way) });
   return scanApp(m.name, '') === 'wechat'
-    ? '用微信扫码付款，付完自动开通'
-    : '跳转到支付页面完成付款';
+    ? t('用微信扫码付款，付完自动开通')
+    : t('跳转到支付页面完成付款');
 }
 
 onMounted(async () => {
@@ -289,41 +291,46 @@ onMounted(async () => {
 
 <template>
   <div class="py">
-    <header class="py-head"><h1>支付订单</h1></header>
+    <header class="py-head">
+      <h1>{{ t('支付订单') }}</h1>
+    </header>
 
     <div v-loading="loading" class="py-body">
       <section v-if="result === 'manual'" class="sc-card py-result">
         <img :src="iconUrl('icons-promo-2')" alt="" />
-        <h2>已提交，等待确认收款</h2>
-        <p class="sc-muted">这种支付方式需要人工核对到账，确认后自动开通。</p>
+        <h2>{{ t('已提交，等待确认收款') }}</h2>
+        <p class="sc-muted">
+          {{ t('这种支付方式需要人工核对到账，确认后自动开通。') }}
+        </p>
         <pre v-if="instructions" class="py-note">{{ instructions }}</pre>
         <VoucherBox v-if="paymentNo" :payment-no="paymentNo" />
         <div class="py-row">
-          <RouterLink class="sc-btn sc-btn--pri" to="/billing/orders"
-            >查看订单</RouterLink
-          >
+          <RouterLink class="sc-btn sc-btn--pri" to="/billing/orders">{{
+            t('查看订单')
+          }}</RouterLink>
         </div>
       </section>
 
       <section v-else-if="order && scan" class="sc-card py-card">
         <div class="py-amount">
-          <span class="sc-muted">应付金额</span>
+          <span class="sc-muted">{{ t('应付金额') }}</span>
           <b>¥{{ money(order.payable_amount) }}</b>
           <span class="sc-muted sc-small">
-            订单号 <span class="sc-mono">{{ order.order_no }}</span>
+            {{ t('订单号') }} <span class="sc-mono">{{ order.order_no }}</span>
             <template v-if="scan.paymentNo">
-              ，支付单号 <span class="sc-mono">{{ scan.paymentNo }}</span>
+              {{ t('，') }}{{ t('支付单号') }}
+              <span class="sc-mono">{{ scan.paymentNo }}</span>
             </template>
           </span>
         </div>
         <ScanBox
           class="py-scan"
           :check="checkPaid"
-          closed-text="这张订单已经关闭（超时未付或已取消），请重新下单。"
+          :closed-text="t('这张订单已经关闭（超时未付或已取消），请重新下单。')"
           :content="scan.content"
           :lines="scan.lines"
           :title="scan.title"
-          waiting-text="付款后本页会自动跳到开通结果，不用手动刷新。"
+          :waiting-text="t('付款后本页会自动跳到开通结果，不用手动刷新。')"
           @done="router.replace(resultPath(method))"
         >
           <template v-if="scan.openUrl" #extra>
@@ -332,50 +339,51 @@ onMounted(async () => {
               :href="scan.openUrl"
               rel="noopener"
               target="_blank"
-              >打开支付宝付款</a
+              >{{ t('打开支付宝付款') }}</a
             >
           </template>
           <button class="sc-btn" type="button" @click="scan = null">
-            换一种支付方式
+            {{ t('换一种支付方式') }}
           </button>
           <button
             class="sc-btn"
             type="button"
             @click="router.push('/billing/orders')"
           >
-            稍后再付
+            {{ t('稍后再付') }}
           </button>
         </ScanBox>
       </section>
 
       <section v-else-if="order && wxpay" class="sc-card py-card">
         <div class="py-amount">
-          <span class="sc-muted">应付金额</span>
+          <span class="sc-muted">{{ t('应付金额') }}</span>
           <b>¥{{ money(order.payable_amount) }}</b>
           <span class="sc-muted sc-small">
-            订单号 <span class="sc-mono">{{ order.order_no }}</span>
+            {{ t('订单号') }} <span class="sc-mono">{{ order.order_no }}</span>
             <template v-if="wxpay.paymentNo">
-              ，支付单号 <span class="sc-mono">{{ wxpay.paymentNo }}</span>
+              {{ t('，') }}{{ t('支付单号') }}
+              <span class="sc-mono">{{ wxpay.paymentNo }}</span>
             </template>
           </span>
         </div>
         <WxpayBox
           class="py-scan"
           :check="checkPaid"
-          closed-text="这张订单已经关闭（超时未付或已取消），请重新下单。"
+          :closed-text="t('这张订单已经关闭（超时未付或已取消），请重新下单。')"
           :params="wxpay.params"
-          waiting-text="付款后本页会自动跳到开通结果，不用手动刷新。"
+          :waiting-text="t('付款后本页会自动跳到开通结果，不用手动刷新。')"
           @done="router.replace(resultPath(method))"
         >
           <button class="sc-btn" type="button" @click="wxpay = null">
-            换一种支付方式
+            {{ t('换一种支付方式') }}
           </button>
           <button
             class="sc-btn"
             type="button"
             @click="router.push('/billing/orders')"
           >
-            稍后再付
+            {{ t('稍后再付') }}
           </button>
         </WxpayBox>
       </section>
@@ -386,17 +394,20 @@ onMounted(async () => {
           {{ rejectedNote }}
         </p>
         <div class="py-amount">
-          <span class="sc-muted">应付金额</span>
+          <span class="sc-muted">{{ t('应付金额') }}</span>
           <b>¥{{ money(order.payable_amount) }}</b>
           <span class="sc-muted sc-small">
-            订单号 <span class="sc-mono">{{ order.order_no }}</span>
+            {{ t('订单号') }} <span class="sc-mono">{{ order.order_no }}</span>
             <template v-if="Number(order.discount_amount) > 0">
-              ，已优惠 ¥{{ money(order.discount_amount) }}
+              {{ t('，')
+              }}{{
+                t('已优惠 ¥{amount}', { amount: money(order.discount_amount) })
+              }}
             </template>
           </span>
         </div>
 
-        <h2>支付方式</h2>
+        <h2>{{ t('支付方式') }}</h2>
         <div class="py-methods" role="radiogroup">
           <button
             :aria-checked="method === 'balance'"
@@ -406,11 +417,14 @@ onMounted(async () => {
             type="button"
             @click="method = 'balance'"
           >
-            <b>余额支付</b>
+            <b>{{ t('余额支付') }}</b>
             <span class="sc-small" :class="enough ? 'sc-muted' : 'py-warn'">
-              可用 ¥{{ money(balance)
+              {{ t('可用 ¥{amount}', { amount: money(balance) })
               }}<template v-if="!enough"
-                >，还差 ¥{{ money(payable - balance) }}</template
+                >{{ t('，')
+                }}{{
+                  t('还差 ¥{amount}', { amount: money(payable - balance) })
+                }}</template
               >
             </span>
           </button>
@@ -431,13 +445,16 @@ onMounted(async () => {
               {{ methodNote(m) }}
             </span>
             <span v-else class="sc-small py-why">
-              {{ m.hint || '这台设备上不能用这种支付方式' }}
+              {{ m.hint || t('这台设备上不能用这种支付方式') }}
             </span>
           </button>
         </div>
         <p v-if="!enough && method === 'balance'" class="py-warn sc-small">
-          余额不够。可以<RouterLink to="/billing/recharge">先充值</RouterLink
-          ><template v-if="usable.length > 0">，或者换一种支付方式</template>。
+          {{ t('余额不够。可以')
+          }}<RouterLink to="/billing/recharge">{{ t('先充值') }}</RouterLink
+          ><template v-if="usable.length > 0"
+            >{{ t('，') }}{{ t('或者换一种支付方式') }}</template
+          >{{ t('。') }}
         </p>
 
         <div class="py-row py-foot">
@@ -447,25 +464,29 @@ onMounted(async () => {
             type="button"
             @click="pay()"
           >
-            确认支付 ¥{{ money(order.payable_amount) }}
+            {{
+              t('确认支付 ¥{amount}', { amount: money(order.payable_amount) })
+            }}
           </button>
           <button
             class="sc-btn py-big"
             type="button"
             @click="router.push('/billing/orders')"
           >
-            稍后再付
+            {{ t('稍后再付') }}
           </button>
         </div>
       </section>
 
       <section v-else-if="!loading" class="sc-card py-result">
-        <h2>没有找到这张待支付订单</h2>
-        <p class="sc-muted">它可能已经付过、已取消，或者超时关闭了。</p>
+        <h2>{{ t('没有找到这张待支付订单') }}</h2>
+        <p class="sc-muted">
+          {{ t('它可能已经付过、已取消，或者超时关闭了。') }}
+        </p>
         <div class="py-row">
-          <RouterLink class="sc-btn" to="/billing/orders"
-            >查看我的订单</RouterLink
-          >
+          <RouterLink class="sc-btn" to="/billing/orders">{{
+            t('查看我的订单')
+          }}</RouterLink>
         </div>
       </section>
 
@@ -479,116 +500,126 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 2026-12 换样子：小诺（Ant Design）风格——直角白卡片、细分隔线、选中只描主色边 */
 .py {
+  padding: 16px;
   font-size: 14px;
 }
 
 .py-head {
-  padding: 14px 16px;
-  background: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  margin-bottom: 16px;
 }
 
 .py-head h1 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .py-body {
   min-height: 200px;
-  padding: 16px;
 }
 
 .py-card {
   max-width: 760px;
-  padding: 20px;
+  padding: 24px;
 }
 
 .py-card h2 {
-  margin: 18px 0 10px;
-  font-size: 14px;
+  margin: 20px 0 12px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .py-amount {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   padding-bottom: 16px;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split);
 }
 
 .py-amount b {
   font-size: 30px;
   font-weight: 600;
-  line-height: 1.2;
-  color: #c62f2f;
+  line-height: 1.25;
+  color: #ff4d4f;
 }
 
 .py-methods {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
+  gap: 12px;
 }
 
 .py-method {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   padding: 10px 12px;
   text-align: left;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    border-color 0.2s,
+    color 0.2s;
 }
 
 .py-method:hover {
-  border-color: hsl(var(--primary));
+  border-color: hsl(var(--primary) / 80%);
 }
 
+/* 选中：只描主色边、名字变主色，不铺底色 */
 .py-method.on {
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
 .py-method b {
-  font-weight: 600;
+  font-weight: 500;
+}
+
+.py-method.on b {
+  color: hsl(var(--primary));
 }
 
 /* 这台设备上用不了的渠道：置灰、点不动，原因照常显示（不跟着变淡，要看得清） */
 .py-method.off {
   cursor: not-allowed;
-  background: hsl(var(--muted) / 40%);
+  background: #f5f5f5;
 }
 
 .py-method.off:hover {
-  border-color: hsl(var(--border));
+  border-color: var(--sc-line);
 }
 
 .py-method.off b {
-  color: hsl(var(--muted-foreground));
+  color: rgb(0 0 0 / 25%);
 }
 
 .py-why {
   line-height: 1.5;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
+/* 上一次线下付款被驳回：红色提示条（Ant Design 的 Alert） */
 .py-rejected {
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #c62f2f;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  line-height: 22px;
+  color: var(--sc-text);
   overflow-wrap: anywhere;
-  background: #fdecec;
-  border-radius: 6px;
+  background: var(--sc-err-bg);
+  border: 1px solid var(--sc-err-bd);
+  border-radius: var(--sc-radius);
 }
 
 .py-warn {
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .py-warn a {
@@ -606,7 +637,9 @@ p.py-warn {
 }
 
 .py-foot {
+  padding-top: 20px;
   margin-top: 20px;
+  border-top: 1px solid var(--sc-split);
 }
 
 .py-scan {
@@ -616,7 +649,7 @@ p.py-warn {
 .py-big {
   height: 40px;
   padding: 0 24px;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 /* 手机上「打开支付宝付款」：是这时候最该点的，和上下留一点空 */
@@ -626,7 +659,7 @@ p.py-warn {
 
 .py-result {
   max-width: 760px;
-  padding: 40px 20px;
+  padding: 48px 24px;
   text-align: center;
 }
 
@@ -634,18 +667,19 @@ p.py-warn {
   display: block;
   width: 96px;
   height: 96px;
-  margin: 0 auto 10px;
+  margin: 0 auto 12px;
   object-fit: contain;
 }
 
 .py-result h2 {
-  font-size: 18px;
+  margin-bottom: 4px;
+  font-size: 20px;
   font-weight: 600;
 }
 
 .py-result .py-row {
   justify-content: center;
-  margin-top: 18px;
+  margin-top: 24px;
 }
 
 .py-result :deep(.vb) {
@@ -654,13 +688,42 @@ p.py-warn {
 
 .py-note {
   max-width: 520px;
-  padding: 10px 12px;
-  margin: 14px auto 0;
+  padding: 12px 16px;
+  margin: 16px auto 0;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   text-align: left;
   white-space: pre-wrap;
-  background: hsl(var(--muted) / 50%);
-  border-radius: 6px;
+  background: var(--sc-fill);
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
+}
+
+@media (width <= 640px) {
+  .py {
+    padding: 8px;
+  }
+
+  .py-head {
+    padding: 4px 4px 0;
+    margin-bottom: 8px;
+  }
+
+  .py-card {
+    padding: 16px;
+  }
+
+  .py-methods {
+    grid-template-columns: 1fr;
+  }
+
+  .py-foot .py-big {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .py-result {
+    padding: 32px 16px;
+  }
 }
 </style>

@@ -12,6 +12,7 @@
 export default {
   // ---- 商品列表 ----
   "已删除商品": "Deleted products",
+  "共 {v1} 个": "{v1} in total",
   "在用": "In use",
   "查看这个商品在用的实例": "View the instances using this product",
   "上游来源": "Upstream source",

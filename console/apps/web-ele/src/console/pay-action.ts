@@ -198,6 +198,22 @@ export interface ScanGuide {
   title: string;
 }
 
+/**
+ * 把一句带 {占位符} 的话写出来的函数。用户端的页面传 console/i18n.ts 的 t，英文下就是英文；
+ * 不传用下面的 plain：只把占位符填上，出来的就是中文原文（单测、不分语言的地方用）。
+ */
+export type Wording = (
+  text: string,
+  params?: Record<string, unknown>,
+) => string;
+
+export const plainWording: Wording = (text, params) =>
+  params
+    ? text.replaceAll(/\{(\w+)\}/g, (hold, key: string) =>
+        key in params ? String(params[key]) : hold,
+      )
+    : text;
+
 const APP_NAME = { alipay: '支付宝', wechat: '微信' } as const;
 
 /**
@@ -208,53 +224,70 @@ const APP_NAME = { alipay: '支付宝', wechat: '微信' } as const;
  * （微信认不认长按出来的付款码由微信说了算，以真机为准，所以两种办法都写上）；
  * 支付宝的码在微信里长按认不了、也点不开，还是截图后到支付宝里扫。
  * 支付宝的码在手机上能直接点开时（canOpen，见 alipayAppLink）：先写点下面的按钮，点不开再截图去扫。
+ *
+ * say：怎么把话写出来（见 Wording）。每一句都是带 {name} 的整句，英文可以自己调语序。
  */
 export function scanGuide(
   app: '' | 'alipay' | 'wechat',
   mobile: boolean,
   inWechat = false,
   canOpen = false,
+  say: Wording = plainWording,
 ): ScanGuide {
-  const name = app ? APP_NAME[app] : '';
-  const title = name ? `${name}扫码支付` : '扫码支付';
+  const name = app ? say(APP_NAME[app]) : '';
+  const title = name ? say('{name}扫码支付', { name }) : say('扫码支付');
   if (!mobile)
     return {
       lines: [
         name
-          ? `打开手机${name}，用「扫一扫」扫上面的二维码完成付款。`
-          : '用手机扫上面的二维码完成付款。',
+          ? say('打开手机{name}，用「扫一扫」扫上面的二维码完成付款。', {
+              name,
+            })
+          : say('用手机扫上面的二维码完成付款。'),
       ],
       title,
     };
   if (!name)
     return {
       lines: [
-        '手机浏览器里不能直接打开支付应用付款。',
-        '请截图后用支付应用的「扫一扫」，从相册选这张截图完成付款；也可以在电脑上打开本页，用手机扫码。',
+        say('手机浏览器里不能直接打开支付应用付款。'),
+        say(
+          '请截图后用支付应用的「扫一扫」，从相册选这张截图完成付款；也可以在电脑上打开本页，用手机扫码。',
+        ),
       ],
       title,
     };
-  const elsewhere = `也可以在电脑上打开本页用手机${name}扫，或者让另一台手机的${name}来扫这个码。`;
   if (app === 'wechat' && inWechat)
     return {
       lines: [
-        '长按上面的二维码，选「识别图中二维码」完成付款。',
-        `识别不了的话，请截图后打开微信「扫一扫」，从相册选这张截图；${elsewhere}`,
+        say('长按上面的二维码，选「识别图中二维码」完成付款。'),
+        say(
+          '识别不了的话，请截图后打开微信「扫一扫」，从相册选这张截图；也可以在电脑上打开本页用手机{name}扫，或者让另一台手机的{name}来扫这个码。',
+          { name },
+        ),
       ],
       title,
     };
   if (app === 'alipay' && canOpen)
     return {
       lines: [
-        '点下面的「打开支付宝付款」，在支付宝里完成付款。',
-        `打不开的话，请截图后打开支付宝「扫一扫」，从相册选这张截图；${elsewhere}`,
+        say('点下面的「打开支付宝付款」，在支付宝里完成付款。'),
+        say(
+          '打不开的话，请截图后打开支付宝「扫一扫」，从相册选这张截图；也可以在电脑上打开本页用手机{name}扫，或者让另一台手机的{name}来扫这个码。',
+          { name },
+        ),
       ],
       title,
     };
   return {
     lines: [
-      `${inWechat ? '微信里' : '手机浏览器里'}不能直接打开${name}付款。`,
-      `请截图后打开${name}「扫一扫」，从相册选这张截图完成付款；${elsewhere}`,
+      inWechat
+        ? say('微信里不能直接打开{name}付款。', { name })
+        : say('手机浏览器里不能直接打开{name}付款。', { name }),
+      say(
+        '请截图后打开{name}「扫一扫」，从相册选这张截图完成付款；也可以在电脑上打开本页用手机{name}扫，或者让另一台手机的{name}来扫这个码。',
+        { name },
+      ),
     ],
     title,
   };

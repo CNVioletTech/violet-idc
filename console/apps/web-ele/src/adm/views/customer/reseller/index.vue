@@ -76,7 +76,7 @@
               >
                 <template #reference
                   ><el-link type="danger" :underline="false">{{
-                    $t('停用')
+                    $t('按钮:停用')
                   }}</el-link></template
                 >
               </el-popconfirm>

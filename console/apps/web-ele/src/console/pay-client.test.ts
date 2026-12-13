@@ -242,6 +242,31 @@ describe('oauthFailText：带着授权码去付没付成时给客户看的话', 
     );
     expect(oauthFailText(undefined)).toBe('没有付成，请重新点击支付');
   });
+
+  it('传了「怎么把话写出来」（用户端传 t）：我们自己的那几句按它写，微信和后端的原话照样带上、不翻', () => {
+    const said = 'code been used, errcode=40163';
+    const en: Record<string, string> = {
+      '微信授权已失效，请重新点击支付': 'Expired. Tap Pay again',
+      '微信授权已失效，请重新点击支付（{said}）':
+        'Expired. Tap Pay again ({said})',
+      '没有付成，请重新点击支付': 'Not paid. Tap Pay again',
+    };
+    const say = (text: string, params?: Record<string, unknown>) =>
+      (en[text] ?? text).replaceAll(/\{(\w+)\}/g, (_, k: string) =>
+        String(params?.[k]),
+      );
+    expect(
+      oauthFailText(apiError(60_815, 'x', `网页授权已失效：${said}`), say),
+    ).toBe(`Expired. Tap Pay again (${said})`);
+    expect(oauthFailText(apiError(60_815, 'x', ''), say)).toBe(
+      'Expired. Tap Pay again',
+    );
+    expect(oauthFailText(undefined, say)).toBe('Not paid. Tap Pay again');
+    // 站长配置错了这类：后端的原话原样显示
+    expect(oauthFailText(apiError(60_632, '公众号配置不对', ''), say)).toBe(
+      '公众号配置不对',
+    );
+  });
 });
 
 describe('keepInAddress：把金额、支付方式写进地址栏（客户换到浏览器里打开的就是这个地址）', () => {

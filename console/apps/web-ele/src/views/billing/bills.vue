@@ -8,7 +8,9 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { BILL_STATUS, getBill, listBills, payBill } from '#/api/billing';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 import Pager from './parts/pager.vue';
@@ -32,22 +34,25 @@ const route = useRoute();
 const router = useRouter();
 const focusId = computed(() => Number(route.query.id) || 0);
 
-const { limit, load, loading, page, reset, rows, total } = usePaged<Bill>(
-  async (p, l) => {
+const { limit, load, loading, page, refresh, reset, rows, total } =
+  usePaged<Bill>(async (p, l) => {
     if (focusId.value) {
       const one = await getBill(focusId.value);
       return { count: one ? 1 : 0, list: one ? [one] : [] };
     }
     return listBills(p, l, TABS[tab.value]!.status);
-  },
-);
+  });
 
 function pick(i: number) {
   tab.value = i;
   if (focusId.value) router.replace({ path: route.path });
   else reset();
 }
-watch(focusId, reset);
+// 页签缓存着时别的页签的地址也会让 route.query 变：只认自己页面上的 ?id=
+const { isMine } = useTabPage(refresh);
+watch(focusId, () => {
+  if (isMine()) reset();
+});
 
 const due = (b: Bill) =>
   Math.max(0, Number(b.payable_amount) - Number(b.paid_amount || 0));
@@ -55,11 +60,14 @@ const due = (b: Bill) =>
 async function pay(b: Bill) {
   try {
     await ElMessageBox.confirm(
-      `用余额支付账单 ${b.invoice_no}，金额 ¥${money(due(b))}。`,
-      '支付账单',
+      t('用余额支付账单 {no}，金额 ¥{amount}。', {
+        amount: money(due(b)),
+        no: b.invoice_no,
+      }),
+      t('支付账单'),
       {
-        cancelButtonText: '取消',
-        confirmButtonText: '用余额支付',
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('用余额支付'),
         type: 'info',
       },
     );
@@ -69,7 +77,7 @@ async function pay(b: Bill) {
   paying.value = b.id;
   try {
     await payBill(b.id);
-    ElMessage.success('账单已支付');
+    ElMessage.success(t('账单已支付'));
     load();
   } catch {
     /* 余额不足等原因已由请求层提示 */
@@ -84,65 +92,75 @@ onMounted(load);
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>账单管理</h1>
+      <h1>{{ t('账单管理') }}</h1>
       <span class="sp"></span>
-      <RouterLink class="sc-btn" to="/billing/orders">订单管理</RouterLink>
+      <RouterLink class="sc-btn" to="/billing/orders">{{
+        t('订单管理')
+      }}</RouterLink>
     </header>
 
     <section v-loading="loading" class="sc-card pg-card">
       <div class="pg-tabs" role="tablist">
         <button
-          v-for="(t, i) in TABS"
-          :key="t.text"
+          v-for="(tb, i) in TABS"
+          :key="tb.text"
           :aria-selected="tab === i"
           :class="{ on: tab === i }"
           role="tab"
           type="button"
           @click="pick(i)"
         >
-          {{ t.text }}
+          {{ t(tb.text) }}
         </button>
       </div>
       <p v-if="focusId" class="pg-focus">
-        只显示搜索到的这一张账单。
+        {{ t('只显示搜索到的这一张账单。') }}
         <button
           class="sc-link"
           type="button"
           @click="router.replace({ path: route.path })"
         >
-          查看全部账单
+          {{ t('查看全部账单') }}
         </button>
       </p>
 
       <div v-if="rows.length > 0" class="pg-scroll">
-        <table class="sc-table" style="min-width: 760px">
+        <table class="sc-table sc-cards" style="min-width: 760px">
           <thead>
             <tr>
-              <th>账单号</th>
-              <th>出账时间</th>
-              <th class="is-right">账单金额</th>
-              <th class="is-right">已付</th>
-              <th class="is-right">待付</th>
-              <th>状态</th>
-              <th class="is-right">操作</th>
+              <th>{{ t('账单号') }}</th>
+              <th>{{ t('出账时间') }}</th>
+              <th class="is-right">{{ t('账单金额') }}</th>
+              <th class="is-right">{{ t('已付') }}</th>
+              <th class="is-right">{{ t('待付') }}</th>
+              <th>{{ t('状态') }}</th>
+              <th class="is-right">{{ t('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="b in rows" :key="b.id">
-              <td class="sc-mono">{{ b.invoice_no }}</td>
-              <td>{{ fmtDate(b.created_at, true) }}</td>
-              <td class="is-right">¥{{ money(b.total_amount) }}</td>
-              <td class="is-right">¥{{ money(b.paid_amount) }}</td>
-              <td class="is-right pg-money">¥{{ money(due(b)) }}</td>
-              <td>
+              <td class="sc-mono c-main">{{ b.invoice_no }}</td>
+              <td :data-label="t('出账时间')">
+                <span>{{ fmtDate(b.created_at, true) }}</span>
+              </td>
+              <td class="is-right" :data-label="t('账单金额')">
+                <span>¥{{ money(b.total_amount) }}</span>
+              </td>
+              <td class="is-right" :data-label="t('已付')">
+                <span>¥{{ money(b.paid_amount) }}</span>
+              </td>
+              <td class="is-right pg-money" :data-label="t('待付')">
+                <span>¥{{ money(due(b)) }}</span>
+              </td>
+              <td class="c-state">
                 <span
                   class="sc-hint"
                   :class="`sc-hint--${BILL_STATUS[b.status]?.kind ?? 'plain'}`"
                 >
-                  {{ BILL_STATUS[b.status]?.text ?? '未知' }}
+                  {{ t(BILL_STATUS[b.status]?.text ?? '未知') }}
                 </span>
               </td>
-              <td>
+              <td class="c-ops">
                 <div class="pg-acts">
                   <button
                     v-if="(b.status === 0 || b.status === 2) && due(b) > 0"
@@ -151,13 +169,13 @@ onMounted(load);
                     type="button"
                     @click="pay(b)"
                   >
-                    用余额支付
+                    {{ t('用余额支付') }}
                   </button>
                   <RouterLink
                     class="sc-link"
                     :to="`/billing/bills/print/${b.id}`"
                   >
-                    打印
+                    {{ t('打印') }}
                   </RouterLink>
                 </div>
               </td>
@@ -168,9 +186,9 @@ onMounted(load);
 
       <div v-else-if="!loading" class="pg-empty">
         <img :src="iconUrl('icons-promo-6')" alt="" />
-        <p>{{ tab === 0 ? '还没有账单' : '这个状态下没有账单' }}</p>
+        <p>{{ tab === 0 ? t('还没有账单') : t('这个状态下没有账单') }}</p>
         <p v-if="tab === 0" class="sc-small">
-          开了自动续费或按量计费的服务，每个账期会出一张账单。
+          {{ t('开了自动续费或按量计费的服务，每个账期会出一张账单。') }}
         </p>
       </div>
 

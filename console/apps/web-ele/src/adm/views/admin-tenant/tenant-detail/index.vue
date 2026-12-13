@@ -96,7 +96,7 @@
             >
               <template #reference
                 ><el-button type="danger" plain>{{
-                  $t('冻结')
+                  $t('按钮:冻结')
                 }}</el-button></template
               >
             </el-popconfirm>
@@ -488,7 +488,7 @@
                         summary.account.status === 1 ? 'success' : 'danger'
                       "
                       >{{
-                        ACCOUNT_STATUS_TEXT[summary.account.status] ||
+                        t(ACCOUNT_STATUS_TEXT[summary.account.status] || '') ||
                         summary.account.status
                       }}</el-tag
                     >
@@ -590,7 +590,7 @@
                     >
                       <template #reference
                         ><el-button size="small" type="danger" plain>{{
-                          $t('冻结')
+                          $t('按钮:冻结')
                         }}</el-button></template
                       >
                     </el-popconfirm>
@@ -749,7 +749,7 @@
                 <el-table-column
                   prop="product_name"
                   :label="$t('商品')"
-                  width="130"
+                  min-width="160"
                 >
                   <template #default="{ row }">{{
                     row.product_name || '-'
@@ -897,7 +897,7 @@
                       size="small"
                       effect="plain"
                       :type="(TX_TAG[row.transaction_type] as any) || 'info'"
-                      >{{ TX_TYPE[row.transaction_type] || '-' }}</el-tag
+                      >{{ t(TX_TYPE[row.transaction_type] || '-') }}</el-tag
                     >
                   </template>
                 </el-table-column>
@@ -2222,7 +2222,7 @@
   const acctCards = computed<StatItem[]>(() =>
     accounts.value.map((a) => ({
       label: t('{v1} #{v2}', {
-        v1: ACCT_TYPE[a.account_type] || t('账户'),
+        v1: t(ACCT_TYPE[a.account_type] || '账户'),
         v2: a.id
       }),
       value: `${curSymbol.value}${Number(a.balance).toFixed(2)}`,

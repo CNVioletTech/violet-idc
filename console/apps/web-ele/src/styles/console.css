@@ -3,7 +3,12 @@
  * 数值来自 reports/console-2026-11.prototype.html，逐项量过：
  *   字体苹方优先、基础字号 14px、行高 1.6、正文深墨色、次要文字和边线偏蓝灰。
  * 只改浅色主题；深色主题还没逐页看过，入口也关着。
+ *
+ * 2026-12 样稿：用户端照小诺演示站（Ant Design 风格）重做，见文件末尾「小诺风格」一节和 console-ep.css。
+ * 那两部分都挂在 html:not(.adm-shell) 下，管理后台不吃。
  */
+@import './console-ep.css';
+
 html:root {
   --font-family:
     'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans SC',
@@ -710,4 +715,747 @@ html:not(.adm-shell) header.bg-header {
 .el-drawer.ttb,
 .el-drawer.btt {
   max-height: 100%;
+}
+
+/* =====================================================================
+ * 小诺风格（Ant Design）：2026-12 样稿，只管用户端
+ * ---------------------------------------------------------------------
+ * 照小诺 Snowy 演示站的样子：浅灰底、白卡片无边框、小圆角（2px）、
+ * 表头浅灰加粗、带边框的状态标签、Ant Design 的按钮和输入框。
+ * 全部挂在 html:not(.adm-shell) 下：管理后台的 <html> 上有 adm-shell（src/admin/shell/look.ts），
+ * 这一节对后台不生效。上面原有的 sc-* 规则后台也有几处在用（pg-tabs、pg-head、sc-card），
+ * 所以不改原规则，在这里按用户端覆盖。
+ * ===================================================================== */
+
+html:not(.adm-shell) {
+  /* 小诺关掉「圆角风格」时的圆角 */
+  --sc-radius: 2px;
+  --sc-text: rgb(0 0 0 / 88%);
+  --sc-text-2: rgb(0 0 0 / 65%);
+
+  /* 控件边框、分隔线、浅底（表头、统计块） */
+  --sc-line: #d9d9d9;
+  --sc-split: #f0f0f0;
+  --sc-fill: #fafafa;
+
+  /* 状态色：绿（成功）、橙（提醒）、红（错误），各取文字 / 底 / 边三档 */
+  --sc-ok: #389e0d;
+  --sc-ok-bg: #f6ffed;
+  --sc-ok-bd: #b7eb8f;
+  --sc-warn: #d46b08;
+  --sc-warn-bg: #fff7e6;
+  --sc-warn-bd: #ffd591;
+  --sc-err: #cf1322;
+  --sc-err-bg: #fff1f0;
+  --sc-err-bd: #ffa39e;
+}
+
+/* 页面底色、文字和边线换成 Ant Design 的中性灰。
+ * 管理员入口登录页（/e/<入口码>，页面上有 .al-card）登录前还没有 adm-shell，也排除，保持原样 */
+html:root:not(.dark, .adm-shell, :has(.al-card)),
+html:root:not(.dark, .adm-shell, :has(.al-card)) .light {
+  /* 页面底色 #f5f5f5 */
+  --background-deep: 0 0% 96%;
+
+  /* 正文 #1f1f1f（黑 88%） */
+  --foreground: 0 0% 12%;
+  --card-foreground: 0 0% 12%;
+  --popover-foreground: 0 0% 12%;
+
+  /* 次要文字 #737373：Ant Design 的 45% 黑小字对比度不够，取 55% */
+  --muted-foreground: 0 0% 45%;
+
+  /* 分隔线 #f0f0f0、输入框边线 #d9d9d9 */
+  --border: 0 0% 94%;
+  --input: 0 0% 85%;
+
+  /* 菜单的悬停底：黑 4% */
+  --accent: 0 0% 96%;
+  --heavy: 0 0% 96%;
+  --radius: 4px;
+}
+
+/* ---------- 外壳：白色窄侧栏、白顶栏 ----------
+ * 第一版照小诺把窄侧栏做成深色（#001529），主人第一轮意见改回原来的白色：
+ * 底色、文字色、选中的样子（浅主色底 + 主色字，3D 图标保持原色）都用文件上面原有的规则，
+ * 这里只留间距和小圆角。 */
+
+html:not(.adm-shell) body .vben-normal-menu .vben-normal-menu__item {
+  padding: 8px 0 6px;
+  margin: 4px 6px;
+  border-radius: 4px;
+}
+
+/* 第二列（产品线自己的菜单）：白底，选中浅主色底、主色字，小圆角 */
+html:not(.adm-shell) aside .vben-menu.is-light {
+  --menu-item-height: 40px;
+  --menu-item-radius: 4px;
+  --menu-item-margin-y: 4px;
+  --menu-item-color: var(--sc-text);
+  --menu-item-hover-background-color: rgb(0 0 0 / 4%);
+  --menu-item-active-background-color: hsl(var(--primary) / 10%);
+}
+
+@media (width >= 768px) {
+  /* 站点字标放在顶栏最左边、和窄侧栏同宽的一段里，图标和下面的产品线图标上下对齐。
+   * 顶栏整条白色（第一版这一段是深色，随窄侧栏一起改回白色） */
+  html:not(.adm-shell) header.bg-header {
+    padding-left: 0 !important;
+  }
+
+  html:not(.adm-shell) body .hd-brand {
+    gap: 12px;
+  }
+
+  html:not(.adm-shell) body .hd-brand > i,
+  html:not(.adm-shell) body .hd-brand > img {
+    box-sizing: content-box;
+    width: 32px;
+    height: 32px;
+    padding: 0 20px;
+    font-size: 17px;
+    object-fit: contain;
+    border-radius: 4px;
+  }
+
+  /* 主色方块左右各留 20px 透明边：底色只铺在中间 32px 上 */
+  html:not(.adm-shell) body .hd-brand > i {
+    background: hsl(var(--primary)) content-box;
+  }
+}
+
+/* ---------- 多页签栏（2026-12 样稿第二版） ----------
+ * 页签栏和顶栏在同一个固定容器里；上面把这个容器拉成了通栏（顶栏从最左边开始），
+ * 页签栏跟着也从最左边开始，会被侧栏盖住。这里把它推回内容区上方：
+ * --vben-content-width 是 Vben 量出来的内容区宽度（侧栏展开 / 收起、手机上没有侧栏时都跟着变）。 */
+html:not(.adm-shell) div:has(> header.bg-header) > section {
+  width: var(--vben-content-width, 100%) !important;
+  margin-left: calc(100% - var(--vben-content-width, 100%)) !important;
+  background: hsl(var(--card));
+}
+
+/* 手机上顶栏放不下时站名用省略号收短：不然右边的语言按钮和头像会被挤出屏幕外（点不到）。
+ * 站名长的站点原来头像就在屏幕外，加了语言按钮更放不下 */
+@media (width <= 560px) {
+  html:not(.adm-shell) body .hd-brand {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html:not(.adm-shell) body .hd-brand > i,
+  html:not(.adm-shell) body .hd-brand > img {
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+}
+
+/* ---------- 英文下的微调 ----------
+ * 英文词比中文宽。切成英文时 <html lang> 是 en-US（Vben 换语言时写的），按它收一点间距，中文不受影响。
+ * 实例列表：操作列五个链接挨近一点、名称列最小宽度收一点，1440 宽、第二列菜单展开时表格刚好放下不出滚动条。 */
+html:not(.adm-shell)[lang^='en'] .il .il-acts {
+  gap: 8px;
+}
+
+html:not(.adm-shell)[lang^='en'] .il .il-main {
+  min-width: 180px;
+}
+
+/* ---------- 共用小件：按钮、链接、标签、表格、页签、输入框、开关 ---------- */
+
+html:not(.adm-shell) .sc-card {
+  border: 0;
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .sc-btn {
+  height: 32px;
+  padding: 4px 15px;
+  color: var(--sc-text);
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+  box-shadow: 0 2px 0 rgb(0 0 0 / 2%);
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background 0.2s;
+}
+
+html:not(.adm-shell) .sc-btn:hover {
+  color: hsl(var(--primary) / 80%);
+  border-color: hsl(var(--primary) / 80%);
+}
+
+html:not(.adm-shell) .sc-btn--pri,
+html:not(.adm-shell) .sc-btn--pri:hover {
+  color: #fff;
+  box-shadow: 0 2px 0 hsl(var(--primary) / 10%);
+}
+
+/* 主按钮悬停变浅（Ant Design），原来是变深 */
+html:not(.adm-shell) .sc-btn--pri:hover {
+  background: hsl(var(--primary) / 85%);
+  border-color: transparent;
+  filter: none;
+}
+
+html:not(.adm-shell) .sc-btn--sm {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 14px;
+}
+
+html:not(.adm-shell) .sc-btn:disabled,
+html:not(.adm-shell) .sc-btn[aria-disabled='true'] {
+  color: rgb(0 0 0 / 25%);
+  background: #f5f5f5;
+  border-color: var(--sc-line);
+  box-shadow: none;
+  opacity: 1;
+}
+
+html:not(.adm-shell) .sc-link:not(:disabled):hover {
+  color: hsl(var(--primary) / 80%);
+}
+
+html:not(.adm-shell) .sc-link:disabled {
+  color: rgb(0 0 0 / 25%);
+}
+
+/* 状态标签：Ant Design 的带边框小标签。静止的状态不要圆点，开通中 / 同步中留着一闪一闪的点 */
+html:not(.adm-shell) .sc-tag {
+  gap: 4px;
+  padding: 0 7px;
+  line-height: 20px;
+  border: 1px solid transparent;
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .sc-tag::before {
+  display: none;
+}
+
+html:not(.adm-shell) .sc-tag--running {
+  color: var(--sc-ok);
+  background: var(--sc-ok-bg);
+  border-color: var(--sc-ok-bd);
+}
+
+html:not(.adm-shell) .sc-tag--off,
+html:not(.adm-shell) .sc-tag--terminated {
+  color: var(--sc-text);
+  background: var(--sc-fill);
+  border-color: var(--sc-line);
+}
+
+html:not(.adm-shell) .sc-tag--suspended {
+  color: var(--sc-warn);
+  background: var(--sc-warn-bg);
+  border-color: var(--sc-warn-bd);
+}
+
+html:not(.adm-shell) .sc-tag--expired {
+  color: var(--sc-err);
+  background: var(--sc-err-bg);
+  border-color: var(--sc-err-bd);
+}
+
+html:not(.adm-shell) .sc-tag--provisioning,
+html:not(.adm-shell) .sc-tag--syncing {
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
+}
+
+html:not(.adm-shell) .sc-tag--provisioning::before,
+html:not(.adm-shell) .sc-tag--syncing::before {
+  display: block;
+}
+
+/* 方角提示标签（N 天后到期、自动续费、已过期）：同样是带边框的小标签 */
+html:not(.adm-shell) .sc-hint {
+  padding: 0 7px;
+  line-height: 20px;
+  border: 1px solid transparent;
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .sc-hint--soon {
+  color: var(--sc-warn);
+  background: var(--sc-warn-bg);
+  border-color: var(--sc-warn-bd);
+}
+
+html:not(.adm-shell) .sc-hint--auto {
+  color: var(--sc-ok);
+  background: var(--sc-ok-bg);
+  border-color: var(--sc-ok-bd);
+}
+
+html:not(.adm-shell) .sc-hint--expired {
+  color: var(--sc-err);
+  background: var(--sc-err-bg);
+  border-color: var(--sc-err-bd);
+}
+
+html:not(.adm-shell) .sc-hint--plain {
+  color: var(--sc-text);
+  background: var(--sc-fill);
+  border-color: var(--sc-line);
+}
+
+/* 表格：表头浅灰底、深色加粗字，行间浅分隔线，悬停浅灰 */
+html:not(.adm-shell) .sc-table th {
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sc-text);
+  background: var(--sc-fill);
+  border-top: 0;
+  border-bottom: 1px solid var(--sc-split);
+}
+
+html:not(.adm-shell) .sc-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--sc-split);
+}
+
+html:not(.adm-shell) .sc-table tr:last-child td {
+  border-bottom: 1px solid var(--sc-split);
+}
+
+html:not(.adm-shell) .sc-table tbody tr:hover td {
+  background: var(--sc-fill);
+}
+
+html:not(.adm-shell) .sc-table tbody tr.is-selected td {
+  background: hsl(var(--primary) / 6%);
+}
+
+/* 复选框：Ant Design 的 16px 小方框，勾选后主色底白勾 */
+html:not(.adm-shell) .sc-table input[type='checkbox'] {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  appearance: none;
+  cursor: pointer;
+  background: #fff center / 10px no-repeat;
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    background-color 0.2s,
+    border-color 0.2s;
+}
+
+html:not(.adm-shell) .sc-table input[type='checkbox']:hover {
+  border-color: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .sc-table input[type='checkbox']:checked {
+  background-color: hsl(var(--primary));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 8'%3E%3Cpath d='M1 4l3 3 5-6' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E");
+  border-color: hsl(var(--primary));
+}
+
+/* 页签（费用中心各页）：Ant Design 的线条页签，字不加粗，间距 32px */
+html:not(.adm-shell) .pg-tabs {
+  gap: 32px;
+  padding: 0 24px;
+  border-bottom-color: var(--sc-split);
+}
+
+html:not(.adm-shell) .pg-tabs button {
+  padding: 12px 0;
+  color: var(--sc-text);
+}
+
+html:not(.adm-shell) .pg-tabs button:hover {
+  color: hsl(var(--primary) / 80%);
+}
+
+html:not(.adm-shell) .pg-tabs button.on {
+  font-weight: 400;
+  color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
+}
+
+/* 表单输入框 */
+html:not(.adm-shell) .fm-input {
+  min-height: 32px;
+  padding: 4px 11px;
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+html:not(.adm-shell) .fm-input:hover {
+  border-color: hsl(var(--primary) / 80%);
+}
+
+html:not(.adm-shell) .fm-input:focus {
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
+}
+
+html:not(.adm-shell) .fm-seg button {
+  border-color: var(--sc-line);
+  border-radius: var(--sc-radius);
+}
+
+/* 开关：Ant Design 的 44×22 */
+html:not(.adm-shell) .sc-switch {
+  width: 44px;
+  height: 22px;
+  background: rgb(0 0 0 / 25%);
+  border-radius: 11px;
+}
+
+/* 上面那条把打开时的主色也盖成了灰的，按回来 */
+html:not(.adm-shell) .sc-switch.on {
+  background: hsl(var(--primary));
+}
+
+html:not(.adm-shell) .sc-switch::after {
+  width: 18px;
+  height: 18px;
+  box-shadow: 0 2px 4px 0 rgb(0 35 11 / 20%);
+}
+
+html:not(.adm-shell) .sc-switch.on::after {
+  left: 24px;
+}
+
+/* 详情页各页签里的区块、费用中心的分节卡：标题 16px 加粗，分隔线浅灰 */
+html:not(.adm-shell) .tb-blk {
+  border-color: var(--sc-split);
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .tb-blk > h3,
+html:not(.adm-shell) .pg-sec > h2 {
+  padding: 12px 16px;
+  font-size: 14px;
+  border-bottom-color: var(--sc-split);
+}
+
+html:not(.adm-shell) .pg-head h1 {
+  font-size: 16px;
+}
+
+/* 第二列顶上留给标题的 49px 空白（用户端没有标题），菜单从顶上开始 */
+html:not(.adm-shell) aside > div.bg-sidebar > div.pl-2:empty {
+  display: none;
+}
+
+/* =====================================================================
+ * 第 2 步全量（2026-12）：各中心页面共用的补充，只管用户端
+ * ===================================================================== */
+
+/* 提示条：Ant Design 的 Alert。默认是蓝色的说明，--warn 橙色提醒，--err 红色，--ok 绿色 */
+html:not(.adm-shell) .sc-alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--sc-text);
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius);
+}
+
+html:not(.adm-shell) .sc-alert--warn {
+  background: #fffbe6;
+  border-color: #ffe58f;
+}
+
+html:not(.adm-shell) .sc-alert--err {
+  background: var(--sc-err-bg);
+  border-color: var(--sc-err-bd);
+}
+
+html:not(.adm-shell) .sc-alert--ok {
+  background: var(--sc-ok-bg);
+  border-color: var(--sc-ok-bd);
+}
+
+/* 页头、空状态、分节卡、设置清单：间距和字色对齐样稿 */
+html:not(.adm-shell) .pg-head {
+  min-height: 32px;
+  margin-bottom: 16px;
+}
+
+html:not(.adm-shell) .pg-sec {
+  margin-bottom: 16px;
+}
+
+html:not(.adm-shell) .pg-sec > h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+html:not(.adm-shell) .pg-focus {
+  padding: 8px 24px;
+}
+
+html:not(.adm-shell) .st-row {
+  border-top-color: var(--sc-split);
+}
+
+html:not(.adm-shell) .st-ok {
+  color: var(--sc-ok);
+}
+
+html:not(.adm-shell) .st-todo {
+  color: var(--sc-warn);
+}
+
+html:not(.adm-shell) .fm-row > label,
+html:not(.adm-shell) .fm-row > .fm-label {
+  font-size: 14px;
+  color: var(--sc-text);
+}
+
+html:not(.adm-shell) .fm-err {
+  color: #ff4d4f;
+}
+
+html:not(.adm-shell) .fm-seg button.on {
+  background: hsl(var(--card));
+  box-shadow: none;
+}
+
+html:not(.adm-shell) .pg-in {
+  color: var(--sc-ok);
+}
+
+/* 英文标签比中文长：表单的标签列放宽 */
+html:not(.adm-shell)[lang^='en'] .fm-row {
+  grid-template-columns: 160px minmax(0, 420px);
+}
+
+/* ---------- 手机上表格拆成一条一张卡片 ----------
+ * 用法：<table class="sc-table sc-cards">，每个 <td> 加 data-label（就是表头那几个字，走 t()），
+ * 手机上表头藏起来，data-label 当每行左边的小标题。另有三个可选的格子类：
+ *   c-main  这一条的标题（名称、单号），放最上面、不带小标题；
+ *   c-state 状态标签，浮在卡片右上角；
+ *   c-ops   操作链接，放最下面，上面一条虚线。
+ * 一个格子里有好几样东西（主值 + 小字说明）时会上下叠成一列；要并排的自己包一层 span。
+ * 电脑上这些类什么都不做。 */
+@media (width <= 640px) {
+  html:not(.adm-shell) .pg {
+    padding: 8px;
+  }
+
+  html:not(.adm-shell) .pg-head {
+    padding: 4px 4px 0;
+    margin-bottom: 8px;
+  }
+
+  html:not(.adm-shell) .pg-tabs {
+    gap: 0 20px;
+    padding: 0 16px;
+  }
+
+  html:not(.adm-shell) .pg-focus {
+    padding: 8px 16px;
+  }
+
+  html:not(.adm-shell) .pg-scroll:has(> .sc-cards),
+  html:not(.adm-shell) .tb-scroll:has(> .sc-cards) {
+    overflow-x: visible;
+  }
+
+  html:not(.adm-shell) .sc-table.sc-cards {
+    display: block;
+    min-width: 0 !important;
+  }
+
+  html:not(.adm-shell) .sc-cards thead {
+    display: none;
+  }
+
+  html:not(.adm-shell) .sc-cards tbody {
+    display: block;
+  }
+
+  html:not(.adm-shell) .sc-cards tr {
+    position: relative;
+    display: block;
+    padding: 12px 16px;
+    border-top: 1px solid var(--sc-split);
+  }
+
+  html:not(.adm-shell) .sc-cards tbody tr:first-child {
+    border-top: 0;
+  }
+
+  html:not(.adm-shell) .sc-cards tbody tr:hover td {
+    background: none;
+  }
+
+  /* 公共表格给最后一行补了底线，卡片里不要 */
+  html:not(.adm-shell) .sc-cards tr:last-child td {
+    border: 0;
+  }
+
+  html:not(.adm-shell) .sc-cards td {
+    display: grid;
+    grid-template-columns: var(--sc-cards-label, 5em) minmax(0, 1fr);
+    gap: 0 12px;
+    align-items: baseline;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 3px 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    border: 0;
+  }
+
+  html:not(.adm-shell) .sc-cards td.is-right {
+    text-align: left;
+  }
+
+  html:not(.adm-shell) .sc-cards td[data-label]::before {
+    grid-row: 1 / span 9;
+    grid-column: 1;
+    font-size: 13px;
+    font-weight: 400;
+    color: hsl(var(--muted-foreground));
+    content: attr(data-label);
+  }
+
+  html:not(.adm-shell) .sc-cards td[data-label] > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  /* 没有小标题的格子、标题、操作：占满一整行 */
+  html:not(.adm-shell) .sc-cards td:not([data-label]),
+  html:not(.adm-shell) .sc-cards td.c-main,
+  html:not(.adm-shell) .sc-cards td.c-ops {
+    display: block;
+  }
+
+  html:not(.adm-shell) .sc-cards td.c-main::before,
+  html:not(.adm-shell) .sc-cards td.c-state::before,
+  html:not(.adm-shell) .sc-cards td.c-ops::before {
+    display: none;
+  }
+
+  html:not(.adm-shell) .sc-cards td.c-main {
+    margin-bottom: 4px;
+    font-weight: 500;
+  }
+
+  html:not(.adm-shell) .sc-cards tr:has(> td.c-state) > td.c-main {
+    padding-right: 96px;
+  }
+
+  html:not(.adm-shell) .sc-cards td.c-state {
+    position: absolute;
+    top: 12px;
+    right: 16px;
+    display: block;
+    max-width: 45%;
+    padding: 0;
+    text-align: right;
+  }
+
+  html:not(.adm-shell) .sc-cards td.c-ops {
+    padding-top: 10px;
+    margin-top: 8px;
+    border-top: 1px dashed var(--sc-split);
+  }
+
+  html:not(.adm-shell) .sc-cards td.c-ops > * {
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    justify-content: flex-start;
+    white-space: normal;
+  }
+
+  /* 这一条没有可做的操作时，整格不占地方 */
+  html:not(.adm-shell) .sc-cards td.c-ops:empty,
+  html:not(.adm-shell) .sc-cards td.c-ops:has(> :only-child:empty) {
+    display: none;
+  }
+
+  html:not(.adm-shell)[lang^='en'] .sc-cards {
+    --sc-cards-label: 7.5em;
+  }
+
+  /* 设置清单在手机上：说明在上，状态和按钮折到下一行 */
+  html:not(.adm-shell) .st-row {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  html:not(.adm-shell) .st-row > div:first-child {
+    flex-basis: 100%;
+  }
+
+  html:not(.adm-shell) .fm-foot {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---------- 后台入口登录页不吃用户端的小件样子 ----------
+ * 后台入口登录页（/e/<入口码>，表单带 .al-card）登录前网页根上还没有后台标记，
+ * 上面给用户端 fm-input、sc-btn 的覆盖会漏到它身上（输入框变直角、登录按钮变矮，样稿时就有）。
+ * 这里按回文件开头原有规则的数：输入框 6px 圆角、按钮 6px 圆角 42px 高、悬停变深。 */
+html:not(.adm-shell) .al-card .fm-input {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-color: hsl(var(--border));
+  border-radius: 6px;
+}
+
+html:not(.adm-shell) .al-card .fm-input:hover {
+  border-color: hsl(var(--border));
+}
+
+html:not(.adm-shell) .al-card .fm-input:focus {
+  border-color: hsl(var(--primary));
+  box-shadow: none;
+}
+
+html:not(.adm-shell) .al-card .sc-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+html:not(.adm-shell) .al-card .sc-btn.af-submit {
+  height: 42px;
+}
+
+html:not(.adm-shell) .al-card .sc-btn--pri:hover {
+  background: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+  filter: brightness(0.92);
+}
+
+/* ---------- 2.6.1 新加的两种小标签，用户端照样稿的带边框样子 ----------
+ * 「救援中」状态标签（#110 B2）紫色；到期卡上「还剩 N 天」（#110 A5）蓝色。列表、详情、系统页签都用。 */
+html:not(.adm-shell) .sc-tag--rescue {
+  color: #531dab;
+  background: #f9f0ff;
+  border-color: #d3adf7;
+}
+
+html:not(.adm-shell) .sc-hint--left {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 6%);
+  border-color: hsl(var(--primary) / 30%);
 }

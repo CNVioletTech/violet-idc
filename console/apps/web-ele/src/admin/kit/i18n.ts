@@ -18,9 +18,24 @@ export const ADMIN_LANGS: Array<{ key: AdminLang; text: string }> = [
 /** 记住管理后台选的语言。键名和旧控制台不同：两套并行期间各记各的 */
 const LANG_KEY = 'smart_admin_lang';
 
+/**
+ * 同一个中文在两种用法下英文不一样的（按钮上的「停用」是 Disable，状态标签上的「停用」是 Disabled）：
+ * 少数那种用法的 key 带「用法:」前缀，t('按钮:停用')。中文下显示的还是冒号后面那几个字，在这里登记；
+ * 英文在 adm/i18n/lang/en-console.ts 末尾。两边要一一对上（usage-keys.test.ts 守着）。
+ */
+export const USAGE_ZH: Record<string, string> = {
+  '按钮:冻结': '冻结',
+  '按钮:停用': '停用',
+  '按钮:启用': '启用',
+  '按钮:上架': '上架',
+  '按钮:下架': '下架',
+  '单据:订单': '订单',
+  '探测:正常': '正常',
+};
+
 const dictionary: Record<string, Record<string, string>> = {
   // 少数不是中文原文的 key
-  zh_CN: { 'greeting.sep': '，' },
+  zh_CN: { 'greeting.sep': '，', ...USAGE_ZH },
 };
 
 /** 现在用的语言。只有管理后台会把它切成英文，见 admin/setup.ts 的 syncAdminLang */
@@ -42,6 +57,9 @@ export function savedAdminLang(): AdminLang {
 
 /** 窄侧栏上菜单组的英文短名，随英文词表一起加载 */
 let railNames: Record<string, string> = {};
+
+/** 菜单、页签上页面名的英文（和页面里同名字段的英文不一样的那几个），随英文词表一起加载 */
+let pageTitles: Record<string, string> = {};
 
 /**
  * 英文词表：旧控制台搬来的业务词表，加上新外壳和新页面的补充（后者优先）。
@@ -74,8 +92,42 @@ function loadEnglish(): Promise<void> {
       ...Object.assign({}, ...more.map((m) => m?.default ?? {})),
     });
     railNames = extra?.enRail ?? {};
+    pageTitles = extra?.enPageTitle ?? {};
   })();
   return enLoading;
+}
+
+/**
+ * 状态、类型这类常量表（adm/api/smart 下各文件里全大写的导出，如 ORDER_STATUS）页面是直接取文字用的，不过词表；
+ * 切成英文时把表里的文字换成译文，切回中文时换回去（admin/enum-i18n.ts）。
+ * 用 glob 取：只属于商业版的接口文件在社区版里不存在，有几个换几个。
+ */
+const ENUM_FILES = import.meta.glob([
+  '../../adm/api/smart/*.ts',
+  '!../../adm/api/smart/*.test.ts',
+]);
+
+async function syncEnumTexts(lang: AdminLang) {
+  const { restoreEnumTexts, translateEnumTexts } =
+    await import('#/admin/enum-i18n');
+  if (lang !== 'en') {
+    restoreEnumTexts();
+    return;
+  }
+  const en = dictionary.en ?? {};
+  const modules = await Promise.all(
+    Object.values(ENUM_FILES).map(
+      (load) => load() as Promise<Record<string, unknown>>,
+    ),
+  );
+  for (const mod of modules) {
+    translateEnumTexts(
+      Object.entries(mod)
+        .filter(([name]) => /^[A-Z][A-Z0-9_]*$/.test(name))
+        .map(([, value]) => value),
+      (text) => en[text],
+    );
+  }
 }
 
 /**
@@ -91,6 +143,11 @@ export async function setLocale(lang: AdminLang) {
       locale.value = 'zh_CN';
       return;
     }
+  }
+  try {
+    await syncEnumTexts(lang);
+  } catch {
+    /* 状态表换不成译文：标签留中文，页面照常能用 */
   }
   locale.value = lang;
 }
@@ -124,6 +181,14 @@ export function t(
  */
 export function railName(groupKey: string, title: string) {
   return (locale.value === 'en' && railNames[groupKey]) || t(title);
+}
+
+/**
+ * 菜单、页签上的页面名。英文下有专门的页面名用它（「管理员」做页面名是 Admins，做角色名是 Admin），
+ * 没有或者是中文时按普通词条处理。
+ */
+export function pageTitle(title: string) {
+  return (locale.value === 'en' && pageTitles[title]) || t(title);
 }
 
 export function useI18n() {

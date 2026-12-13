@@ -1,10 +1,5 @@
 <script lang="ts" setup>
-import type {
-  AdminLook,
-  AdminSkin,
-  AdminTabStyle,
-  AdminTransition,
-} from './look';
+import type { AdminLook, AdminTabStyle, AdminTransition } from './look';
 
 import { ref } from 'vue';
 
@@ -18,10 +13,10 @@ import { settingsOpen } from './settings';
 
 /**
  * 主题风格设置面板：照经典版后台右上角「⋮」打开的那个面板的结构和选项来做，
- * 选项接到 Vben 的偏好设置和我们自己的样式上（admin/shell/look.ts）。缩略图是自己用色块画的，
- * 皮肤是自己配的几套颜色（不用图片）。
+ * 选项接到 Vben 的偏好设置和我们自己的样式上（admin/shell/look.ts）。缩略图是自己用色块画的。
+ * 2026-12 起后台只有「简洁」一套样子，原来的「皮肤背景」页签（经典、清新、现代、极光、深蓝科技）去掉了。
  */
-const tab = ref<'layout' | 'skin' | 'theme'>('theme');
+const tab = ref<'layout' | 'theme'>('theme');
 
 /** 主题色：第一格跟站点品牌色走，其余是 Ant Design 公开色板里的几种主色 */
 const COLORS = [
@@ -49,15 +44,6 @@ const TRANSITIONS: { label: string; value: AdminTransition }[] = [
   { label: '缩小渐变', value: 'zoom-out' },
   { label: '淡入淡出', value: 'fade' },
   { label: '无', value: 'none' },
-];
-
-/** 皮肤：自己配的几套颜色 */
-const SKINS: { label: string; value: AdminSkin }[] = [
-  { label: '经典主题', value: 'classic' },
-  { label: '清新主题', value: 'fresh' },
-  { label: '现代主题', value: 'modern' },
-  { label: '极光渐变', value: 'aurora' },
-  { label: '深蓝科技', value: 'tech' },
 ];
 
 function set<K extends keyof AdminLook>(key: K, value: AdminLook[K]) {
@@ -93,13 +79,6 @@ const isPreset = (c: string) => COLORS.some((x) => x.color === c);
         @click="tab = 'layout'"
       >
         {{ t('常用布局') }}
-      </button>
-      <button
-        :class="{ on: tab === 'skin' }"
-        type="button"
-        @click="tab = 'skin'"
-      >
-        {{ t('皮肤背景') }}
       </button>
     </div>
 
@@ -359,7 +338,7 @@ const isPreset = (c: string) => COLORS.some((x) => x.color === c);
       }}</el-button>
     </template>
 
-    <div v-else-if="tab === 'layout'" class="as-presets">
+    <div v-else class="as-presets">
       <button
         v-for="p in PRESETS"
         :key="p.label"
@@ -372,23 +351,6 @@ const isPreset = (c: string) => COLORS.some((x) => x.color === c);
           <i class="s"></i><i class="h"></i><i class="t"></i>
         </span>
         {{ t(p.label) }}
-      </button>
-    </div>
-
-    <div v-else class="as-presets">
-      <button
-        v-for="s in SKINS"
-        :key="s.value"
-        class="as-pick"
-        :class="{ on: look.skin === s.value }"
-        type="button"
-        @click="set('skin', s.value)"
-      >
-        <span class="as-skin" :class="`as-skin--${s.value}`">
-          <i class="s"></i><i class="h"></i><i class="c"></i>
-          <Check v-if="look.skin === s.value" class="ok" />
-        </span>
-        {{ t(s.label) }}
       </button>
     </div>
   </el-drawer>

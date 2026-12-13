@@ -53,15 +53,20 @@
         <!-- 按类型分组：7 个 AI 插件混在一堆里靠分组和搜索才找得到 -->
         <div v-for="g in groups" :key="g.type" class="ph-group">
           <div class="ph-group-head">
-            <span class="ph-group-name">{{ g.label }}</span>
+            <span class="ph-group-name">{{ $t(g.label) }}</span>
             <el-tag
               size="small"
               :type="g.enabled ? 'success' : 'info'"
               effect="plain"
             >
-              已启用 {{ g.enabled }} / {{ g.items.length }}
+              {{
+                $t('已启用 {v1} / {v2}', {
+                  v1: g.enabled,
+                  v2: g.items.length
+                })
+              }}
             </el-tag>
-            <span class="ph-group-hint">{{ g.hint }}</span>
+            <span class="ph-group-hint">{{ $t(g.hint) }}</span>
           </div>
 
           <div class="ph-grid">
@@ -1308,7 +1313,7 @@
         tone: 'info',
         sub: typeFilter.value
           ? t('仅看{v1}类', { v1: TYPE_LABEL[typeFilter.value] || '' })
-          : '全部类型'
+          : t('全部类型')
       },
       {
         label: t('已启用'),

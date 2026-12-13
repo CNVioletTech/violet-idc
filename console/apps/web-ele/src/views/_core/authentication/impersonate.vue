@@ -6,6 +6,7 @@ import { useAccessStore } from '@vben/stores';
 
 import { COOKIE_SESSION_MARK } from '#/api/request';
 import { leaveGuestTab } from '#/console/guest';
+import { t } from '#/console/i18n';
 import { markSiteAuthed, setLoginModeForTab } from '#/console/mode';
 import { appUrl } from '#/utils/app-url';
 
@@ -39,8 +40,10 @@ onMounted(() => {
 
 <template>
   <div class="imp">
-    <p>正在以客户身份进入控制台…</p>
-    <p v-if="username" class="sc-muted">客户账号：{{ username }}</p>
+    <p>{{ t('正在以客户身份进入控制台…') }}</p>
+    <p v-if="username" class="sc-muted">
+      {{ t('客户账号：{name}', { name: username }) }}
+    </p>
   </div>
 </template>
 

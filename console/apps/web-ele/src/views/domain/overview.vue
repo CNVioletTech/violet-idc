@@ -6,7 +6,7 @@ import type {
   DomainTask,
 } from '#/api/domain';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onDeactivated, onMounted, ref } from 'vue';
 
 import {
   getDomainAvailability,
@@ -15,15 +15,18 @@ import {
   listTasks,
 } from '#/api/domain';
 import heroGlobe from '#/assets/hero-globe.webp';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 
 import RenewDialog from './parts/renew-dialog.vue';
 import {
+  dt,
   dueHint,
   fmtDay,
   fmtTime,
   manageable,
-  TASK_ACTION,
+  taskAction,
   taskStatus,
 } from './parts/shared';
 
@@ -40,18 +43,23 @@ const ov = ref<DomainOverview | null>(null);
 const dues = ref<Domain[]>([]);
 const tasks = ref<DomainTask[]>([]);
 
-async function load() {
-  loading.value = true;
-  const [o, d, t, a] = await Promise.allSettled([
+/** quiet：页签切回来时悄悄重取，不转圈，哪一样没取到就留着原来的 */
+async function load(quiet = false) {
+  if (!quiet) loading.value = true;
+  const [o, d, k, a] = await Promise.allSettled([
     getDomainOverview(),
     listDomains(1, 8, { status: 'expiring' }),
     listTasks(1, 6),
     getDomainAvailability(),
   ]);
-  ov.value = o.status === 'fulfilled' ? o.value : null;
-  dues.value = d.status === 'fulfilled' ? d.value.list : [];
-  tasks.value = t.status === 'fulfilled' ? t.value.list : [];
-  avail.value = a.status === 'fulfilled' ? a.value : null;
+  if (o.status === 'fulfilled') ov.value = o.value;
+  else if (!quiet) ov.value = null;
+  if (d.status === 'fulfilled') dues.value = d.value.list;
+  else if (!quiet) dues.value = [];
+  if (k.status === 'fulfilled') tasks.value = k.value.list;
+  else if (!quiet) tasks.value = [];
+  if (a.status === 'fulfilled') avail.value = a.value;
+  else if (!quiet) avail.value = null;
   loading.value = false;
 }
 
@@ -119,21 +127,32 @@ const STEPS = [
   },
 ];
 
-onMounted(load);
+// 页签缓存（console/tab-cache.ts）：这页不看地址；切回来悄悄把四样数据重取一遍
+useTabPage(() => load(true));
+// 切到别的页签时把续费弹窗收起来（弹窗挂在页面外面，不关会盖在别的页面上）
+onDeactivated(() => {
+  renewOpen.value = false;
+});
+
+onMounted(() => load());
 </script>
 
 <template>
   <div class="pg do">
     <header class="pg-head">
       <img alt="" class="do-ic" :src="iconUrl('icons-product-4')" />
-      <h1>域名</h1>
-      <span class="sc-muted sc-small">总览</span>
-      <span v-if="avail?.test_mode" class="dm-test">测试环境</span>
+      <h1>{{ t('域名') }}</h1>
+      <span class="sc-muted sc-small">{{ t('总览') }}</span>
+      <span v-if="avail?.test_mode" class="dm-test">{{ t('测试环境') }}</span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="load">刷新</button>
-      <RouterLink class="sc-btn" to="/domain/list">域名列表</RouterLink>
+      <button class="sc-btn" type="button" @click="load()">
+        {{ t('刷新') }}
+      </button>
+      <RouterLink class="sc-btn" to="/domain/list">{{
+        t('域名列表')
+      }}</RouterLink>
       <RouterLink class="sc-btn sc-btn--pri" to="/domain/register">
-        注册域名
+        {{ t('注册域名') }}
       </RouterLink>
     </header>
 
@@ -142,20 +161,24 @@ onMounted(load);
       <template v-if="fresh">
         <section class="sc-card do-hello">
           <div>
-            <h2>还没有域名，注册第一个</h2>
+            <h2>{{ t('还没有域名，注册第一个') }}</h2>
             <p class="sc-muted">
-              查询、注册、续费、解析都在这里。也可以把别处的域名转进来一起管。
+              {{
+                t(
+                  '查询、注册、续费、解析都在这里。也可以把别处的域名转进来一起管。',
+                )
+              }}
             </p>
             <div class="do-hello-act">
               <RouterLink class="sc-btn sc-btn--pri" to="/domain/register">
-                注册域名
+                {{ t('注册域名') }}
               </RouterLink>
               <RouterLink
                 v-if="avail?.features.transfer"
                 class="sc-btn"
                 to="/domain/transfer"
               >
-                域名转入
+                {{ t('域名转入') }}
               </RouterLink>
             </div>
           </div>
@@ -170,13 +193,13 @@ onMounted(load);
           >
             <img alt="" :src="iconUrl(s.icon)" />
             <span>
-              <b>{{ i + 1 }}. {{ s.title }}</b>
-              <span class="sc-muted sc-small">{{ s.text }}</span>
+              <b>{{ i + 1 }}. {{ t(s.title) }}</b>
+              <span class="sc-muted sc-small">{{ t(s.text) }}</span>
               <span
                 v-if="i === 0 && ov && ov.contacts_approved > 0"
                 class="sc-hint sc-hint--auto"
               >
-                已有 {{ ov.contacts_approved }} 个可用
+                {{ t('已有 {n} 个可用', { n: ov.contacts_approved }) }}
               </span>
             </span>
           </RouterLink>
@@ -187,17 +210,24 @@ onMounted(load);
         <div class="do-top">
           <section class="sc-card do-count">
             <div>
-              <div class="sc-muted sc-small">域名数量</div>
-              <div class="do-num">{{ total }}<small>个</small></div>
+              <div class="sc-muted sc-small">{{ t('域名数量') }}</div>
+              <div class="do-num">
+                {{ total }}<small>{{ t('个') }}</small>
+              </div>
               <div class="sc-muted sc-small">
-                正常 {{ ov.active }} 个，开了自动续费 {{ ov.auto_renew }} 个
+                {{
+                  t('正常 {a} 个，开了自动续费 {b} 个', {
+                    a: ov.active,
+                    b: ov.auto_renew,
+                  })
+                }}
               </div>
             </div>
             <img alt="" :src="heroGlobe" />
           </section>
 
           <section class="sc-card do-state">
-            <h2>状态分布</h2>
+            <h2>{{ t('状态分布') }}</h2>
             <div class="do-state-in">
               <svg aria-hidden="true" viewBox="0 0 100 100">
                 <circle class="do-ring" cx="50" cy="50" :r="R" />
@@ -215,12 +245,12 @@ onMounted(load);
                   transform="rotate(-90 50 50)"
                 />
                 <text class="do-ring-n" x="50" y="50">{{ total }}</text>
-                <text class="do-ring-u" x="50" y="64">个</text>
+                <text class="do-ring-u" x="50" y="64">{{ t('个') }}</text>
               </svg>
               <ul>
                 <li v-for="s in states" :key="s.text">
                   <i :style="{ background: s.color }"></i>
-                  <span>{{ s.text }}</span>
+                  <span>{{ t(s.text) }}</span>
                   <b>{{ s.count }}</b>
                   <span class="sc-muted sc-small">{{ s.percent }}%</span>
                 </li>
@@ -229,7 +259,7 @@ onMounted(load);
           </section>
 
           <section class="sc-card do-care">
-            <h2>需要留意</h2>
+            <h2>{{ t('需要留意') }}</h2>
             <RouterLink
               class="do-care-row"
               :to="{ path: '/domain/list', query: { status: 'expiring' } }"
@@ -237,9 +267,11 @@ onMounted(load);
               <img alt="" :src="iconUrl('icons-promo-5')" />
               <span>
                 <b :class="{ hot: ov.expiring_30 > 0 }">{{ ov.expiring_30 }}</b>
-                <span class="sc-muted sc-small">30 天内到期，含已过期的</span>
+                <span class="sc-muted sc-small">{{
+                  t('30 天内到期，含已过期的')
+                }}</span>
               </span>
-              <span class="do-go">去续费</span>
+              <span class="do-go">{{ t('去续费') }}</span>
             </RouterLink>
             <RouterLink
               class="do-care-row"
@@ -248,27 +280,31 @@ onMounted(load);
               <img alt="" :src="iconUrl('icons-promo-2')" />
               <span>
                 <b :class="{ hot: ov.redemption > 0 }">{{ ov.redemption }}</b>
-                <span class="sc-muted sc-small">在赎回期，不赎回会被删除</span>
+                <span class="sc-muted sc-small">{{
+                  t('在赎回期，不赎回会被删除')
+                }}</span>
               </span>
-              <span class="do-go">去赎回</span>
+              <span class="do-go">{{ t('去赎回') }}</span>
             </RouterLink>
             <RouterLink class="do-care-row" to="/domain/contacts">
               <img alt="" :src="iconUrl('icons-feature-6')" />
               <span>
                 <b :class="{ hot: contactsTodo > 0 }">{{ contactsTodo }}</b>
                 <span class="sc-muted sc-small">
-                  信息模板还没通过实名（共 {{ ov.contacts }} 个）
+                  {{
+                    t('信息模板还没通过实名（共 {n} 个）', { n: ov.contacts })
+                  }}
                 </span>
               </span>
-              <span class="do-go">去处理</span>
+              <span class="do-go">{{ t('去处理') }}</span>
             </RouterLink>
             <RouterLink class="do-care-row" to="/domain/tasks">
               <img alt="" :src="iconUrl('icons-feature-2')" />
               <span>
                 <b>{{ ov.tasks_active }}</b>
-                <span class="sc-muted sc-small">操作正在处理</span>
+                <span class="sc-muted sc-small">{{ t('操作正在处理') }}</span>
               </span>
-              <span class="do-go">看进度</span>
+              <span class="do-go">{{ t('看进度') }}</span>
             </RouterLink>
           </section>
         </div>
@@ -276,32 +312,37 @@ onMounted(load);
         <div class="do-two">
           <section class="sc-card">
             <header class="do-head">
-              <h2>即将到期<small>未来 30 天，含已过期的</small></h2>
+              <h2>
+                {{ t('即将到期')
+                }}<small>{{ t('未来 30 天，含已过期的') }}</small>
+              </h2>
               <RouterLink
                 :to="{ path: '/domain/list', query: { status: 'expiring' } }"
               >
-                全部
+                {{ t('全部') }}
               </RouterLink>
             </header>
             <div v-if="dues.length > 0" class="pg-scroll">
-              <table class="sc-table">
+              <table class="sc-table sc-cards">
                 <thead>
                   <tr>
-                    <th>域名</th>
-                    <th>到期时间</th>
-                    <th>状态</th>
-                    <th class="is-right">操作</th>
+                    <th>{{ dt('域名') }}</th>
+                    <th>{{ t('到期时间') }}</th>
+                    <th>{{ t('状态') }}</th>
+                    <th class="is-right">{{ t('操作') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="d in dues" :key="d.id">
-                    <td>
+                    <td class="c-main">
                       <RouterLink class="dm-name" :to="`/domain/list/${d.id}`">
                         {{ d.unicode_name }}
                       </RouterLink>
                     </td>
-                    <td>{{ fmtDay(d.expires_at) }}</td>
-                    <td>
+                    <td :data-label="t('到期时间')">
+                      <span>{{ fmtDay(d.expires_at) }}</span>
+                    </td>
+                    <td class="c-state">
                       <span
                         v-if="dueHint(d)"
                         class="sc-hint"
@@ -310,53 +351,58 @@ onMounted(load);
                         {{ dueHint(d)!.text }}
                       </span>
                     </td>
-                    <td class="is-right">
+                    <td class="is-right c-ops">
                       <button
                         class="sc-link"
                         :disabled="!manageable(d) || !d.renew_price"
                         type="button"
                         @click="renew(d)"
                       >
-                        续费
+                        {{ t('续费') }}
                       </button>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <p v-else class="do-quiet">未来 30 天没有要到期的域名。</p>
+            <p v-else class="do-quiet">
+              {{ t('未来 30 天没有要到期的域名。') }}
+            </p>
           </section>
 
           <section class="sc-card">
             <header class="do-head">
-              <h2>最近操作</h2>
-              <RouterLink to="/domain/tasks">全部</RouterLink>
+              <h2>{{ t('最近操作') }}</h2>
+              <RouterLink to="/domain/tasks">{{ t('全部') }}</RouterLink>
             </header>
             <ul v-if="tasks.length > 0" class="do-feed">
-              <li v-for="t in tasks" :key="t.id">
+              <li v-for="k in tasks" :key="k.id">
                 <span class="do-feed-main">
-                  <b>{{ t.name }}</b>
+                  <b>{{ k.name }}</b>
                   <span class="sc-muted sc-small">
-                    {{ t.action_label || TASK_ACTION[t.action] }} ·
-                    {{ fmtTime(t.created_at) }}
+                    {{ taskAction(k) }} ·
+                    {{ fmtTime(k.created_at) }}
                   </span>
                 </span>
                 <span
                   class="sc-tag"
-                  :class="`sc-tag--${taskStatus(t.status).kind}`"
+                  :class="`sc-tag--${taskStatus(k.status).kind}`"
                 >
-                  {{ taskStatus(t.status).text }}
+                  {{ dt(taskStatus(k.status).text) }}
                 </span>
               </li>
             </ul>
-            <p v-else class="do-quiet">还没有操作记录。</p>
+            <p v-else class="do-quiet">{{ t('还没有操作记录。') }}</p>
           </section>
         </div>
 
         <div class="do-links">
           <RouterLink class="sc-card do-link" to="/domain/register">
             <img alt="" :src="iconUrl('icons-product-4')" />
-            <span><b>注册域名</b><small>查询并加入购物车</small></span>
+            <span
+              ><b>{{ t('注册域名') }}</b
+              ><small>{{ t('查询并加入购物车') }}</small></span
+            >
           </RouterLink>
           <RouterLink
             v-if="avail?.features.transfer"
@@ -364,25 +410,35 @@ onMounted(load);
             to="/domain/transfer"
           >
             <img alt="" :src="iconUrl('icons-feature-5')" />
-            <span><b>域名转入</b><small>把别处的域名转进来</small></span>
+            <span
+              ><b>{{ t('域名转入') }}</b
+              ><small>{{ t('把别处的域名转进来') }}</small></span
+            >
           </RouterLink>
           <RouterLink class="sc-card do-link" to="/domain/contacts">
             <img alt="" :src="iconUrl('icons-feature-6')" />
             <span>
-              <b>信息模板</b>
-              <small>{{ ov.contacts_approved }} 个通过实名</small>
+              <b>{{ t('信息模板') }}</b>
+              <small>
+                {{ t('{n} 个通过实名', { n: ov.contacts_approved }) }}
+              </small>
             </span>
           </RouterLink>
           <RouterLink class="sc-card do-link" to="/domain/tasks">
             <img alt="" :src="iconUrl('icons-promo-6')" />
-            <span><b>操作记录</b><small>注册、续费、改 DNS 的进度</small></span>
+            <span
+              ><b>{{ t('操作记录') }}</b
+              ><small>{{ t('注册、续费、改 DNS 的进度') }}</small></span
+            >
           </RouterLink>
         </div>
       </template>
 
       <section v-else-if="!loading" class="sc-card pg-empty">
-        <p>域名数据没有取到</p>
-        <button class="sc-btn" type="button" @click="load">再试一次</button>
+        <p>{{ t('域名数据没有取到') }}</p>
+        <button class="sc-btn" type="button" @click="load()">
+          {{ t('再试一次') }}
+        </button>
       </section>
     </div>
 

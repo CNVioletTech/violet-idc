@@ -9,6 +9,7 @@ import { ElDialog } from 'element-plus';
 import { addMailUsers, quoteChange } from '#/api/mail';
 import { ApiError } from '#/api/request';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { fmtDay } from '#/views/domain/parts/shared';
 
 import { boxName } from './shared';
@@ -62,7 +63,7 @@ async function loadQuote() {
     error.value =
       error_ instanceof ApiError && error_.message
         ? error_.message
-        : '报价没有取到，请稍后再试';
+        : t('报价没有取到，请稍后再试');
   } finally {
     if (mine === seq) quoting.value = false;
   }
@@ -103,32 +104,43 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="增加用户" width="520px">
+  <ElDialog v-model="open" append-to-body :title="t('增加用户')" width="520px">
     <div class="mu">
       <div class="mb-list">
         <div class="mb-list-row">
           <span>
             <b>{{ boxName(box) }}</b>
             <span class="sc-muted sc-small">
-              {{ box.edition_title }} · 现在 {{ box.users }} 用户 · 到期
-              {{ fmtDay(box.expires_at) || '未知' }}
+              {{
+                t('{edition} · 现在 {n} 用户 · 到期 {day}', {
+                  day: fmtDay(box.expires_at) || t('未知'),
+                  edition: box.edition_title,
+                  n: box.users,
+                })
+              }}
             </span>
           </span>
           <span v-if="box.prices" class="sc-muted sc-small">
-            ¥{{ money(box.prices.per_user) }} / 用户 / 年
+            {{
+              t('¥{price} / 用户 / 年', { price: money(box.prices.per_user) })
+            }}
           </span>
         </div>
       </div>
 
       <p v-if="room === 0" class="dm-note dm-note--warn mu-note">
-        这个版本最多 {{ box.max_users }}
-        个用户，已经到上限了。要更多用户可以升级版本或联系客服。
+        {{
+          t(
+            '这个版本最多 {n} 个用户，已经到上限了。要更多用户可以升级版本或联系客服。',
+            { n: box.max_users },
+          )
+        }}
       </p>
       <template v-else>
-        <div class="dm-label">加几个用户</div>
+        <div class="dm-label">{{ t('加几个用户') }}</div>
         <span class="mb-stepper">
           <button
-            aria-label="减少"
+            :aria-label="t('减少')"
             :disabled="count <= 1"
             type="button"
             @click="setCount(count - 1)"
@@ -136,7 +148,7 @@ async function submit() {
             −
           </button>
           <input
-            aria-label="增加的用户数"
+            :aria-label="t('增加的用户数')"
             inputmode="numeric"
             :value="count"
             @change="
@@ -144,7 +156,7 @@ async function submit() {
             "
           />
           <button
-            aria-label="增加"
+            :aria-label="t('增加')"
             :disabled="count >= room"
             type="button"
             @click="setCount(count + 1)"
@@ -153,38 +165,45 @@ async function submit() {
           </button>
         </span>
         <span class="sc-muted sc-small mu-room">
-          最多还能加 {{ room }} 个（上限 {{ box.max_users }}）
+          {{
+            t('最多还能加 {n} 个（上限 {max}）', {
+              max: box.max_users,
+              n: room,
+            })
+          }}
         </span>
         <p class="dm-hint">
-          新增的用户和现有的一起到期，按剩余天数折算，不足一天按一天算。
+          {{
+            t('新增的用户和现有的一起到期，按剩余天数折算，不足一天按一天算。')
+          }}
         </p>
 
         <label class="mb-coupon">
-          <span class="dm-label">优惠券码</span>
+          <span class="dm-label">{{ t('优惠券码') }}</span>
           <input
             v-model="coupon"
             autocomplete="off"
             class="fm-input"
-            placeholder="有适用于企业邮箱的券就填，没有留空"
+            :placeholder="t('有适用于企业邮箱的券就填，没有留空')"
           />
         </label>
 
         <div class="mb-box">
           <div class="dm-kv">
-            <span>加完以后</span>
-            <span>{{ box.users + count }} 用户</span>
+            <span>{{ t('加完以后') }}</span>
+            <span>{{ t('{n} 用户', { n: box.users + count }) }}</span>
           </div>
           <div v-if="quote" class="dm-kv">
-            <span>折算</span>
+            <span>{{ t('折算') }}</span>
             <span>
               {{ quote.formula
               }}<template v-if="quote.days">
-                （剩余 {{ quote.days }} 天）</template
+                {{ t('（剩余 {n} 天）', { n: quote.days }) }}</template
               >
             </span>
           </div>
           <div class="dm-kv">
-            <span>应付（未用券）</span>
+            <span>{{ t('应付（未用券）') }}</span>
             <b class="mb-total" :class="{ dim: quoting }">
               {{ quote ? `¥${money(quote.amount)}` : '—' }}
             </b>
@@ -195,14 +214,16 @@ async function submit() {
       </template>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || quoting || !quote || room === 0"
           type="button"
           @click="submit"
         >
-          去支付
+          {{ t('去支付') }}
         </button>
       </div>
     </div>

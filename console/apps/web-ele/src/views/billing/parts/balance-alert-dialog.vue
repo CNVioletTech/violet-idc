@@ -8,6 +8,7 @@ import { ElDialog, ElMessage } from 'element-plus';
 import { MEMBER_FORBIDDEN, setBalanceAlert } from '#/api/console';
 import { ApiError } from '#/api/request';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 
 /**
@@ -36,25 +37,29 @@ const input = ref<HTMLInputElement>();
 
 const platform = computed(() => Number(props.alert?.platform_default) || 0);
 const platformText = computed(() =>
-  platform.value > 0 ? `低于 ¥${money(platform.value)} 时提醒` : '不提醒',
+  platform.value > 0
+    ? t('低于 ¥{amount} 时提醒', { amount: money(platform.value) })
+    : t('不提醒'),
 );
 
 const current = computed(() => {
   const a = props.alert;
-  if (!a || Number(a.effective) <= 0) return '不提醒';
-  const text = `低于 ¥${money(a.effective)} 时提醒`;
-  return a.custom ? text : `${text}（平台默认）`;
+  if (!a || Number(a.effective) <= 0) return t('不提醒');
+  const amount = money(a.effective);
+  return a.custom
+    ? t('低于 ¥{amount} 时提醒', { amount })
+    : t('低于 ¥{amount} 时提醒（平台默认）', { amount });
 });
 
 /** 金额的问题；没问题返回空串 */
 function amountProblem(raw: string) {
   const s = raw.trim();
-  if (!s) return '请填金额';
+  if (!s) return t('请填金额');
   if (!/^\d+(?:\.\d{1,2})?$/.test(s)) {
-    return '金额要是不小于 0 的数，最多两位小数';
+    return t('金额要是不小于 0 的数，最多两位小数');
   }
   if (s.split('.')[0]!.replace(/^0+/, '').length > MAX_INT_DIGITS) {
-    return '金额不能超过 9,999,999,999.99';
+    return t('金额不能超过 9,999,999,999.99');
   }
   return '';
 }
@@ -109,15 +114,15 @@ async function submit() {
     const value = mode.value === 'own' ? normalize(amount.value) : '0';
     const saved = await setBalanceAlert(value);
     emit('saved', saved);
-    ElMessage.success('余额预警已保存');
+    ElMessage.success(t('余额预警已保存'));
     open.value = false;
   } catch (error) {
     // 网络错误、服务器出错已由请求层弹出提示
     if (error instanceof ApiError) {
       failed.value =
         error.code === MEMBER_FORBIDDEN
-          ? '你的子账号角色不能修改余额预警，请联系主账号或管理员修改。'
-          : error.message || '保存没成功，请稍后再试';
+          ? t('你的子账号角色不能修改余额预警，请联系主账号或管理员修改。')
+          : error.message || t('保存没成功，请稍后再试');
     }
   } finally {
     busy.value = false;
@@ -130,39 +135,39 @@ async function submit() {
   <ElDialog
     v-model="open"
     append-to-body
-    title="余额预警"
+    :title="t('余额预警')"
     width="min(460px, calc(100vw - 32px))"
   >
     <form class="ba" @submit.prevent="submit">
       <div class="ba-now">
         <img :src="iconUrl('icons-promo-4')" alt="" />
         <div>
-          <span class="sc-muted sc-small">现在的设置</span>
+          <span class="sc-muted sc-small">{{ t('现在的设置') }}</span>
           <b>{{ current }}</b>
         </div>
       </div>
 
-      <div class="ba-label">提醒金额</div>
+      <div class="ba-label">{{ t('提醒金额') }}</div>
       <div class="fm-seg ba-seg">
         <button
           :class="{ on: mode === 'own' }"
           type="button"
           @click="pick('own')"
         >
-          自己设金额
+          {{ t('自己设金额') }}
         </button>
         <button
           :class="{ on: mode === 'platform' }"
           type="button"
           @click="pick('platform')"
         >
-          用平台默认值
+          {{ t('用平台默认值') }}
         </button>
       </div>
 
       <template v-if="mode === 'own'">
         <label class="ba-label" for="ba-amount">
-          可用余额低于多少元时提醒
+          {{ t('可用余额低于多少元时提醒') }}
         </label>
         <div class="ba-amount">
           <span>¥</span>
@@ -174,38 +179,48 @@ async function submit() {
             class="fm-input"
             inputmode="decimal"
             maxlength="16"
-            placeholder="比如 100"
+            :placeholder="t('比如 100')"
           />
         </div>
         <p v-if="problem" class="fm-err">{{ problem }}</p>
         <p v-else-if="isZero" class="fm-hint">
-          填 0 等于不单独设置，会用平台默认值：{{ platformText }}。
+          {{
+            t('填 0 等于不单独设置，会用平台默认值：{text}。', {
+              text: platformText,
+            })
+          }}
         </p>
         <p v-else class="fm-hint">
-          不小于 0，最多两位小数。平台默认：{{ platformText }}。
+          {{
+            t('不小于 0，最多两位小数。平台默认：{text}。', {
+              text: platformText,
+            })
+          }}
         </p>
       </template>
 
       <div v-else class="ba-box">
-        <span class="sc-muted sc-small">平台默认</span>
+        <span class="sc-muted sc-small">{{ t('平台默认') }}</span>
         <b>{{ platformText }}</b>
-        <p class="fm-hint">平台调整默认值后，这里跟着变。</p>
+        <p class="fm-hint">{{ t('平台调整默认值后，这里跟着变。') }}</p>
       </div>
 
       <p v-if="failed" class="fm-err">{{ failed }}</p>
 
       <p class="fm-hint ba-note">
-        每天最多提醒一次，用「<RouterLink
-          to="/account/notify"
-          @click="open = false"
-          >消息接收设置</RouterLink
-        >」里开着的方式发；不想收，可在那里关掉「余额不足提醒」。
+        {{ t('每天最多提醒一次，用「')
+        }}<RouterLink to="/account/notify" @click="open = false">{{
+          t('消息接收设置')
+        }}</RouterLink
+        >{{ t('」里开着的方式发；不想收，可在那里关掉「余额不足提醒」。') }}
       </p>
 
       <div class="fm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-          保存
+          {{ t('保存') }}
         </button>
       </div>
     </form>
@@ -221,8 +236,8 @@ async function submit() {
   display: flex;
   gap: 12px;
   align-items: center;
-  padding-bottom: 14px;
-  border-bottom: 1px solid hsl(var(--border));
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--sc-split, #f0f0f0);
 }
 
 .ba-now img {
@@ -241,15 +256,15 @@ async function submit() {
 
 .ba-now b,
 .ba-box b {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .ba-label {
   display: block;
-  margin: 14px 0 8px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  margin: 16px 0 8px;
+  font-size: 14px;
+  color: var(--sc-text, inherit);
 }
 
 .ba-seg button {
@@ -273,10 +288,10 @@ async function submit() {
 }
 
 .ba-box {
-  padding: 10px 14px;
-  margin-top: 14px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  padding: 12px 16px;
+  margin-top: 16px;
+  background: var(--sc-fill, #fafafa);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ba-box .fm-hint {
@@ -286,7 +301,7 @@ async function submit() {
 .ba-note {
   padding-top: 12px;
   margin-top: 14px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split, #f0f0f0);
 }
 
 .ba-note a {

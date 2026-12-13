@@ -4,6 +4,7 @@ import { ref } from 'vue';
 import { ElMessage } from 'element-plus';
 
 import { submitVoucher, uploadFile } from '#/api/billing';
+import { t } from '#/console/i18n';
 
 /**
  * 线下付款后上传付款凭证（转账回单的截图或照片）。
@@ -20,7 +21,7 @@ const MAX = 5 * 1024 * 1024;
 function pick(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0] ?? null;
   if (f && f.size > MAX) {
-    ElMessage.warning('文件不能超过 5 MB，请压缩或截图后再传');
+    ElMessage.warning(t('文件不能超过 5 MB，请压缩或截图后再传'));
     (e.target as HTMLInputElement).value = '';
     file.value = null;
     return;
@@ -31,7 +32,7 @@ function pick(e: Event) {
 
 async function submit() {
   if (!file.value) {
-    ElMessage.warning('请先选择付款凭证的图片');
+    ElMessage.warning(t('请先选择付款凭证的图片'));
     return;
   }
   busy.value = true;
@@ -39,7 +40,7 @@ async function submit() {
     const url = await uploadFile(file.value);
     await submitVoucher(props.paymentNo, url, note.value.trim());
     done.value = true;
-    ElMessage.success('凭证已提交，财务确认收款后自动处理');
+    ElMessage.success(t('凭证已提交，财务确认收款后自动处理'));
   } catch {
     /* 失败原因已由请求层提示 */
   } finally {
@@ -50,24 +51,27 @@ async function submit() {
 
 <template>
   <form class="vb" @submit.prevent="submit">
-    <b>上传付款凭证</b>
+    <b>{{ t('上传付款凭证') }}</b>
     <p class="sc-muted sc-small">
-      付款后把转账回单的截图或照片传上来，财务核对会更快。支持
-      JPG、PNG、WebP，不超过 5 MB。
+      {{
+        t(
+          '付款后把转账回单的截图或照片传上来，财务核对会更快。支持 JPG、PNG、WebP，不超过 5 MB。',
+        )
+      }}
     </p>
     <input
       accept="image/jpeg,image/png,image/webp"
-      aria-label="付款凭证图片"
+      :aria-label="t('付款凭证图片')"
       class="vb-file"
       type="file"
       @change="pick"
     />
     <input
       v-model="note"
-      aria-label="备注"
+      :aria-label="t('备注')"
       class="fm-input"
       maxlength="200"
-      placeholder="备注（选填）：付款账户名、转账时间等"
+      :placeholder="t('备注（选填）：付款账户名、转账时间等')"
     />
     <div class="vb-foot">
       <button
@@ -75,9 +79,9 @@ async function submit() {
         :disabled="busy || !file"
         type="submit"
       >
-        {{ busy ? '正在提交…' : done ? '重新提交' : '提交凭证' }}
+        {{ busy ? t('正在提交…') : done ? t('重新提交') : t('提交凭证') }}
       </button>
-      <span v-if="done" class="vb-ok">已提交，等待财务确认</span>
+      <span v-if="done" class="vb-ok">{{ t('已提交，等待财务确认') }}</span>
     </div>
   </form>
 </template>
@@ -89,9 +93,10 @@ async function submit() {
   width: 100%;
   max-width: 520px;
   padding: 14px 16px;
+  margin-top: 12px;
   text-align: left;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  border: 1px solid var(--sc-split, #f0f0f0);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .vb-file {
@@ -100,12 +105,13 @@ async function submit() {
 
 .vb-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
 }
 
 .vb-ok {
   font-size: 13px;
-  color: #18794e;
+  color: var(--sc-ok, #389e0d);
 }
 </style>

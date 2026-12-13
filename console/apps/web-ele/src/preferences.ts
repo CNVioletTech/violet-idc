@@ -42,8 +42,25 @@ export const overridesPreferences = defineOverridesPreferences({
     width: 200,
   },
   tabbar: {
-    // 原型里没有多页签；实例多了以后是否需要，再看客户反馈
-    enable: false,
+    // 多页签（2026-12 样稿第二版，主人定的）：打开过的页面在顶栏下面排成一排，可以切换、关闭。
+    // 这里写的每一项管理后台都有自己的值盖过去（admin/shell/look.ts 的 lookPreferences 和 ADMIN_BASE），
+    // 所以只对客户端生效；要加新的项，先看后台那两处有没有，没有的话后台也会跟着变
+    draggable: true,
+    enable: true,
+    height: 40,
+    // 切回页签时保持原样（筛选、页内页签、滚动位置都在）。只对路由上标了 meta.keepAlive 的页面生效
+    // （router/routes/modules/console.ts）：页面要先按 console/tab-cache.ts 说的看过一遍才能标
+    keepAlive: true,
+    // 刷新浏览器后开着的页签还在。存在这个标签页的 sessionStorage 里，退出登录时清掉，
+    // 换一个客户登录看不到上一个人开着的页面
+    persist: true,
+    // 页签上不放图标（总览的图标是 3D 图片，放进页签太大）
+    showIcon: false,
+    showMaximize: false,
+    showMore: true,
+    showRefresh: false,
+    // 卡片式页签，外观在 styles/console.css 里照 Ant Design 的样子调
+    styleType: 'card',
   },
   theme: {
     // #2f54eb：旧控制台的默认主色。站点「品牌主色」接上后由后端覆盖
@@ -56,7 +73,8 @@ export const overridesPreferences = defineOverridesPreferences({
     fullscreen: false,
     // 顶栏用自己的搜索框（打开九宫格搜服务），不用 Vben 自带的菜单搜索
     globalSearch: false,
-    // 语言切换先关：业务文案还没有英文
+    // Vben 自带的语言切换不用：它把语言写进偏好缓存，后台也读那份。
+    // 客户端的语言按钮是自己放的（layouts/basic.vue），语言单独记（console/i18n.ts）
     languageToggle: false,
     lockScreen: false,
     // 站内信接上之前不显示铃铛，免得摆一个空的

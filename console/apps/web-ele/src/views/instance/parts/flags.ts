@@ -33,12 +33,12 @@ export function flagLoader(code?: null | string) {
   return (c && LOADERS.get(c)) || null;
 }
 
-/** 国家名（中文，浏览器自带的地区名表）；认不出就用代码本身 */
-export function countryName(code?: null | string) {
+/** 国家名（浏览器自带的地区名表；不说要哪种语言就是中文，英文界面传 'en'）；认不出就用代码本身 */
+export function countryName(code?: null | string, lang = 'zh-CN') {
   const c = normCode(code);
   if (!c) return '';
   try {
-    return new Intl.DisplayNames(['zh-CN'], { type: 'region' }).of(c) || c;
+    return new Intl.DisplayNames([lang], { type: 'region' }).of(c) || c;
   } catch {
     return c;
   }

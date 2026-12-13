@@ -1,8 +1,10 @@
 <script lang="ts" setup>
 import type { Mailbox, MailTask } from '#/api/mail';
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+
+import { useTabbarStore } from '@vben/stores';
 
 import { ElMessage } from 'element-plus';
 
@@ -13,7 +15,9 @@ import {
   setMailAutoRenew,
 } from '#/api/mail';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
 import { fmtDay, fmtTime, taskStatus } from '#/views/domain/parts/shared';
@@ -50,7 +54,12 @@ type Tab = 'change' | 'dns' | 'login' | 'overview' | 'tasks';
 
 const route = useRoute();
 const router = useRouter();
-const id = computed(() => Number(route.params.id));
+/*
+ * 页签缓存（console/tab-cache.ts）：一个邮箱一个页签、一个页面实例，所以编号认页面自己打开时的。
+ * 原来是跟着地址走的：缓存着的时候客户切到另一个邮箱的页签，这一页会去取那个邮箱的数据。
+ */
+const ownPath = route.path;
+const id = Number(route.params.id);
 
 const loading = ref(true);
 const missing = ref(false);
@@ -99,16 +108,31 @@ const TABS = computed(() => {
 
 function setTab(k: Tab) {
   tab.value = k;
-  router.replace({ query: k === 'overview' ? {} : { tab: k } });
+  // 页签写在地址的 ?tab= 里；只往自己的地址上写
+  if (route.path === ownPath)
+    router.replace({ query: k === 'overview' ? {} : { tab: k } });
+}
+
+/** 多页签开着时，把这一页的页签标题换成邮箱域名（不然开几个都叫「邮箱详情」）。只改自己那个页签 */
+function nameTab() {
+  if (!box.value?.domain || route.path !== ownPath) return;
+  try {
+    const tabs = useTabbarStore();
+    tabs.setUpdateTime();
+    void tabs.setTabTitle(route, boxName(box.value));
+  } catch {
+    /* 页签标题只是锦上添花 */
+  }
 }
 
 async function load() {
   loading.value = true;
   try {
-    box.value = await getMailbox(id.value);
+    box.value = await getMailbox(id);
     missing.value = false;
     const want = String(route.query.tab ?? '') as Tab;
-    tab.value = TABS.value.some((t) => t.key === want) ? want : 'overview';
+    tab.value = TABS.value.some((x) => x.key === want) ? want : 'overview';
+    nameTab();
   } catch {
     box.value = null;
     missing.value = true;
@@ -121,12 +145,33 @@ async function load() {
 /** 不换页签地重新取一次（操作之后用） */
 async function refresh() {
   try {
-    box.value = await getMailbox(id.value);
-    if (!TABS.value.some((t) => t.key === tab.value)) tab.value = 'overview';
+    box.value = await getMailbox(id);
+    if (!TABS.value.some((x) => x.key === tab.value)) tab.value = 'overview';
+    nameTab();
   } catch {
     /* 已提示 */
   }
   tasks.load();
+  watchProgress();
+}
+
+/**
+ * 页签切回来时：悄悄重取邮箱和操作记录（不转圈、取不到留着原来的），页内页签不动。
+ * 例外：是从别处带着 ?tab= 的链接进来的（比如解析记录），而且和现在停的不一样，按链接换过去。
+ */
+async function onBack() {
+  const want = String(route.query.tab ?? '') as Tab;
+  if (want && want !== tab.value && TABS.value.some((x) => x.key === want))
+    tab.value = want;
+  try {
+    box.value = await getMailbox(id);
+    missing.value = false;
+    if (!TABS.value.some((x) => x.key === tab.value)) tab.value = 'overview';
+    nameTab();
+  } catch {
+    /* 留着原来的 */
+  }
+  tasks.refresh();
   watchProgress();
 }
 
@@ -149,7 +194,7 @@ function watchProgress() {
   timer = setTimeout(async () => {
     polls++;
     try {
-      box.value = await getMailbox(id.value);
+      box.value = await getMailbox(id);
       tasks.load();
     } catch {
       /* 这一次没取到，下一次再试 */
@@ -159,10 +204,7 @@ function watchProgress() {
 }
 
 /* ---------- 操作记录 ---------- */
-const tasks = usePaged<MailTask>(
-  (p, l) => listMailboxTasks(id.value, p, l),
-  10,
-);
+const tasks = usePaged<MailTask>((p, l) => listMailboxTasks(id, p, l), 10);
 const recent = computed(() => tasks.rows.value.slice(0, 5));
 
 /* ---------- 弹窗 ---------- */
@@ -174,7 +216,8 @@ const passOpen = ref(false);
 
 function onBound(next: Mailbox) {
   box.value = next;
-  if (!TABS.value.some((t) => t.key === tab.value)) tab.value = 'overview';
+  if (!TABS.value.some((x) => x.key === tab.value)) tab.value = 'overview';
+  nameTab();
   tasks.load();
   watchProgress();
 }
@@ -188,10 +231,10 @@ async function toggleAuto() {
   try {
     const [r] = await setMailAutoRenew([box.value.id], next);
     if (r && !r.ok) {
-      ElMessage.warning(r.message || '没有设置成功');
+      ElMessage.warning(r.message || t('没有设置成功'));
     } else {
       box.value = { ...box.value, auto_renew: next };
-      ElMessage.success(next ? '已开自动续费' : '已关自动续费');
+      ElMessage.success(next ? t('已开自动续费') : t('已关自动续费'));
     }
   } catch {
     /* 已提示 */
@@ -200,9 +243,9 @@ async function toggleAuto() {
   }
 }
 
-async function copy(text: string, what: string) {
-  if (await copyText(text)) ElMessage.success(`已复制${what}`);
-  else ElMessage.warning('复制失败，请手动选择复制');
+async function copy(text: string, done: string) {
+  if (await copyText(text)) ElMessage.success(t(done));
+  else ElMessage.warning(t('复制失败，请手动选择复制'));
 }
 
 onMounted(async () => {
@@ -211,25 +254,30 @@ onMounted(async () => {
   if (box.value) tasks.load();
 });
 onBeforeUnmount(() => clearTimeout(timer));
-// 从一个邮箱直接跳到另一个（搜索结果等）：组件不会重建，要自己重新取
-watch(id, async () => {
-  polls = 0;
-  await load();
-  tasks.reset();
+useTabPage(onBack);
+// 被缓存到后台时把弹窗收起来，免得盖在别的页面上。重置密码的弹窗不收：
+// 平台生成的密码只显示一次，那时弹窗是锁着的，收掉就再也看不到了
+onDeactivated(() => {
+  renewOpen.value = false;
+  usersOpen.value = false;
+  upgradeOpen.value = false;
+  bindOpen.value = false;
 });
 </script>
 
 <template>
   <div v-loading="loading" class="dd">
     <nav class="dd-crumb">
-      <RouterLink to="/mail/list">邮箱列表</RouterLink>
+      <RouterLink to="/mail/list">{{ t('邮箱列表') }}</RouterLink>
       <template v-if="box"> / {{ boxName(box) }}</template>
     </nav>
 
     <div v-if="missing" class="sc-card pg-empty">
-      <p>没有找到这个邮箱</p>
-      <p class="sc-small">它可能已经删除，或者不属于当前账号。</p>
-      <RouterLink class="sc-btn" to="/mail/list">回到邮箱列表</RouterLink>
+      <p>{{ t('没有找到这个邮箱') }}</p>
+      <p class="sc-small">{{ t('它可能已经删除，或者不属于当前账号。') }}</p>
+      <RouterLink class="sc-btn" to="/mail/list">{{
+        t('回到邮箱列表')
+      }}</RouterLink>
     </div>
 
     <template v-else-if="box">
@@ -239,7 +287,7 @@ watch(id, async () => {
           <h1>
             {{ boxName(box) }}
             <span class="sc-tag" :class="`sc-tag--${st.kind}`">{{
-              st.text
+              t(st.text)
             }}</span>
           </h1>
           <div class="dd-meta">
@@ -247,7 +295,7 @@ watch(id, async () => {
               {{ box.domain }}
             </span>
             <span>{{ box.edition_title }}</span>
-            <span>{{ box.users }} 用户</span>
+            <span>{{ t('{n} 用户', { n: box.users }) }}</span>
             <span>{{ box.provider_title || box.provider }}</span>
           </div>
         </div>
@@ -259,7 +307,7 @@ watch(id, async () => {
             type="button"
             @click="bindOpen = true"
           >
-            绑定域名
+            {{ t('绑定域名') }}
           </button>
           <a
             v-else-if="active && box.webmail_url"
@@ -268,7 +316,7 @@ watch(id, async () => {
             rel="noopener noreferrer"
             target="_blank"
           >
-            登录邮箱
+            {{ t('mail:登录邮箱') }}
           </a>
           <button
             v-if="!pending"
@@ -277,20 +325,29 @@ watch(id, async () => {
             type="button"
             @click="renewOpen = true"
           >
-            续费
+            {{ t('续费') }}
           </button>
-          <button class="sc-btn" type="button" @click="refresh">刷新</button>
+          <button class="sc-btn" type="button" @click="refresh">
+            {{ t('刷新') }}
+          </button>
         </div>
       </section>
 
       <!-- 待绑定：钱已经付了，绑定域名后才开通 -->
       <div v-if="pending" class="dm-note dm-note--warn dd-note md-pending">
         <div>
-          <b>已付款，还没绑定域名。</b>
-          绑定域名后才向服务商开通，到期时间从开通那天算（{{ box.years }}
-          年）。
+          <b>{{ t('已付款，还没绑定域名。') }}</b>
+          {{
+            t('绑定域名后才向服务商开通，到期时间从开通那天算（{n} 年）。', {
+              n: box.years,
+            })
+          }}
           <div v-if="box.fail_reason" class="md-reason">
-            上一次没有开通成功：{{ box.fail_reason }}。换一个域名再绑定。
+            {{
+              t('上一次没有开通成功：{reason}。换一个域名再绑定。', {
+                reason: box.fail_reason,
+              })
+            }}
           </div>
           <div v-if="notice">{{ notice }}</div>
         </div>
@@ -299,64 +356,77 @@ watch(id, async () => {
         v-else-if="box.status === 'opening'"
         class="dm-note dm-note--info dd-note"
       >
-        正在向服务商开通，一般几分钟内完成，页面会自己更新。进度在「操作记录」里。
+        {{
+          t(
+            '正在向服务商开通，一般几分钟内完成，页面会自己更新。进度在「操作记录」里。',
+          )
+        }}
       </p>
       <p
         v-else-if="box.status === 'expired'"
         class="dm-note dm-note--warn dd-note"
       >
-        邮箱已过期，收发信可能已经停止。现在还能续费；过了保留期邮箱会被关闭，关闭后不能再续费。
+        {{
+          t(
+            '邮箱已过期，收发信可能已经停止。现在还能续费；过了保留期邮箱会被关闭，关闭后不能再续费。',
+          )
+        }}
       </p>
       <p
         v-else-if="box.status === 'closed'"
         class="dm-note dm-note--bad dd-note"
       >
-        邮箱过期太久，已经关闭，不能再续费。还要用的话需要重新购买。
+        {{ t('邮箱过期太久，已经关闭，不能再续费。还要用的话需要重新购买。') }}
       </p>
       <p
         v-else-if="box.status === 'failed'"
         class="dm-note dm-note--bad dd-note"
       >
-        这个邮箱没有开通成功，款项已退回余额。<template v-if="box.fail_reason"
-          >原因：{{ box.fail_reason }}</template
-        >
+        {{ t('这个邮箱没有开通成功，款项已退回余额。')
+        }}<template v-if="box.fail_reason">{{
+          t('原因：{reason}', { reason: box.fail_reason })
+        }}</template>
       </p>
       <div
         v-else-if="active && !box.password_set"
         class="dm-note dm-note--warn dd-note md-pending"
       >
         <div>
-          <b>还没有设置管理员密码。</b>
-          开通时用的是随机密码，平台不保存。先重置一次密码，才能用管理员账号登录、添加成员。
+          <b>{{ t('还没有设置管理员密码。') }}</b>
+          {{
+            t(
+              '开通时用的是随机密码，平台不保存。先重置一次密码，才能用管理员账号登录、添加成员。',
+            )
+          }}
         </div>
         <button class="sc-btn" type="button" @click="passOpen = true">
-          设置密码
+          {{ t('设置密码') }}
         </button>
       </div>
       <p v-if="busyOn('change_domain')" class="dm-note dm-note--info dd-note">
-        换绑域名正在处理，出结果后域名和登录地址会更新。
+        {{ t('换绑域名正在处理，出结果后域名和登录地址会更新。') }}
       </p>
 
       <section class="dd-facts">
         <div class="sc-card dd-fact">
-          <div class="k">到期时间</div>
+          <div class="k">{{ t('到期时间') }}</div>
           <div class="v">
-            {{ fmtDay(box.expires_at) || '未开通' }}
+            {{ fmtDay(box.expires_at) || t('未开通') }}
             <span v-if="hint" class="sc-hint" :class="`sc-hint--${hint.kind}`">
               {{ hint.text }}
             </span>
           </div>
           <div class="s">
             <template v-if="box.days_left !== null && box.days_left >= 0">
-              还有 {{ box.days_left }} 天
+              {{ t('还有 {n} 天', { n: box.days_left }) }}
             </template>
             <template v-else-if="!box.expires_at">
-              开通后算 {{ box.years }} 年
+              {{ t('开通后算 {n} 年', { n: box.years }) }}
             </template>
           </div>
         </div>
         <div class="sc-card dd-fact">
-          <div class="k">版本</div>
+          <div class="k">{{ t('mail:版本') }}</div>
           <div class="v">{{ box.edition_title }}</div>
           <div class="s">
             <button
@@ -366,15 +436,20 @@ watch(id, async () => {
               type="button"
               @click="upgradeOpen = true"
             >
-              可以升级到
-              {{ box.upgrade_to.map((u) => u.title).join('、') }}
+              {{
+                t('可以升级到 {names}', {
+                  names: box.upgrade_to.map((u) => u.title).join(t('、')),
+                })
+              }}
             </button>
             <template v-else>{{ box.provider_title }}</template>
           </div>
         </div>
         <div class="sc-card dd-fact">
-          <div class="k">用户数</div>
-          <div class="v">{{ box.users }}<small>个</small></div>
+          <div class="k">{{ t('用户数') }}</div>
+          <div class="v">
+            {{ box.users }}<small>{{ t('个') }}</small>
+          </div>
           <div class="s">
             <button
               v-if="active"
@@ -383,18 +458,19 @@ watch(id, async () => {
               type="button"
               @click="usersOpen = true"
             >
-              增加用户
+              {{ t('增加用户') }}
             </button>
             <template v-if="box.max_users">
-              <template v-if="active"> · </template>最多 {{ box.max_users }} 个
+              <template v-if="active"> · </template
+              >{{ t('最多 {n} 个', { n: box.max_users }) }}
             </template>
           </div>
         </div>
         <div class="sc-card dd-fact">
-          <div class="k">自动续费</div>
+          <div class="k">{{ t('自动续费') }}</div>
           <div class="v">
             <button
-              aria-label="自动续费"
+              :aria-label="t('自动续费')"
               :aria-checked="box.auto_renew"
               class="sc-switch"
               :class="{ on: box.auto_renew }"
@@ -403,13 +479,13 @@ watch(id, async () => {
               type="button"
               @click="toggleAuto"
             ></button>
-            {{ box.auto_renew ? '已开启' : '未开启' }}
+            {{ box.auto_renew ? t('已开启') : t('未开启') }}
           </div>
           <div class="s">
             {{
               box.auto_renew
-                ? '到期前自动续 1 年，从余额扣款'
-                : '到期要自己续费'
+                ? t('到期前自动续 1 年，从余额扣款')
+                : t('到期要自己续费')
             }}
           </div>
         </div>
@@ -418,15 +494,15 @@ watch(id, async () => {
       <section class="sc-card">
         <div class="dd-tabs" role="tablist">
           <button
-            v-for="t in TABS"
-            :key="t.key"
-            :aria-selected="tab === t.key"
-            :class="{ on: tab === t.key }"
+            v-for="row in TABS"
+            :key="row.key"
+            :aria-selected="tab === row.key"
+            :class="{ on: tab === row.key }"
             role="tab"
             type="button"
-            @click="setTab(t.key)"
+            @click="setTab(row.key)"
           >
-            {{ t.text }}
+            {{ t(row.text) }}
           </button>
         </div>
 
@@ -434,10 +510,10 @@ watch(id, async () => {
         <div v-show="tab === 'overview'" class="dd-pane">
           <div class="dd-cols">
             <div class="tb-blk">
-              <h3>基本信息</h3>
+              <h3>{{ t('mail:基本信息') }}</h3>
               <div class="dd-kvs">
                 <div class="dm-kv">
-                  <span>邮箱域名</span>
+                  <span>{{ t('邮箱域名') }}</span>
                   <span>
                     <template v-if="box.domain">{{ boxName(box) }}</template>
                     <button
@@ -446,62 +522,72 @@ watch(id, async () => {
                       type="button"
                       @click="bindOpen = true"
                     >
-                      还没绑定，去绑定
+                      {{ t('还没绑定，去绑定') }}
                     </button>
                   </span>
                 </div>
                 <div class="dm-kv">
-                  <span>状态</span>
+                  <span>{{ t('状态') }}</span>
                   <span>
-                    {{ st.text
+                    {{ t(st.text)
                     }}<span
                       v-if="box.upstream_status"
                       class="sc-muted sc-small"
                     >
-                      （服务商状态 {{ box.upstream_status }}）</span
+                      {{
+                        t('（服务商状态 {status}）', {
+                          status: box.upstream_status,
+                        })
+                      }}</span
                     >
                   </span>
                 </div>
                 <div class="dm-kv">
-                  <span>版本</span><span>{{ box.edition_title }}</span>
+                  <span>{{ t('mail:版本') }}</span
+                  ><span>{{ box.edition_title }}</span>
                 </div>
                 <div class="dm-kv">
-                  <span>用户数</span><span>{{ box.users }} 个</span>
+                  <span>{{ t('用户数') }}</span
+                  ><span>{{ t('{n} 个', { n: box.users }) }}</span>
                 </div>
                 <div class="dm-kv">
-                  <span>购买时间</span>
+                  <span>{{ t('购买时间') }}</span>
                   <span>{{ fmtTime(box.created_at) || '—' }}</span>
                 </div>
                 <div class="dm-kv">
-                  <span>开通时间</span>
-                  <span>{{ fmtTime(box.opened_at) || '还没开通' }}</span>
+                  <span>{{ t('开通时间') }}</span>
+                  <span>{{ fmtTime(box.opened_at) || t('还没开通') }}</span>
                 </div>
                 <div class="dm-kv">
-                  <span>到期时间</span>
+                  <span>{{ t('到期时间') }}</span>
                   <span>
-                    {{ fmtTime(box.expires_at) || `开通后算 ${box.years} 年` }}
+                    {{
+                      fmtTime(box.expires_at) ||
+                      t('开通后算 {n} 年', { n: box.years })
+                    }}
                   </span>
                 </div>
                 <div class="dm-kv">
-                  <span>续费价</span>
+                  <span>{{ t('续费价') }}</span>
                   <span>
                     <template v-if="box.renew_price">
-                      ¥{{ money(box.renew_price) }} / 年<template
-                        v-if="box.prices"
-                        >（{{ box.users }} 用户 × ¥{{
-                          money(box.prices.renew)
-                        }}）</template
-                      >
+                      {{ t('¥{price} / 年', { price: money(box.renew_price) })
+                      }}<template v-if="box.prices">{{
+                        t('（{n} 用户 × ¥{price}）', {
+                          n: box.users,
+                          price: money(box.prices.renew),
+                        })
+                      }}</template>
                     </template>
-                    <template v-else>暂时没有</template>
+                    <template v-else>{{ t('暂时没有') }}</template>
                   </span>
                 </div>
                 <div class="dm-kv">
-                  <span>服务商</span>
+                  <span>{{ t('服务商') }}</span>
                   <span>{{ box.provider_title || box.provider }}</span>
                 </div>
                 <div v-if="box.last_synced_at" class="dm-kv">
-                  <span>上次同步</span>
+                  <span>{{ t('上次同步') }}</span>
                   <span>{{ fmtTime(box.last_synced_at) }}</span>
                 </div>
               </div>
@@ -510,20 +596,20 @@ watch(id, async () => {
             <div>
               <div v-if="box.domain" class="tb-blk">
                 <h3>
-                  登录邮箱
+                  {{ t('mail:登录邮箱') }}
                   <span>
                     <button
                       class="sc-link"
                       type="button"
                       @click="setTab('login')"
                     >
-                      登录与密码
+                      {{ t('登录与密码') }}
                     </button>
                   </span>
                 </h3>
                 <div class="dd-kvs">
                   <div class="dm-kv">
-                    <span>网页邮箱</span>
+                    <span>{{ t('网页邮箱') }}</span>
                     <span>
                       <a
                         v-if="box.webmail_url"
@@ -537,54 +623,56 @@ watch(id, async () => {
                       <template v-else>
                         {{
                           box.status === 'opening'
-                            ? '开通后才有'
-                            : '服务商没有提供'
+                            ? t('开通后才有')
+                            : t('服务商没有提供')
                         }}
                       </template>
                     </span>
                   </div>
                   <div class="dm-kv">
-                    <span>管理员账号</span>
+                    <span>{{ t('管理员账号') }}</span>
                     <span class="sc-mono">
-                      {{ box.admin_account || '开通后才有' }}
+                      {{ box.admin_account || t('开通后才有') }}
                     </span>
                   </div>
                   <div class="dm-kv">
-                    <span>管理员密码</span>
+                    <span>{{ t('管理员密码') }}</span>
                     <span>
-                      {{ box.password_set ? '已设置过' : '还没有设置' }}
+                      {{ box.password_set ? t('已设置过') : t('还没有设置') }}
                     </span>
                   </div>
                 </div>
               </div>
               <div class="tb-blk">
                 <h3>
-                  最近操作
+                  {{ t('最近操作') }}
                   <span>
                     <button
                       class="sc-link"
                       type="button"
                       @click="setTab('tasks')"
                     >
-                      全部
+                      {{ t('全部') }}
                     </button>
                   </span>
                 </h3>
                 <ul v-if="recent.length > 0" class="dd-feed">
-                  <li v-for="t in recent" :key="t.id">
-                    <span>{{ t.action_label || MAIL_ACTION[t.action] }}</span>
+                  <li v-for="row in recent" :key="row.id">
+                    <span>{{
+                      t(row.action_label || MAIL_ACTION[row.action] || '')
+                    }}</span>
                     <span
                       class="sc-tag"
-                      :class="`sc-tag--${taskStatus(t.status).kind}`"
+                      :class="`sc-tag--${taskStatus(row.status).kind}`"
                     >
-                      {{ taskStatus(t.status).text }}
+                      {{ t(taskStatus(row.status).text) }}
                     </span>
                     <time class="sc-muted sc-small">{{
-                      fmtTime(t.created_at)
+                      fmtTime(row.created_at)
                     }}</time>
                   </li>
                 </ul>
-                <p v-else class="tb-none">还没有操作记录。</p>
+                <p v-else class="tb-none">{{ t('还没有操作记录。') }}</p>
               </div>
             </div>
           </div>
@@ -596,26 +684,28 @@ watch(id, async () => {
         <!-- 登录与密码 -->
         <div v-if="tab === 'login' && box.domain" class="dd-pane">
           <div class="tb-blk">
-            <h3>网页邮箱</h3>
+            <h3>{{ t('网页邮箱') }}</h3>
             <div class="dd-act">
               <img alt="" :src="iconUrl('icons-product-mail')" />
               <div>
                 <template v-if="box.webmail_url">
                   <b class="md-url">{{ box.webmail_url }}</b>
                   <p class="sc-muted sc-small">
-                    在浏览器里收发信、管理成员。地址由服务商提供。
+                    {{ t('在浏览器里收发信、管理成员。地址由服务商提供。') }}
                   </p>
                 </template>
                 <template v-else>
                   <b>
                     {{
                       box.status === 'opening'
-                        ? '开通后才有登录地址'
-                        : '服务商没有提供网页登录地址'
+                        ? t('开通后才有登录地址')
+                        : t('服务商没有提供网页登录地址')
                     }}
                   </b>
                   <p class="sc-muted sc-small">
-                    可以用邮件客户端收发信，服务器地址见「解析记录」。
+                    {{
+                      t('可以用邮件客户端收发信，服务器地址见「解析记录」。')
+                    }}
                   </p>
                 </template>
               </div>
@@ -626,40 +716,46 @@ watch(id, async () => {
                 rel="noopener noreferrer"
                 target="_blank"
               >
-                登录邮箱
+                {{ t('mail:登录邮箱') }}
               </a>
             </div>
           </div>
           <div class="tb-blk">
-            <h3>管理员账号</h3>
+            <h3>{{ t('管理员账号') }}</h3>
             <div class="dd-act">
               <img alt="" :src="iconUrl('icons-feature-6')" />
               <div>
                 <b class="sc-mono md-account">
-                  {{ box.admin_account || '开通后才有' }}
+                  {{ box.admin_account || t('开通后才有') }}
                 </b>
                 <p class="sc-muted sc-small">
-                  用它登录网页邮箱，在里面添加、管理其他成员的邮箱账号。
+                  {{
+                    t('用它登录网页邮箱，在里面添加、管理其他成员的邮箱账号。')
+                  }}
                 </p>
               </div>
               <button
                 v-if="box.admin_account"
                 class="sc-btn"
                 type="button"
-                @click="copy(box.admin_account, '账号')"
+                @click="copy(box.admin_account, '已复制账号')"
               >
-                复制
+                {{ t('复制') }}
               </button>
             </div>
           </div>
           <div class="tb-blk">
-            <h3>管理员密码</h3>
+            <h3>{{ t('管理员密码') }}</h3>
             <div class="dd-act">
               <img alt="" :src="iconUrl('icons-product-6')" />
               <div>
-                <b>{{ box.password_set ? '已设置过' : '还没有设置' }}</b>
+                <b>{{ box.password_set ? t('已设置过') : t('还没有设置') }}</b>
                 <p class="sc-muted sc-small">
-                  平台不保存邮箱密码，忘了只能重置。可以自己设，也可以让平台生成一个，生成的密码只显示一次。
+                  {{
+                    t(
+                      '平台不保存邮箱密码，忘了只能重置。可以自己设，也可以让平台生成一个，生成的密码只显示一次。',
+                    )
+                  }}
                 </p>
               </div>
               <button
@@ -669,7 +765,7 @@ watch(id, async () => {
                 type="button"
                 @click="passOpen = true"
               >
-                {{ box.password_set ? '重置密码' : '设置密码' }}
+                {{ box.password_set ? t('重置密码') : t('设置密码') }}
               </button>
             </div>
           </div>
@@ -681,7 +777,7 @@ watch(id, async () => {
             v-if="box.status === 'opening'"
             class="dm-note dm-note--info md-gap"
           >
-            邮箱还在开通。可以先把解析记录加上，开通后就能收发信。
+            {{ t('邮箱还在开通。可以先把解析记录加上，开通后就能收发信。') }}
           </p>
           <DnsTab :box="box" />
         </div>
@@ -689,23 +785,31 @@ watch(id, async () => {
         <!-- 续费与变更 -->
         <div v-show="tab === 'change'" class="dd-pane">
           <p v-if="changing(box)" class="dm-note dm-note--info md-gap">
-            有一笔续费、加用户或升级正在处理或等待支付，完成后才能再做别的变更。待支付的订单在
-            <RouterLink to="/billing/orders">订单管理</RouterLink>
-            里付款或取消。
+            {{
+              t(
+                '有一笔续费、加用户或升级正在处理或等待支付，完成后才能再做别的变更。待支付的订单在',
+              )
+            }}
+            <RouterLink to="/billing/orders">{{ t('订单管理') }}</RouterLink>
+            {{ t('里付款或取消。') }}
           </p>
           <p v-if="notice" class="dm-note dm-note--warn md-gap">
             {{ notice }}
           </p>
 
           <div v-if="pending" class="tb-blk">
-            <h3>绑定域名</h3>
+            <h3>{{ t('绑定域名') }}</h3>
             <div class="dd-act">
               <img alt="" :src="iconUrl('icons-product-4')" />
               <div>
-                <b>还没绑定域名</b>
+                <b>{{ t('还没绑定域名') }}</b>
                 <p class="sc-muted sc-small">
-                  绑定后马上开通，到期时间从开通那天算（{{ box.years }}
-                  年）。开通以后才能续费、加用户、升级。
+                  {{
+                    t(
+                      '绑定后马上开通，到期时间从开通那天算（{n} 年）。开通以后才能续费、加用户、升级。',
+                      { n: box.years },
+                    )
+                  }}
                 </p>
               </div>
               <button
@@ -713,29 +817,34 @@ watch(id, async () => {
                 type="button"
                 @click="bindOpen = true"
               >
-                绑定域名
+                {{ t('绑定域名') }}
               </button>
             </div>
           </div>
 
           <template v-else>
             <div class="tb-blk">
-              <h3>续费</h3>
+              <h3>{{ t('续费') }}</h3>
               <div class="dd-act">
                 <img alt="" :src="iconUrl('icons-promo-6')" />
                 <div>
                   <b>
                     <template v-if="box.renew_price">
-                      ¥{{ money(box.renew_price) }} / 年（{{ box.users }}
-                      用户）
+                      {{
+                        t('¥{price} / 年（{n} 用户）', {
+                          n: box.users,
+                          price: money(box.renew_price),
+                        })
+                      }}
                     </template>
-                    <template v-else>暂时不能续费</template>
+                    <template v-else>{{ t('暂时不能续费') }}</template>
                   </b>
                   <p class="sc-muted sc-small">
-                    现在到期日
                     {{
-                      fmtDay(box.expires_at) || '未开通'
-                    }}。续费后的到期时间不能超过 10 年。
+                      t('现在到期日 {day}。续费后的到期时间不能超过 10 年。', {
+                        day: fmtDay(box.expires_at) || t('未开通'),
+                      })
+                    }}
                   </p>
                 </div>
                 <button
@@ -744,28 +853,37 @@ watch(id, async () => {
                   type="button"
                   @click="renewOpen = true"
                 >
-                  续费
+                  {{ t('续费') }}
                 </button>
               </div>
             </div>
 
             <div class="tb-blk">
-              <h3>增加用户</h3>
+              <h3>{{ t('增加用户') }}</h3>
               <div class="dd-act">
                 <img alt="" :src="iconUrl('icons-feature-6')" />
                 <div>
                   <b>
-                    现在 {{ box.users }} 个用户<template v-if="box.max_users"
-                      >，最多 {{ box.max_users }} 个</template
-                    >
+                    {{
+                      box.max_users
+                        ? t('现在 {n} 个用户，最多 {max} 个', {
+                            max: box.max_users,
+                            n: box.users,
+                          })
+                        : t('现在 {n} 个用户', { n: box.users })
+                    }}
                   </b>
                   <p class="sc-muted sc-small">
-                    新增的用户和现有的一起到期，按剩余时间折算<template
-                      v-if="box.prices"
-                      >，每用户 ¥{{ money(box.prices.per_user) }} / 年</template
-                    >。<template v-if="box.status === 'expired'"
-                      >邮箱已过期，要先续费。</template
-                    >
+                    {{ t('新增的用户和现有的一起到期，按剩余时间折算')
+                    }}<template v-if="box.prices">{{
+                      t('，每用户 ¥{price} / 年', {
+                        price: money(box.prices.per_user),
+                      })
+                    }}</template
+                    >{{ t('。')
+                    }}<template v-if="box.status === 'expired'">{{
+                      t('邮箱已过期，要先续费。')
+                    }}</template>
                   </p>
                 </div>
                 <button
@@ -774,25 +892,29 @@ watch(id, async () => {
                   type="button"
                   @click="usersOpen = true"
                 >
-                  增加用户
+                  {{ t('增加用户') }}
                 </button>
               </div>
             </div>
 
             <div v-if="canUpgrade" class="tb-blk">
-              <h3>升级版本</h3>
+              <h3>{{ t('升级版本') }}</h3>
               <div class="dd-act">
                 <img alt="" :src="iconUrl('icons-promo-5')" />
                 <div>
                   <b>
-                    {{ box.edition_title }} 可以升级到
-                    {{ box.upgrade_to.map((u) => u.title).join('、') }}
+                    {{
+                      t('{edition} 可以升级到 {names}', {
+                        edition: box.edition_title,
+                        names: box.upgrade_to.map((u) => u.title).join(t('、')),
+                      })
+                    }}
                   </b>
                   <p class="sc-muted sc-small">
-                    按剩余时间补差价。只能升级，不能降回原来的版本。<template
-                      v-if="box.status === 'expired'"
-                      >邮箱已过期，要先续费。</template
-                    >
+                    {{ t('按剩余时间补差价。只能升级，不能降回原来的版本。')
+                    }}<template v-if="box.status === 'expired'">{{
+                      t('邮箱已过期，要先续费。')
+                    }}</template>
                   </p>
                 </div>
                 <button
@@ -801,19 +923,23 @@ watch(id, async () => {
                   type="button"
                   @click="upgradeOpen = true"
                 >
-                  升级版本
+                  {{ t('升级版本') }}
                 </button>
               </div>
             </div>
 
             <div v-if="box.features.change_domain" class="tb-blk">
-              <h3>换绑域名</h3>
+              <h3>{{ t('换绑域名') }}</h3>
               <div class="dd-act">
                 <img alt="" :src="iconUrl('icons-product-4')" />
                 <div>
-                  <b>现在绑定的是 {{ boxName(box) }}</b>
+                  <b>{{ t('现在绑定的是 {name}', { name: boxName(box) }) }}</b>
                   <p class="sc-muted sc-small">
-                    换成另一个域名，不收费。换绑后要给新域名重新添加解析记录。
+                    {{
+                      t(
+                        '换成另一个域名，不收费。换绑后要给新域名重新添加解析记录。',
+                      )
+                    }}
                   </p>
                 </div>
                 <button
@@ -822,24 +948,27 @@ watch(id, async () => {
                   type="button"
                   @click="bindOpen = true"
                 >
-                  {{ busyOn('change_domain') ? '正在换绑' : '换绑域名' }}
+                  {{ busyOn('change_domain') ? t('正在换绑') : t('换绑域名') }}
                 </button>
               </div>
             </div>
 
             <div class="tb-blk">
-              <h3>自动续费</h3>
+              <h3>{{ t('自动续费') }}</h3>
               <div class="dd-act">
                 <img alt="" :src="iconUrl('icons-feature-5')" />
                 <div>
-                  <b>{{ box.auto_renew ? '已开启' : '未开启' }}</b>
+                  <b>{{ box.auto_renew ? t('已开启') : t('未开启') }}</b>
                   <p class="sc-muted sc-small">
-                    开启后，到期前系统自动续 1
-                    年，从余额扣款。余额不够时不会续费，会发提醒，第二天再试。
+                    {{
+                      t(
+                        '开启后，到期前系统自动续 1 年，从余额扣款。余额不够时不会续费，会发提醒，第二天再试。',
+                      )
+                    }}
                   </p>
                 </div>
                 <button
-                  aria-label="自动续费"
+                  :aria-label="t('自动续费')"
                   :aria-checked="box.auto_renew"
                   class="sc-switch"
                   :class="{ on: box.auto_renew }"
@@ -856,44 +985,52 @@ watch(id, async () => {
         <!-- 操作记录 -->
         <div v-show="tab === 'tasks'" v-loading="tasks.loading.value">
           <div v-if="tasks.rows.value.length > 0" class="pg-scroll">
-            <table class="sc-table dd-tasks">
+            <table class="sc-table sc-cards dd-tasks">
               <thead>
                 <tr>
-                  <th>操作</th>
-                  <th>状态</th>
-                  <th>说明</th>
-                  <th>提交时间</th>
-                  <th>完成时间</th>
+                  <th>{{ t('操作') }}</th>
+                  <th>{{ t('状态') }}</th>
+                  <th>{{ t('说明') }}</th>
+                  <th>{{ t('提交时间') }}</th>
+                  <th>{{ t('完成时间') }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="t in tasks.rows.value" :key="t.id">
-                  <td>
-                    {{ t.action_label || MAIL_ACTION[t.action] }}
-                    <div class="sc-mono sc-muted sc-small">{{ t.task_no }}</div>
+                <tr v-for="row in tasks.rows.value" :key="row.id">
+                  <td class="c-main">
+                    {{ t(row.action_label || MAIL_ACTION[row.action] || '') }}
+                    <div class="sc-mono sc-muted sc-small">
+                      {{ row.task_no }}
+                    </div>
                   </td>
-                  <td>
+                  <td class="c-state">
                     <span
                       class="sc-tag"
-                      :class="`sc-tag--${taskStatus(t.status).kind}`"
+                      :class="`sc-tag--${taskStatus(row.status).kind}`"
                     >
-                      {{ taskStatus(t.status).text }}
+                      {{ t(taskStatus(row.status).text) }}
                     </span>
                   </td>
-                  <td>
+                  <td :data-label="t('说明')">
                     {{
-                      taskFailText(t) ||
-                      (t.order_no ? `订单 ${t.order_no}` : t.domain || '—')
+                      taskFailText(row) ||
+                      (row.order_no
+                        ? t('订单 {no}', { no: row.order_no })
+                        : row.domain || '—')
                     }}
                   </td>
-                  <td>{{ fmtTime(t.created_at) }}</td>
-                  <td>{{ fmtTime(t.finished_at) || '—' }}</td>
+                  <td :data-label="t('提交时间')">
+                    {{ fmtTime(row.created_at) }}
+                  </td>
+                  <td :data-label="t('完成时间')">
+                    {{ fmtTime(row.finished_at) || '—' }}
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p v-else-if="!tasks.loading.value" class="tb-none">
-            这个邮箱还没有操作记录。
+            {{ t('这个邮箱还没有操作记录。') }}
           </p>
           <Pager
             v-model:page="tasks.page.value"
@@ -949,7 +1086,7 @@ watch(id, async () => {
 }
 
 .md-reason {
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .md-gap {

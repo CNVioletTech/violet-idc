@@ -31,6 +31,7 @@ import {
   guestClear,
   guestLineCount,
 } from '#/console/guest-cart';
+import { t } from '#/console/i18n';
 import { iconUrl, lineOn, loadFixedLines } from '#/console/lines';
 import {
   canSwitchRoute,
@@ -88,7 +89,7 @@ const pending = ref<Set<number>>(new Set());
 const routeError = ref('');
 /** 车行不能买的原因（线路停了新购等、记下的可用区不存在了）；别的原因返回空串 */
 const whyOf = (l: CartLine) =>
-  l.unavailable ? cartLineWhy(l.unavailable_code) : '';
+  l.unavailable ? t(cartLineWhy(l.unavailable_code)) : '';
 /**
  * 车行上的「地域 › 可用区 › 线路」：只有勾了线路的商品写（没勾的和原来一样不写）。
  * 后端 6524a75 起不能结算的车行也带 route_name / domain_name（线路停用、关了前台显示、甚至删了都给），
@@ -96,7 +97,7 @@ const whyOf = (l: CartLine) =>
  */
 const placeOf = (l: CartLine) => {
   if (!l.route_id) return '';
-  return l.route_name ? placeText(l) : '所选线路已不在选购页上';
+  return l.route_name ? placeText(l) : t('所选线路已不在选购页上');
 };
 
 const blocked = computed(() => [
@@ -108,10 +109,10 @@ const empty = computed(
 );
 const cycleText = (l: CartLine) =>
   l.billing_type === 1
-    ? (CYCLES.find((c) => c.value === l.billing_cycle)?.text ?? '')
+    ? t(CYCLES.find((c) => c.value === l.billing_cycle)?.text ?? '')
     : l.billing_type === 3
-      ? '一次性'
-      : '按量';
+      ? t('一次性')
+      : t('按量');
 
 /**
  * 商品 id → 它的规格模板。购物车接口只给规格代码（cpu: 4），
@@ -170,7 +171,9 @@ const hiddenOf = (l: CartLine) =>
  */
 const names = ref<Map<number, string>>(new Map());
 const nameOf = (l: CartLine) =>
-  l.product_name || names.value.get(l.product_id) || `商品 #${l.product_id}`;
+  l.product_name ||
+  names.value.get(l.product_id) ||
+  t('商品 #{id}', { id: l.product_id });
 
 /**
  * 规格快照拼成一行。按规格模板显示成「CPU 4 核」；模板里没有的键
@@ -194,25 +197,25 @@ function specText(l: CartLine) {
           typeof v !== 'object',
       )
       .map(([k, v]) => `${k} ${v}`)
-      .join('，');
+      .join(t('，'));
   }
   return tpls
     .filter(
-      (t) =>
-        !hidden.has(t.code) &&
-        specs[t.code] !== undefined &&
-        specs[t.code] !== '',
+      (sp) =>
+        !hidden.has(sp.code) &&
+        specs[sp.code] !== undefined &&
+        specs[sp.code] !== '',
     )
-    .map((t) => {
-      const v = specs[t.code];
-      const label = t.options?.find(
+    .map((sp) => {
+      const v = specs[sp.code];
+      const label = sp.options?.find(
         (o) => String(o.value) === String(v),
       )?.label;
       return label
-        ? `${t.name} ${label}`
-        : `${t.name} ${v}${t.unit ? ` ${t.unit}` : ''}`;
+        ? `${sp.name} ${label}`
+        : `${sp.name} ${v}${sp.unit ? ` ${sp.unit}` : ''}`;
     })
-    .join('，');
+    .join(t('，'));
 }
 
 async function load() {
@@ -339,7 +342,7 @@ function editMailDomain(l: MailCartLine) {
 async function saveMailDomain(l: MailCartLine, value = mailDomainDraft.value) {
   const d = tidyDomain(value);
   if (!domainLooksOk(d)) {
-    mailDomainError.value = '域名格式不对，要写成 example.com 这样';
+    mailDomainError.value = t('域名格式不对，要写成 example.com 这样');
     return;
   }
   const key = extKey(l);
@@ -434,18 +437,21 @@ function domainReady() {
   if (!hasDomain.value) return true;
   if (usable.value.length === 0) {
     showDomainError(
-      '还没有审核通过的信息模板，域名暂时不能结算。可以先建模板，或者把域名移出购物车、先结算其他商品。',
+      t(
+        '还没有审核通过的信息模板，域名暂时不能结算。可以先建模板，或者把域名移出购物车、先结算其他商品。',
+      ),
     );
     return false;
   }
   if (!contactId.value) {
-    showDomainError('请选择域名持有人');
+    showDomainError(t('请选择域名持有人'));
     return false;
   }
   if (dnsMode.value === 'custom') {
     const problem = serversError(parseServers(nsText.value));
     if (problem) {
-      showDomainError(problem);
+      // 这句是域名那边的小工具给的中文原文（views/domain/parts/shared.ts），显示时换语言
+      showDomainError(t(problem));
       return false;
     }
   }
@@ -468,8 +474,8 @@ async function takeLeftover() {
     if (n < leftover.value) {
       ElMessage.warning(
         n > 0
-          ? `加进来 ${n} 件，其余的商品已经不能购买`
-          : '这些商品已经不能购买，没有加进来',
+          ? t('加进来 {n} 件，其余的商品已经不能购买', { n })
+          : t('这些商品已经不能购买，没有加进来'),
       );
     }
     leftover.value = 0;
@@ -491,7 +497,7 @@ async function submit() {
     return;
   }
   if (blocked.value.length > 0) {
-    ElMessage.warning('有商品已经不能购买，请先移出购物车');
+    ElMessage.warning(t('有商品已经不能购买，请先移出购物车'));
     return;
   }
   if (!domainReady()) return;
@@ -518,12 +524,16 @@ async function submit() {
     const code = error instanceof ApiError ? error.code : 0;
     if (isRouteBlock(code)) {
       // 某一行的线路后来不能买了（停了新购、停用……）：重新取购物车，那一行会标出来
-      routeError.value = `${(error as ApiError).message}。下面标出了是哪一行：删掉它，或者点「换线路」重新选一条后再结算。`;
+      routeError.value = t(
+        '{message}。下面标出了是哪一行：删掉它，或者点「换线路」重新选一条后再结算。',
+        { message: (error as ApiError).message },
+      );
       load();
     } else if (code === CART_ZONE_GONE) {
       // 某一行记下的可用区已经不存在了（旧版本留下的车行）：重新取购物车，那一行会标出来
-      routeError.value =
-        '车里有一行记下的可用区已经不存在了，这次没有提交。下面标出了是哪一行：把它移出购物车，重新选购后再结算。';
+      routeError.value = t(
+        '车里有一行记下的可用区已经不存在了，这次没有提交。下面标出了是哪一行：把它移出购物车，重新选购后再结算。',
+      );
       load();
     } else if ([72_020, 72_021, 72_022, 72_028, 72_040].includes(code)) {
       // 模板或 DNS 的问题：在「域名设置」里标出来，模板状态可能变了，重新取
@@ -543,6 +553,43 @@ async function submit() {
   }
 }
 
+/** 页头那句「车里的 … 一起结算」：有没有域名、邮箱各写一整句 */
+const headNote = computed(() => {
+  if (hasDomain.value && hasMail.value)
+    return t('车里的商品、域名和企业邮箱一起结算，生成一张订单');
+  if (hasDomain.value) return t('车里的商品和域名一起结算，生成一张订单');
+  if (hasMail.value) return t('车里的商品和企业邮箱一起结算，生成一张订单');
+  return t('车里的商品一起结算，生成一张订单');
+});
+
+/** 信息模板下面那行小字：类型，能不能用，用在几个域名上 */
+function contactNote(r: { block: string; c: Contact }) {
+  return [
+    t(CONTACT_TYPE[r.c.type] ?? r.c.type),
+    r.block ? t(r.block) : t('实名已通过'),
+    ...(r.c.domain_count > 0
+      ? [t('已用于 {n} 个域名', { n: r.c.domain_count })]
+      : []),
+  ].join(t('，'));
+}
+
+/** 企业邮箱行下面那行小字：域名，价格 */
+function mailNote(m: MailCartLine) {
+  const domain =
+    m.payload.unicode_domain || m.payload.domain || t('还没填，买了以后再绑定');
+  return m.extra?.prices
+    ? t('域名 {domain}；首年 ¥{first} / 用户，续费 ¥{renew} / 用户 / 年', {
+        domain,
+        first: money(m.extra.prices.first_year),
+        renew: money(m.extra.prices.renew),
+      })
+    : t('域名 {domain}', { domain });
+}
+
+const nsPlaceholder = computed(
+  () => `${t('一行一个，如')}\nns1.example.com\nns2.example.com`,
+);
+
 onMounted(() => {
   load();
   loadFixedLines();
@@ -553,24 +600,17 @@ onMounted(() => {
 <template>
   <div class="ca" :class="{ 'ca--guest': guest }">
     <header class="ca-head">
-      <h1>购物车</h1>
-      <span class="sc-muted sc-small">
-        车里的商品{{
-          hasDomain && hasMail
-            ? '、域名和企业邮箱'
-            : hasDomain
-              ? '和域名'
-              : hasMail
-                ? '和企业邮箱'
-                : ''
-        }}一起结算，生成一张订单
-      </span>
+      <h1>{{ t('购物车') }}</h1>
+      <span class="sc-muted sc-small">{{ headNote }}</span>
     </header>
 
     <p v-if="leftover > 0" class="ca-left">
       <span>
-        这台电脑上还有 {{ leftover }}
-        件登录前选的商品，没有放进这个账号的购物车。
+        {{
+          t('这台电脑上还有 {n} 件登录前选的商品，没有放进这个账号的购物车。', {
+            n: leftover,
+          })
+        }}
       </span>
       <button
         class="sc-link"
@@ -578,7 +618,7 @@ onMounted(() => {
         type="button"
         @click="takeLeftover"
       >
-        加进来
+        {{ t('加进来') }}
       </button>
       <button
         class="sc-link"
@@ -586,7 +626,7 @@ onMounted(() => {
         type="button"
         @click="dropLeftover"
       >
-        不要了
+        {{ t('不要了') }}
       </button>
     </p>
 
@@ -602,8 +642,11 @@ onMounted(() => {
         <section class="sc-card">
           <template v-if="!empty">
             <div class="ca-cols ca-th">
-              <span>商品</span><span>时长</span><span>数量</span>
-              <span class="r">小计</span><span></span>
+              <span>{{ t('商品') }}</span
+              ><span>{{ t('时长') }}</span
+              ><span>{{ t('数量') }}</span>
+              <span class="r">{{ t('小计') }}</span
+              ><span></span>
             </div>
             <div
               v-for="l in lines"
@@ -614,9 +657,9 @@ onMounted(() => {
               <div>
                 <h3>
                   {{ nameOf(l) }}
-                  <span v-if="l.unavailable" class="sc-hint sc-hint--expired"
-                    >不能购买</span
-                  >
+                  <span v-if="l.unavailable" class="sc-hint sc-hint--expired">{{
+                    t('不能购买')
+                  }}</span>
                   <span
                     v-else-if="l.discount_name"
                     class="sc-hint sc-hint--auto"
@@ -626,10 +669,14 @@ onMounted(() => {
                 </h3>
                 <div class="sc-muted sc-small">{{ specText(l) }}</div>
                 <div v-if="placeOf(l)" class="sc-small ca-place">
-                  线路：{{ placeOf(l) }}
+                  {{ t('线路：{place}', { place: placeOf(l) }) }}
                 </div>
                 <div v-if="l.addons?.length" class="sc-muted sc-small">
-                  增值服务：{{ l.addons.map((a) => a.name).join('、') }}
+                  {{
+                    t('增值服务：{names}', {
+                      names: l.addons.map((a) => a.name).join(t('、')),
+                    })
+                  }}
                 </div>
                 <div v-if="whyOf(l)" class="sc-small ca-why">
                   {{ whyOf(l) }}
@@ -638,12 +685,12 @@ onMounted(() => {
                   <RouterLink
                     v-if="!l.unavailable"
                     :to="`/buy/${l.product_id}?cart=${l.id}`"
-                    >修改配置</RouterLink
+                    >{{ t('修改配置') }}</RouterLink
                   >
                   <RouterLink
                     v-else-if="canSwitchRoute(l.unavailable_code)"
                     :to="`/buy/${l.product_id}?cart=${l.id}`"
-                    >换线路</RouterLink
+                    >{{ t('换线路') }}</RouterLink
                   >
                 </div>
               </div>
@@ -651,7 +698,7 @@ onMounted(() => {
               <div>
                 <span class="ca-stepper">
                   <button
-                    :aria-label="`减少 ${nameOf(l)} 的数量`"
+                    :aria-label="t('减少 {name} 的数量', { name: nameOf(l) })"
                     :disabled="pending.has(l.id) || l.quantity <= 1"
                     type="button"
                     @click="setQty(l, l.quantity - 1)"
@@ -659,7 +706,7 @@ onMounted(() => {
                     −
                   </button>
                   <input
-                    :aria-label="`${nameOf(l)} 的数量`"
+                    :aria-label="t('{name} 的数量', { name: nameOf(l) })"
                     :disabled="pending.has(l.id)"
                     inputmode="numeric"
                     :value="l.quantity"
@@ -671,7 +718,7 @@ onMounted(() => {
                     "
                   />
                   <button
-                    :aria-label="`增加 ${nameOf(l)} 的数量`"
+                    :aria-label="t('增加 {name} 的数量', { name: nameOf(l) })"
                     :disabled="pending.has(l.id) || l.quantity >= 20"
                     type="button"
                     @click="setQty(l, l.quantity + 1)"
@@ -685,7 +732,7 @@ onMounted(() => {
               </div>
               <div class="r">
                 <button
-                  :aria-label="`把 ${nameOf(l)} 移出购物车`"
+                  :aria-label="t('把 {name} 移出购物车', { name: nameOf(l) })"
                   class="ca-x"
                   :disabled="pending.has(l.id)"
                   type="button"
@@ -706,35 +753,45 @@ onMounted(() => {
               <div>
                 <h3>
                   <span>
-                    <span class="dm-kind">域名</span
+                    <span class="dm-kind">{{ t('域名') }}</span
                     >{{ d.payload.unicode_name || d.title }}
                   </span>
-                  <span v-if="d.unavailable" class="sc-hint sc-hint--expired"
-                    >不能购买</span
-                  >
-                  <span v-else-if="d.extra?.is_test" class="dm-test"
-                    >测试后缀</span
-                  >
+                  <span v-if="d.unavailable" class="sc-hint sc-hint--expired">{{
+                    t('不能购买')
+                  }}</span>
+                  <span v-else-if="d.extra?.is_test" class="dm-test">{{
+                    t('测试后缀')
+                  }}</span>
                 </h3>
                 <div class="sc-muted sc-small">
                   <template v-if="d.unavailable">
-                    {{ d.reason || '这个域名现在不能购买' }}，请移出购物车
+                    {{
+                      t('{reason}，请移出购物车', {
+                        reason: d.reason || t('这个域名现在不能购买'),
+                      })
+                    }}
                   </template>
                   <template v-else-if="d.payload.action === 'transfer'">
-                    转入，含续费 1 年
+                    {{ t('转入，含续费 1 年') }}
                   </template>
                   <template v-else>
-                    新注册<template v-if="d.extra?.prices"
-                      >，续费 ¥{{ money(d.extra.prices.renew) }} 每年</template
-                    >
+                    {{
+                      d.extra?.prices
+                        ? t('新注册，续费 ¥{price} 每年', {
+                            price: money(d.extra.prices.renew),
+                          })
+                        : t('新注册')
+                    }}
                   </template>
                 </div>
               </div>
               <div>
-                <template v-if="d.payload.action === 'transfer'">1 年</template>
+                <template v-if="d.payload.action === 'transfer'">{{
+                  t('{n} 年', { n: 1 })
+                }}</template>
                 <select
                   v-else
-                  :aria-label="`${d.title} 的注册年限`"
+                  :aria-label="t('{name} 的注册年限', { name: d.title })"
                   class="dm-select"
                   :disabled="pending.has(extKey(d)) || d.unavailable"
                   :value="d.payload.years ?? 1"
@@ -746,17 +803,19 @@ onMounted(() => {
                   "
                 >
                   <option v-for="y in yearsOf(d)" :key="y" :value="y">
-                    {{ y }} 年
+                    {{ t('{n} 年', { n: y }) }}
                   </option>
                 </select>
               </div>
-              <div><span class="sc-muted">1 个</span></div>
+              <div>
+                <span class="sc-muted">{{ t('{n} 个', { n: 1 }) }}</span>
+              </div>
               <div class="r">
                 <b>¥{{ money(d.amount) }}</b>
               </div>
               <div class="r">
                 <button
-                  :aria-label="`把 ${d.title} 移出购物车`"
+                  :aria-label="t('把 {name} 移出购物车', { name: d.title })"
                   class="ca-x"
                   :disabled="pending.has(extKey(d))"
                   type="button"
@@ -776,44 +835,37 @@ onMounted(() => {
             >
               <div>
                 <h3>
-                  <span><span class="dm-kind">邮箱</span>{{ m.title }}</span>
-                  <span v-if="m.unavailable" class="sc-hint sc-hint--expired"
-                    >不能购买</span
+                  <span
+                    ><span class="dm-kind">{{ t('邮箱') }}</span
+                    >{{ m.title }}</span
                   >
-                  <span v-else-if="m.extra?.is_test" class="dm-test"
-                    >测试版本</span
-                  >
+                  <span v-if="m.unavailable" class="sc-hint sc-hint--expired">{{
+                    t('不能购买')
+                  }}</span>
+                  <span v-else-if="m.extra?.is_test" class="dm-test">{{
+                    t('测试版本')
+                  }}</span>
                   <span
                     v-if="!m.unavailable && m.extra?.notice?.no_refund"
                     class="sc-hint sc-hint--soon"
-                    >开通后不退款</span
+                    >{{ t('开通后不退款') }}</span
                   >
                 </h3>
                 <div class="sc-muted sc-small">
-                  <template v-if="m.unavailable">
-                    {{
-                      m.reason || '这个邮箱现在不能购买'
-                    }}，请改域名或移出购物车
-                  </template>
-                  <template v-else>
-                    域名
-                    {{
-                      m.payload.unicode_domain ||
-                      m.payload.domain ||
-                      '还没填，买了以后再绑定'
-                    }}<template v-if="m.extra?.prices"
-                      >；首年 ¥{{ money(m.extra.prices.first_year) }} /
-                      用户，续费 ¥{{ money(m.extra.prices.renew) }} / 用户 /
-                      年</template
-                    >
-                  </template>
+                  {{
+                    m.unavailable
+                      ? t('{reason}，请改域名或移出购物车', {
+                          reason: m.reason || t('这个邮箱现在不能购买'),
+                        })
+                      : mailNote(m)
+                  }}
                 </div>
                 <div v-if="mailEditing === m.id" class="ca-mail-edit">
                   <input
                     v-model="mailDomainDraft"
-                    :aria-label="`${m.title} 的域名`"
+                    :aria-label="t('{name} 的域名', { name: m.title })"
                     autocomplete="off"
-                    placeholder="example.com，不填就以后再绑定"
+                    :placeholder="t('example.com，不填就以后再绑定')"
                     spellcheck="false"
                     @keyup.enter="saveMailDomain(m)"
                   />
@@ -823,14 +875,14 @@ onMounted(() => {
                     type="button"
                     @click="saveMailDomain(m)"
                   >
-                    保存
+                    {{ t('保存') }}
                   </button>
                   <button
                     class="sc-btn sc-btn--sm"
                     type="button"
                     @click="mailEditing = 0"
                   >
-                    取消
+                    {{ t('取消') }}
                   </button>
                   <p v-if="mailDomainError" class="fm-err">
                     {{ mailDomainError }}
@@ -842,7 +894,7 @@ onMounted(() => {
                     type="button"
                     @click="editMailDomain(m)"
                   >
-                    {{ m.payload.domain ? '改域名' : '填域名' }}
+                    {{ m.payload.domain ? t('改域名') : t('填域名') }}
                   </button>
                   <button
                     v-if="m.payload.domain"
@@ -851,13 +903,13 @@ onMounted(() => {
                     type="button"
                     @click="saveMailDomain(m, '')"
                   >
-                    先不填域名
+                    {{ t('先不填域名') }}
                   </button>
                 </div>
               </div>
               <div>
                 <select
-                  :aria-label="`${m.title} 的年限`"
+                  :aria-label="t('{name} 的年限', { name: m.title })"
                   class="dm-select"
                   :disabled="pending.has(extKey(m)) || m.unavailable"
                   :value="m.payload.years"
@@ -869,14 +921,14 @@ onMounted(() => {
                   "
                 >
                   <option v-for="y in mailYearsOf(m)" :key="y" :value="y">
-                    {{ y }} 年
+                    {{ t('{n} 年', { n: y }) }}
                   </option>
                 </select>
               </div>
               <div>
                 <span class="ca-stepper">
                   <button
-                    :aria-label="`减少 ${m.title} 的用户数`"
+                    :aria-label="t('减少 {name} 的用户数', { name: m.title })"
                     :disabled="
                       pending.has(extKey(m)) ||
                       m.unavailable ||
@@ -888,7 +940,7 @@ onMounted(() => {
                     −
                   </button>
                   <input
-                    :aria-label="`${m.title} 的用户数`"
+                    :aria-label="t('{name} 的用户数', { name: m.title })"
                     :disabled="pending.has(extKey(m)) || m.unavailable"
                     inputmode="numeric"
                     :value="m.payload.users"
@@ -900,7 +952,7 @@ onMounted(() => {
                     "
                   />
                   <button
-                    :aria-label="`增加 ${m.title} 的用户数`"
+                    :aria-label="t('增加 {name} 的用户数', { name: m.title })"
                     :disabled="
                       pending.has(extKey(m)) ||
                       m.unavailable ||
@@ -912,14 +964,14 @@ onMounted(() => {
                     +
                   </button>
                 </span>
-                <div class="sc-muted sc-small ca-unit">用户</div>
+                <div class="sc-muted sc-small ca-unit">{{ t('用户') }}</div>
               </div>
               <div class="r">
                 <b>¥{{ money(m.amount) }}</b>
               </div>
               <div class="r">
                 <button
-                  :aria-label="`把 ${m.title} 移出购物车`"
+                  :aria-label="t('把 {name} 移出购物车', { name: m.title })"
                   class="ca-x"
                   :disabled="pending.has(extKey(m))"
                   type="button"
@@ -933,24 +985,24 @@ onMounted(() => {
 
           <div v-else-if="!loading" class="ca-empty">
             <img :src="iconUrl('icons-promo-1')" alt="" />
-            <p>购物车是空的</p>
+            <p>{{ t('购物车是空的') }}</p>
             <p class="sc-small">
-              去选一款产品，配置好之后可以加入购物车一起结算。
+              {{ t('去选一款产品，配置好之后可以加入购物车一起结算。') }}
             </p>
-            <RouterLink class="sc-btn sc-btn--pri" to="/buy"
-              >选购产品</RouterLink
-            >
+            <RouterLink class="sc-btn sc-btn--pri" to="/buy">{{
+              t('选购产品')
+            }}</RouterLink>
             <RouterLink
               v-if="lineOn('domain')"
               class="sc-btn ca-empty-2"
               to="/domain/register"
-              >注册域名</RouterLink
+              >{{ t('注册域名') }}</RouterLink
             >
             <RouterLink
               v-if="lineOn('mail')"
               class="sc-btn ca-empty-2"
               to="/mail/buy"
-              >购买企业邮箱</RouterLink
+              >{{ t('购买企业邮箱') }}</RouterLink
             >
           </div>
         </section>
@@ -961,14 +1013,20 @@ onMounted(() => {
           ref="domainBox"
           class="sc-card ca-dom"
         >
-          <h2 class="dm-h2">域名设置 <small>这一单的域名共用一份</small></h2>
+          <h2 class="dm-h2">
+            {{ t('域名设置') }} <small>{{ t('这一单的域名共用一份') }}</small>
+          </h2>
           <div v-loading="contactsLoading" class="dm-pad">
-            <div class="dm-label">域名持有人（信息模板）</div>
+            <div class="dm-label">{{ t('域名持有人（信息模板）') }}</div>
             <div
               v-if="!contactsLoading && usable.length === 0"
               class="dm-note dm-note--warn ca-dom-note"
             >
-              还没有审核通过的信息模板，域名暂时不能结算，会留在购物车里。
+              {{
+                t(
+                  '还没有审核通过的信息模板，域名暂时不能结算，会留在购物车里。',
+                )
+              }}
               <RouterLink
                 :to="
                   contacts.length > 0
@@ -976,7 +1034,9 @@ onMounted(() => {
                     : '/domain/contacts/new'
                 "
               >
-                {{ contacts.length > 0 ? '去看审核进度' : '去建信息模板' }}
+                {{
+                  contacts.length > 0 ? t('去看审核进度') : t('去建信息模板')
+                }}
               </RouterLink>
             </div>
             <div v-if="contactRows.length > 0" class="dm-radios">
@@ -997,21 +1057,15 @@ onMounted(() => {
                   <b>{{ r.c.owner }}</b>
                   <template v-if="r.c.alias">（{{ r.c.alias }}）</template>
                   <br />
-                  <span class="sc-muted sc-small">
-                    {{ CONTACT_TYPE[r.c.type] ?? r.c.type }}，{{
-                      r.block || '实名已通过'
-                    }}<template v-if="r.c.domain_count > 0"
-                      >，已用于 {{ r.c.domain_count }} 个域名</template
-                    >
-                  </span>
+                  <span class="sc-muted sc-small">{{ contactNote(r) }}</span>
                 </span>
               </label>
             </div>
             <RouterLink class="sc-small ca-link" to="/domain/contacts/new">
-              新建信息模板
+              {{ t('新建信息模板') }}
             </RouterLink>
 
-            <div class="dm-label">DNS 服务器</div>
+            <div class="dm-label">{{ t('DNS 服务器') }}</div>
             <div class="dm-radios">
               <label class="dm-radio" :class="{ on: dnsMode === 'default' }">
                 <input
@@ -1021,10 +1075,11 @@ onMounted(() => {
                   value="default"
                 />
                 <span>
-                  <b>注册商默认 DNS</b><br />
-                  <span class="sc-muted sc-small"
-                    >注册后可在域名详情里修改</span
-                  >
+                  <b>{{ t('注册商默认 DNS') }}</b
+                  ><br />
+                  <span class="sc-muted sc-small">{{
+                    t('注册后可在域名详情里修改')
+                  }}</span>
                 </span>
               </label>
               <label class="dm-radio" :class="{ on: dnsMode === 'custom' }">
@@ -1035,26 +1090,27 @@ onMounted(() => {
                   value="custom"
                 />
                 <span>
-                  <b>自定义</b><br />
-                  <span class="sc-muted sc-small"
-                    >填 2 到 8 个 DNS 服务器地址</span
-                  >
+                  <b>{{ t('自定义') }}</b
+                  ><br />
+                  <span class="sc-muted sc-small">{{
+                    t('填 2 到 8 个 DNS 服务器地址')
+                  }}</span>
                 </span>
               </label>
             </div>
             <textarea
               v-if="dnsMode === 'custom'"
               v-model="nsText"
-              aria-label="DNS 服务器"
+              :aria-label="t('DNS 服务器')"
               class="dm-area ca-ns"
-              placeholder="一行一个，如&#10;ns1.example.com&#10;ns2.example.com"
+              :placeholder="nsPlaceholder"
               rows="3"
               spellcheck="false"
             ></textarea>
 
             <label class="dm-check">
               <input v-model="autoRenew" type="checkbox" />
-              到期前自动续费 1 年，从余额扣款
+              {{ t('到期前自动续费 1 年，从余额扣款') }}
             </label>
             <p v-if="domainError" class="dm-note dm-note--bad ca-dom-err">
               {{ domainError }}
@@ -1065,18 +1121,24 @@ onMounted(() => {
         <!-- 企业邮箱设置：这一单的邮箱共用一份。「开通后不退款」在这里说清楚 -->
         <section v-if="hasMail" ref="mailBox" class="sc-card ca-dom">
           <h2 class="dm-h2">
-            企业邮箱设置 <small>这一单的邮箱共用一份</small>
+            {{ t('企业邮箱设置') }}
+            <small>{{ t('这一单的邮箱共用一份') }}</small>
           </h2>
           <div class="dm-pad">
             <p v-if="mailNotice" class="dm-note dm-note--warn ca-dom-note">
-              <b class="ca-strong">开通后不退款。</b>{{ mailNotice }}
+              <b class="ca-strong">{{ t('开通后不退款。') }}</b
+              >{{ mailNotice }}
             </p>
             <p class="sc-muted sc-small">
-              填了域名的邮箱付款后马上开通；没填域名的付款后是「待绑定域名」，到邮箱列表里绑定域名后才开通，到期时间从开通那天算。
+              {{
+                t(
+                  '填了域名的邮箱付款后马上开通；没填域名的付款后是「待绑定域名」，到邮箱列表里绑定域名后才开通，到期时间从开通那天算。',
+                )
+              }}
             </p>
             <label v-if="!guest" class="dm-check">
               <input v-model="mailAutoRenew" type="checkbox" />
-              到期前自动续费 1 年，从余额扣款
+              {{ t('到期前自动续费 1 年，从余额扣款') }}
             </label>
             <p v-if="mailError" class="dm-note dm-note--bad ca-dom-err">
               {{ mailError }}
@@ -1086,33 +1148,40 @@ onMounted(() => {
       </div>
 
       <aside class="sc-card ca-sum">
-        <h2>结算</h2>
+        <h2>{{ t('结算') }}</h2>
         <div class="ca-total">
           <div class="ca-kv">
-            <span>商品合计</span><b>¥{{ money(total) }}</b>
+            <span>{{ t('商品合计') }}</span
+            ><b>¥{{ money(total) }}</b>
           </div>
           <div
             v-if="hasDomain && (lines.length > 0 || hasMail)"
             class="ca-kv ca-sub"
           >
-            <span>其中域名 {{ domains.length }} 个</span
+            <span>{{ t('其中域名 {n} 个', { n: domains.length }) }}</span
             ><span>¥{{ money(domainTotal) }}</span>
           </div>
           <div
             v-if="hasMail && (lines.length > 0 || hasDomain)"
             class="ca-kv ca-sub"
           >
-            <span>其中企业邮箱 {{ mails.length }} 个</span
+            <span>{{ t('其中企业邮箱 {n} 个', { n: mails.length }) }}</span
             ><span>¥{{ money(mailTotal) }}</span>
           </div>
           <template v-if="guest">
             <p class="ca-hint">
-              现在是访客价。登录后按{{
-                editionHas('membership') ? '你的会员等级' : '你的账号'
-              }}重新计价，有优惠券也在登录后填。
+              {{
+                editionHas('membership')
+                  ? t(
+                      '现在是访客价。登录后按你的会员等级重新计价，有优惠券也在登录后填。',
+                    )
+                  : t(
+                      '现在是访客价。登录后按你的账号重新计价，有优惠券也在登录后填。',
+                    )
+              }}
             </p>
             <p v-if="hasDomain" class="ca-hint">
-              域名的持有人和 DNS 在登录后结算时选。
+              {{ t('域名的持有人和 DNS 在登录后结算时选。') }}
             </p>
             <button
               class="sc-btn sc-btn--pri ca-submit"
@@ -1120,47 +1189,51 @@ onMounted(() => {
               type="button"
               @click="submit"
             >
-              登录后结算
+              {{ t('登录后结算') }}
             </button>
             <p class="ca-hint">
-              还没有账号？<RouterLink
-                class="ca-reg"
-                :to="loginLocation('/cart', true)"
-                >注册一个</RouterLink
-              >，车里的商品会保留。
+              {{ t('还没有账号？')
+              }}<RouterLink class="ca-reg" :to="loginLocation('/cart', true)">{{
+                t('注册一个')
+              }}</RouterLink
+              >{{ t('，车里的商品会保留。') }}
             </p>
           </template>
           <template v-else>
             <label class="ca-coupon">
-              <span>优惠券码</span>
+              <span>{{ t('优惠券码') }}</span>
               <input
                 v-model="coupon"
                 autocomplete="off"
-                placeholder="有券码就填，没有留空"
+                :placeholder="t('有券码就填，没有留空')"
               />
             </label>
             <p class="ca-hint">
-              券的抵扣在提交订单时计算，应付金额以下一步为准。<template
-                v-if="hasDomain"
-                >优惠券一般不抵扣域名，除非券上写明适用于域名。</template
-              ><template v-if="hasMail"
-                >企业邮箱也一样，券上写明适用于企业邮箱才抵扣。</template
-              >
+              {{ t('券的抵扣在提交订单时计算，应付金额以下一步为准。')
+              }}<template v-if="hasDomain">{{
+                t('优惠券一般不抵扣域名，除非券上写明适用于域名。')
+              }}</template
+              ><template v-if="hasMail">{{
+                t('企业邮箱也一样，券上写明适用于企业邮箱才抵扣。')
+              }}</template>
             </p>
             <div class="ca-kv ca-pay">
-              <span>应付（未用券）</span><b>¥{{ money(total) }}</b>
+              <span>{{ t('应付（未用券）') }}</span
+              ><b>¥{{ money(total) }}</b>
             </div>
             <label class="ca-agree">
               <input v-model="agree" type="checkbox" />
               <span>
-                我已阅读并同意《服务协议》<template v-if="hasDomain"
-                  >；域名注册成功后不可退款</template
-                >
+                {{
+                  hasDomain
+                    ? t('我已阅读并同意《服务协议》；域名注册成功后不可退款')
+                    : t('我已阅读并同意《服务协议》')
+                }}
               </span>
             </label>
             <label v-if="hasMail" class="ca-agree ca-agree-2">
               <input v-model="agreeMail" type="checkbox" />
-              <span>我已了解：企业邮箱开通后不退款</span>
+              <span>{{ t('我已了解：企业邮箱开通后不退款') }}</span>
             </label>
             <button
               class="sc-btn sc-btn--pri ca-submit"
@@ -1168,13 +1241,16 @@ onMounted(() => {
               type="button"
               @click="submit"
             >
-              提交订单
+              {{ t('提交订单') }}
             </button>
             <p class="ca-hint">
-              余额 ¥{{ money(balance)
-              }}<template v-if="balance < Number(total)"
-                >，不够的部分下一步可以在线支付</template
-              >。
+              {{
+                balance < Number(total)
+                  ? t('余额 ¥{balance}，不够的部分下一步可以在线支付。', {
+                      balance: money(balance),
+                    })
+                  : t('余额 ¥{balance}。', { balance: money(balance) })
+              }}
             </p>
           </template>
         </div>
@@ -1205,11 +1281,12 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 4px 14px;
   align-items: center;
-  padding: 10px 14px;
+  padding: 8px 12px;
   margin: 16px 16px 0;
-  font-size: 13px;
-  background: hsl(var(--primary) / 7%);
-  border-radius: 6px;
+  line-height: 22px;
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ca-left + .ca-body {
@@ -1224,20 +1301,20 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   align-items: baseline;
-  padding: 14px 16px;
+  padding: 14px 24px;
   background: hsl(var(--card));
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .ca-head h1 {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .ca-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 12px;
+  gap: 16px;
   align-items: start;
   min-height: 200px;
   padding: 16px;
@@ -1248,21 +1325,21 @@ onMounted(() => {
   grid-template-columns: 1fr 110px 130px 120px 40px;
   gap: 12px;
   align-items: center;
-  padding: 14px 16px;
+  padding: 16px 24px;
 }
 
 .ca-th {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  font-size: 12px;
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted) / 45%);
-  border-bottom: 1px solid hsl(var(--border));
-  border-radius: 8px 8px 0 0;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  font-weight: 600;
+  color: var(--sc-text, inherit);
+  background: var(--sc-fill, #fafafa);
+  border-bottom: 1px solid var(--sc-split, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px) var(--sc-radius, 2px) 0 0;
 }
 
 .ca-line {
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .ca-th + .ca-line {
@@ -1285,7 +1362,7 @@ onMounted(() => {
 
 .ca-act {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .ca-place {
@@ -1294,7 +1371,7 @@ onMounted(() => {
 
 .ca-why {
   margin-top: 2px;
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 /* 不能买的行整体变淡，原因和「换线路」要看得清 */
@@ -1304,12 +1381,13 @@ onMounted(() => {
 }
 
 .ca-route-err {
-  padding: 10px 14px;
-  margin: 0 0 12px;
-  font-size: 13px;
-  color: #b4540a;
-  background: #fdf0e1;
-  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0;
+  line-height: 22px;
+  color: var(--sc-text, inherit);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ca-act a {
@@ -1323,15 +1401,15 @@ onMounted(() => {
 .ca-stepper {
   display: inline-flex;
   overflow: hidden;
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ca-stepper button {
   width: 30px;
   height: 30px;
   cursor: pointer;
-  background: hsl(var(--muted) / 45%);
+  background: var(--sc-fill, #fafafa);
   border: 0;
 }
 
@@ -1348,8 +1426,8 @@ onMounted(() => {
   outline: 0;
   background: hsl(var(--card));
   border: 0;
-  border-right: 1px solid hsl(var(--border));
-  border-left: 1px solid hsl(var(--border));
+  border-right: 1px solid var(--sc-line, hsl(var(--border)));
+  border-left: 1px solid var(--sc-line, hsl(var(--border)));
 }
 
 .ca-x {
@@ -1363,7 +1441,7 @@ onMounted(() => {
 }
 
 .ca-x:hover {
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .ca-empty {
@@ -1396,7 +1474,7 @@ onMounted(() => {
 /* 左边一列：商品清单，下面是域名设置 */
 .ca-main {
   display: grid;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -1434,12 +1512,13 @@ onMounted(() => {
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ca-mail-edit input:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .ca-mail-edit .fm-err {
@@ -1462,7 +1541,7 @@ onMounted(() => {
 
 .ca-agree-2 {
   margin-top: -4px;
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .ca-sub {
@@ -1477,13 +1556,13 @@ onMounted(() => {
 }
 
 .ca-sum h2 {
-  padding: 14px 16px 0;
-  font-size: 14px;
+  padding: 16px 24px 0;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .ca-total {
-  padding: 6px 16px 16px;
+  padding: 8px 24px 24px;
 }
 
 .ca-kv {
@@ -1491,7 +1570,7 @@ onMounted(() => {
   align-items: baseline;
   justify-content: space-between;
   padding: 8px 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ca-kv b {
@@ -1500,18 +1579,18 @@ onMounted(() => {
 
 .ca-pay {
   margin-top: 6px;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split, hsl(var(--border)));
 }
 
 .ca-pay b {
   font-size: 22px;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .ca-coupon {
   display: block;
   padding-top: 4px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .ca-coupon span {
@@ -1523,16 +1602,17 @@ onMounted(() => {
 .ca-coupon input {
   width: 100%;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 11px;
   color: inherit;
   outline: 0;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 .ca-coupon input:focus {
   border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 12%);
 }
 
 .ca-hint {
@@ -1608,6 +1688,89 @@ onMounted(() => {
 
   .ca-line--mail > :nth-child(5) {
     grid-column: auto;
+  }
+}
+
+@media (width <= 640px) {
+  .ca-head {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 12px 16px;
+  }
+
+  .ca-left {
+    margin: 8px 8px 0;
+  }
+
+  .ca-body {
+    gap: 12px;
+    padding: 8px;
+  }
+
+  .ca-main {
+    gap: 12px;
+  }
+
+  .ca-cols {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px 12px;
+    padding: 12px 16px;
+  }
+
+  .ca-th {
+    display: none;
+  }
+
+  /* 手机上每一行：说明占一整行，下面一行放时长 / 数量、小计和删除 */
+  .ca-line > :nth-child(1) {
+    grid-column: 1 / -1;
+  }
+
+  /* 时长在窄屏上原来是藏起来的：手机上单独占一行，看得到买的是多久 */
+  .ca-line > :nth-child(2) {
+    display: block;
+    grid-column: 1 / -1;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .ca-line > :nth-child(3) {
+    grid-column: 1;
+  }
+
+  .ca-line > :nth-child(4) {
+    grid-column: 2;
+  }
+
+  .ca-line > :nth-child(5) {
+    grid-column: 3;
+  }
+
+  .ca-line--dom > :nth-child(2) {
+    grid-column: 1;
+  }
+
+  .ca-line--mail {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+
+  .ca-line--mail > :nth-child(2),
+  .ca-line--mail > :nth-child(3),
+  .ca-line--mail > :nth-child(4),
+  .ca-line--mail > :nth-child(5) {
+    grid-column: auto;
+  }
+
+  .ca-sum h2 {
+    padding: 14px 16px 0;
+  }
+
+  .ca-total {
+    padding: 6px 16px 16px;
+  }
+
+  .ca-empty .sc-btn {
+    margin-right: 4px;
+    margin-left: 4px;
   }
 }
 </style>

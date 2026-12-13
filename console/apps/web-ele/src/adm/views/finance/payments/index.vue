@@ -35,8 +35,10 @@
           </el-space>
         </template>
         <template #ref="{ row }">
-          <span v-if="row.order_no">订单 {{ row.order_no }}</span>
-          <span v-else-if="row.invoice_no">账单 {{ row.invoice_no }}</span>
+          <span v-if="row.order_no">{{ $t('单据:订单') }} {{ row.order_no }}</span>
+          <span v-else-if="row.invoice_no"
+            >{{ $t('账单') }} {{ row.invoice_no }}</span
+          >
           <span v-else style="color: var(--el-text-color-placeholder)">-</span>
         </template>
         <template #status="{ row }">
@@ -155,7 +157,7 @@
   const methodKey = (row: any): string =>
     row.pay_method || row.payment_method || '';
   const methodOf = (row: any) =>
-    PAY_METHOD[methodKey(row)] || methodKey(row) || '-';
+    t(PAY_METHOD[methodKey(row)] || '') || methodKey(row) || '-';
   const isManual = (row: any) => MANUAL_METHODS.includes(methodKey(row));
   /**
    * 用户上传的付款凭证。凭证在库里确实存放于 callback_data.voucher_url，

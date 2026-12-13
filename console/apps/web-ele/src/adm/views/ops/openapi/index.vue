@@ -57,17 +57,21 @@
         <el-table-column :label="$t('风控')" min-width="230">
           <template #default="{ row }">
             <div class="oa-limits">
-              <span>频率 {{ row.rate_limit || '默认300' }}/分</span>
+              <span>{{
+                $t('频率 {v1}/分', {
+                  v1: row.rate_limit || $t('默认300')
+                })
+              }}</span>
               <span
-                >商品
+                >{{ $t('商品') }}
                 {{
                   row.product_scope?.length
                     ? row.product_scope.join(',')
-                    : '不限'
+                    : $t('不限')
                 }}</span
               >
-              <span>单笔 {{ amt(row.max_order_amount) }}</span>
-              <span>单日 {{ amt(row.daily_amount_limit) }}</span>
+              <span>{{ $t('单笔') }} {{ amt(row.max_order_amount) }}</span>
+              <span>{{ $t('单日') }} {{ amt(row.daily_amount_limit) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -83,7 +87,7 @@
           <template #default="{ row }">
             {{ curSymbol }}{{ Number(row.today_amount || 0).toFixed(2) }}
             <kit-text type="placeholder" size="xs"
-              >{{ row.today_orders }} 单</kit-text
+              >{{ $t('{v1} 单', { v1: row.today_orders }) }}</kit-text
             >
           </template>
         </el-table-column>
@@ -94,7 +98,11 @@
         >
           <template #default="{ row }">{{ row.last_used_at || '-' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('操作')" width="170" align="center">
+        <el-table-column
+          :label="$t('操作')"
+          :width="locale === 'en' ? 250 : 170"
+          align="center"
+          :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <el-link
               type="primary"
@@ -120,7 +128,7 @@
                   :type="row.status === 1 ? 'danger' : 'success'"
                   :underline="false"
                 >
-                  {{ row.status === 1 ? t('停用') : t('启用') }}
+                  {{ row.status === 1 ? t('按钮:停用') : t('按钮:启用') }}
                 </el-link>
               </template>
             </el-popconfirm>
@@ -232,7 +240,8 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('操作')" width="100" align="center">
+        <el-table-column :label="$t('操作')" width="100" align="center"
+          :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <el-popconfirm
               v-if="row.status === 1"
@@ -349,7 +358,9 @@
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   loadCurrencies();
   import { ref, reactive, onMounted } from 'vue';
+  import { useMediaQuery } from '@vueuse/core';
   import { useI18n } from '#/admin/kit';
+  import { locale } from '#/admin/kit/i18n';
   import { KitMessage } from '#/admin/kit';
   import {
     listOpenApiKeys,
@@ -367,15 +378,17 @@
 
   const { t } = useI18n();
 
+  // 操作列在电脑上固定在右边（表格比卡片宽时不会被挤出去看不见）；手机上不固定，免得占掉半屏
+  const narrow = useMediaQuery('(max-width: 768px)');
   const tab = ref('keys');
   const tabItems = [
-    { name: 'keys', label: '密钥与调用' },
-    { name: 'statements', label: '月结对账单' }
+    { name: 'keys', label: t('密钥与调用') },
+    { name: 'statements', label: t('月结对账单') }
   ];
 
   /** 0 在这些字段里表示"不限制"，直接显示 0 会被读成"额度为零" */
   const amt = (v: any) =>
-    Number(v) > 0 ? `${curSymbol.value}${Number(v).toFixed(2)}` : '不限';
+    Number(v) > 0 ? `${curSymbol.value}${Number(v).toFixed(2)}` : t('不限');
   const money = (v: any) => `${curSymbol.value}${Number(v || 0).toFixed(2)}`;
 
   // ---- 密钥 ----

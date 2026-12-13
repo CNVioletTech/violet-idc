@@ -60,7 +60,7 @@
             justify-content: space-between;
           "
         >
-          <span>在线用户（{{ online.count }}）</span>
+          <span>{{ $t('在线用户（{v1}）', { v1: online.count }) }}</span>
           <el-button size="small" :loading="onlineLoading" @click="loadOnline"
             >{{ $t('刷新') }}</el-button
           >
@@ -288,6 +288,8 @@
     font-size: 18px;
     font-weight: 600;
     margin: 4px 0 2px;
+    /* 主机名这种长串没有空格：在卡片里折行，不顶出去压到旁边那张卡 */
+    overflow-wrap: anywhere;
   }
   .mon-stat-sub {
     font-size: 12px;

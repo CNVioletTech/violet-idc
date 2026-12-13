@@ -12,5 +12,9 @@ export const useUpdateStore = defineStore('adm-update', () => {
   async function refresh() {
     stale.value = false;
   }
-  return { refresh, stale };
+  /** 退出登录时外壳会调：setup 写法的仓库要自己带（见 ./user.ts 的说明） */
+  function $reset() {
+    stale.value = false;
+  }
+  return { $reset, refresh, stale };
 });

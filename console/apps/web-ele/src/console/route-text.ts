@@ -1,4 +1,8 @@
+import type { Wording } from './pay-action';
+
 import { ApiError } from '#/api/request';
+
+import { plainWording } from './pay-action';
 
 /**
  * 客户控制台里和线路有关的话（后台改造第三步一期）：购物车里不能买的原因、续费 / 升级被线路开关拦下时的提示、
@@ -61,9 +65,11 @@ const BLOCK_HINT: Record<number, string> = {
 /**
  * 续费、升级被线路开关拦下时给客户看的提示：后端的那句话（「该实例所在的线路已停止续费：线路「CN2 GIA」」）
  * 加一句说明。不是被线路拦下的返回 null，照原来的方式提示。
+ * say：怎么把说明写出来（console/pay-action.ts 的 Wording）。用户端传 t；后台不传，出来的是中文原文。
  */
 export function routeBlockOf(
   error: unknown,
+  say: Wording = plainWording,
 ): null | { code: number; hint: string; message: string } {
   const code =
     error instanceof ApiError ? error.code : Number((error as any)?.code);
@@ -71,7 +77,7 @@ export function routeBlockOf(
   if (!hint) return null;
   return {
     code,
-    hint,
+    hint: say(hint),
     message: String((error as any)?.message || ''),
   };
 }
@@ -119,6 +125,7 @@ const SWITCH_WHY: Record<number, string> = {
 export function changeBlockOf(
   error: unknown,
   assigned: boolean,
+  say: Wording = plainWording,
 ): null | { code: number; hint: string; message: string } {
   const code =
     error instanceof ApiError ? error.code : Number((error as any)?.code);
@@ -127,15 +134,19 @@ export function changeBlockOf(
   if (assigned) {
     return {
       code,
-      hint:
+      hint: say(
         BLOCK_HINT[code] ??
-        '这次改动被实例所在线路的设置拦下了。请把由线路决定的配置改回原来的值再试，或联系客服。',
+          '这次改动被实例所在线路的设置拦下了。请把由线路决定的配置改回原来的值再试，或联系客服。',
+      ),
       message,
     };
   }
   return {
     code,
-    hint: `这台实例是在商品启用线路之前买的，还没有归到线路上。把线路这类由线路决定的配置改成新的值，等于换到另一条线路，要按新购来判断：${SWITCH_WHY[code]}。请把这一项改回原来的值，其余配置可以照常调整；确实要换线路请联系客服。`,
+    hint: say(
+      '这台实例是在商品启用线路之前买的，还没有归到线路上。把线路这类由线路决定的配置改成新的值，等于换到另一条线路，要按新购来判断：{why}。请把这一项改回原来的值，其余配置可以照常调整；确实要换线路请联系客服。',
+      { why: say(SWITCH_WHY[code] ?? '') },
+    ),
     message,
   };
 }

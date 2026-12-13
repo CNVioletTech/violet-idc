@@ -14,6 +14,7 @@ import { getDomainOrder } from '#/api/domain';
 import { getMailOrder } from '#/api/mail';
 import { requestClient } from '#/api/request';
 import { getProduct, listPayMethods, money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import {
   groupIconUrl,
   iconUrl,
@@ -107,45 +108,48 @@ const phase = computed<Phase>(() => {
   return 'done';
 });
 
+/** 订单里只有域名、企业邮箱（没有实例）时横幅上的标题 */
+function extTitle() {
+  if (domainCount.value > 0 && mailCount.value > 0)
+    return t('付款成功，域名和企业邮箱正在处理');
+  if (domainCount.value > 0) return t('付款成功，域名正在提交注册商');
+  return mail.value.creates > 0 && mail.value.noDomain === mail.value.creates
+    ? t('付款成功，邮箱等你绑定域名')
+    : t('付款成功，企业邮箱正在处理');
+}
+
 const title = computed(() => {
   switch (phase.value) {
     case 'closed': {
-      return order.value?.status === 3 ? '这张订单已退款' : '这张订单已关闭';
+      return order.value?.status === 3
+        ? t('这张订单已退款')
+        : t('这张订单已关闭');
     }
     case 'failed': {
-      return suspended.value ? '付款成功，需要工作人员处理' : '没有开通成功';
+      return suspended.value
+        ? t('付款成功，需要工作人员处理')
+        : t('没有开通成功');
     }
     case 'paying': {
-      return '正在确认付款结果';
+      return t('正在确认付款结果');
     }
     case 'slow': {
-      return '付款成功，开通比平常慢一些';
+      return t('付款成功，开通比平常慢一些');
     }
     case 'working': {
       if (ready.value.length > 0 && pending.value.length > 0)
-        return `付款成功，已开好 ${ready.value.length} 台，还有 ${pending.value.length} 台在开通`;
-      if (hasExt.value && instances.value.length === 0)
-        return domainCount.value > 0 && mailCount.value > 0
-          ? '付款成功，域名和企业邮箱正在处理'
-          : domainCount.value > 0
-            ? '付款成功，域名正在提交注册商'
-            : mail.value.creates > 0 &&
-                mail.value.noDomain === mail.value.creates
-              ? '付款成功，邮箱等你绑定域名'
-              : '付款成功，企业邮箱正在处理';
-      return '付款成功，正在为你开通';
+        return t('付款成功，已开好 {ready} 台，还有 {pending} 台在开通', {
+          pending: pending.value.length,
+          ready: ready.value.length,
+        });
+      if (hasExt.value && instances.value.length === 0) return extTitle();
+      return t('付款成功，正在为你开通');
     }
     default: {
-      if (instances.value.length === 0 && hasExt.value)
-        return domainCount.value > 0 && mailCount.value > 0
-          ? '付款成功，域名和企业邮箱正在处理'
-          : domainCount.value > 0
-            ? '付款成功，域名正在提交注册商'
-            : mail.value.creates > 0 &&
-                mail.value.noDomain === mail.value.creates
-              ? '付款成功，邮箱等你绑定域名'
-              : '付款成功，企业邮箱正在处理';
-      return instances.value.length > 0 ? '开通完成，可以开始用了' : '付款成功';
+      if (instances.value.length === 0 && hasExt.value) return extTitle();
+      return instances.value.length > 0
+        ? t('开通完成，可以开始用了')
+        : t('付款成功');
     }
   }
 });
@@ -179,8 +183,8 @@ const listLink = computed(() =>
 );
 const listText = computed(() =>
   onlyLine.value
-    ? `「${onlyLine.value.title} › ${onlyLine.value.items.find((i) => i.page === 'instances')?.title ?? '实例'}」`
-    : '实例列表',
+    ? `「${t(onlyLine.value.title)} › ${t(onlyLine.value.items.find((i) => i.page === 'instances')?.title ?? '实例')}」`
+    : t('实例列表'),
 );
 
 /* ---------- 三步进度 ---------- */
@@ -189,16 +193,16 @@ const steps = computed(() => {
   const n = instances.value.length;
   const middle =
     p === 'slow'
-      ? '开通中（已等 3 分钟）'
+      ? t('开通中（已等 3 分钟）')
       : p === 'working' && n > 1 && ready.value.length > 0
-        ? `开通中 ${ready.value.length} / ${n}`
+        ? t('开通中 {ready} / {n}', { n, ready: ready.value.length })
         : hasExt.value && n === 0
-          ? '处理中'
-          : '开通中';
+          ? t('处理中')
+          : t('开通中');
   return [
     {
       state: p === 'paying' ? 'now' : 'done',
-      text: p === 'paying' ? '确认付款' : '已付款',
+      text: p === 'paying' ? t('确认付款') : t('已付款'),
     },
     {
       state:
@@ -212,11 +216,15 @@ const steps = computed(() => {
                 ? ''
                 : 'now',
       text:
-        p === 'failed' ? (suspended.value ? '待人工处理' : '开通失败') : middle,
+        p === 'failed'
+          ? suspended.value
+            ? t('待人工处理')
+            : t('开通失败')
+          : middle,
     },
     {
       state: p === 'done' ? 'done' : '',
-      text: hasExt.value && n === 0 ? '完成' : '已开通',
+      text: hasExt.value && n === 0 ? t('完成') : t('已开通'),
     },
   ];
 });
@@ -225,14 +233,16 @@ const steps = computed(() => {
 const CYCLE_TEXT = CYCLE;
 
 /** 规格快照里的一个值翻成给人看的：下拉的取选项名（系统去掉重复的族名），数值带单位；翻不出返回空串 */
-function chipValue(t: SpecTemplate, raw: unknown): string {
-  if (t.options?.length) {
-    const label = t.options.find((o) => String(o.value) === String(raw))?.label;
+function chipValue(tpl: SpecTemplate, raw: unknown): string {
+  if (tpl.options?.length) {
+    const label = tpl.options.find(
+      (o) => String(o.value) === String(raw),
+    )?.label;
     if (!label) return '';
-    return isOsSpec(t) ? osFamily(label).version : label;
+    return isOsSpec(tpl) ? osFamily(label).version : label;
   }
   if (typeof raw === 'number' || /^\d+(?:\.\d+)?$/.test(String(raw)))
-    return `${String(raw)}${t.unit ? ` ${t.unit}` : ''}`;
+    return `${String(raw)}${tpl.unit ? ` ${tpl.unit}` : ''}`;
   return '';
 }
 
@@ -241,41 +251,41 @@ function chipsOf(it: OrderInstance) {
   const specs = it.specs ?? {};
   const tpls = templates.value.get(it.product_id ?? 0) ?? [];
   const out: Array<{ k: string; v: string }> = [];
-  for (const t of tpls) {
-    const raw = specs[t.code];
+  for (const tpl of tpls) {
+    const raw = specs[tpl.code];
     if (raw === undefined || raw === null || raw === '') continue;
-    const v = chipValue(t, raw);
-    if (v) out.push({ k: t.name, v });
+    const v = chipValue(tpl, raw);
+    if (v) out.push({ k: tpl.name, v });
   }
   if (out.length === 0) {
     const sum = specSummary(specs);
     const more = specDetail(specs);
-    if (sum) out.push({ k: '配置', v: sum });
-    if (more) out.push({ k: '磁盘 / 带宽', v: more });
+    if (sum) out.push({ k: t('配置'), v: sum });
+    if (more) out.push({ k: t('磁盘 / 带宽'), v: more });
   }
   if (it.route_name) {
     // 勾了线路的商品（第三步一期）：地域、可用区、线路排在最前面，不被规格挤掉
     const place = [
-      ...(it.region_name ? [{ k: '地域', v: it.region_name }] : []),
+      ...(it.region_name ? [{ k: t('地域'), v: it.region_name }] : []),
       ...(it.domain_name && it.domain_name !== it.region_name
-        ? [{ k: '可用区', v: it.domain_name }]
+        ? [{ k: t('可用区'), v: it.domain_name }]
         : []),
-      { k: '线路', v: it.route_name },
+      { k: t('线路'), v: it.route_name },
     ];
     return [...place, ...out].slice(0, 8);
   }
-  if (it.domain_name) out.push({ k: '地域', v: it.domain_name });
+  if (it.domain_name) out.push({ k: t('地域'), v: it.domain_name });
   return out.slice(0, 8);
 }
 
 function metaOf(it: OrderInstance) {
   const parts: string[] = [];
   const line = lineByKey(it.product_line);
-  if (line) parts.push(line.title);
+  if (line) parts.push(t(line.title));
   if (it.billing_cycle && CYCLE_TEXT[it.billing_cycle])
-    parts.push(CYCLE_TEXT[it.billing_cycle]!);
+    parts.push(t(CYCLE_TEXT[it.billing_cycle]!));
   if (it.status !== 0 && it.expire_at)
-    parts.push(`到期 ${fmtDate(it.expire_at)}`);
+    parts.push(t('到期 {date}', { date: fmtDate(it.expire_at) }));
   return parts.join(' · ');
 }
 
@@ -298,8 +308,8 @@ const loginPath = (it: OrderInstance) => `${openPath(it)}?login=1`;
 function copy(text: string) {
   navigator.clipboard
     ?.writeText(text)
-    .then(() => ElMessage.success(`已复制 ${text}`))
-    .catch(() => ElMessage.warning('复制失败，请手动选择复制'));
+    .then(() => ElMessage.success(t('已复制 {text}', { text })))
+    .catch(() => ElMessage.warning(t('复制失败，请手动选择复制')));
 }
 
 /* ---------- 取数 ---------- */
@@ -385,7 +395,7 @@ async function loadPayTitle() {
   const via = String(route.query.via ?? '');
   if (!via) return;
   if (via === 'balance') {
-    payTitle.value = '余额支付';
+    payTitle.value = t('余额支付');
     return;
   }
   try {
@@ -409,28 +419,38 @@ function findHelp() {
 const tip = computed(() => {
   switch (phase.value) {
     case 'closed': {
-      return '这张订单不会再开通。有疑问可以提交工单。';
+      return t('这张订单不会再开通。有疑问可以提交工单。');
     }
     case 'failed': {
       return suspended.value
-        ? '上游暂时开不出来，已经交给工作人员处理，我们会尽快联系你。'
-        : '没开通成功的部分款项会自动退回余额，可以在收支明细里查看。';
+        ? t('上游暂时开不出来，已经交给工作人员处理，我们会尽快联系你。')
+        : t('没开通成功的部分款项会自动退回余额，可以在收支明细里查看。');
     }
     case 'paying': {
       return polls.value >= PAY_WAIT_MAX
-        ? '还没收到支付渠道的付款结果。如果已经付过，稍等几分钟再刷新；没付的话可以回收银台继续付款。'
-        : '支付渠道正在通知付款结果，一般几秒钟就好，这个页面会自己刷新。';
+        ? t(
+            '还没收到支付渠道的付款结果。如果已经付过，稍等几分钟再刷新；没付的话可以回收银台继续付款。',
+          )
+        : t('支付渠道正在通知付款结果，一般几秒钟就好，这个页面会自己刷新。');
     }
     case 'slow': {
-      return `不用一直等在这里：开好以后会发站内信通知你，在${listText.value}里也能看到。超过 30 分钟还没开好，可以提交工单。`;
+      return t(
+        '不用一直等在这里：开好以后会发站内信通知你，在{list}里也能看到。超过 30 分钟还没开好，可以提交工单。',
+        { list: listText.value },
+      );
     }
     case 'working': {
       if (hasExt.value && instances.value.length === 0) return '';
-      return `一般 1–3 分钟开好。这个页面会自己刷新，也可以先离开，开好以后在${listText.value}里能看到。`;
+      return t(
+        '一般 1–3 分钟开好。这个页面会自己刷新，也可以先离开，开好以后在{list}里能看到。',
+        { list: listText.value },
+      );
     }
     default: {
       return instances.value.some((i) => machine(i))
-        ? '登录用户名和密码在「查看登录信息」里；也可以直接进实例，用网页远程登录。'
+        ? t(
+            '登录用户名和密码在「查看登录信息」里；也可以直接进实例，用网页远程登录。',
+          )
         : '';
     }
   }
@@ -456,14 +476,14 @@ watch(orderNo, (v, old) => {
     <template v-if="!loading && !order">
       <section class="sc-card rs-missing">
         <img :src="iconUrl('icons-promo-2')" alt="" />
-        <h1>没有找到这张订单</h1>
+        <h1>{{ t('没有找到这张订单') }}</h1>
         <p class="sc-muted">
-          订单号 <span class="sc-mono">{{ orderNo }}</span>
-          不在你的订单里，可能地址不完整。
+          {{ t('订单号') }} <span class="sc-mono">{{ orderNo }}</span>
+          {{ t('不在你的订单里，可能地址不完整。') }}
         </p>
         <div class="rs-acts">
           <RouterLink class="sc-btn sc-btn--pri" to="/billing/orders">
-            查看我的订单
+            {{ t('查看我的订单') }}
           </RouterLink>
         </div>
       </section>
@@ -476,7 +496,7 @@ watch(orderNo, (v, old) => {
           <h1>{{ title }}</h1>
           <div class="rs-meta">
             <span
-              >{{ paid ? '已付' : '应付' }}
+              >{{ paid ? t('已付') : t('应付') }}
               <b
                 >¥{{
                   money(
@@ -489,7 +509,8 @@ watch(orderNo, (v, old) => {
             >
             <span v-if="payTitle">{{ payTitle }}</span>
             <span
-              >订单号 <span class="sc-mono">{{ order.order_no }}</span></span
+              >{{ t('订单号') }}
+              <span class="sc-mono">{{ order.order_no }}</span></span
             >
             <span v-if="order.paid_at || order.created_at">{{
               fmtDate(order.paid_at || order.created_at, true)
@@ -528,23 +549,23 @@ watch(orderNo, (v, old) => {
             {{ tip }}
           </p>
           <div v-if="phase === 'slow'" class="rs-acts">
-            <RouterLink class="sc-btn sc-btn--pri" :to="listLink"
-              >去实例列表</RouterLink
-            >
-            <RouterLink class="sc-btn" to="/support/tickets"
-              >提交工单</RouterLink
-            >
+            <RouterLink class="sc-btn sc-btn--pri" :to="listLink">{{
+              t('去实例列表')
+            }}</RouterLink>
+            <RouterLink class="sc-btn" to="/support/tickets">{{
+              t('提交工单')
+            }}</RouterLink>
             <button class="sc-btn" type="button" @click="again">
-              再查一次
+              {{ t('再查一次') }}
             </button>
           </div>
           <div v-else-if="phase === 'failed'" class="rs-acts">
-            <RouterLink class="sc-btn sc-btn--pri" to="/support/tickets"
-              >提交工单</RouterLink
-            >
-            <RouterLink class="sc-btn" :to="`/billing/orders?id=${order.id}`"
-              >查看订单</RouterLink
-            >
+            <RouterLink class="sc-btn sc-btn--pri" to="/support/tickets">{{
+              t('提交工单')
+            }}</RouterLink>
+            <RouterLink class="sc-btn" :to="`/billing/orders?id=${order.id}`">{{
+              t('查看订单')
+            }}</RouterLink>
           </div>
           <div
             v-else-if="phase === 'paying' && polls >= PAY_WAIT_MAX"
@@ -553,17 +574,17 @@ watch(orderNo, (v, old) => {
             <RouterLink
               class="sc-btn sc-btn--pri"
               :to="`/pay/${order.order_no}`"
-              >回收银台</RouterLink
+              >{{ t('回收银台') }}</RouterLink
             >
             <button class="sc-btn" type="button" @click="again">
-              再查一次
+              {{ t('再查一次') }}
             </button>
           </div>
           <div v-else-if="phase === 'closed'" class="rs-acts">
             <RouterLink
               class="sc-btn sc-btn--pri"
               :to="`/billing/orders?id=${order.id}`"
-              >查看订单</RouterLink
+              >{{ t('查看订单') }}</RouterLink
             >
           </div>
         </div>
@@ -573,8 +594,10 @@ watch(orderNo, (v, old) => {
         <div class="rs-main">
           <section v-if="instances.length > 0" class="sc-card">
             <header class="rs-head">
-              <h2>这次开通的实例</h2>
-              <span class="sc-muted sc-small">{{ instances.length }} 台</span>
+              <h2>{{ t('这次开通的实例') }}</h2>
+              <span class="sc-muted sc-small">{{
+                t('{n} 台', { n: instances.length })
+              }}</span>
             </header>
             <div class="rs-list">
               <article
@@ -595,7 +618,7 @@ watch(orderNo, (v, old) => {
                 <h3>{{ it.product_name || it.name || `#${it.id}` }}</h3>
                 <span class="rs-st">
                   <span class="sc-tag" :class="`sc-tag--${stateOf(it)}`">{{
-                    STATE_TEXT[stateOf(it)]
+                    t(STATE_TEXT[stateOf(it)])
                   }}</span>
                 </span>
                 <div class="rs-im">{{ metaOf(it) }}</div>
@@ -608,7 +631,7 @@ watch(orderNo, (v, old) => {
                 <footer class="rs-foot">
                   <div class="rs-ip">
                     <template v-if="machine(it)">
-                      <span class="sc-muted">IP 地址</span>
+                      <span class="sc-muted">{{ t('IP 地址') }}</span>
                       <template v-if="it.main_ip">
                         <span class="sc-mono rs-ipv">{{ it.main_ip }}</span>
                         <button
@@ -616,17 +639,21 @@ watch(orderNo, (v, old) => {
                           type="button"
                           @click="copy(it.main_ip!)"
                         >
-                          复制
+                          {{ t('复制') }}
                         </button>
                       </template>
                       <template v-else-if="it.status === 0">
                         <i class="rs-prog" aria-hidden="true"><i></i></i>
-                        <span class="sc-muted sc-small">开好后显示</span>
+                        <span class="sc-muted sc-small">{{
+                          t('开好后显示')
+                        }}</span>
                       </template>
-                      <span v-else class="sc-muted">未分配</span>
+                      <span v-else class="sc-muted">{{ t('未分配') }}</span>
                     </template>
-                    <span v-else-if="it.status === 0" class="sc-muted sc-small"
-                      >正在开通，开好后在实例里能看到详情</span
+                    <span
+                      v-else-if="it.status === 0"
+                      class="sc-muted sc-small"
+                      >{{ t('正在开通，开好后在实例里能看到详情') }}</span
                     >
                   </div>
                   <div class="rs-btns">
@@ -637,12 +664,12 @@ watch(orderNo, (v, old) => {
                       :aria-disabled="it.status !== 1"
                       :tabindex="it.status !== 1 ? -1 : undefined"
                       :to="loginPath(it)"
-                      >查看登录信息</RouterLink
+                      >{{ t('查看登录信息') }}</RouterLink
                     >
                     <RouterLink
                       class="sc-btn sc-btn--sm sc-btn--pri"
                       :to="openPath(it)"
-                      >进入实例</RouterLink
+                      >{{ t('进入实例') }}</RouterLink
                     >
                   </div>
                 </footer>
@@ -652,42 +679,60 @@ watch(orderNo, (v, old) => {
 
           <section v-else-if="waiting" class="sc-card rs-empty">
             <i class="rs-prog" aria-hidden="true"><i></i></i>
-            <p>正在建实例，马上就好……</p>
+            <p>{{ t('正在建实例，马上就好……') }}</p>
           </section>
 
           <section v-if="hasExt" class="sc-card">
-            <header class="rs-head"><h2>这张订单里的服务</h2></header>
+            <header class="rs-head">
+              <h2>{{ t('这张订单里的服务') }}</h2>
+            </header>
             <div class="rs-ext">
               <div v-if="domainCount > 0" class="rs-box">
                 <img :src="iconUrl('icons-product-3')" alt="" />
-                <h3>域名 · {{ domainCount }} 个</h3>
+                <h3>{{ t('域名 · {n} 个', { n: domainCount }) }}</h3>
                 <p>
-                  各自提交注册商，一般几分钟内出结果。个别没成功的只退那一个，退回余额。
+                  {{
+                    t(
+                      '各自提交注册商，一般几分钟内出结果。个别没成功的只退那一个，退回余额。',
+                    )
+                  }}
                 </p>
                 <div class="rs-acts">
                   <RouterLink
                     class="sc-btn sc-btn--sm sc-btn--pri"
                     to="/domain/tasks"
-                    >看处理进度</RouterLink
+                    >{{ t('看处理进度') }}</RouterLink
                   >
-                  <RouterLink class="sc-btn sc-btn--sm" to="/domain/list"
-                    >我的域名</RouterLink
-                  >
+                  <RouterLink class="sc-btn sc-btn--sm" to="/domain/list">{{
+                    t('我的域名')
+                  }}</RouterLink>
                 </div>
               </div>
               <div v-if="mailCount > 0" class="rs-box">
                 <img :src="iconUrl('icons-product-mail')" alt="" />
-                <h3>企业邮箱 · {{ mailCount }} 个</h3>
+                <h3>{{ t('企业邮箱 · {n} 个', { n: mailCount }) }}</h3>
                 <p v-if="mail.creates > mail.noDomain">
-                  {{ mail.creates - mail.noDomain }}
-                  个企业邮箱正在向服务商开通，一般几分钟内完成。没开通成功的自动退回余额。
+                  {{
+                    t(
+                      '{n} 个企业邮箱正在向服务商开通，一般几分钟内完成。没开通成功的自动退回余额。',
+                      { n: mail.creates - mail.noDomain },
+                    )
+                  }}
                 </p>
                 <p v-if="mail.noDomain > 0">
-                  {{ mail.noDomain }}
-                  个企业邮箱还没填域名：到邮箱列表里绑定域名后才开通，到期时间从开通那天算。
+                  {{
+                    t(
+                      '{n} 个企业邮箱还没填域名：到邮箱列表里绑定域名后才开通，到期时间从开通那天算。',
+                      { n: mail.noDomain },
+                    )
+                  }}
                 </p>
                 <p v-if="mail.changes > 0">
-                  企业邮箱的续费、加用户或升级正在提交服务商，没成功的自动退回余额。
+                  {{
+                    t(
+                      '企业邮箱的续费、加用户或升级正在提交服务商，没成功的自动退回余额。',
+                    )
+                  }}
                 </p>
                 <div class="rs-acts">
                   <RouterLink
@@ -697,17 +742,17 @@ watch(orderNo, (v, old) => {
                       path: '/mail/list',
                       query: { status: 'pending_domain' },
                     }"
-                    >去绑定域名</RouterLink
+                    >{{ t('去绑定域名') }}</RouterLink
                   >
                   <RouterLink
                     class="sc-btn sc-btn--sm"
                     :class="{ 'sc-btn--pri': mail.noDomain === 0 }"
                     to="/mail/tasks"
-                    >看处理进度</RouterLink
+                    >{{ t('看处理进度') }}</RouterLink
                   >
-                  <RouterLink class="sc-btn sc-btn--sm" to="/mail/list"
-                    >我的邮箱</RouterLink
-                  >
+                  <RouterLink class="sc-btn sc-btn--sm" to="/mail/list">{{
+                    t('我的邮箱')
+                  }}</RouterLink>
                 </div>
               </div>
             </div>
@@ -715,7 +760,9 @@ watch(orderNo, (v, old) => {
         </div>
 
         <aside class="sc-card rs-next">
-          <header class="rs-head"><h2>接下来</h2></header>
+          <header class="rs-head">
+            <h2>{{ t('接下来') }}</h2>
+          </header>
           <RouterLink
             v-if="instances.length > 0"
             class="rs-row"
@@ -723,38 +770,42 @@ watch(orderNo, (v, old) => {
           >
             <img :src="iconUrl('icons-promo-6')" alt="" />
             <div>
-              <b>开启自动续费</b>
-              <span class="sc-muted sc-small"
-                >到期前自动从余额扣款，不怕忘了续费</span
-              >
+              <b>{{ t('开启自动续费') }}</b>
+              <span class="sc-muted sc-small">{{
+                t('到期前自动从余额扣款，不怕忘了续费')
+              }}</span>
             </div>
-            <span class="rs-go">去开启</span>
+            <span class="rs-go">{{ t('去开启') }}</span>
           </RouterLink>
           <RouterLink v-if="!me.phone" class="rs-row" to="/account/security">
             <img :src="iconUrl('icons-feature-6')" alt="" />
             <div>
-              <b>绑定手机</b>
-              <span class="sc-muted sc-small">到期前用短信提醒你</span>
+              <b>{{ t('绑定手机号') }}</b>
+              <span class="sc-muted sc-small">{{
+                t('到期前用短信提醒你')
+              }}</span>
             </div>
-            <span class="rs-go">去绑定</span>
+            <span class="rs-go">{{ t('去绑定') }}</span>
           </RouterLink>
           <RouterLink v-if="helpPath" class="rs-row" :to="helpPath">
             <img :src="iconUrl('icons-feature-4')" alt="" />
             <div>
-              <b>帮助文档</b>
+              <b>{{ t('帮助文档') }}</b>
               <span class="sc-muted sc-small">{{
                 instances.length > 0
-                  ? '怎么远程登录、重装系统、开防火墙'
-                  : '常见问题和使用说明'
+                  ? t('怎么远程登录、重装系统、开防火墙')
+                  : t('常见问题和使用说明')
               }}</span>
             </div>
-            <span class="rs-go">查看</span>
+            <span class="rs-go">{{ t('查看') }}</span>
           </RouterLink>
           <div class="rs-nfoot">
-            <RouterLink class="sc-btn" to="/buy">继续选购</RouterLink>
-            <RouterLink class="sc-btn" :to="`/billing/orders?id=${order.id}`"
-              >查看订单</RouterLink
-            >
+            <RouterLink class="sc-btn" to="/buy">{{
+              t('继续选购')
+            }}</RouterLink>
+            <RouterLink class="sc-btn" :to="`/billing/orders?id=${order.id}`">{{
+              t('查看订单')
+            }}</RouterLink>
           </div>
         </aside>
       </div>
@@ -766,7 +817,7 @@ watch(orderNo, (v, old) => {
 .rs {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-height: 320px;
   padding: 16px;
 }
@@ -777,24 +828,19 @@ watch(orderNo, (v, old) => {
   grid-template-columns: auto minmax(0, 1fr);
   gap: 28px;
   align-items: center;
-  padding: 26px 32px;
-  background: linear-gradient(105deg, hsl(var(--primary) / 7%) 0%, #fff 58%);
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  padding: 24px 32px;
+
+  /* 2026-12 换样子：白卡片，不铺渐变底；是哪种结果看标题的颜色、进度和下面的提示条 */
+  background: hsl(var(--card));
+  border-radius: var(--sc-radius);
 }
 
-.rs-hero.is-done {
-  background: linear-gradient(105deg, #ecf8f1 0%, #fff 58%);
+.rs-hero.is-done h1 {
+  color: var(--sc-ok);
 }
 
-.rs-hero.is-slow,
-.rs-hero.is-paying {
-  background: linear-gradient(105deg, #fdf5ea 0%, #fff 58%);
-}
-
-.rs-hero.is-failed,
-.rs-hero.is-closed {
-  background: linear-gradient(105deg, #fdecec 0%, #fff 58%);
+.rs-hero.is-failed h1 {
+  color: var(--sc-err);
 }
 
 .rs-hero > img {
@@ -824,22 +870,26 @@ watch(orderNo, (v, old) => {
 
 .rs-tip {
   max-width: 760px;
-  margin-top: 14px;
-  color: #4a5160;
+  margin-top: 16px;
+  line-height: 22px;
+  color: var(--sc-text-2);
 }
 
+/* 慢了、没开成：Ant Design 的 Alert（浅底 + 同色边线，字用正文色） */
 .rs-tip.is-warn {
   padding: 8px 12px;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 6px;
+  color: var(--sc-text);
+  background: #fffbe6;
+  border: 1px solid #ffe58f;
+  border-radius: var(--sc-radius);
 }
 
 .rs-tip.is-bad {
   padding: 8px 12px;
-  color: #c62f2f;
-  background: #fdecec;
-  border-radius: 6px;
+  color: var(--sc-text);
+  background: var(--sc-err-bg);
+  border: 1px solid var(--sc-err-bd);
+  border-radius: var(--sc-radius);
 }
 
 .rs-acts {
@@ -863,7 +913,7 @@ watch(orderNo, (v, old) => {
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
@@ -878,7 +928,7 @@ watch(orderNo, (v, old) => {
   font-style: normal;
   font-weight: 600;
   background: #fff;
-  border: 2px solid hsl(var(--border));
+  border: 2px solid var(--sc-line);
   border-radius: 50%;
 }
 
@@ -888,8 +938,8 @@ watch(orderNo, (v, old) => {
 
 .rs-step.is-done .rs-dot {
   color: #fff;
-  background: #18794e;
-  border-color: #18794e;
+  background: #52c41a;
+  border-color: #52c41a;
 }
 
 .rs-step.is-now {
@@ -905,24 +955,24 @@ watch(orderNo, (v, old) => {
 
 .rs-step.is-late {
   font-weight: 600;
-  color: #b4540a;
+  color: var(--sc-warn);
 }
 
 .rs-step.is-late .rs-dot {
-  border-color: #b4540a;
+  border-color: var(--sc-warn);
   border-top-color: transparent;
   animation: rs-spin 1.6s linear infinite;
 }
 
 .rs-step.is-bad {
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err);
 }
 
 .rs-step.is-bad .rs-dot {
   color: #fff;
-  background: #c62f2f;
-  border-color: #c62f2f;
+  background: #ff4d4f;
+  border-color: #ff4d4f;
 }
 
 .rs-bar {
@@ -930,11 +980,11 @@ watch(orderNo, (v, old) => {
   min-width: 28px;
   height: 2px;
   margin: 0 10px;
-  background: hsl(var(--border));
+  background: var(--sc-split);
 }
 
 .rs-bar.done {
-  background: #18794e;
+  background: #52c41a;
 }
 
 @keyframes rs-spin {
@@ -947,14 +997,14 @@ watch(orderNo, (v, old) => {
 .rs-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 12px;
+  gap: 16px;
   align-items: start;
 }
 
 .rs-main {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -962,33 +1012,33 @@ watch(orderNo, (v, old) => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 14px 16px 0;
+  padding: 16px 24px 0;
 }
 
 .rs-head h2 {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .rs-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 16px 16px;
+  gap: 12px;
+  padding: 16px 24px 24px;
 }
 
 .rs-inst {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto;
   gap: 4px 14px;
-  padding: 14px 16px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
+/* 开好了的：只换边线的颜色，不铺底色 */
 .rs-inst.is-ready {
-  background: linear-gradient(180deg, #f6fbf8, #fff 60%);
-  border-color: #bfe3cf;
+  border-color: var(--sc-ok-bd);
 }
 
 .rs-os {
@@ -1007,7 +1057,7 @@ watch(orderNo, (v, old) => {
 
 .rs-inst h3 {
   min-width: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1032,11 +1082,13 @@ watch(orderNo, (v, old) => {
 }
 
 .rs-chip {
-  padding: 3px 10px;
+  padding: 0 8px;
   font-size: 13px;
-  color: #4a5160;
-  background: #f4f5f7;
-  border-radius: 6px;
+  line-height: 22px;
+  color: var(--sc-text);
+  background: var(--sc-fill);
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
 .rs-chip b {
@@ -1054,7 +1106,7 @@ watch(orderNo, (v, old) => {
   justify-content: space-between;
   padding-top: 10px;
   margin-top: 10px;
-  border-top: 1px dashed hsl(var(--border));
+  border-top: 1px dashed var(--sc-split);
 }
 
 .rs-ip {
@@ -1084,7 +1136,7 @@ watch(orderNo, (v, old) => {
   width: 140px;
   height: 4px;
   overflow: hidden;
-  background: #eef0f4;
+  background: var(--sc-split);
   border-radius: 2px;
 }
 
@@ -1119,8 +1171,8 @@ watch(orderNo, (v, old) => {
 .rs-ext {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding: 12px 16px 16px;
+  gap: 12px;
+  padding: 16px 24px 24px;
 }
 
 .rs-box {
@@ -1128,9 +1180,9 @@ watch(orderNo, (v, old) => {
   grid-template-columns: 48px minmax(0, 1fr);
   gap: 4px 14px;
   align-content: start;
-  padding: 14px 16px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
 .rs-box > img {
@@ -1146,8 +1198,9 @@ watch(orderNo, (v, old) => {
 }
 
 .rs-box p {
-  font-size: 13px;
-  color: #4a5160;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--sc-text-2);
 }
 
 .rs-box .rs-acts {
@@ -1164,13 +1217,13 @@ watch(orderNo, (v, old) => {
   grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding: 10px 16px;
+  padding: 12px 24px;
   color: inherit;
 }
 
 .rs-row:hover {
   text-decoration: none;
-  background: #f4f5f7;
+  background: var(--sc-fill);
 }
 
 .rs-row img {
@@ -1181,20 +1234,20 @@ watch(orderNo, (v, old) => {
 
 .rs-row b {
   display: block;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .rs-go {
-  font-size: 13px;
+  font-size: 14px;
   color: hsl(var(--primary));
 }
 
 .rs-nfoot {
   display: flex;
   gap: 8px;
-  padding: 10px 16px 6px;
-  margin-top: 4px;
-  border-top: 1px solid #eef0f4;
+  padding: 16px 24px 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--sc-split);
 }
 
 .rs-nfoot .sc-btn {
@@ -1207,7 +1260,7 @@ watch(orderNo, (v, old) => {
   flex-direction: column;
   gap: 8px;
   align-items: center;
-  padding: 40px 20px;
+  padding: 48px 24px;
   text-align: center;
 }
 
@@ -1231,7 +1284,36 @@ watch(orderNo, (v, old) => {
 
 @media (width <= 900px) {
   .rs {
-    padding: 12px;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .rs-grid,
+  .rs-main {
+    gap: 8px;
+  }
+
+  .rs-head {
+    padding: 16px 16px 0;
+  }
+
+  .rs-list,
+  .rs-ext {
+    padding: 12px 16px 16px;
+  }
+
+  .rs-row {
+    padding: 12px 16px;
+  }
+
+  .rs-nfoot {
+    padding: 16px 16px 8px;
+  }
+
+  .rs-acts,
+  .rs-nfoot,
+  .rs-btns {
+    flex-wrap: wrap;
   }
 
   .rs-grid,
@@ -1261,6 +1343,7 @@ watch(orderNo, (v, old) => {
   }
 
   .rs-steps {
+    justify-content: center;
     max-width: none;
   }
 

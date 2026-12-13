@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue';
 import { ElDialog, ElMessage } from 'element-plus';
 
 import { resetMailPassword } from '#/api/mail';
+import { t } from '#/console/i18n';
 
 import { boxName, copyText, passwordError } from './shared';
 
@@ -46,11 +47,11 @@ async function submit() {
   if (mode.value === 'own') {
     const problem = passwordError(password.value);
     if (problem) {
-      error.value = problem;
+      error.value = t(problem);
       return;
     }
     if (password.value !== again.value) {
-      error.value = '两次填的密码不一样';
+      error.value = t('两次填的密码不一样');
       return;
     }
   }
@@ -66,7 +67,7 @@ async function submit() {
     if (r?.generated && r.password) {
       done.value = r;
     } else {
-      ElMessage.success('管理员密码已重置');
+      ElMessage.success(t('管理员密码已重置'));
       open.value = false;
     }
   } catch {
@@ -76,9 +77,9 @@ async function submit() {
   }
 }
 
-async function copy(text: string, what: string) {
-  if (await copyText(text)) ElMessage.success(`已复制${what}`);
-  else ElMessage.warning('复制失败，请手动选择复制');
+async function copy(text: string, done: string) {
+  if (await copyText(text)) ElMessage.success(t(done));
+  else ElMessage.warning(t('复制失败，请手动选择复制'));
 }
 
 /** 生成的密码显示着的时候不让点遮罩、按 Esc 关掉：关了就再也看不到 */
@@ -97,48 +98,56 @@ function close() {
     :close-on-click-modal="!locked"
     :close-on-press-escape="!locked"
     :show-close="!locked"
-    title="重置管理员密码"
+    :title="t('重置管理员密码')"
     width="500px"
   >
     <!-- 平台生成的密码：只显示这一次 -->
     <div v-if="done" class="mp">
       <p class="dm-note dm-note--warn">
-        新密码只显示这一次，平台不保存。请现在记下来；关掉以后看不到，只能再重置一次。
+        {{
+          t(
+            '新密码只显示这一次，平台不保存。请现在记下来；关掉以后看不到，只能再重置一次。',
+          )
+        }}
       </p>
       <div class="mp-kvs">
         <div class="dm-kv">
-          <span>管理员账号</span>
+          <span>{{ t('管理员账号') }}</span>
           <span class="mb-copy">
             <code>{{ account }}</code>
             <button
               class="sc-link"
               type="button"
-              @click="copy(account, '账号')"
+              @click="copy(account, '已复制账号')"
             >
-              复制
+              {{ t('复制') }}
             </button>
           </span>
         </div>
         <div class="dm-kv">
-          <span>新密码</span>
+          <span>{{ t('新密码') }}</span>
           <span class="mb-copy">
             <code class="mp-pass">{{ done.password }}</code>
             <button
               class="sc-link"
               type="button"
-              @click="copy(done.password!, '密码')"
+              @click="copy(done.password!, '已复制密码')"
             >
-              复制
+              {{ t('复制') }}
             </button>
           </span>
         </div>
       </div>
       <p class="dm-hint">
-        用这个账号和密码登录网页邮箱，在里面添加其他成员。登录后建议改成自己的密码。
+        {{
+          t(
+            '用这个账号和密码登录网页邮箱，在里面添加其他成员。登录后建议改成自己的密码。',
+          )
+        }}
       </p>
       <div class="dm-foot">
         <button class="sc-btn sc-btn--pri" type="button" @click="close">
-          我已记下
+          {{ t('我已记下') }}
         </button>
       </div>
     </div>
@@ -149,32 +158,42 @@ function close() {
           <span>
             <b>{{ boxName(box) }}</b>
             <span class="sc-muted sc-small">
-              管理员账号 {{ box.admin_account || '开通后才有' }}
+              {{
+                t('管理员账号 {account}', {
+                  account: box.admin_account || t('开通后才有'),
+                })
+              }}
             </span>
           </span>
         </div>
       </div>
 
-      <div class="dm-label">新密码怎么定</div>
+      <div class="dm-label">{{ t('新密码怎么定') }}</div>
       <div class="dm-radios mp-radios">
         <label class="dm-radio" :class="{ on: mode === 'auto' }">
           <input v-model="mode" name="mp-mode" type="radio" value="auto" />
           <span>
-            <b>平台生成</b><br />
-            <span class="sc-muted sc-small">随机密码，只显示一次</span>
+            <b>{{ t('平台生成') }}</b
+            ><br />
+            <span class="sc-muted sc-small">{{
+              t('随机密码，只显示一次')
+            }}</span>
           </span>
         </label>
         <label class="dm-radio" :class="{ on: mode === 'own' }">
           <input v-model="mode" name="mp-mode" type="radio" value="own" />
           <span>
-            <b>自己设</b><br />
-            <span class="sc-muted sc-small">8 到 32 位，要有字母和数字</span>
+            <b>{{ t('自己设') }}</b
+            ><br />
+            <span class="sc-muted sc-small">{{
+              t('8 到 32 位，要有字母和数字')
+            }}</span>
           </span>
         </label>
       </div>
 
       <template v-if="mode === 'own'">
-        <label class="dm-label" for="mp-pass">新密码</label>
+        <label class="dm-label" for="mp-pass">{{ t('新密码') }}</label>
         <div class="mp-row">
           <input
             id="mp-pass"
@@ -184,10 +203,10 @@ function close() {
             :type="show ? 'text' : 'password'"
           />
           <button class="sc-btn" type="button" @click="show = !show">
-            {{ show ? '隐藏' : '显示' }}
+            {{ show ? t('隐藏') : t('显示') }}
           </button>
         </div>
-        <label class="dm-label" for="mp-again">再填一次</label>
+        <label class="dm-label" for="mp-again">{{ t('再填一次') }}</label>
         <input
           id="mp-again"
           v-model="again"
@@ -197,23 +216,31 @@ function close() {
           @keyup.enter="submit"
         />
         <p class="dm-hint">
-          不能有空格和中文。服务商可能还有自己的要求，不符合时会提示。
+          {{
+            t('不能有空格和中文。服务商可能还有自己的要求，不符合时会提示。')
+          }}
         </p>
       </template>
       <p v-if="error" class="fm-err">{{ error }}</p>
       <p class="dm-hint">
-        重置后原来的管理员密码立即失效。平台不保存邮箱密码，忘了只能再重置。
+        {{
+          t(
+            '重置后原来的管理员密码立即失效。平台不保存邮箱密码，忘了只能再重置。',
+          )
+        }}
       </p>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy"
           type="button"
           @click="submit"
         >
-          {{ mode === 'auto' ? '生成新密码' : '重置密码' }}
+          {{ mode === 'auto' ? t('生成新密码') : t('重置密码') }}
         </button>
       </div>
     </div>
@@ -228,8 +255,8 @@ function close() {
 .mp-kvs {
   padding: 4px 14px;
   margin-top: 12px;
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  border: 1px solid var(--sc-split);
+  border-radius: var(--sc-radius);
 }
 
 .mp-pass {

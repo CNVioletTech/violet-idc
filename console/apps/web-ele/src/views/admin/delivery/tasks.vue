@@ -554,7 +554,7 @@ watch(
             {{ row.tenant_name || `#${row.tenant_id}` }}
           </PageLink>
           <div v-if="row.order_id" class="tk-sub">
-            {{ t('订单') }} #{{ row.order_id }}
+            {{ t('单据:订单') }} #{{ row.order_id }}
           </div>
         </template>
         <template #verb="{ row }: { row: ProvisionTask }">

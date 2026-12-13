@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue';
 import { ElDialog, ElMessage } from 'element-plus';
 
 import { setNameServers } from '#/api/domain';
+import { t } from '#/console/i18n';
 
 import { batchSummary, manageable, parseServers, serversError } from './shared';
 
@@ -49,9 +50,11 @@ async function submit() {
       mode.value,
       servers,
     );
-    const sum = batchSummary(results, '已提交修改');
+    const sum = batchSummary(results, t('已提交修改'));
     ElMessage[sum.failed > 0 ? 'warning' : 'success'](
-      `${sum.text}。生效要等注册商处理，进度看操作记录。`,
+      t('{summary}。生效要等注册商处理，进度看操作记录。', {
+        summary: sum.text,
+      }),
     );
     open.value = false;
     emit('done');
@@ -64,17 +67,24 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="修改 DNS 服务器" width="520px">
+  <ElDialog
+    v-model="open"
+    append-to-body
+    :title="t('修改 DNS 服务器')"
+    width="520px"
+  >
     <div class="ns">
       <p class="sc-muted sc-small">
         <template v-if="domains.length === 1">
           {{ domains[0]!.unicode_name }}
         </template>
         <template v-else>
-          选中的 {{ domains.length }} 个域名改成同一组 DNS 服务器。
+          {{
+            t('选中的 {n} 个域名改成同一组 DNS 服务器。', { n: domains.length })
+          }}
         </template>
         <template v-if="skipped > 0">
-          其中 {{ skipped }} 个现在的状态不能改，会跳过。
+          {{ t('其中 {n} 个现在的状态不能改，会跳过。', { n: skipped }) }}
         </template>
       </p>
 
@@ -82,15 +92,19 @@ async function submit() {
         <label class="dm-radio" :class="{ on: mode === 'default' }">
           <input v-model="mode" name="ns-mode" type="radio" value="default" />
           <span>
-            <b>注册商默认 DNS</b><br />
-            <span class="sc-muted sc-small">可以用注册商自带的解析</span>
+            <b>{{ t('注册商默认 DNS') }}</b
+            ><br />
+            <span class="sc-muted sc-small">{{
+              t('可以用注册商自带的解析')
+            }}</span>
           </span>
         </label>
         <label class="dm-radio" :class="{ on: mode === 'custom' }">
           <input v-model="mode" name="ns-mode" type="radio" value="custom" />
           <span>
-            <b>自定义</b><br />
-            <span class="sc-muted sc-small">解析交给别的服务商</span>
+            <b>{{ t('自定义') }}</b
+            ><br />
+            <span class="sc-muted sc-small">{{ t('解析交给别的服务商') }}</span>
           </span>
         </label>
       </div>
@@ -98,27 +112,35 @@ async function submit() {
       <template v-if="mode === 'custom'">
         <textarea
           v-model="text"
-          aria-label="DNS 服务器"
+          :aria-label="t('DNS 服务器')"
           class="dm-area"
-          placeholder="一行一个，填 2 到 8 个，如&#10;ns1.example.com&#10;ns2.example.com"
+          :placeholder="`${t(
+            '一行一个，填 2 到 8 个，如',
+          )}\nns1.example.com\nns2.example.com`"
           rows="4"
           spellcheck="false"
         ></textarea>
         <p class="dm-hint">
-          改成自定义后，注册商自带的解析记录不再生效，解析要到新的服务商那里设置。
+          {{
+            t(
+              '改成自定义后，注册商自带的解析记录不再生效，解析要到新的服务商那里设置。',
+            )
+          }}
         </p>
       </template>
       <p v-if="error" class="fm-err">{{ error }}</p>
 
       <div class="dm-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || todo.length === 0"
           type="button"
           @click="submit"
         >
-          提交修改
+          {{ t('提交修改') }}
         </button>
       </div>
     </div>

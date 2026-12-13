@@ -14,7 +14,9 @@ import {
   submitRealName,
 } from '#/api/account';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { appUrl } from '#/utils/app-url';
 import { isMobileDevice, isWechatBrowser } from '#/utils/device';
 import ScanBox from '#/views/billing/parts/scan-box.vue';
@@ -58,8 +60,8 @@ const status = computed(() => view.value?.real_name_status ?? 0);
 const fee = computed(() => Number(view.value?.next_fee_amount ?? 0));
 const ID_NO = /^\d{17}[\dX]$/i;
 const problem = computed(() => {
-  if (form.name.trim().length < 2) return '请填写证件上的姓名';
-  if (!ID_NO.test(form.no.trim())) return '请填写 18 位身份证号';
+  if (form.name.trim().length < 2) return t('请填写证件上的姓名');
+  if (!ID_NO.test(form.no.trim())) return t('请填写 18 位身份证号');
   return '';
 });
 
@@ -81,7 +83,7 @@ async function submit() {
     return;
   }
   if (blockedInWechat.value) {
-    ElMessage.warning(WECHAT_TIP);
+    ElMessage.warning(t(WECHAT_TIP));
     return;
   }
   busy.value = true;
@@ -142,16 +144,17 @@ const manual = reactive({
 const PHONE = /^1\d{10}$/;
 const manualProblem = computed(() => {
   if (manual.type === 'person') {
-    if (manual.name.trim().length < 2) return '请填写证件上的姓名';
-    if (!ID_NO.test(manual.idCard.trim())) return '请填写 18 位身份证号';
+    if (manual.name.trim().length < 2) return t('请填写证件上的姓名');
+    if (!ID_NO.test(manual.idCard.trim())) return t('请填写 18 位身份证号');
   } else {
-    if (manual.company.trim().length < 2) return '请填写营业执照上的企业名称';
+    if (manual.company.trim().length < 2)
+      return t('请填写营业执照上的企业名称');
     if (!/^[\dA-Z]{15,18}$/i.test(manual.license.trim()))
-      return '请填写统一社会信用代码';
-    if (manual.legalPerson.trim().length < 2) return '请填写法定代表人姓名';
-    if (manual.contact.trim().length < 2) return '请填写联系人姓名';
+      return t('请填写统一社会信用代码');
+    if (manual.legalPerson.trim().length < 2) return t('请填写法定代表人姓名');
+    if (manual.contact.trim().length < 2) return t('请填写联系人姓名');
   }
-  if (!PHONE.test(manual.phone.trim())) return '请填写 11 位手机号';
+  if (!PHONE.test(manual.phone.trim())) return t('请填写 11 位手机号');
   return '';
 });
 
@@ -180,7 +183,7 @@ async function submitManual() {
             type: 'company',
           },
     );
-    ElMessage.success('已提交，等待审核');
+    ElMessage.success(t('已提交，等待审核'));
   } catch {
     /* 已实名、审核中等情况请求层会提示，下面刷新成最新状态 */
   } finally {
@@ -210,24 +213,37 @@ onMounted(async () => {
   }
   // 人工审核：把账号资料里已有的联系人带进表单
   try {
-    const t = await getTenant();
-    manual.contact = t.contact_name ?? '';
-    manual.phone = t.contact_phone ?? '';
-    manual.company = t.company_name ?? '';
+    const d = await getTenant();
+    manual.contact = d.contact_name ?? '';
+    manual.phone = d.contact_phone ?? '';
+    manual.company = d.company_name ?? '';
   } catch {
     /* 带不出来就让客户自己填 */
+  }
+});
+
+// 切回页签时悄悄看一眼实名状态（审核可能出结果了）：只换状态，填了一半的表单不动。
+// 正在出码核验、正在提交时不查：扫码框自己每 5 秒在查，页面缓存着时它也照常查
+useTabPage(async () => {
+  if (scan.value || busy.value || checking.value) return;
+  try {
+    view.value = await getRealName();
+  } catch {
+    /* 留着原来的 */
   }
 });
 </script>
 
 <template>
   <div v-loading="loading" class="pg">
-    <header class="pg-head"><h1>实名认证</h1></header>
+    <header class="pg-head">
+      <h1>{{ t('实名认证') }}</h1>
+    </header>
 
     <section v-if="status === 1" class="sc-card rn-done">
       <img :src="iconUrl('icons-feature-6')" alt="" />
       <div>
-        <h2>已完成实名认证</h2>
+        <h2>{{ t('已完成实名认证') }}</h2>
         <p class="sc-muted">
           {{ view?.latest?.cert_name }} {{ view?.latest?.cert_no_mask }}
         </p>
@@ -235,57 +251,73 @@ onMounted(async () => {
     </section>
 
     <template v-else-if="view">
-      <p v-if="status === 2 && !view.plugin_available" class="rn-note">
-        资料已提交，正在审核，一般 1 个工作日内完成。结果会通过站内消息通知你。
+      <p v-if="status === 2 && !view.plugin_available" class="sc-alert">
+        {{
+          t(
+            '资料已提交，正在审核，一般 1 个工作日内完成。结果会通过站内消息通知你。',
+          )
+        }}
       </p>
-      <p v-else-if="status === 2" class="rn-note">
-        认证正在核验中。如果你已经在核验页面完成了操作，
+      <p v-else-if="status === 2" class="sc-alert">
+        {{
+          t('认证正在核验中。如果你已经在核验页面完成了操作，可以刷新结果。')
+        }}
         <button
           class="sc-link"
           :disabled="checking"
           type="button"
           @click="check"
         >
-          点这里刷新结果</button
-        >。
+          {{ t('点这里刷新结果') }}
+        </button>
       </p>
-      <p v-else-if="status === 3" class="rn-note rn-fail">
-        上次认证没有通过{{
-          view.latest?.reason ? `：${view.latest.reason}` : ''
-        }}。请核对信息后重新提交。
+      <p v-else-if="status === 3" class="sc-alert sc-alert--err">
+        {{
+          view.latest?.reason
+            ? t('上次认证没有通过：{reason}。请核对信息后重新提交。', {
+                reason: view.latest.reason,
+              })
+            : t('上次认证没有通过。请核对信息后重新提交。')
+        }}
       </p>
 
       <section v-if="view.plugin_available && scan" class="sc-card pg-sec">
-        <h2>个人实名</h2>
+        <h2>{{ t('个人实名') }}</h2>
         <ScanBox
           class="rn-scan"
           :check="checkCertify"
-          confirm-text="我已完成认证"
+          :confirm-text="t('我已完成认证')"
           :content="scan.content"
           :interval="5000"
           :lines="[
-            '打开手机支付宝，用「扫一扫」扫上面的二维码，按提示完成刷脸。',
-            '核验要在手机支付宝里做，电脑浏览器打不开核验页面。',
+            t('打开手机支付宝，用「扫一扫」扫上面的二维码，按提示完成刷脸。'),
+            t('核验要在手机支付宝里做，电脑浏览器打不开核验页面。'),
           ]"
           :max-polls="120"
-          pending-text="还没有查到核验结果。在手机上刷完脸一般几秒钟就有结果，请稍等再查。"
-          title="用手机支付宝扫码核验"
-          waiting-text="核验完成后本页会自动更新，不用手动刷新。"
+          :pending-text="
+            t(
+              '还没有查到核验结果。在手机上刷完脸一般几秒钟就有结果，请稍等再查。',
+            )
+          "
+          :title="t('用手机支付宝扫码核验')"
+          :waiting-text="t('核验完成后本页会自动更新，不用手动刷新。')"
           @closed="certified"
           @done="certified"
         >
           <button class="sc-btn" type="button" @click="scan = null">
-            返回修改
+            {{ t('返回修改') }}
           </button>
         </ScanBox>
       </section>
 
       <section v-else-if="view.plugin_available" class="sc-card pg-sec">
-        <h2>个人实名</h2>
-        <p v-if="blockedInWechat" class="rn-note rn-wx">{{ WECHAT_TIP }}</p>
+        <h2>{{ t('个人实名') }}</h2>
+        <p v-if="blockedInWechat" class="sc-alert sc-alert--warn rn-wx">
+          {{ t(WECHAT_TIP) }}
+        </p>
         <form class="pad" @submit.prevent="submit">
           <div class="fm-row">
-            <label for="rn-name">姓名</label>
+            <label for="rn-name">{{ t('姓名') }}</label>
             <input
               id="rn-name"
               v-model="form.name"
@@ -295,7 +327,7 @@ onMounted(async () => {
             />
           </div>
           <div class="fm-row">
-            <label for="rn-no">身份证号</label>
+            <label for="rn-no">{{ t('身份证号') }}</label>
             <div>
               <input
                 id="rn-no"
@@ -305,12 +337,12 @@ onMounted(async () => {
                 maxlength="18"
               />
               <p class="fm-hint">
-                只用于实名核验，页面上之后只显示打了码的号码。
+                {{ t('只用于实名核验，页面上之后只显示打了码的号码。') }}
               </p>
             </div>
           </div>
           <div v-if="(view.providers?.length ?? 0) > 1" class="fm-row">
-            <span class="fm-label">核验方式</span>
+            <span class="fm-label">{{ t('核验方式') }}</span>
             <div class="fm-seg">
               <button
                 v-for="p in view.providers"
@@ -327,18 +359,30 @@ onMounted(async () => {
             <span></span>
             <div>
               <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-                {{ fee > 0 ? `去核验（收费 ¥${money(fee)}）` : '去核验' }}
+                {{
+                  fee > 0
+                    ? t('去核验（收费 ¥{fee}）', { fee: money(fee) })
+                    : t('去核验')
+                }}
               </button>
               <p class="fm-hint">
                 <template v-if="byScan">
-                  提交后这里会出一个二维码，用手机支付宝扫码、按提示刷脸，完成后本页自动更新。
+                  {{
+                    t(
+                      '提交后这里会出一个二维码，用手机支付宝扫码、按提示刷脸，完成后本页自动更新。',
+                    )
+                  }}
                 </template>
                 <template v-else-if="!blockedInWechat">
-                  提交后会跳到核验页面，按提示刷脸或扫码，完成后自动回到这里。
+                  {{
+                    t(
+                      '提交后会跳到核验页面，按提示刷脸或扫码，完成后自动回到这里。',
+                    )
+                  }}
                 </template>
-                <template v-if="fee > 0"
-                  >免费次数已用完，这次核验从余额扣费。</template
-                >
+                <template v-if="fee > 0">
+                  {{ t('免费次数已用完，这次核验从余额扣费。') }}
+                </template>
               </p>
             </div>
           </div>
@@ -346,30 +390,30 @@ onMounted(async () => {
       </section>
 
       <section v-else-if="status !== 2" class="sc-card pg-sec">
-        <h2>提交实名资料</h2>
+        <h2>{{ t('提交实名资料') }}</h2>
         <form class="pad" @submit.prevent="submitManual">
           <div class="fm-row">
-            <span class="fm-label">认证类型</span>
+            <span class="fm-label">{{ t('认证类型') }}</span>
             <div class="fm-seg">
               <button
                 :class="{ on: manual.type === 'person' }"
                 type="button"
                 @click="manual.type = 'person'"
               >
-                个人
+                {{ t('个人') }}
               </button>
               <button
                 :class="{ on: manual.type === 'company' }"
                 type="button"
                 @click="manual.type = 'company'"
               >
-                企业
+                {{ t('企业') }}
               </button>
             </div>
           </div>
           <template v-if="manual.type === 'person'">
             <div class="fm-row">
-              <label for="rm-name">姓名</label>
+              <label for="rm-name">{{ t('姓名') }}</label>
               <input
                 id="rm-name"
                 v-model="manual.name"
@@ -379,7 +423,7 @@ onMounted(async () => {
               />
             </div>
             <div class="fm-row">
-              <label for="rm-id">身份证号</label>
+              <label for="rm-id">{{ t('身份证号') }}</label>
               <input
                 id="rm-id"
                 v-model="manual.idCard"
@@ -391,7 +435,7 @@ onMounted(async () => {
           </template>
           <template v-else>
             <div class="fm-row">
-              <label for="rm-co">企业名称</label>
+              <label for="rm-co">{{ t('企业名称') }}</label>
               <input
                 id="rm-co"
                 v-model="manual.company"
@@ -401,7 +445,7 @@ onMounted(async () => {
               />
             </div>
             <div class="fm-row">
-              <label for="rm-lic">统一社会信用代码</label>
+              <label for="rm-lic">{{ t('统一社会信用代码') }}</label>
               <input
                 id="rm-lic"
                 v-model="manual.license"
@@ -411,7 +455,7 @@ onMounted(async () => {
               />
             </div>
             <div class="fm-row">
-              <label for="rm-legal">法定代表人</label>
+              <label for="rm-legal">{{ t('法定代表人') }}</label>
               <input
                 id="rm-legal"
                 v-model="manual.legalPerson"
@@ -421,7 +465,7 @@ onMounted(async () => {
               />
             </div>
             <div class="fm-row">
-              <label for="rm-contact">联系人</label>
+              <label for="rm-contact">{{ t('联系人') }}</label>
               <input
                 id="rm-contact"
                 v-model="manual.contact"
@@ -432,7 +476,7 @@ onMounted(async () => {
             </div>
           </template>
           <div class="fm-row">
-            <label for="rm-phone">手机号</label>
+            <label for="rm-phone">{{ t('手机号') }}</label>
             <input
               id="rm-phone"
               v-model="manual.phone"
@@ -445,9 +489,11 @@ onMounted(async () => {
             <span></span>
             <div>
               <button class="sc-btn sc-btn--pri" :disabled="busy" type="submit">
-                提交审核
+                {{ t('提交审核') }}
               </button>
-              <p class="fm-hint">提交后由平台人工审核，资料只用于实名认证。</p>
+              <p class="fm-hint">
+                {{ t('提交后由平台人工审核，资料只用于实名认证。') }}
+              </p>
             </div>
           </div>
         </form>
@@ -461,7 +507,7 @@ onMounted(async () => {
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 20px;
+  padding: 24px;
 }
 
 .rn-done img {
@@ -473,30 +519,29 @@ onMounted(async () => {
 .rn-done h2 {
   font-size: 16px;
   font-weight: 600;
-  color: #18794e;
-}
-
-.rn-note {
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  font-size: 13px;
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / 8%);
-  border-radius: 6px;
-}
-
-.rn-fail {
-  color: #c62f2f;
-  background: #fdecec;
+  color: var(--sc-ok);
 }
 
 .rn-wx {
-  margin: 12px 16px 0;
-  color: #b4540a;
-  background: #fdf1e3;
+  margin: 16px 24px 0;
 }
 
 .rn-scan {
   padding: 20px 16px 24px;
+}
+
+.pg-sec > .pad {
+  padding: 24px;
+}
+
+@media (width <= 640px) {
+  .rn-done,
+  .pg-sec > .pad {
+    padding: 16px;
+  }
+
+  .rn-wx {
+    margin: 12px 16px 0;
+  }
 }
 </style>

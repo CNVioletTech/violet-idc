@@ -9,6 +9,8 @@
  * 中间那句「为什么、换过去以后怎么做」：后端说了（付款接口回 pay_mode=open_in_browser 时的 instructions）就用后端的，
  * 没说（页面自己拦下来的、后端没给文字）用这里写好的。
  */
+import { t } from '#/console/i18n';
+
 withDefaults(defineProps<{ hint?: string }>(), { hint: '' });
 defineEmits<{ close: [] }>();
 </script>
@@ -16,7 +18,7 @@ defineEmits<{ close: [] }>();
 <template>
   <Teleport to="body">
     <div
-      aria-label="请在浏览器打开"
+      :aria-label="t('请在浏览器打开')"
       aria-modal="true"
       class="ob"
       role="dialog"
@@ -33,14 +35,20 @@ defineEmits<{ close: [] }>();
         />
       </svg>
       <div class="ob-text">
-        <p class="ob-main">请点右上角「···」，选择「在浏览器打开」</p>
+        <p class="ob-main">
+          {{ t('请点右上角「···」，选择「在浏览器打开」') }}
+        </p>
         <p v-if="hint">{{ hint }}</p>
         <p v-else>
-          微信里打不开支付宝的付款页面。在浏览器里打开本页以后，再点一次支付，就可以用支付宝付款。
+          {{
+            t(
+              '微信里打不开支付宝的付款页面。在浏览器里打开本页以后，再点一次支付，就可以用支付宝付款。',
+            )
+          }}
         </p>
-        <p>也可以关掉这个提示，换一种支付方式。</p>
+        <p>{{ t('也可以关掉这个提示，换一种支付方式。') }}</p>
         <button class="ob-btn" type="button" @click="$emit('close')">
-          知道了
+          {{ t('知道了') }}
         </button>
       </div>
     </div>
@@ -87,11 +95,11 @@ defineEmits<{ close: [] }>();
   height: 40px;
   padding: 0 24px;
   margin-top: 12px;
-  font-size: 15px;
+  font-size: 16px;
   color: #fff;
   cursor: pointer;
   background: transparent;
   border: 1px solid rgb(255 255 255 / 70%);
-  border-radius: 20px;
+  border-radius: var(--sc-radius, 2px);
 }
 </style>

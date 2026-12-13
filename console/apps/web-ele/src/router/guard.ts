@@ -23,6 +23,7 @@ import {
   guestEntry,
   isGuestTab,
 } from '#/console/guest';
+import { localizeClientRoutes } from '#/console/i18n';
 import {
   lineGroups,
   lineInstalled,
@@ -44,6 +45,7 @@ import {
   setAdminEntry,
 } from '#/console/mode';
 import { featureOn, loadSite } from '#/console/site';
+import { claimTabs } from '#/console/tab-cache';
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { lineRoutes } from '#/router/routes/modules/console';
 import { useAuthStore } from '#/store';
@@ -119,11 +121,10 @@ function setupCommonGuard(router: Router) {
     // 客户登录页、注册页只属于客户端，这个标签页上次是后台也不算（权限守卫会把它切到客户端）
     const adminSide = isAdminMode() && !isCustomerAuthPath(to.path);
     // 进管理后台的页面前，先把后台用的全局组件装上（只装一次）
-    // 客户端里沿用旧页面的那几页（meta.legacy）也要这套组件
-    if (isAdminEntry(to.path) || adminSide || to.meta.legacy) {
+    if (isAdminEntry(to.path) || adminSide) {
       await ensureAdminSetup();
     }
-    // 管理后台（含入口登录页）用管理员选的语言，客户端只出中文
+    // 管理后台（含入口登录页）用管理员选的语言，客户端用客户自己选的（console/i18n.ts）
     await syncAdminLang(to.name === 'AdminLogin' || adminSide);
     // 管理后台用经典版样式的外壳（侧栏、顶栏、页签），客户端用原来的（admin/shell/look.ts）
     syncAdminLook(adminSide);
@@ -234,6 +235,8 @@ function setupAccessGuard(router: Router) {
 
     // 访客那一套选购路由撤掉，下面按登录身份重新生成
     dropGuestRoutes(router);
+    // 浏览器里存着的页签要是上一个身份开的（代客登录、同一个标签页换身份），清掉：不然页签栏里留着点开是 404 的页签
+    claimTabs(isAdminMode() ? 'admin' : 'user');
 
     // 生成菜单和路由
     // 两边都把运营在「菜单定制」里改的名字、隐藏、排序、自定义链接套上去；
@@ -251,7 +254,10 @@ function setupAccessGuard(router: Router) {
           userRoles,
         )
       : applyClientMenuCustom(
-          await withoutDisabledFeatures(await clientRoutes()),
+          // 客户端切成英文时菜单、页签标题换成英文（console/i18n.ts）；运营在菜单定制里起的名字原样
+          localizeClientRoutes(
+            await withoutDisabledFeatures(await clientRoutes()),
+          ),
           await loadClientMenuCustom(),
         );
 

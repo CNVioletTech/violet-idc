@@ -67,11 +67,6 @@ export interface ServiceItem {
   /** 运营在「菜单定制」里加的外部链接：点了在新标签页打开这个地址，不走控制台的路由 */
   href?: string;
   /**
-   * 这一页沿用从旧控制台搬来的页面（src/adm/views 下的目录）。
-   * 这几页用的是后台那套组件，观感和新做的页面不完全一致，以后重做时去掉这个字段。
-   */
-  legacy?: string;
-  /**
    * 产品线面板里的内置页面（overview / instances / activities），
    * 路由按它找组件，见 router/routes/modules/console.ts 的 linePages。
    */
@@ -225,22 +220,19 @@ export const centerGroups: ServiceGroup[] = [
       { path: '/billing/bills', title: '账单管理' },
       { feature: 'invoice', path: '/billing/invoices', title: '发票管理' },
       { path: '/billing/coupons', title: '优惠券' },
-      { legacy: '/resource/usage', path: '/billing/usage', title: '用量记录' },
+      { path: '/billing/usage', title: '用量记录' },
       {
         edition: 'analytics',
-        legacy: '/resource/insight',
         path: '/billing/insight',
         title: '资源洞察',
       },
       {
         edition: 'referral',
-        legacy: '/market/referral',
         path: '/billing/referral',
         title: '推广返佣',
       },
       {
         feature: 'reseller',
-        legacy: '/market/reseller',
         path: '/billing/reseller',
         title: '代理商中心',
       },
@@ -255,8 +247,8 @@ export const centerGroups: ServiceGroup[] = [
       { path: '/support/tickets', title: '我的工单' },
       { path: '/support/messages', title: '站内信' },
       { path: '/support/notices', title: '服务公告' },
-      { legacy: '/market/kb', path: '/support/kb', title: '帮助文档' },
-      { legacy: '/support/status', path: '/support/status', title: '服务状态' },
+      { path: '/support/kb', title: '帮助文档' },
+      { path: '/support/status', title: '服务状态' },
     ],
   },
   {
@@ -283,13 +275,11 @@ export const centerGroups: ServiceGroup[] = [
       { path: '/account/activities', title: '操作记录' },
       {
         feature: 'contract',
-        legacy: '/account/contracts',
         path: '/account/contracts',
         title: '我的合同',
       },
       {
         feature: 'icp',
-        legacy: '/account/icp',
         path: '/account/icp',
         title: '备案申请',
       },

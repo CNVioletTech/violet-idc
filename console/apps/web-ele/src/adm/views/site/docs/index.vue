@@ -308,6 +308,25 @@
     overflow-y: auto;
     padding: 0 8px;
   }
+  /* 手机宽度：目录在上（最高 200px，自己滚）、正文在下占满宽——左右并排时正文只剩几十像素，一个字一行 */
+  @media (max-width: 768px) {
+    .doc-layout {
+      flex-direction: column;
+      gap: 12px;
+    }
+    .doc-side {
+      width: 100%;
+      max-height: 200px;
+      padding-right: 0;
+      padding-bottom: 8px;
+      border-right: 0;
+      border-bottom: 1px solid var(--el-border-color-lighter);
+    }
+    .doc-main {
+      max-height: none;
+      padding: 0;
+    }
+  }
   .doc-group {
     margin-bottom: 14px;
   }

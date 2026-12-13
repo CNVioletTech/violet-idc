@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 
 import { ElDrawer } from 'element-plus';
 
+import { t } from '#/console/i18n';
 import { groupIconUrl, legacyLinePath } from '#/console/lines';
 import { clientGroups } from '#/console/menu-custom';
 
@@ -65,19 +66,25 @@ const index = computed(() => {
   >();
   for (const g of clientGroups.value) {
     for (const it of g.items)
-      map.set(it.path, { group: g.title, href: it.href, title: it.title });
+      map.set(it.path, {
+        group: t(g.title),
+        href: it.href,
+        title: t(it.title),
+      });
   }
   return map;
 });
 
 const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase();
+  // 名称先过词表（客户端切成英文时显示、搜索都按英文；中文时原样）
   return clientGroups.value
+    .map((g) => ({ ...g, title: t(g.title) }))
     .map((g) => ({
       ...g,
-      items: g.items.filter(
-        (it) => !q || (g.title + it.title).toLowerCase().includes(q),
-      ),
+      items: g.items
+        .map((it) => ({ ...it, title: t(it.title) }))
+        .filter((it) => !q || (g.title + it.title).toLowerCase().includes(q)),
     }))
     .filter((g) => g.items.length > 0);
 });
@@ -147,12 +154,14 @@ defineExpose({ show: () => (open.value = true) });
         <input
           ref="inputRef"
           v-model="keyword"
-          aria-label="搜索服务"
-          placeholder="搜索服务，如 续费、充值、工单"
+          :aria-label="t('搜索服务')"
+          :placeholder="t('搜索服务，如 续费、充值、工单')"
         />
-        <a href="javascript:;" @click="go('/overview')">控制台总览</a>
+        <a href="javascript:;" @click="go('/overview')">{{
+          t('控制台总览')
+        }}</a>
         <button
-          aria-label="关闭"
+          :aria-label="t('关闭')"
           class="sw-x"
           type="button"
           @click="open = false"
@@ -162,7 +171,7 @@ defineExpose({ show: () => (open.value = true) });
       </div>
 
       <div v-if="recentItems.length > 0" class="sw-recent">
-        最近访问
+        {{ t('最近访问') }}
         <button
           v-for="it in recentItems"
           :key="it.path"
@@ -183,7 +192,7 @@ defineExpose({ show: () => (open.value = true) });
                 fill="#e0a100"
               />
             </svg>
-            我的收藏
+            {{ t('我的收藏') }}
             <span class="sw-count">{{ favItems.length }}/{{ FAV_MAX }}</span>
           </h3>
           <div class="sw-fav">
@@ -196,7 +205,7 @@ defineExpose({ show: () => (open.value = true) });
               {{ it.group }} / {{ it.title }}
             </a>
             <p v-if="favItems.length === 0">
-              点服务右边的星标收藏，会固定在这里。
+              {{ t('点服务右边的星标收藏，会固定在这里。') }}
             </p>
           </div>
         </aside>
@@ -207,7 +216,7 @@ defineExpose({ show: () => (open.value = true) });
             <div v-for="it in g.items" :key="it.path" class="sw-item">
               <a href="javascript:;" @click="go(it.path)">{{ it.title }}</a>
               <button
-                :aria-label="favSet.has(it.path) ? '取消收藏' : '收藏'"
+                :aria-label="favSet.has(it.path) ? t('取消收藏') : t('收藏')"
                 :aria-pressed="favSet.has(it.path)"
                 class="sw-star"
                 :class="{ on: favSet.has(it.path) }"
@@ -219,15 +228,19 @@ defineExpose({ show: () => (open.value = true) });
             </div>
           </div>
           <p v-if="filtered.length === 0" class="sw-none">
-            没有找到「{{ keyword }}」。换个词，或者提交工单问我们。
+            {{
+              t('没有找到「{v1}」。换个词，或者提交工单问我们。', {
+                v1: keyword,
+              })
+            }}
           </p>
         </div>
       </div>
 
       <div class="sw-foot">
-        <span>共 {{ total }} 项服务</span>
+        <span>{{ t('共 {n} 项服务', { n: total }) }}</span>
         <a href="javascript:;" @click="go('/support/tickets')">
-          找不到服务？提交工单
+          {{ t('找不到服务？提交工单') }}
         </a>
       </div>
     </div>

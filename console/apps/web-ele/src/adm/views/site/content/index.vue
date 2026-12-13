@@ -25,12 +25,12 @@
             <!-- 一组配置一个带标题的块，两栏排：单列铺满整页右边一大片空白 -->
             <div class="cfg-groups">
               <section v-for="g in configGroups" :key="g.key" class="tb-blk">
-                <h3>{{ g.label }}</h3>
+                <h3>{{ $t(g.label) }}</h3>
                 <div class="cfg-pad">
                 <el-form-item
                   v-for="c in g.items"
                   :key="c.config_key"
-                  :label="c.label || c.config_key"
+                  :label="$t(c.label || c.config_key)"
                   :data-cfg-key="c.config_key"
                 >
                   <!-- 品牌主色：预设色 + 自定义 + 预览 + 对比度提醒 -->
@@ -50,8 +50,8 @@
                     :height="c.config_key === 'site.favicon' ? 64 : 96"
                     :placeholder="
                       c.config_key === 'site.logo'
-                        ? '上传 Logo（建议透明底 PNG/SVG，高度 ≥ 60px）'
-                        : '上传图片'
+                        ? $t('上传 Logo（建议透明底 PNG/SVG，高度 ≥ 60px）')
+                        : $t('上传图片')
                     "
                   />
                   <!-- 功能开关：存 "true"/"false" 文本，画成开关 -->
@@ -73,7 +73,7 @@
                     :rows="c.value_type === 'json' ? 4 : undefined"
                   />
                   <div class="config-key">
-                    {{ c.config_key }}{{ c.remark ? ' · ' + c.remark : '' }}
+                    {{ c.config_key }}{{ c.remark ? ' · ' + $t(c.remark) : '' }}
                   </div>
                   <div
                     v-if="hintOf(c.config_key)"
@@ -320,7 +320,7 @@
             <el-option
               v-for="g in CONFIG_GROUPS"
               :key="g.key"
-              :label="g.label"
+              :label="$t(g.label)"
               :value="g.key"
             />
           </el-select>

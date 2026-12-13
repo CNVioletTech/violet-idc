@@ -5,7 +5,9 @@ import { onMounted, ref } from 'vue';
 
 import { listMailOrderItems, listMailTasks } from '#/api/mail';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
 import { fmtTime, TASK_STATUS, taskStatus } from '#/views/domain/parts/shared';
@@ -61,24 +63,28 @@ function pick(v: 'items' | 'tasks') {
 
 /** 订单行买的是什么：5 用户 · 1 年 / 加 5 个用户 / 升级到 Pro 版 */
 function itemWhat(it: MailOrderItem) {
-  if (it.action === 'add_users') return `加 ${it.add_users} 个用户`;
+  if (it.action === 'add_users') return t('加 {n} 个用户', { n: it.add_users });
   if (it.action === 'upgrade')
     return it.target_edition_title
-      ? `升级到 ${it.target_edition_title}`
-      : '升级版本';
-  return `${it.users} 用户 · ${it.years} 年`;
+      ? t('升级到 {name}', { name: it.target_edition_title })
+      : t('升级版本');
+  return t('{users} 用户 · {years} 年', { users: it.users, years: it.years });
 }
 
 onMounted(() => tasks.load());
+// 页签缓存（console/tab-cache.ts）：这一页不看地址；切回来悄悄重取正在看的那张表，筛选和页码不动
+useTabPage(() => (view.value === 'tasks' ? tasks : items).refresh());
 </script>
 
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>操作记录</h1>
-      <span class="sc-muted sc-small">企业邮箱</span>
+      <h1>{{ t('操作记录') }}</h1>
+      <span class="sc-muted sc-small">{{ t('企业邮箱') }}</span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="refilter">刷新</button>
+      <button class="sc-btn" type="button" @click="refilter">
+        {{ t('刷新') }}
+      </button>
     </header>
 
     <section
@@ -93,7 +99,7 @@ onMounted(() => tasks.load());
           type="button"
           @click="pick('tasks')"
         >
-          操作
+          {{ t('操作') }}
         </button>
         <button
           :aria-selected="view === 'items'"
@@ -102,43 +108,45 @@ onMounted(() => tasks.load());
           type="button"
           @click="pick('items')"
         >
-          订单明细
+          {{ t('订单明细') }}
         </button>
       </div>
 
       <div class="dm-bar">
         <input
           v-model="keyword"
-          aria-label="搜索"
+          :aria-label="t('搜索')"
           class="dm-search"
           :placeholder="
-            view === 'tasks' ? '按域名搜索，回车确认' : '按域名或订单号搜索'
+            view === 'tasks'
+              ? t('按域名搜索，回车确认')
+              : t('按域名或订单号搜索')
           "
           @keyup.enter="refilter"
         />
         <select
           v-model="action"
-          aria-label="按操作筛选"
+          :aria-label="t('按操作筛选')"
           class="dm-select"
           @change="refilter"
         >
-          <option value="">全部操作</option>
+          <option value="">{{ t('全部操作') }}</option>
           <template v-for="(text, key) in MAIL_ACTION" :key="key">
             <option
               v-if="view === 'tasks' || PAID_ACTIONS.includes(String(key))"
               :value="key"
             >
-              {{ text }}
+              {{ t(text) }}
             </option>
           </template>
         </select>
         <select
           v-model="status"
-          aria-label="按状态筛选"
+          :aria-label="t('按状态筛选')"
           class="dm-select"
           @change="refilter"
         >
-          <option value="">全部状态</option>
+          <option value="">{{ t('全部状态') }}</option>
           <option
             v-for="(s, key) in view === 'tasks'
               ? TASK_STATUS
@@ -146,7 +154,7 @@ onMounted(() => tasks.load());
             :key="key"
             :value="key"
           >
-            {{ s.text }}
+            {{ t(s.text) }}
           </option>
         </select>
       </div>
@@ -154,48 +162,56 @@ onMounted(() => tasks.load());
       <!-- 操作 -->
       <template v-if="view === 'tasks'">
         <div v-if="tasks.rows.value.length > 0" class="pg-scroll">
-          <table class="sc-table mt-table">
+          <table class="sc-table sc-cards mt-table">
             <thead>
               <tr>
-                <th>邮箱域名</th>
-                <th>操作</th>
-                <th>状态</th>
-                <th>说明</th>
-                <th>提交时间</th>
-                <th>完成时间</th>
+                <th>{{ t('邮箱域名') }}</th>
+                <th>{{ t('操作') }}</th>
+                <th>{{ t('状态') }}</th>
+                <th>{{ t('说明') }}</th>
+                <th>{{ t('提交时间') }}</th>
+                <th>{{ t('完成时间') }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in tasks.rows.value" :key="t.id">
-                <td>
+              <tr v-for="row in tasks.rows.value" :key="row.id">
+                <td class="c-main">
                   <RouterLink
-                    v-if="t.mailbox_id"
+                    v-if="row.mailbox_id"
                     class="dm-name"
-                    :to="`/mail/list/${t.mailbox_id}`"
+                    :to="`/mail/list/${row.mailbox_id}`"
                   >
-                    {{ t.domain || '未绑定域名' }}
+                    {{ row.domain || t('未绑定域名') }}
                   </RouterLink>
-                  <b v-else class="dm-name">{{ t.domain || '—' }}</b>
-                  <div class="sc-mono sc-muted sc-small">{{ t.task_no }}</div>
+                  <b v-else class="dm-name">{{ row.domain || '—' }}</b>
+                  <div class="sc-mono sc-muted sc-small">{{ row.task_no }}</div>
                 </td>
-                <td>
-                  {{ t.action_label || MAIL_ACTION[t.action] || t.action }}
-                </td>
-                <td>
-                  <span
-                    class="sc-tag"
-                    :class="`sc-tag--${taskStatus(t.status).kind}`"
-                  >
-                    {{ taskStatus(t.status).text }}
-                  </span>
-                </td>
-                <td class="mt-note">
+                <td :data-label="t('操作')">
                   {{
-                    taskFailText(t) || (t.order_no ? `订单 ${t.order_no}` : '—')
+                    t(row.action_label || MAIL_ACTION[row.action] || '') ||
+                    row.action
                   }}
                 </td>
-                <td>{{ fmtTime(t.created_at) }}</td>
-                <td>{{ fmtTime(t.finished_at) || '—' }}</td>
+                <td class="c-state">
+                  <span
+                    class="sc-tag"
+                    :class="`sc-tag--${taskStatus(row.status).kind}`"
+                  >
+                    {{ t(taskStatus(row.status).text) }}
+                  </span>
+                </td>
+                <td class="mt-note" :data-label="t('说明')">
+                  {{
+                    taskFailText(row) ||
+                    (row.order_no ? t('订单 {no}', { no: row.order_no }) : '—')
+                  }}
+                </td>
+                <td :data-label="t('提交时间')">
+                  {{ fmtTime(row.created_at) }}
+                </td>
+                <td :data-label="t('完成时间')">
+                  {{ fmtTime(row.finished_at) || '—' }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -203,12 +219,16 @@ onMounted(() => tasks.load());
         <div v-else-if="!tasks.loading.value" class="pg-empty">
           <template v-if="!status && !action && !keyword.trim()">
             <img alt="" :src="iconUrl('icons-promo-6')" />
-            <p>还没有操作记录</p>
+            <p>{{ t('还没有操作记录') }}</p>
             <p class="sc-small">
-              开通、续费、加用户、升级、换绑域名这些交给服务商办的事，进度和结果都记在这里。
+              {{
+                t(
+                  '开通、续费、加用户、升级、换绑域名这些交给服务商办的事，进度和结果都记在这里。',
+                )
+              }}
             </p>
           </template>
-          <template v-else>这个筛选下没有记录。</template>
+          <template v-else>{{ t('这个筛选下没有记录。') }}</template>
         </div>
         <Pager
           v-model:page="tasks.page.value"
@@ -220,53 +240,59 @@ onMounted(() => tasks.load());
       <!-- 订单明细 -->
       <template v-else>
         <div v-if="items.rows.value.length > 0" class="pg-scroll">
-          <table class="sc-table mt-table">
+          <table class="sc-table sc-cards mt-table">
             <thead>
               <tr>
-                <th>邮箱域名</th>
-                <th>类型</th>
-                <th class="is-right">实付</th>
-                <th>状态</th>
-                <th>说明</th>
-                <th>订单号</th>
-                <th>下单时间</th>
+                <th>{{ t('邮箱域名') }}</th>
+                <th>{{ t('类型') }}</th>
+                <th class="is-right">{{ t('实付') }}</th>
+                <th>{{ t('状态') }}</th>
+                <th>{{ t('说明') }}</th>
+                <th>{{ t('订单号') }}</th>
+                <th>{{ t('下单时间') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="it in items.rows.value" :key="it.id">
-                <td>
+                <td class="c-main">
                   <RouterLink
                     v-if="it.mailbox_id"
                     class="dm-name"
                     :to="`/mail/list/${it.mailbox_id}`"
                   >
-                    {{ it.unicode_domain || it.domain || '未绑定域名' }}
+                    {{ it.unicode_domain || it.domain || t('未绑定域名') }}
                   </RouterLink>
                   <b v-else class="dm-name">
-                    {{ it.unicode_domain || it.domain || '未绑定域名' }}
+                    {{ it.unicode_domain || it.domain || t('未绑定域名') }}
                   </b>
                   <div class="sc-muted sc-small">{{ it.edition_title }}</div>
                 </td>
-                <td>
-                  {{ it.action_label || MAIL_ACTION[it.action] || it.action }}
+                <td :data-label="t('类型')">
+                  {{
+                    t(it.action_label || MAIL_ACTION[it.action] || '') ||
+                    it.action
+                  }}
                   <div class="sc-muted sc-small">{{ itemWhat(it) }}</div>
                 </td>
-                <td class="is-right pg-money">
+                <td class="is-right pg-money" :data-label="t('实付')">
                   ¥{{ money(it.paid_amount || it.amount) }}
                 </td>
-                <td>
+                <td class="c-state">
                   <span
                     class="sc-tag"
                     :class="`sc-tag--${mailItemStatus(it.status).kind}`"
                   >
-                    {{ mailItemStatus(it.status).text }}
+                    {{ t(mailItemStatus(it.status).text) }}
                   </span>
                 </td>
-                <td class="mt-note">
+                <td class="mt-note" :data-label="t('说明')">
                   <template v-if="it.status === 'refunded'">
-                    已退回余额 ¥{{ money(it.refund_amount)
+                    {{
+                      t('已退回余额 ¥{amount}', {
+                        amount: money(it.refund_amount),
+                      })
                     }}<template v-if="it.fail_reason"
-                      >，{{ it.fail_reason }}</template
+                      >{{ t('，') }}{{ it.fail_reason }}</template
                     >
                   </template>
                   <template v-else-if="it.status === 'awaiting_domain'">
@@ -275,14 +301,18 @@ onMounted(() => tasks.load());
                       class="sc-link"
                       :to="`/mail/list/${it.mailbox_id}`"
                     >
-                      去绑定域名
+                      {{ t('去绑定域名') }}
                     </RouterLink>
-                    <template v-else>绑定域名后开通</template>
+                    <template v-else>{{ t('绑定域名后开通') }}</template>
                   </template>
                   <template v-else>{{ it.fail_reason || '—' }}</template>
                 </td>
-                <td class="sc-mono">{{ it.order_no }}</td>
-                <td>{{ fmtTime(it.created_at) }}</td>
+                <td class="sc-mono" :data-label="t('订单号')">
+                  {{ it.order_no }}
+                </td>
+                <td :data-label="t('下单时间')">
+                  {{ fmtTime(it.created_at) }}
+                </td>
               </tr>
             </tbody>
           </table>
@@ -290,12 +320,12 @@ onMounted(() => tasks.load());
         <div v-else-if="!items.loading.value" class="pg-empty">
           <template v-if="!status && !action && !keyword.trim()">
             <img alt="" :src="iconUrl('icons-promo-3')" />
-            <p>还没有邮箱订单</p>
+            <p>{{ t('还没有邮箱订单') }}</p>
             <p class="sc-small">
-              开通、续费、加用户、升级付款后，每个邮箱一行。
+              {{ t('开通、续费、加用户、升级付款后，每个邮箱一行。') }}
             </p>
           </template>
-          <template v-else>这个筛选下没有记录。</template>
+          <template v-else>{{ t('这个筛选下没有记录。') }}</template>
         </div>
         <Pager
           v-model:page="items.page.value"
@@ -315,5 +345,11 @@ onMounted(() => tasks.load());
 .mt-note {
   max-width: 320px;
   color: hsl(var(--muted-foreground));
+}
+
+@media (width <= 640px) {
+  .mt-note {
+    max-width: none;
+  }
 }
 </style>

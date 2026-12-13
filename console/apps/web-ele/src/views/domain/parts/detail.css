@@ -12,8 +12,8 @@
 }
 
 .dd-crumb {
-  margin-bottom: 10px;
-  font-size: 13px;
+  margin-bottom: 12px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -25,13 +25,8 @@
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 18px 20px;
-  margin-bottom: 12px;
-  background: linear-gradient(
-    100deg,
-    hsl(var(--card)) 0 55%,
-    hsl(var(--primary) / 9%) 100%
-  );
+  padding: 20px 24px;
+  margin-bottom: 16px;
 }
 
 .dd-hero > img {
@@ -77,19 +72,31 @@
 }
 
 .dd-note {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
+/* 四个要点：一张白卡片里并排四格，格子自己没有底色，中间细竖线隔开（和实例详情、总览的统计块一样） */
 .dd-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  padding: 16px 8px;
+  margin-bottom: 16px;
+  background: hsl(var(--card));
+  border-radius: var(--sc-radius);
 }
 
 .dd-fact {
   min-width: 0;
-  padding: 12px 16px;
+  padding: 4px 16px;
+  background: none;
+  border-radius: 0;
+
+  /* 格子带着 sc-card 类（公共样式把它的边框清掉了），竖线用内阴影画 */
+  box-shadow: inset 1px 0 var(--sc-split);
+}
+
+.dd-fact:first-child {
+  box-shadow: none;
 }
 
 .dd-fact .k,
@@ -122,16 +129,16 @@
 
 .dd-tabs {
   display: flex;
-  gap: 4px;
-  padding: 0 12px;
+  gap: 32px;
+  padding: 0 24px;
   overflow: auto hidden;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--sc-split);
 }
 
 .dd-tabs button {
-  padding: 11px 12px;
+  padding: 12px 0;
   margin-bottom: -1px;
-  color: hsl(var(--muted-foreground));
+  color: var(--sc-text);
   white-space: nowrap;
   cursor: pointer;
   background: none;
@@ -140,8 +147,8 @@
 }
 
 .dd-tabs button.on {
-  font-weight: 600;
   color: hsl(var(--primary));
+  text-shadow: 0 0 0.25px currentcolor;
   border-bottom-color: hsl(var(--primary));
 }
 
@@ -169,7 +176,7 @@
   gap: 12px;
   align-items: baseline;
   padding: 6px 0;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dd-ns li:first-child {
@@ -185,7 +192,7 @@
   gap: 10px;
   align-items: center;
   padding: 8px 0;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dd-feed li:first-child {
@@ -256,6 +263,11 @@
 @media (width <= 1100px) {
   .dd-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+
+  .dd-fact:nth-child(odd) {
+    box-shadow: none;
   }
 
   .dd-cols {
@@ -265,11 +277,31 @@
 
 @media (width <= 700px) {
   .dd {
-    padding: 12px;
+    padding: 8px;
   }
 
   .dd-hero {
     flex-wrap: wrap;
+    padding: 16px;
+    margin-bottom: 8px;
+  }
+
+  .dd-facts,
+  .dd-note {
+    margin-bottom: 8px;
+  }
+
+  .dd-fact {
+    padding: 4px 12px;
+  }
+
+  .dd-tabs {
+    gap: 20px;
+    padding: 0 16px;
+  }
+
+  .dd-pane {
+    padding: 12px;
   }
 
   .dd-hero > img {

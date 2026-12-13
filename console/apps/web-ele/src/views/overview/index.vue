@@ -27,6 +27,7 @@ import {
 import { listHostBriefs } from '#/api/instance';
 import { requestClient } from '#/api/request';
 import heroImg from '#/assets/hero-cloud.webp';
+import { t } from '#/console/i18n';
 import {
   groupIconUrl,
   iconUrl,
@@ -36,7 +37,9 @@ import {
   loadLines,
 } from '#/console/lines';
 import { featureOn } from '#/console/site';
+import { useTabPage } from '#/console/tab-cache';
 import BalanceAlertDialog from '#/views/billing/parts/balance-alert-dialog.vue';
+import { activityAction } from '#/views/instance/activity-text';
 
 /**
  * 控制台总览。版式对应原型 reports/console-2026-11.prototype.html 的第一屏：
@@ -75,10 +78,10 @@ const me = ref<SmartMe>({});
 
 const hello = computed(() => {
   const h = new Date().getHours();
-  if (h < 6) return '夜深了';
-  if (h < 12) return '上午好';
-  if (h < 18) return '下午好';
-  return '晚上好';
+  if (h < 6) return t('夜深了');
+  if (h < 12) return t('上午好');
+  if (h < 18) return t('下午好');
+  return t('晚上好');
 });
 const userName = computed(
   () => userStore.userInfo?.realName || userStore.userInfo?.username || '',
@@ -110,8 +113,8 @@ const dues = computed<DuePin[]>(() => {
   const now = Date.now();
   const list = instances.value
     .map((it) => {
-      const t = it.expire_at ? new Date(it.expire_at).getTime() : Number.NaN;
-      return { days: Math.ceil((t - now) / DAY), it };
+      const at = it.expire_at ? new Date(it.expire_at).getTime() : Number.NaN;
+      return { days: Math.ceil((at - now) / DAY), it };
     })
     // 开通中的到期日是下单时预算的，开好以后才算数，先不上时间轴
     .filter(
@@ -139,27 +142,38 @@ const dues = computed<DuePin[]>(() => {
 const urgentCount = computed(() => dues.value.filter((d) => d.urgent).length);
 
 const summary = computed(() => {
-  if (loading.value) return '正在读取你的服务…';
+  if (loading.value) return t('正在读取你的服务…');
   if (dash.expiring_service_count > 0) {
     return urgentCount.value > 0
-      ? `有 ${dash.expiring_service_count} 项服务即将到期，其中 ${urgentCount.value} 项没开自动续费。`
-      : `有 ${dash.expiring_service_count} 项服务即将到期，都已开启自动续费。`;
+      ? t('有 {n} 项服务即将到期，其中 {m} 项没开自动续费。', {
+          m: urgentCount.value,
+          n: dash.expiring_service_count,
+        })
+      : t('有 {n} 项服务即将到期，都已开启自动续费。', {
+          n: dash.expiring_service_count,
+        });
   }
   // 刚付款、还在开通的（实例 status 0）：后端的「服务中」不算它们，单独说一句
   const pending = instances.value.filter((it) => it.status === 0).length;
   if (dash.active_service_count > 0) {
     return pending > 0
-      ? `${dash.active_service_count} 项服务运行中，${pending} 项正在开通。`
-      : `${dash.active_service_count} 项服务运行中，近期没有到期的。`;
+      ? t('{n} 项服务运行中，{m} 项正在开通。', {
+          m: pending,
+          n: dash.active_service_count,
+        })
+      : t('{n} 项服务运行中，近期没有到期的。', {
+          n: dash.active_service_count,
+        });
   }
-  if (pending > 0) return `${pending} 项服务正在开通，一般几分钟内开好。`;
-  return '还没有已购的服务，先去选一款产品。';
+  if (pending > 0)
+    return t('{n} 项服务正在开通，一般几分钟内开好。', { n: pending });
+  return t('还没有已购的服务，先去选一款产品。');
 });
 
 const balanceHint = computed(() => {
   const a = alert.value;
-  if (!a || Number(a.effective) <= 0) return '可用余额';
-  return `可用余额，低于 ¥${money(a.effective)} 时提醒`;
+  if (!a || Number(a.effective) <= 0) return t('可用余额');
+  return t('可用余额，低于 ¥{amount} 时提醒', { amount: money(a.effective) });
 });
 
 const REAL_NAME: Record<number, { ok: boolean; text: string }> = {
@@ -229,7 +243,7 @@ const picks = computed(() =>
     .slice(0, 6)
     .map((p, i) => ({
       category: p.category_name || '',
-      cycle: CYCLE_TEXT[p.cycle || ''] || '',
+      cycle: t(CYCLE_TEXT[p.cycle || ''] || ''),
       hot: Boolean(p.hot),
       icon: lineIconFor(`${p.category_name || ''} ${p.name}`, i),
       id: p.id,
@@ -238,33 +252,38 @@ const picks = computed(() =>
     })),
 );
 
-const STEP_COUNT: Record<number, string> = { 1: '一', 2: '两', 3: '三' };
+/** 「几步开始使用」按步数各一条词条 */
+const STEP_TITLE: Record<number, string> = {
+  1: '一步开始使用',
+  2: '两步开始使用',
+  3: '三步开始使用',
+};
 
 /** 新客户的三步（实名关着时两步）：做完一步勾一步 */
 const steps = computed(() =>
   [
     {
-      action: '去认证',
-      desc: '购买和开票都需要先完成实名',
+      action: t('去认证'),
+      desc: t('购买和开票都需要先完成实名'),
       done: realName.value.ok,
       icon: iconUrl('icons-feature-6'),
-      title: '实名认证',
+      title: t('实名认证'),
       to: '/account/realname',
     },
     {
-      action: '去充值',
-      desc: '余额可用于下单和自动续费',
+      action: t('去充值'),
+      desc: t('余额可用于下单和自动续费'),
       done: Number(dash.total_balance) > 0,
       icon: iconUrl('icons-promo-3'),
-      title: '账户充值',
+      title: t('账户充值'),
       to: '/billing/recharge',
     },
     {
-      action: '去选购',
-      desc: '选一款产品，付款后几分钟内开通',
+      action: t('去选购'),
+      desc: t('选一款产品，付款后几分钟内开通'),
       done: hasService.value,
       icon: iconUrl('icons-product-1'),
-      title: '选购第一款产品',
+      title: t('选购第一款产品'),
       to: '/buy',
     },
   ].filter((x) => x.to !== '/account/realname' || featureOn('realname')),
@@ -323,21 +342,29 @@ const lines = computed<LineTile[]>(() => {
       const count = g.count ?? 0;
       const unit = g.unit ?? '个';
       const s = g.instanceLine ? stat.get(g.key) : undefined;
-      let hint = count > 0 ? `共 ${count} ${unit}` : `还没有${g.title}`;
+      // 业务线的名字是后台配的：内置的几条英文词表里有，管理员自己起的原样显示
+      const title = t(g.title);
+      let hint =
+        count > 0
+          ? t('共 {n} {unit}', { n: count, unit })
+          : t('还没有{name}', { name: title });
       if (s && s.total === count) {
-        const parts = [`${s.running} ${unit}服务中`];
-        if (s.pending > 0) parts.push(`${s.pending} ${unit}开通中`);
-        if (s.paused > 0) parts.push(`${s.paused} ${unit}已暂停`);
-        if (s.expired > 0) parts.push(`${s.expired} ${unit}已过期`);
-        hint = parts.join('，');
+        const parts = [t('{n} {unit}服务中', { n: s.running, unit })];
+        if (s.pending > 0)
+          parts.push(t('{n} {unit}开通中', { n: s.pending, unit }));
+        if (s.paused > 0)
+          parts.push(t('{n} {unit}已暂停', { n: s.paused, unit }));
+        if (s.expired > 0)
+          parts.push(t('{n} {unit}已过期', { n: s.expired, unit }));
+        hint = parts.join(t('，'));
       }
       return {
         count,
-        go: count > 0 ? `进入${g.title}` : '去了解',
+        go: count > 0 ? t('进入{name}', { name: title }) : t('去了解'),
         hint,
         icon: groupIconUrl(g),
         key: g.key,
-        title: g.title,
+        title,
         // 还没有东西：机器、证书去选购页；域名这类固定线有自己的购买页，进它的总览
         to: count > 0 || g.fixed ? (g.items[0]?.path ?? `/${g.key}`) : '/buy',
       };
@@ -353,7 +380,7 @@ const feeParts = computed(() => {
     .toSorted((a, b) => b.amount - a.amount);
   const top = items.slice(0, 3);
   const restSum = items.slice(3).reduce((n, it) => n + it.amount, 0);
-  if (restSum > 0) top.push({ amount: restSum, name: '其他' });
+  if (restSum > 0) top.push({ amount: restSum, name: t('其他') });
   const sum = top.reduce((n, it) => n + it.amount, 0);
   return top.map((it, i) => ({
     ...it,
@@ -400,28 +427,31 @@ const security = computed(() =>
   [
     {
       done: realName.value.ok,
-      text: realName.value.ok ? '实名认证' : `实名认证：${realName.value.text}`,
+      text: realName.value.ok
+        ? t('实名认证')
+        : t('实名认证：{status}', { status: t(realName.value.text) }),
       to: '/account/realname',
     },
     {
       done: me.value.has_password !== false,
-      text: '登录密码',
+      text: t('登录密码'),
       to: '/account/security',
     },
     {
       done: Boolean(me.value.phone),
-      text: '绑定手机',
+      text: t('绑定手机'),
       to: '/account/security',
     },
     {
       done: Boolean(me.value.email),
-      text: '绑定邮箱',
+      text: t('绑定邮箱'),
       to: '/account/security',
     },
   ].filter((x) => x.to !== '/account/realname' || featureOn('realname')),
 );
 
-onMounted(async () => {
+/** 取总览上的全部数字。打开时取一次；切回这个页签时再悄悄取一次（哪个取不到就留着原来的，页面不闪） */
+async function loadAll() {
   // 这些接口互不依赖：哪个失败都不影响其余部分显示
   const [d, a, list, cat, bill, ann, tk, self] = await Promise.allSettled([
     getTenantDashboard(),
@@ -467,24 +497,33 @@ onMounted(async () => {
       })
       .catch(() => {});
   }
-});
+}
+onMounted(loadAll);
+// 总览开了页签缓存（切回来保持原样）：待办数字、到期、余额会变，切回来时重新取
+useTabPage(loadAll);
 </script>
 
 <template>
   <div v-loading="loading" class="ov">
     <section class="ov-hello ov-card">
       <div>
-        <h1>{{ hello }}，{{ userName }}</h1>
+        <h1>{{ t('{hello}，{name}', { hello, name: userName }) }}</h1>
         <p class="ov-muted">{{ summary }}</p>
         <div class="ov-actions">
-          <RouterLink class="ov-btn ov-btn--pri" to="/buy">选购产品</RouterLink>
-          <RouterLink class="ov-btn" to="/billing/recharge">充值</RouterLink>
-          <RouterLink class="ov-btn" to="/support/tickets">提交工单</RouterLink>
+          <RouterLink class="ov-btn ov-btn--pri" to="/buy">{{
+            t('选购产品')
+          }}</RouterLink>
+          <RouterLink class="ov-btn" to="/billing/recharge">{{
+            t('充值')
+          }}</RouterLink>
+          <RouterLink class="ov-btn" to="/support/tickets">{{
+            t('提交工单')
+          }}</RouterLink>
           <RouterLink
             v-if="featureOn('invoice')"
             class="ov-btn"
             to="/billing/invoices"
-            >申请发票</RouterLink
+            >{{ t('申请发票') }}</RouterLink
           >
         </div>
       </div>
@@ -499,12 +538,16 @@ onMounted(async () => {
             {{ dash.pending_invoice_count }}
           </div>
           <div class="ov-muted ov-small">
-            待支付账单<template v-if="dash.pending_invoice_count > 0"
-              >，共 ¥{{ money(dash.pending_invoice_amount) }}</template
-            >
+            {{
+              dash.pending_invoice_count > 0
+                ? t('待支付账单，共 ¥{amount}', {
+                    amount: money(dash.pending_invoice_amount),
+                  })
+                : t('待支付账单')
+            }}
           </div>
         </div>
-        <span class="ov-go">去支付</span>
+        <span class="ov-go">{{ t('去支付') }}</span>
       </RouterLink>
       <RouterLink class="ov-card ov-todo-item" to="/billing/renewals">
         <img :src="iconUrl('icons-promo-6')" alt="" />
@@ -512,17 +555,17 @@ onMounted(async () => {
           <div class="ov-num" :class="{ hot: dash.expiring_service_count > 0 }">
             {{ dash.expiring_service_count }}
           </div>
-          <div class="ov-muted ov-small">即将到期</div>
+          <div class="ov-muted ov-small">{{ t('即将到期') }}</div>
         </div>
-        <span class="ov-go">去续费</span>
+        <span class="ov-go">{{ t('去续费') }}</span>
       </RouterLink>
       <RouterLink class="ov-card ov-todo-item" to="/support/tickets">
         <img :src="iconUrl('icons-feature-4')" alt="" />
         <div>
           <div class="ov-num">{{ pendingTickets }}</div>
-          <div class="ov-muted ov-small">待处理工单</div>
+          <div class="ov-muted ov-small">{{ t('待处理工单') }}</div>
         </div>
-        <span class="ov-go">查看</span>
+        <span class="ov-go">{{ t('查看') }}</span>
       </RouterLink>
       <!-- 整张卡点了去充值（「充值」的点击区铺满整卡）；「修改」叠在上面，单独开余额预警弹窗 -->
       <div class="ov-card ov-todo-item ov-bal">
@@ -537,19 +580,22 @@ onMounted(async () => {
               type="button"
               @click="alertOpen = true"
             >
-              {{ Number(alert.effective) > 0 ? '修改' : '设置预警' }}
+              {{ Number(alert.effective) > 0 ? t('修改') : t('设置预警') }}
             </button>
           </div>
         </div>
         <RouterLink class="ov-go ov-bal-go" to="/billing/recharge">
-          充值
+          {{ t('充值') }}
         </RouterLink>
       </div>
     </section>
 
     <section v-if="!loading && !hasService" class="ov-card">
       <header class="ov-head">
-        <h2>{{ STEP_COUNT[steps.length] ?? steps.length }}步开始使用</h2>
+        <!-- 词条按步数各一条：一步 / 两步 / 三步开始使用 -->
+        <h2>
+          {{ t(STEP_TITLE[steps.length] ?? '三步开始使用') }}
+        </h2>
       </header>
       <!-- 实名关着时只有两步：按步数分列，不留一格空白 -->
       <div class="ov-steps" :style="{ '--steps': steps.length }">
@@ -565,7 +611,7 @@ onMounted(async () => {
             <b>{{ i + 1 }}. {{ st.title }}</b>
             <span class="ov-muted ov-small">{{ st.desc }}</span>
           </div>
-          <span v-if="st.done" class="ov-step-ok">已完成</span>
+          <span v-if="st.done" class="ov-step-ok">{{ t('已完成') }}</span>
           <span v-else class="ov-btn ov-btn--pri ov-step-btn">{{
             st.action
           }}</span>
@@ -575,12 +621,12 @@ onMounted(async () => {
 
     <section v-else class="ov-card">
       <header class="ov-head">
-        <h2>未来 30 天到期</h2>
-        <RouterLink to="/billing/renewals">续费管理</RouterLink>
+        <h2>{{ t('未来 30 天到期') }}</h2>
+        <RouterLink to="/billing/renewals">{{ t('续费管理') }}</RouterLink>
       </header>
       <div v-if="dues.length > 0" class="ov-axis-wrap">
         <div class="ov-axis">
-          <span class="ov-today">今天</span>
+          <span class="ov-today">{{ t('今天') }}</span>
           <span
             v-for="d in [7, 14, 21, 30]"
             :key="d"
@@ -588,19 +634,19 @@ onMounted(async () => {
             :class="{ end: d === 30 }"
             :style="{ left: `${(d / 30) * 100}%` }"
           >
-            {{ d }} 天后
+            {{ t('{n} 天后', { n: d }) }}
           </span>
           <RouterLink
             v-for="p in dues"
             :key="p.id"
             class="ov-pin"
             :class="[`ov-pin--${p.side}`, { auto: p.auto, urgent: p.urgent }]"
-            :style="{ left: p.left }"
+            :style="{ left: p.left, zIndex: 3 - p.level }"
             to="/billing/renewals"
           >
-            <span class="ov-pin-lab" :title="p.name"
-              >{{ p.name }}，{{ p.days }} 天后</span
-            >
+            <span class="ov-pin-lab" :title="p.name">{{
+              t('{name}，{n} 天后', { n: p.days, name: p.name })
+            }}</span>
             <span
               class="ov-pin-stem"
               :style="{ height: `${18 + p.level * 28}px` }"
@@ -608,24 +654,41 @@ onMounted(async () => {
             <span class="ov-pin-ball"></span>
           </RouterLink>
         </div>
+        <!-- 手机上时间轴放不下（标签会被屏幕边切掉）：换成一行一台的清单，内容一样 -->
+        <ul class="ov-due-list">
+          <li v-for="p in dues" :key="p.id">
+            <RouterLink to="/billing/renewals">
+              <i :class="{ auto: p.auto, urgent: p.urgent }"></i>
+              <span class="ov-due-name" :title="p.name">{{ p.name }}</span>
+              <span
+                class="ov-due-days"
+                :class="{ auto: p.auto, urgent: p.urgent }"
+              >
+                {{ t('{n} 天后', { n: p.days }) }}
+              </span>
+            </RouterLink>
+          </li>
+        </ul>
         <div class="ov-legend ov-small ov-muted">
-          <span><i class="urgent"></i>7 天内到期，未开自动续费</span>
-          <span><i class="auto"></i>已开自动续费，到期前从余额扣款</span>
-          <span><i></i>其余</span>
+          <span><i class="urgent"></i>{{ t('7 天内到期，未开自动续费') }}</span>
+          <span
+            ><i class="auto"></i>{{ t('已开自动续费，到期前从余额扣款') }}</span
+          >
+          <span><i></i>{{ t('其余') }}</span>
         </div>
       </div>
       <p v-else class="ov-quiet">
         <img :src="iconUrl('icons-promo-6')" alt="" />
-        未来 30 天没有到期的服务，可以放心。
+        {{ t('未来 30 天没有到期的服务，可以放心。') }}
       </p>
     </section>
 
     <div class="ov-two">
       <section class="ov-card">
         <header class="ov-head">
-          <h2>{{ hasService ? '我的产品' : '热门产品' }}</h2>
+          <h2>{{ hasService ? t('我的产品') : t('热门产品') }}</h2>
           <RouterLink to="/buy">{{
-            hasService ? '选购产品' : '全部产品'
+            hasService ? t('选购产品') : t('全部产品')
           }}</RouterLink>
         </header>
         <div
@@ -639,16 +702,16 @@ onMounted(async () => {
             <span class="ov-cnt ov-price">
               <small>¥</small>{{ money(p.price)
               }}<small v-if="p.cycle">/{{ p.cycle }}</small
-              ><small> 起</small>
+              ><small>{{ t(' 起') }}</small>
             </span>
             <span class="ov-muted ov-small">
-              {{ p.category }}<i v-if="p.hot" class="ov-hot">热门</i>
+              {{ p.category }}<i v-if="p.hot" class="ov-hot">{{ t('热门') }}</i>
             </span>
-            <span class="ov-go">去选购</span>
+            <span class="ov-go">{{ t('去选购') }}</span>
           </RouterLink>
         </div>
         <p v-else-if="!hasService" class="ov-empty">
-          还没有上架的商品，请联系客服。
+          {{ t('还没有上架的商品，请联系客服。') }}
         </p>
         <div
           v-else-if="lines.length > 0"
@@ -665,24 +728,24 @@ onMounted(async () => {
             <span class="ov-go">{{ g.go }}</span>
           </RouterLink>
           <RouterLink class="ov-line-more" to="/buy">
-            <b>选购更多</b>
-            <span class="ov-muted ov-small">看看还有哪些产品</span>
-            <span class="ov-go">去选购</span>
+            <b>{{ t('选购更多') }}</b>
+            <span class="ov-muted ov-small">{{ t('看看还有哪些产品') }}</span>
+            <span class="ov-go">{{ t('去选购') }}</span>
           </RouterLink>
         </div>
       </section>
 
       <section class="ov-card">
         <header class="ov-head">
-          <h2>本月费用</h2>
-          <RouterLink to="/billing/bills">账单管理</RouterLink>
+          <h2>{{ t('本月费用') }}</h2>
+          <RouterLink to="/billing/bills">{{ t('账单管理') }}</RouterLink>
         </header>
         <div class="ov-pad">
           <div class="ov-money">¥{{ money(monthTotal) }}</div>
           <div class="ov-muted ov-small">
-            本月 1 日至今的付款与扣费，不含退款
+            {{ t('本月 1 日至今的付款与扣费，不含退款') }}
           </div>
-          <div class="ov-sub">本月账单（按商品）</div>
+          <div class="ov-sub">{{ t('本月账单（按商品）') }}</div>
           <template v-if="feeParts.length > 0">
             <div class="ov-bar">
               <i
@@ -698,10 +761,11 @@ onMounted(async () => {
           </template>
           <template v-else>
             <div class="ov-kv">
-              <span>本月还没有账单</span>
+              <span>{{ t('本月还没有账单') }}</span>
             </div>
             <div class="ov-kv">
-              <span>可用余额</span><b>¥{{ money(dash.total_balance) }}</b>
+              <span>{{ t('可用余额') }}</span
+              ><b>¥{{ money(dash.total_balance) }}</b>
             </div>
           </template>
         </div>
@@ -712,8 +776,8 @@ onMounted(async () => {
       <section v-if="acts.length > 0" class="ov-card ov-deco">
         <img :src="iconUrl('icons-feature-2')" alt="" />
         <header class="ov-head">
-          <h2>最近操作</h2>
-          <RouterLink to="/account/activities">全部</RouterLink>
+          <h2>{{ t('最近操作') }}</h2>
+          <RouterLink to="/account/activities">{{ t('全部') }}</RouterLink>
         </header>
         <ul class="ov-feed">
           <li v-for="a in acts" :key="a.id">
@@ -726,9 +790,15 @@ onMounted(async () => {
               {{ a.instance.name || a.instance.instance_no }}
             </RouterLink>
             <span v-else class="ov-muted">#{{ a.instance.id }}</span>
-            <span :class="a.result === 'ok' ? 'ov-muted' : 'ov-warn'">
-              {{ a.action_label || a.action
-              }}{{ a.result === 'ok' ? '' : '失败' }}
+            <span
+              class="ov-feed-act"
+              :class="a.result === 'ok' ? 'ov-muted' : 'ov-warn'"
+            >
+              {{
+                a.result === 'ok'
+                  ? activityAction(a)
+                  : t('{action}失败', { action: activityAction(a) })
+              }}
             </span>
           </li>
         </ul>
@@ -737,29 +807,30 @@ onMounted(async () => {
       <section v-else class="ov-card ov-deco">
         <img :src="iconUrl('icons-feature-1')" alt="" />
         <header class="ov-head">
-          <h2>最近开通</h2>
-          <RouterLink to="/instances">全部</RouterLink>
+          <h2>{{ t('最近开通') }}</h2>
+          <RouterLink to="/instances">{{ t('全部') }}</RouterLink>
         </header>
         <ul v-if="recent.length > 0" class="ov-feed">
           <li v-for="it in recent" :key="it.id">
             <time>{{ shortDate(it.created_at) }}</time>
             <span>{{ it.name || it.instance_no }}</span>
             <span class="ov-muted"
-              >{{ it.status === 0 ? '开通中 · ' : ''
+              >{{ it.status === 0 ? t('开通中 · ') : ''
               }}{{ it.product_name }}</span
             >
           </li>
         </ul>
         <p v-else class="ov-feed-empty">
-          还没有服务。<RouterLink to="/buy">去选购</RouterLink>
+          {{ t('还没有服务。')
+          }}<RouterLink to="/buy">{{ t('去选购') }}</RouterLink>
         </p>
       </section>
 
       <section class="ov-card ov-deco">
         <img :src="iconUrl('icons-promo-4')" alt="" />
         <header class="ov-head">
-          <h2>公告</h2>
-          <RouterLink to="/support/notices">全部</RouterLink>
+          <h2>{{ t('公告') }}</h2>
+          <RouterLink to="/support/notices">{{ t('全部') }}</RouterLink>
         </header>
         <ul v-if="notices.length > 0" class="ov-feed">
           <li v-for="n in notices" :key="n.id">
@@ -769,19 +840,21 @@ onMounted(async () => {
             </RouterLink>
           </li>
         </ul>
-        <p v-else class="ov-feed-empty">暂时没有公告。</p>
+        <p v-else class="ov-feed-empty">{{ t('暂时没有公告。') }}</p>
       </section>
 
       <section class="ov-card ov-deco">
         <img :src="iconUrl('icons-feature-6')" alt="" />
-        <header class="ov-head"><h2>账号安全</h2></header>
+        <header class="ov-head">
+          <h2>{{ t('账号安全') }}</h2>
+        </header>
         <ul class="ov-feed">
           <li v-for="s in security" :key="s.text">
             <span :class="s.done ? 'ov-ok' : 'ov-warn'">
-              {{ s.done ? '已完成' : '未完成' }}
+              {{ s.done ? t('已完成') : t('未完成') }}
             </span>
             <span>{{ s.text }}</span>
-            <RouterLink v-if="!s.done" :to="s.to">去设置</RouterLink>
+            <RouterLink v-if="!s.done" :to="s.to">{{ t('去设置') }}</RouterLink>
           </li>
         </ul>
       </section>
@@ -796,19 +869,22 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/*
+ * 2026-12 样稿：照小诺首页（Ant Design）的样子——浅灰底上排白卡片（无边框、2px 圆角）、
+ * 卡片标题 16px 加粗、数字放在浅灰统计块里、动态列表是时间线。
+ */
 .ov {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 12px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
 .ov-card {
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 8px;
+  border-radius: 2px;
 }
 
 .ov-muted {
@@ -828,81 +904,98 @@ onMounted(async () => {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 132px;
-  padding: 22px 24px;
+  min-height: 128px;
+  padding: 24px;
   overflow: hidden;
-  background: linear-gradient(
-    100deg,
-    hsl(var(--card)) 0 46%,
-    hsl(var(--primary) / 10%) 100%
-  );
 }
 
 .ov-hello h1 {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.5;
+}
+
+.ov-hello h1 + p {
+  margin-top: 4px;
 }
 
 .ov-hello-img {
   position: absolute;
   top: 50%;
-  right: 3%;
-  height: 165%;
-  max-height: 260px;
+  right: 24px;
+  height: 140%;
+  max-height: 200px;
   pointer-events: none;
-  transform: translateY(-46%);
+  transform: translateY(-48%);
 }
 
 .ov-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 16px;
 }
 
+/* Ant Design 的按钮：默认白底灰边、悬停主色；主按钮实心 */
 .ov-btn {
   display: inline-flex;
   align-items: center;
-  height: 34px;
-  padding: 0 16px;
+  height: 32px;
+  padding: 4px 15px;
   font-size: 14px;
-  color: hsl(var(--primary)) !important;
+  color: rgb(0 0 0 / 88%) !important;
   white-space: nowrap;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #d9d9d9;
+  border-radius: 2px;
+  box-shadow: 0 2px 0 rgb(0 0 0 / 2%);
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background 0.2s;
 }
 
 .ov-btn:hover {
-  color: hsl(var(--primary)) !important;
-  border-color: hsl(var(--primary));
+  color: hsl(var(--primary) / 80%) !important;
+  border-color: hsl(var(--primary) / 80%);
 }
 
 .ov-btn--pri,
 .ov-btn--pri:hover {
-  color: hsl(var(--primary-foreground)) !important;
+  color: #fff !important;
   background: hsl(var(--primary));
   border-color: hsl(var(--primary));
+  box-shadow: 0 2px 0 hsl(var(--primary) / 10%);
 }
 
-/* 待办 */
+.ov-btn--pri:hover {
+  background: hsl(var(--primary) / 85%);
+  border-color: transparent;
+}
+
+/* 待办：一张白卡片里排四个统计块，图标放在浅色方块里。
+ * 统计块自己不带底色（主人第一轮意见：不要浅灰底），直接坐在白卡片上；能点的三块鼠标移上去才有浅主色底 */
 .ov-todo {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
+  padding: 24px;
+  background: hsl(var(--card));
+  border-radius: 2px;
 }
 
-.ov-todo-item {
+.ov-todo .ov-todo-item {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   align-items: flex-end;
-  padding: 14px 16px;
-  color: hsl(var(--foreground)) !important;
+  padding: 8px 12px;
+  color: rgb(0 0 0 / 88%) !important;
+  background: transparent;
+  transition: background 0.2s;
 }
 
-.ov-todo-item:hover {
-  border-color: hsl(var(--primary));
+.ov-todo .ov-todo-item:hover {
+  background: hsl(var(--primary) / 6%);
 }
 
 .ov-todo-item > img {
@@ -910,25 +1003,51 @@ onMounted(async () => {
   align-self: center;
   width: 52px;
   height: 52px;
+  padding: 8px;
   object-fit: contain;
+  border-radius: 2px;
+}
+
+/* 四个图标底色：蓝、橙、红、绿（小诺首页统计块的配色） */
+.ov-todo-item:nth-child(1) > img {
+  background: #e6f4ff;
+}
+
+.ov-todo-item:nth-child(2) > img {
+  background: #fff7e6;
+}
+
+.ov-todo-item:nth-child(3) > img {
+  background: #fff1f0;
+}
+
+.ov-todo-item:nth-child(4) > img {
+  background: #f6ffed;
 }
 
 .ov-todo-item > div {
+  display: flex;
+  flex-direction: column-reverse;
   margin-right: auto;
 }
 
+/* 数字在下、说明在上（统计数值的排法） */
+.ov-todo-item > div > .ov-small {
+  font-size: 14px;
+}
+
 .ov-num {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
-  line-height: 1.15;
+  line-height: 1.3;
 }
 
 .ov-num.hot {
-  color: #b4540a;
+  color: #d46b08;
 }
 
 .ov-go {
-  font-size: 12px;
+  font-size: 14px;
   color: hsl(var(--primary));
   white-space: nowrap;
 }
@@ -954,25 +1073,26 @@ onMounted(async () => {
   font-size: 12px;
 }
 
-/* 卡片标题 */
+/* 卡片标题：16px 加粗，右边「更多」类链接 14px */
 .ov-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 14px 16px 0;
+  padding: 20px 24px 0;
 }
 
 .ov-head h2 {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
 
 .ov-head a {
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .ov-pad {
-  padding: 14px 16px 16px;
+  padding: 16px 24px 24px;
 }
 
 .ov-empty {
@@ -985,8 +1105,8 @@ onMounted(async () => {
 .ov-axis {
   position: relative;
   height: 118px;
-  margin: 6px 16px 0;
-  border-bottom: 1px solid hsl(var(--border));
+  margin: 8px 24px 0;
+  border-bottom: 1px solid #d9d9d9;
 }
 
 .ov-today {
@@ -1022,6 +1142,11 @@ onMounted(async () => {
   transform: translateX(-50%);
 }
 
+/* 手机上用的清单，电脑上不出 */
+.ov-due-list {
+  display: none;
+}
+
 .ov-pin--start {
   align-items: flex-start;
   transform: translateX(-4px);
@@ -1031,6 +1156,8 @@ onMounted(async () => {
   align-items: flex-end;
   transform: translateX(calc(-100% + 4px));
 }
+
+/* 相邻的标签上下错开三层：矮的那个整体盖在高的那根竖线上面（模板里按层数给 z-index），标签不被竖线穿过 */
 
 /* 竖线和圆点对齐：圆点 7px 宽，竖线 1px，往里让 3px */
 .ov-pin--start .ov-pin-stem {
@@ -1043,15 +1170,16 @@ onMounted(async () => {
 
 .ov-pin-lab {
   max-width: 260px;
-  padding: 2px 8px;
+  padding: 0 7px;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: hsl(var(--foreground));
+  line-height: 20px;
+  color: rgb(0 0 0 / 88%);
   white-space: nowrap;
-  background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 4px;
+  background: #fafafa;
+  border: 1px solid #d9d9d9;
+  border-radius: 2px;
 }
 
 .ov-pin-stem {
@@ -1068,30 +1196,30 @@ onMounted(async () => {
 }
 
 .ov-pin.urgent .ov-pin-lab {
-  color: #b4540a;
-  background: #fdf1e3;
-  border-color: #f3cfa2;
+  color: #d46b08;
+  background: #fff7e6;
+  border-color: #ffd591;
 }
 
 .ov-pin.urgent .ov-pin-ball {
-  background: #b4540a;
+  background: #fa8c16;
 }
 
 .ov-pin.auto .ov-pin-lab {
-  color: #18794e;
-  background: #e8f5ee;
-  border-color: #bfe3cf;
+  color: #389e0d;
+  background: #f6ffed;
+  border-color: #b7eb8f;
 }
 
 .ov-pin.auto .ov-pin-ball {
-  background: #18794e;
+  background: #52c41a;
 }
 
 .ov-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
-  padding: 30px 16px 14px;
+  padding: 32px 24px 20px;
 }
 
 .ov-legend i {
@@ -1104,11 +1232,11 @@ onMounted(async () => {
 }
 
 .ov-legend i.urgent {
-  background: #b4540a;
+  background: #fa8c16;
 }
 
 .ov-legend i.auto {
-  background: #18794e;
+  background: #52c41a;
 }
 
 /* 产品与费用 */
@@ -1123,16 +1251,15 @@ onMounted(async () => {
   flex-direction: column;
 }
 
+/* 产品格子：卡片里的浅灰块，块与块之间留缝（小诺首页「运维一览」） */
 .ov-lines {
   display: grid;
   flex: 1;
 
   /* 列数由 gridCols() 按格子数算好传进来，见脚本里的说明 */
   grid-template-columns: repeat(var(--cols-wide, 3), minmax(0, 1fr));
-  margin-top: 12px;
-  overflow: hidden;
-  border-top: 1px solid hsl(var(--border));
-  border-radius: 0 0 8px 8px;
+  gap: 12px;
+  padding: 16px 24px 24px;
 }
 
 .ov-lines a {
@@ -1140,14 +1267,11 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   min-height: 132px;
-  padding: 14px 16px;
-  margin-bottom: -1px;
-  color: hsl(var(--foreground)) !important;
-  background: hsl(var(--card));
-
-  /* 用每格自己的右、下边线画分隔，空着的格子不会露出底色 */
-  border-right: 1px solid hsl(var(--border));
-  border-bottom: 1px solid hsl(var(--border));
+  padding: 16px;
+  color: rgb(0 0 0 / 88%) !important;
+  background: #fafafa;
+  border-radius: 2px;
+  transition: background 0.2s;
 }
 
 .ov-lines a:hover {
@@ -1167,15 +1291,15 @@ onMounted(async () => {
   padding-right: 52px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 400;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
 
 .ov-cnt {
   margin-top: 4px;
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -1199,16 +1323,22 @@ onMounted(async () => {
 .ov-hot {
   padding: 0 6px;
   margin-left: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
-  color: #b4540a;
-  background: #fdf1e3;
-  border-radius: 3px;
+  color: #d46b08;
+  background: #fff7e6;
+  border: 1px solid #ffd591;
+  border-radius: 2px;
 }
 
 .ov-lines a.ov-line-more {
   justify-content: center;
-  background: hsl(var(--muted) / 40%);
+  background: #fff;
+  border: 1px dashed #d9d9d9;
+}
+
+.ov-lines a.ov-line-more:hover {
+  border-color: hsl(var(--primary));
 }
 
 /* 没有到期项时的一行提示 */
@@ -1216,7 +1346,7 @@ onMounted(async () => {
   display: flex;
   gap: 12px;
   align-items: center;
-  padding: 14px 16px 18px;
+  padding: 16px 24px 24px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -1230,19 +1360,19 @@ onMounted(async () => {
 .ov-steps {
   display: grid;
   grid-template-columns: repeat(var(--steps, 3), minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px 16px 16px;
+  gap: 16px;
+  padding: 16px 24px 24px;
 }
 
 .ov-step {
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 14px 16px;
-  color: hsl(var(--foreground)) !important;
+  padding: 16px;
+  color: rgb(0 0 0 / 88%) !important;
   background: hsl(var(--primary) / 5%);
-  border: 1px solid hsl(var(--primary) / 14%);
-  border-radius: 8px;
+  border: 1px solid hsl(var(--primary) / 20%);
+  border-radius: 2px;
 }
 
 .ov-step:hover {
@@ -1250,8 +1380,8 @@ onMounted(async () => {
 }
 
 .ov-step.done {
-  background: hsl(var(--muted) / 40%);
-  border-color: hsl(var(--border));
+  background: #fafafa;
+  border-color: #f0f0f0;
 }
 
 .ov-step img {
@@ -1275,15 +1405,15 @@ onMounted(async () => {
 }
 
 .ov-step-ok {
-  font-size: 13px;
-  color: #18794e;
+  font-size: 14px;
+  color: #389e0d;
   white-space: nowrap;
 }
 
 .ov-step-btn {
-  height: 30px;
-  padding: 0 14px;
-  font-size: 13px;
+  height: 32px;
+  padding: 4px 15px;
+  font-size: 14px;
 }
 
 .ov-lines .ov-go {
@@ -1293,17 +1423,17 @@ onMounted(async () => {
 
 /* 本月费用 */
 .ov-money {
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 
 .ov-kv {
   display: flex;
   justify-content: space-between;
-  padding: 8px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border));
+  padding: 10px 0;
+  font-size: 14px;
+  border-top: 1px solid #f0f0f0;
 }
 
 .ov-kv b {
@@ -1312,8 +1442,8 @@ onMounted(async () => {
 
 /* 没有消费明细时，金额和下面的行之间留出间距 */
 .ov-sub {
-  margin-top: 14px;
-  font-size: 12px;
+  margin-top: 16px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
@@ -1323,11 +1453,11 @@ onMounted(async () => {
 
 .ov-bar {
   display: flex;
-  height: 6px;
-  margin: 12px 0 2px;
+  height: 8px;
+  margin: 12px 0 4px;
   overflow: hidden;
-  background: hsl(var(--border));
-  border-radius: 3px;
+  background: rgb(0 0 0 / 6%);
+  border-radius: 100px;
 }
 
 .ov-bar i {
@@ -1353,39 +1483,69 @@ onMounted(async () => {
   overflow: hidden;
 }
 
+/* 角上的装饰插画：小诺的卡片不放插画，藏起来 */
 .ov-deco > img {
-  position: absolute;
-  right: 14px;
-  bottom: 10px;
-  width: 84px;
-  height: 84px;
-  pointer-events: none;
-  object-fit: contain;
-  opacity: 0.92;
+  display: none;
 }
 
+/* 动态列表排成时间线：空心圆点加竖线，时间放右边（小诺首页「访问记录」） */
 .ov-feed {
-  padding: 8px 110px 14px 16px;
+  padding: 20px 24px 8px;
   margin: 0;
   list-style: none;
 }
 
 .ov-feed li {
+  position: relative;
   display: flex;
   gap: 10px;
-  padding: 7px 0;
-  font-size: 13px;
-  border-top: 1px solid hsl(var(--border));
+  min-width: 0;
+  padding: 0 0 16px 24px;
+  font-size: 14px;
+  line-height: 22px;
 }
 
-.ov-feed li:first-child {
-  border-top: 0;
+.ov-feed li::before {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  content: '';
+  background: #fff;
+  border: 2px solid hsl(var(--primary));
+  border-radius: 50%;
+}
+
+.ov-feed li::after {
+  position: absolute;
+  top: 18px;
+  bottom: 2px;
+  left: 4px;
+  content: '';
+  border-left: 2px solid #f0f0f0;
+}
+
+.ov-feed li:last-child::after {
+  display: none;
+}
+
+/* 结果不好（失败、未完成）的圆点换成橙色，已完成的换成绿色 */
+.ov-feed li:has(.ov-warn)::before {
+  border-color: #fa8c16;
+}
+
+.ov-feed li:has(.ov-ok)::before {
+  border-color: #52c41a;
 }
 
 .ov-feed time {
+  order: 9;
   min-width: 40px;
-  font-size: 12px;
-  line-height: 20px;
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 22px;
   color: hsl(var(--muted-foreground));
   white-space: nowrap;
 }
@@ -1393,7 +1553,13 @@ onMounted(async () => {
 .ov-feed-link {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: hsl(var(--foreground)) !important;
+  color: rgb(0 0 0 / 88%) !important;
+  white-space: nowrap;
+}
+
+/* 操作名整个写在一行：实例名长的时候让实例名去截断，不把操作名挤成一字一行 */
+.ov-feed-act {
+  flex: none;
   white-space: nowrap;
 }
 
@@ -1402,18 +1568,18 @@ onMounted(async () => {
 }
 
 .ov-feed-empty {
-  padding: 18px 16px;
-  font-size: 13px;
+  padding: 20px 24px;
+  font-size: 14px;
   color: hsl(var(--muted-foreground));
 }
 
 .ov-ok {
-  color: #18794e;
+  color: #389e0d;
   white-space: nowrap;
 }
 
 .ov-warn {
-  color: #b4540a;
+  color: #d46b08;
   white-space: nowrap;
 }
 
@@ -1438,14 +1604,6 @@ onMounted(async () => {
     grid-template-columns: 1fr;
   }
 
-  .ov-deco > img {
-    display: none;
-  }
-
-  .ov-feed {
-    padding-right: 16px;
-  }
-
   .ov-hello-img {
     right: -10%;
     opacity: 0.25;
@@ -1463,9 +1621,127 @@ onMounted(async () => {
   }
 }
 
+@media (width <= 700px) {
+  /* 时间轴在手机上放不下：收起来，换成一行一台的清单 */
+  .ov-axis {
+    display: none;
+  }
+
+  .ov-due-list {
+    display: block;
+    padding: 0 16px;
+  }
+
+  .ov-due-list li + li {
+    border-top: 1px solid #f0f0f0;
+  }
+
+  .ov-due-list a {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 0;
+    color: inherit;
+  }
+
+  .ov-due-list i {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    background: hsl(var(--muted-foreground));
+    border-radius: 50%;
+  }
+
+  .ov-due-list i.urgent {
+    background: #fa8c16;
+  }
+
+  .ov-due-list i.auto {
+    background: #52c41a;
+  }
+
+  .ov-due-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ov-due-days {
+    flex: none;
+    color: hsl(var(--muted-foreground));
+  }
+
+  .ov-due-days.urgent {
+    color: #d46b08;
+  }
+
+  .ov-due-days.auto {
+    color: #389e0d;
+  }
+
+  .ov-legend {
+    gap: 6px 18px;
+    padding: 12px 16px 16px;
+  }
+}
+
 @media (width <= 560px) {
+  .ov {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .ov-hello,
   .ov-todo {
-    grid-template-columns: 1fr;
+    padding: 16px;
+  }
+
+  /* 手机上横幅只有一栏宽，插画只能压在问候语和按钮下面，字叠在图上显得乱：不放插画 */
+  .ov-hello-img {
+    display: none;
+  }
+
+  .ov-head {
+    padding: 16px 16px 0;
+  }
+
+  .ov-pad,
+  .ov-lines,
+  .ov-steps {
+    padding: 12px 16px 16px;
+  }
+
+  .ov-feed {
+    padding: 16px 16px 4px;
+  }
+
+  /* 手机上统计块两个一排（小诺手机版首页的样子）：图标、数字、说明、去处竖着排 */
+  .ov-todo {
+    gap: 12px;
+  }
+
+  .ov-todo .ov-todo-item {
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 8px;
+  }
+
+  .ov-todo-item > img {
+    align-self: flex-start;
+    width: 44px;
+    height: 44px;
+    padding: 6px;
+  }
+
+  .ov-todo-item > div {
+    margin-right: 0;
+  }
+
+  .ov-lines {
+    gap: 8px;
   }
 }
 </style>

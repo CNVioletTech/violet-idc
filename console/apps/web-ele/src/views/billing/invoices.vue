@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { Bill, InvoiceRequest, InvoiceTitle } from '#/api/billing';
 
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onDeactivated, onMounted, reactive, ref } from 'vue';
 
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus';
 
@@ -17,7 +17,9 @@ import {
   saveInvoiceTitle,
 } from '#/api/billing';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 import Pager from './parts/pager.vue';
@@ -35,18 +37,18 @@ const fileLink = (url?: string) => {
   return /^https?:\/\//i.test(v) ? v : '';
 };
 
-const { limit, load, loading, page, rows, total } = usePaged<InvoiceRequest>(
-  (p, l) => listInvoiceRequests(p, l),
-);
+const { limit, load, loading, page, refresh, rows, total } =
+  usePaged<InvoiceRequest>((p, l) => listInvoiceRequests(p, l));
 
 const titles = ref<InvoiceTitle[]>([]);
 const titlesLoading = ref(false);
-async function loadTitles() {
-  titlesLoading.value = true;
+/** quiet：页签切回来时悄悄重新取，不转圈，取不到就留着原来的 */
+async function loadTitles(quiet = false) {
+  if (!quiet) titlesLoading.value = true;
   try {
     titles.value = await listInvoiceTitles();
   } catch {
-    titles.value = [];
+    if (!quiet) titles.value = [];
   } finally {
     titlesLoading.value = false;
   }
@@ -61,7 +63,7 @@ const apply = reactive({ billId: 0, remark: '', titleId: 0, type: 1 });
 async function openApply() {
   if (titles.value.length === 0) await loadTitles();
   if (titles.value.length === 0) {
-    ElMessage.warning('先添加一个发票抬头');
+    ElMessage.warning(t('先添加一个发票抬头'));
     tab.value = 'titles';
     openTitle();
     return;
@@ -73,20 +75,20 @@ async function openApply() {
     paidBills.value = [];
   }
   if (paidBills.value.length === 0) {
-    ElMessage.info('还没有已支付的账单可以开票');
+    ElMessage.info(t('还没有已支付的账单可以开票'));
     return;
   }
   Object.assign(apply, {
     billId: paidBills.value[0]!.id,
     remark: '',
-    titleId: (titles.value.find((t) => t.is_default) ?? titles.value[0]!).id,
+    titleId: (titles.value.find((x) => x.is_default) ?? titles.value[0]!).id,
     type: 1,
   });
   applyOpen.value = true;
 }
 
 const applyTitle = computed(() =>
-  titles.value.find((t) => t.id === apply.titleId),
+  titles.value.find((x) => x.id === apply.titleId),
 );
 
 async function submitApply() {
@@ -95,7 +97,7 @@ async function submitApply() {
     apply.type === 3 &&
     (applyTitle.value?.title_type !== 2 || !applyTitle.value?.tax_no)
   ) {
-    ElMessage.warning('增值税专票需要企业抬头，并且填了税号');
+    ElMessage.warning(t('增值税专票需要企业抬头，并且填了税号'));
     return;
   }
   applyBusy.value = true;
@@ -107,7 +109,7 @@ async function submitApply() {
       title_id: apply.titleId,
     });
     applyOpen.value = false;
-    ElMessage.success('开票申请已提交');
+    ElMessage.success(t('开票申请已提交'));
     tab.value = 'requests';
     load();
   } catch {
@@ -119,17 +121,21 @@ async function submitApply() {
 
 async function cancel(r: InvoiceRequest) {
   try {
-    await ElMessageBox.confirm(`撤销开票申请 ${r.request_no}？`, '撤销申请', {
-      cancelButtonText: '不撤销',
-      confirmButtonText: '撤销',
-      type: 'warning',
-    });
+    await ElMessageBox.confirm(
+      t('撤销开票申请 {no}？', { no: r.request_no }),
+      t('撤销申请'),
+      {
+        cancelButtonText: t('不撤销'),
+        confirmButtonText: t('撤销'),
+        type: 'warning',
+      },
+    );
   } catch {
     return;
   }
   try {
     await cancelInvoiceRequest(r.id);
-    ElMessage.success('申请已撤销');
+    ElMessage.success(t('申请已撤销'));
     load();
   } catch {
     /* 已提示 */
@@ -153,23 +159,23 @@ const blank = () => ({
 });
 const title = reactive<InvoiceTitle>(blank());
 
-function openTitle(t?: InvoiceTitle) {
-  Object.assign(title, t ? { ...t } : blank());
+function openTitle(one?: InvoiceTitle) {
+  Object.assign(title, one ? { ...one } : blank());
   titleOpen.value = true;
 }
 
 const titleProblem = computed(() => {
-  if (!title.title.trim()) return '请填写抬头名称';
+  if (!title.title.trim()) return t('请填写抬头名称');
   if (
     title.title_type === 2 &&
     !/^[\dA-Z]{15,20}$/.test(title.tax_no.trim().toUpperCase())
   )
-    return '企业抬头要填 15 到 20 位的纳税人识别号';
+    return t('企业抬头要填 15 到 20 位的纳税人识别号');
   if (
     title.email.trim() &&
     !/^[\w.%+-]+@[\w.-]+\.[a-z]{2,}$/i.test(title.email.trim())
   )
-    return '邮箱格式不对';
+    return t('邮箱格式不对');
   return '';
 });
 
@@ -188,7 +194,7 @@ async function submitTitle() {
     if (!title.id) delete payload.id;
     await saveInvoiceTitle(payload);
     titleOpen.value = false;
-    ElMessage.success('抬头已保存');
+    ElMessage.success(t('抬头已保存'));
     loadTitles();
   } catch {
     /* 已提示 */
@@ -197,18 +203,22 @@ async function submitTitle() {
   }
 }
 
-async function removeTitle(t: InvoiceTitle) {
+async function removeTitle(one: InvoiceTitle) {
   try {
-    await ElMessageBox.confirm(`删除抬头「${t.title}」？`, '删除抬头', {
-      cancelButtonText: '取消',
-      confirmButtonText: '删除',
-      type: 'warning',
-    });
+    await ElMessageBox.confirm(
+      t('删除抬头「{title}」？', { title: one.title }),
+      t('删除抬头'),
+      {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('删除'),
+        type: 'warning',
+      },
+    );
   } catch {
     return;
   }
   try {
-    await deleteInvoiceTitle(t.id);
+    await deleteInvoiceTitle(one.id);
     loadTitles();
   } catch {
     /* 已提示 */
@@ -219,15 +229,26 @@ onMounted(() => {
   load();
   loadTitles();
 });
+
+// 页签缓存：切回来时悄悄重新取开票记录和抬头（停在哪个页签、翻到第几页不动）
+useTabPage(() => {
+  refresh();
+  loadTitles(true);
+});
+// 弹窗是挂在 body 上的：页面被缓存到后台时收起来，不留在别的页签上面
+onDeactivated(() => {
+  applyOpen.value = false;
+  titleOpen.value = false;
+});
 </script>
 
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>发票管理</h1>
+      <h1>{{ t('发票管理') }}</h1>
       <span class="sp"></span>
       <button class="sc-btn sc-btn--pri" type="button" @click="openApply">
-        申请开票
+        {{ t('申请开票') }}
       </button>
     </header>
 
@@ -240,7 +261,7 @@ onMounted(() => {
           type="button"
           @click="tab = 'requests'"
         >
-          开票记录
+          {{ t('开票记录') }}
         </button>
         <button
           :aria-selected="tab === 'titles'"
@@ -249,42 +270,50 @@ onMounted(() => {
           type="button"
           @click="tab = 'titles'"
         >
-          发票抬头 {{ titles.length }}
+          {{ t('发票抬头') }} {{ titles.length }}
         </button>
       </div>
 
       <div v-show="tab === 'requests'" v-loading="loading">
         <div v-if="rows.length > 0" class="pg-scroll">
-          <table class="sc-table" style="min-width: 820px">
+          <table class="sc-table sc-cards" style="min-width: 820px">
             <thead>
               <tr>
-                <th>申请号</th>
-                <th>账单</th>
-                <th>类型</th>
-                <th>抬头</th>
-                <th class="is-right">金额</th>
-                <th>状态</th>
-                <th class="is-right">操作</th>
+                <th>{{ t('申请号') }}</th>
+                <th>{{ t('账单') }}</th>
+                <th>{{ t('类型') }}</th>
+                <th>{{ t('抬头') }}</th>
+                <th class="is-right">{{ t('金额') }}</th>
+                <th>{{ t('状态') }}</th>
+                <th class="is-right">{{ t('操作') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="r in rows" :key="r.id">
-                <td>
+                <td class="c-main">
                   <span class="sc-mono">{{ r.request_no }}</span>
                   <div class="sc-muted sc-small">
                     {{ fmtDate(r.created_at, true) }}
                   </div>
                 </td>
-                <td class="sc-mono">{{ r.invoice_no }}</td>
-                <td>{{ INVOICE_TYPE[r.fapiao_type] ?? '发票' }}</td>
-                <td>{{ r.title_snapshot }}</td>
-                <td class="is-right pg-money">¥{{ money(r.amount) }}</td>
-                <td>
+                <td class="sc-mono" :data-label="t('账单')">
+                  <span>{{ r.invoice_no }}</span>
+                </td>
+                <td :data-label="t('类型')">
+                  <span>{{ t(INVOICE_TYPE[r.fapiao_type] ?? '发票') }}</span>
+                </td>
+                <td :data-label="t('抬头')">
+                  <span>{{ r.title_snapshot }}</span>
+                </td>
+                <td class="is-right pg-money" :data-label="t('金额')">
+                  <span>¥{{ money(r.amount) }}</span>
+                </td>
+                <td class="iv-state" :data-label="t('状态')">
                   <span
                     class="sc-hint"
                     :class="`sc-hint--${INVOICE_REQ_STATUS[r.status]?.kind ?? 'plain'}`"
                   >
-                    {{ INVOICE_REQ_STATUS[r.status]?.text ?? '未知' }}
+                    {{ t(INVOICE_REQ_STATUS[r.status]?.text ?? '未知') }}
                   </span>
                   <div
                     v-if="r.status === 3 && r.reject_reason"
@@ -293,7 +322,7 @@ onMounted(() => {
                     {{ r.reject_reason }}
                   </div>
                 </td>
-                <td>
+                <td v-if="r.status === 1 || r.status === 2" class="c-ops">
                   <div class="pg-acts">
                     <a
                       v-if="r.status === 2 && fileLink(r.file_url)"
@@ -302,7 +331,7 @@ onMounted(() => {
                       rel="noopener"
                       target="_blank"
                     >
-                      下载
+                      {{ t('下载') }}
                     </a>
                     <span
                       v-else-if="r.status === 2 && r.file_url"
@@ -316,56 +345,65 @@ onMounted(() => {
                       type="button"
                       @click="cancel(r)"
                     >
-                      撤销
+                      {{ t('撤销') }}
                     </button>
                   </div>
                 </td>
+                <td v-else class="iv-noop"></td>
               </tr>
             </tbody>
           </table>
         </div>
         <div v-else-if="!loading" class="pg-empty">
           <img :src="iconUrl('icons-promo-5')" alt="" />
-          <p>还没有开票记录</p>
-          <p class="sc-small">账单支付之后，可以按账单申请开票。</p>
+          <p>{{ t('还没有开票记录') }}</p>
+          <p class="sc-small">
+            {{ t('账单支付之后，可以按账单申请开票。') }}
+          </p>
         </div>
         <Pager v-model:page="page" :limit="limit" :total="total" />
       </div>
 
       <div v-show="tab === 'titles'" v-loading="titlesLoading">
         <div v-if="titles.length > 0" class="pg-scroll">
-          <table class="sc-table" style="min-width: 720px">
+          <table class="sc-table sc-cards" style="min-width: 720px">
             <thead>
               <tr>
-                <th>抬头</th>
-                <th>类型</th>
-                <th>税号</th>
-                <th>收票邮箱</th>
-                <th class="is-right">操作</th>
+                <th>{{ t('抬头') }}</th>
+                <th>{{ t('类型') }}</th>
+                <th>{{ t('税号') }}</th>
+                <th>{{ t('收票邮箱') }}</th>
+                <th class="is-right">{{ t('操作') }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in titles" :key="t.id">
-                <td>
-                  {{ t.title }}
-                  <span v-if="t.is_default" class="sc-hint sc-hint--auto"
-                    >默认</span
-                  >
+              <tr v-for="x in titles" :key="x.id">
+                <td class="c-main">
+                  {{ x.title }}
+                  <span v-if="x.is_default" class="sc-hint sc-hint--auto">{{
+                    t('默认')
+                  }}</span>
                 </td>
-                <td>{{ t.title_type === 2 ? '企业' : '个人' }}</td>
-                <td class="sc-mono">{{ t.tax_no }}</td>
-                <td>{{ t.email }}</td>
-                <td>
+                <td :data-label="t('类型')">
+                  <span>{{ x.title_type === 2 ? t('企业') : t('个人') }}</span>
+                </td>
+                <td class="sc-mono" :data-label="t('税号')">
+                  <span>{{ x.tax_no }}</span>
+                </td>
+                <td :data-label="t('收票邮箱')">
+                  <span>{{ x.email }}</span>
+                </td>
+                <td class="c-ops">
                   <div class="pg-acts">
-                    <button class="sc-link" type="button" @click="openTitle(t)">
-                      编辑
+                    <button class="sc-link" type="button" @click="openTitle(x)">
+                      {{ t('编辑') }}
                     </button>
                     <button
                       class="sc-link"
                       type="button"
-                      @click="removeTitle(t)"
+                      @click="removeTitle(x)"
                     >
-                      删除
+                      {{ t('删除') }}
                     </button>
                   </div>
                 </td>
@@ -374,20 +412,25 @@ onMounted(() => {
           </table>
         </div>
         <div v-else-if="!titlesLoading" class="pg-empty">
-          <p>还没有发票抬头</p>
+          <p>{{ t('还没有发票抬头') }}</p>
         </div>
         <div class="iv-add">
           <button class="sc-btn" type="button" @click="openTitle()">
-            添加抬头
+            {{ t('添加抬头') }}
           </button>
         </div>
       </div>
     </section>
 
-    <ElDialog v-model="applyOpen" append-to-body title="申请开票" width="520px">
+    <ElDialog
+      v-model="applyOpen"
+      append-to-body
+      :title="t('申请开票')"
+      width="520px"
+    >
       <form @submit.prevent="submitApply">
         <div class="fm-row iv-form">
-          <label for="iv-bill">开票账单</label>
+          <label for="iv-bill">{{ t('开票账单') }}</label>
           <select id="iv-bill" v-model="apply.billId" class="fm-input">
             <option v-for="b in paidBills" :key="b.id" :value="b.id">
               {{ b.invoice_no }}，¥{{ money(b.paid_amount || b.total_amount) }}
@@ -395,15 +438,15 @@ onMounted(() => {
           </select>
         </div>
         <div class="fm-row iv-form">
-          <label for="iv-title">发票抬头</label>
+          <label for="iv-title">{{ t('发票抬头') }}</label>
           <select id="iv-title" v-model="apply.titleId" class="fm-input">
-            <option v-for="t in titles" :key="t.id" :value="t.id">
-              {{ t.title }}
+            <option v-for="x in titles" :key="x.id" :value="x.id">
+              {{ x.title }}
             </option>
           </select>
         </div>
         <div class="fm-row iv-form">
-          <span class="fm-label">发票类型</span>
+          <span class="fm-label">{{ t('发票类型') }}</span>
           <div class="fm-seg">
             <button
               v-for="k in [1, 2, 3]"
@@ -412,30 +455,30 @@ onMounted(() => {
               type="button"
               @click="apply.type = k"
             >
-              {{ INVOICE_TYPE[k] }}
+              {{ t(INVOICE_TYPE[k] ?? '') }}
             </button>
           </div>
         </div>
         <div class="fm-row iv-form">
-          <label for="iv-remark">备注</label>
+          <label for="iv-remark">{{ t('备注') }}</label>
           <input
             id="iv-remark"
             v-model="apply.remark"
             class="fm-input"
             maxlength="100"
-            placeholder="选填"
+            :placeholder="t('选填')"
           />
         </div>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="applyOpen = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button
             class="sc-btn sc-btn--pri"
             :disabled="applyBusy"
             type="submit"
           >
-            提交申请
+            {{ t('提交申请') }}
           </button>
         </div>
       </form>
@@ -444,31 +487,31 @@ onMounted(() => {
     <ElDialog
       v-model="titleOpen"
       append-to-body
-      :title="title.id ? '编辑抬头' : '添加抬头'"
+      :title="title.id ? t('编辑抬头') : t('添加抬头')"
       width="520px"
     >
       <form @submit.prevent="submitTitle">
         <div class="fm-row iv-form">
-          <span class="fm-label">类型</span>
+          <span class="fm-label">{{ t('类型') }}</span>
           <div class="fm-seg">
             <button
               :class="{ on: title.title_type === 2 }"
               type="button"
               @click="title.title_type = 2"
             >
-              企业
+              {{ t('企业') }}
             </button>
             <button
               :class="{ on: title.title_type === 1 }"
               type="button"
               @click="title.title_type = 1"
             >
-              个人
+              {{ t('个人') }}
             </button>
           </div>
         </div>
         <div class="fm-row iv-form">
-          <label for="it-title">抬头名称</label>
+          <label for="it-title">{{ t('抬头名称') }}</label>
           <input
             id="it-title"
             v-model="title.title"
@@ -478,7 +521,7 @@ onMounted(() => {
         </div>
         <template v-if="title.title_type === 2">
           <div class="fm-row iv-form">
-            <label for="it-tax">税号</label>
+            <label for="it-tax">{{ t('税号') }}</label>
             <input
               id="it-tax"
               v-model="title.tax_no"
@@ -487,57 +530,57 @@ onMounted(() => {
             />
           </div>
           <div class="fm-row iv-form">
-            <label for="it-bank">开户行</label>
+            <label for="it-bank">{{ t('开户行') }}</label>
             <input
               id="it-bank"
               v-model="title.bank_name"
               class="fm-input"
-              placeholder="专票需要"
+              :placeholder="t('专票需要')"
             />
           </div>
           <div class="fm-row iv-form">
-            <label for="it-acct">银行账号</label>
+            <label for="it-acct">{{ t('银行账号') }}</label>
             <input
               id="it-acct"
               v-model="title.bank_account"
               class="fm-input"
-              placeholder="专票需要"
+              :placeholder="t('专票需要')"
             />
           </div>
           <div class="fm-row iv-form">
-            <label for="it-addr">注册地址</label>
+            <label for="it-addr">{{ t('注册地址') }}</label>
             <input
               id="it-addr"
               v-model="title.address"
               class="fm-input"
-              placeholder="专票需要"
+              :placeholder="t('专票需要')"
             />
           </div>
           <div class="fm-row iv-form">
-            <label for="it-phone">注册电话</label>
+            <label for="it-phone">{{ t('注册电话') }}</label>
             <input
               id="it-phone"
               v-model="title.phone"
               class="fm-input"
-              placeholder="专票需要"
+              :placeholder="t('专票需要')"
             />
           </div>
         </template>
         <div class="fm-row iv-form">
-          <label for="it-email">收票邮箱</label>
+          <label for="it-email">{{ t('收票邮箱') }}</label>
           <input
             id="it-email"
             v-model="title.email"
             class="fm-input"
             inputmode="email"
-            placeholder="电子发票发到这里"
+            :placeholder="t('电子发票发到这里')"
           />
         </div>
         <div class="fm-row iv-form">
-          <span class="fm-label">默认抬头</span>
+          <span class="fm-label">{{ t('默认抬头') }}</span>
           <button
             :aria-checked="title.is_default"
-            aria-label="设为默认抬头"
+            :aria-label="t('设为默认抬头')"
             class="sc-switch"
             :class="{ on: title.is_default }"
             role="switch"
@@ -548,14 +591,14 @@ onMounted(() => {
         </div>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="titleOpen = false">
-            取消
+            {{ t('取消') }}
           </button>
           <button
             class="sc-btn sc-btn--pri"
             :disabled="titleBusy"
             type="submit"
           >
-            保存
+            {{ t('保存') }}
           </button>
         </div>
       </form>
@@ -572,8 +615,28 @@ onMounted(() => {
   grid-template-columns: 84px 1fr;
 }
 
+/* 英文标签比中文长（Registered address） */
+:global(html[lang^='en'] .iv-form) {
+  grid-template-columns: 136px 1fr;
+}
+
 .iv-add {
   padding: 12px 16px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
+}
+
+@media (width <= 640px) {
+  .iv-form,
+  :global(html[lang^='en'] .iv-form) {
+    grid-template-columns: 1fr;
+  }
+
+  .pg .sc-cards td.iv-noop {
+    display: none;
+  }
+
+  .sc-cards td.iv-state > .sc-hint {
+    justify-self: start;
+  }
 }
 </style>

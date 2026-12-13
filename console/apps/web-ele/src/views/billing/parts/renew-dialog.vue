@@ -9,6 +9,7 @@ import { ElDialog } from 'element-plus';
 
 import { previewRenew, renewInstance } from '#/api/billing';
 import { money } from '#/api/shop';
+import { t } from '#/console/i18n';
 import { routeBlockOf } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
 
@@ -26,10 +27,10 @@ const open = defineModel<boolean>({ default: false });
 const router = useRouter();
 
 const UNIT: Record<number, { months: number; text: string }> = {
-  1: { months: 1, text: '个月' },
-  2: { months: 3, text: '个月' },
-  3: { months: 6, text: '个月' },
-  4: { months: 12, text: '年' },
+  1: { months: 1, text: 'month' },
+  2: { months: 3, text: 'month' },
+  3: { months: 6, text: 'month' },
+  4: { months: 12, text: 'year' },
 };
 
 /** 可选的周期数，以及每一档显示成多长时间 */
@@ -44,8 +45,8 @@ const choices = computed(() => {
       n,
       text:
         cycle === 4 || months % 12 === 0
-          ? `${months / 12} 年`
-          : `${months} 个月`,
+          ? t('{n} 年', { n: months / 12 })
+          : t('{n} 个月', { n: months }),
     };
   });
 });
@@ -72,9 +73,9 @@ async function load() {
   } catch (error_: any) {
     if (mine !== seq) return;
     preview.value = null;
-    blockedBy.value = routeBlockOf(error_);
+    blockedBy.value = routeBlockOf(error_, t);
     if (!blockedBy.value)
-      error.value = error_?.message || '暂时算不出续费价格，请稍后再试';
+      error.value = error_?.message || t('暂时算不出续费价格，请稍后再试');
   } finally {
     if (mine === seq) loading.value = false;
   }
@@ -102,7 +103,7 @@ async function submit() {
   } catch (error_: any) {
     // 试算后线路才关了续费（73140）：请求层对这个码不弹，同样写在弹窗里。
     // 其余失败原因已由请求层提示，和改造前一样，这里不再弹
-    blockedBy.value = routeBlockOf(error_);
+    blockedBy.value = routeBlockOf(error_, t);
     if (blockedBy.value) preview.value = null;
   } finally {
     busy.value = false;
@@ -111,17 +112,21 @@ async function submit() {
 </script>
 
 <template>
-  <ElDialog v-model="open" append-to-body title="续费" width="480px">
+  <ElDialog v-model="open" append-to-body :title="t('续费')" width="480px">
     <div v-if="instance" class="rn">
       <div class="rn-who">
         <b>{{ instance.name }}</b>
         <span class="sc-muted sc-small">
-          {{ instance.product_name }}，现在到期日
-          {{ fmtDate(instance.expire_at) || '无' }}
+          {{
+            t('{product}，现在到期日 {date}', {
+              date: fmtDate(instance.expire_at) || t('无'),
+              product: instance.product_name,
+            })
+          }}
         </span>
       </div>
 
-      <div class="rn-label">续多久</div>
+      <div class="rn-label">{{ t('续多久') }}</div>
       <div class="rn-opts">
         <button
           v-for="c in choices"
@@ -137,21 +142,24 @@ async function submit() {
       <div v-loading="loading" class="rn-box">
         <template v-if="preview">
           <div class="rn-kv">
-            <span>单价</span
-            ><span>¥{{ money(preview.per_cycle_price) }} 每周期</span>
+            <span>{{ t('单价') }}</span
+            ><span>{{
+              t('¥{price} 每周期', { price: money(preview.per_cycle_price) })
+            }}</span>
           </div>
           <div v-if="Number(preview.discount_amount) > 0" class="rn-kv">
-            <span>优惠</span
+            <span>{{ t('优惠') }}</span
             ><span class="rn-save">−¥{{ money(preview.discount_amount) }}</span>
           </div>
           <div class="rn-kv">
-            <span>续费后到期</span>
+            <span>{{ t('续费后到期') }}</span>
             <span>{{
               fmtDate(new Date(preview.new_expires_at * 1000).toISOString())
             }}</span>
           </div>
           <div class="rn-kv rn-total">
-            <span>应付</span><b>¥{{ money(preview.total) }}</b>
+            <span>{{ t('应付') }}</span
+            ><b>¥{{ money(preview.total) }}</b>
           </div>
         </template>
         <div v-else-if="blockedBy" class="rn-block" role="alert">
@@ -162,14 +170,16 @@ async function submit() {
       </div>
 
       <div class="rn-foot">
-        <button class="sc-btn" type="button" @click="open = false">取消</button>
+        <button class="sc-btn" type="button" @click="open = false">
+          {{ t('取消') }}
+        </button>
         <button
           class="sc-btn sc-btn--pri"
           :disabled="busy || loading || !preview"
           type="button"
           @click="submit"
         >
-          去支付
+          {{ t('去支付') }}
         </button>
       </div>
     </div>
@@ -185,19 +195,17 @@ async function submit() {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid hsl(var(--border));
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--sc-split, #f0f0f0);
 }
 
 .rn-who b {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 .rn-label {
-  margin: 14px 0 8px;
-  font-size: 13px;
-  color: hsl(var(--muted-foreground));
+  margin: 16px 0 8px;
 }
 
 .rn-opts {
@@ -208,34 +216,42 @@ async function submit() {
 
 .rn-opts button {
   min-width: 76px;
-  padding: 6px 14px;
+  height: 32px;
+  padding: 0 15px;
   cursor: pointer;
   background: hsl(var(--card));
-  border: 1px solid hsl(var(--border));
-  border-radius: 6px;
+  border: 1px solid var(--sc-line, #d9d9d9);
+  border-radius: var(--sc-radius, 2px);
+  transition:
+    color 0.2s,
+    border-color 0.2s;
 }
 
+.rn-opts button:hover {
+  border-color: hsl(var(--primary) / 80%);
+}
+
+/* 选中：主色边框和主色字，不铺底色（Ant Design 的按钮式单选） */
 .rn-opts button.on {
   color: hsl(var(--primary));
-  background: hsl(var(--primary) / 9%);
   border-color: hsl(var(--primary));
-  box-shadow: inset 0 0 0 1px hsl(var(--primary));
 }
 
+/* 价格块：浅灰底的明细 */
 .rn-box {
   min-height: 120px;
-  padding: 6px 14px;
+  padding: 8px 16px;
   margin-top: 16px;
-  background: hsl(var(--muted) / 45%);
-  border-radius: 8px;
+  background: var(--sc-fill, #fafafa);
+  border-radius: var(--sc-radius, 2px);
 }
 
 .rn-kv {
   display: flex;
+  gap: 12px;
   align-items: baseline;
   justify-content: space-between;
   padding: 7px 0;
-  font-size: 13px;
 }
 
 .rn-kv span:first-child {
@@ -243,30 +259,28 @@ async function submit() {
 }
 
 .rn-save {
-  color: #18794e;
+  color: var(--sc-ok, #389e0d);
 }
 
 .rn-total {
   margin-top: 4px;
-  border-top: 1px solid hsl(var(--border));
+  border-top: 1px solid var(--sc-split, #f0f0f0);
 }
 
 .rn-total b {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
-  color: #c62f2f;
+  color: var(--sc-err, #cf1322);
 }
 
 .rn-block {
   padding: 24px 4px;
-  font-size: 13px;
   line-height: 1.6;
 }
 
 .rn-block b {
   display: block;
   margin-bottom: 6px;
-  font-size: 14px;
   font-weight: 600;
 }
 
@@ -276,14 +290,15 @@ async function submit() {
 
 .rn-err {
   padding: 40px 0;
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
   text-align: center;
 }
 
 .rn-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
-  margin-top: 18px;
+  margin-top: 20px;
 }
 </style>

@@ -1,0 +1,1529 @@
+/*
+ * 管理后台的样子（「简洁」，2026-12 起后台唯一的一套）：照 ContiNew Admin 5.x 演示站的样子（shadcn 风格）自己写的。
+ * 颜色、尺寸是在演示站页面上量的计算样式（见 reports/ui-framework-2026-12/样稿-后台/说明.md 第 5 节），
+ * 没有用 ContiNew 的任何源码、样式表和图标。
+ *
+ * 全部规则挂在 html.adm-shell.adm-skin-clean 下面：
+ *  - adm-shell 只在管理后台身份下才有（look.ts），客户端（用户端）页面一条都吃不到，
+ *    包括客户端借用的那几页后台旧页面（那时只有 adm-ui，没有 adm-shell）；
+ *  - adm-skin-clean 在后台身份下一直带着（look.ts）：2026-12 起后台只有这一套样子，经典和其它旧皮肤都去掉了。
+ *    shell.css 里是外壳的底子（版式、页签风格、导航模式），这里是盖在上面的颜色、边线、圆角和各组件的样子。
+ * 一个页面上的东西大多由 Element Plus 和 kit 组件画，所以这里主要改这两层；页面自己写的版式
+ * （工作台的 wb-*）在文件最后单独一节。
+ *
+ * 写法：经典版样式（shell.css）、后台组件观感（kit/theme.css）的选择器都是 html.adm-shell…、
+ * html.adm-ui…，这里多一个 .adm-skin-clean，同样的尾巴就能盖过去，不用 !important
+ * （Vben 写在组件里的 !important 和内联样式除外，用到的地方单独说明）。
+ */
+
+/* ======================================================================
+ * 一、颜色
+ * 中性色照演示站：正文 #1d2129、次要字 #6b7785、边线 #e5e6eb、浅灰底 #f2f3f5；内容区是白底，
+ * 卡片靠一圈细边线分开（不靠灰底衬）。主色还是跟站点品牌色 / 设置面板走，不写死。
+ * console.css 给顶栏、侧栏里的 .light 容器也重设了一遍颜色，所以 .light 也要带上。
+ * ==================================================================== */
+html.adm-shell.adm-skin-clean:not(.dark),
+html.adm-shell.adm-skin-clean:not(.dark) .light {
+  --background-deep: 0 0% 100%;
+  --foreground: 220 17% 14%;
+  --card-foreground: 220 17% 14%;
+  --popover-foreground: 220 17% 14%;
+  --muted: 220 14% 96%;
+  --muted-foreground: 213 11% 47%;
+  --accent: 220 14% 96%;
+  --accent-foreground: 220 17% 14%;
+  --border: 228 12% 91%;
+  --input: 223 9% 80%;
+}
+
+/* 暗黑模式：页面底色、卡片底色沿用 Vben 的暗色，只是卡片都描一圈边 */
+html.adm-shell.adm-skin-clean.dark {
+  --border: 220 6% 22%;
+}
+
+/* ======================================================================
+ * 二、外壳：顶栏、侧栏、页签栏、页脚
+ * ==================================================================== */
+
+/* ---------- 顶栏：48px、半透明白底、底下一条细线，不要阴影 ---------- */
+html.adm-shell.adm-skin-clean header.bg-header {
+  background: hsl(var(--background) / 80%);
+  border-bottom: 1px solid hsl(var(--border));
+  box-shadow: none;
+  backdrop-filter: blur(8px);
+}
+
+/* 顶栏上的图标按钮：32px 见方的幽灵按钮 */
+html.adm-shell.adm-skin-clean .as-tool {
+  width: 32px;
+  height: 32px;
+  margin: 0 1px;
+  color: hsl(var(--foreground) / 85%);
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean .as-tool:hover {
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean .as-hl {
+  gap: 2px;
+  padding-left: 12px;
+}
+
+/* 暗色开关：不画成滑块，和别的按钮一样是一个图标（太阳 / 月亮） */
+html.adm-shell.adm-skin-clean .as-dark {
+  width: 32px;
+  height: 32px;
+  margin: 0 1px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean .as-dark:hover {
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean .as-dark i,
+html.adm-shell.adm-skin-clean .as-dark.on i {
+  position: static;
+  width: 100%;
+  height: 100%;
+  color: hsl(var(--foreground) / 85%);
+  background: none;
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-clean .as-dark i svg {
+  width: 16px;
+  height: 16px;
+}
+
+html.adm-shell.adm-skin-clean .as-more {
+  margin-right: 8px;
+}
+
+/* 全局搜索：一个浅灰底的「搜索」框，和演示站顶栏右边的那个一样不抢眼 */
+html.adm-shell.adm-skin-clean header .hd-search .gs-box {
+  width: 220px;
+  height: 32px;
+  background: hsl(var(--muted) / 70%);
+  border-color: transparent;
+}
+
+html.adm-shell.adm-skin-clean header .hd-search .gs-box:hover,
+html.adm-shell.adm-skin-clean header .hd-search .gs-box:focus-within {
+  background: hsl(var(--background));
+  border-color: hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean header .hd-search kbd {
+  display: inline-block;
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+}
+
+/* 头像：小一号，名字用次要字色 */
+html.adm-shell.adm-skin-clean header .hd-user {
+  font-size: 13px;
+  color: hsl(var(--foreground) / 75%);
+}
+
+/* ---------- 面包屑：⌂ › 交易与账务 › 订单管理，箭头分隔 ---------- */
+html.adm-shell.adm-skin-clean .vben-breadcrumb {
+  margin-left: 8px;
+}
+
+html.adm-shell.adm-skin-clean .vben-breadcrumb ol {
+  font-size: 14px;
+  color: hsl(var(--muted-foreground));
+}
+
+html.adm-shell.adm-skin-clean .vben-breadcrumb li:last-child > span,
+html.adm-shell.adm-skin-clean .vben-breadcrumb li:last-child a {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+/* 经典版是斜杠，这里换回箭头（Vben 自己画的那个 › 图标） */
+html.adm-shell.adm-skin-clean .vben-breadcrumb li > li:has(> svg) {
+  margin: 0 6px;
+}
+
+html.adm-shell.adm-skin-clean .vben-breadcrumb li > li > svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: hsl(var(--foreground) / 35%);
+}
+
+html.adm-shell.adm-skin-clean .vben-breadcrumb li > li:has(> svg)::before {
+  content: none;
+}
+
+html.adm-shell.adm-skin-clean
+  .vben-breadcrumb
+  ol
+  > li:first-child:not(:last-child)::after {
+  width: 14px;
+  height: 14px;
+  margin: 0 6px;
+  content: '';
+  background: hsl(var(--foreground) / 35%);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* ---------- 侧栏：白底、右边一条细线；菜单项 36px 一格、6px 圆角 ---------- */
+html.adm-shell.adm-skin-clean aside > .bg-sidebar {
+  border-right: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+
+/* 顶上的 logo 和站名：高度和顶栏一样 48px，底下一条线接上顶栏的底线 */
+html.adm-shell.adm-skin-clean
+  aside
+  > div
+  > div:first-child:not(.vben-scrollbar) {
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean
+  aside
+  > div
+  > div:first-child:not(.vben-scrollbar)
+  a {
+  gap: 8px;
+  padding: 0 4px 0 14px;
+}
+
+html.adm-shell.adm-skin-clean
+  aside
+  > div
+  > div:first-child:not(.vben-scrollbar)
+  a
+  img {
+  width: 26px;
+  height: 26px;
+}
+
+html.adm-shell.adm-skin-clean
+  aside
+  > div
+  > div:first-child:not(.vben-scrollbar)
+  a
+  span {
+  font-size: 15px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean .vben-menu,
+html.adm-shell.adm-skin-clean .vben-menu__popup-container {
+  --menu-item-height: 34px;
+  --menu-item-margin-x: 8px;
+  --menu-item-margin-y: 2px;
+  --menu-item-radius: 6px;
+  --menu-item-icon-size: 16px;
+  --menu-item-hover-background-color: hsl(var(--muted));
+  --menu-submenu-hover-background-color: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean .vben-menu.is-vertical {
+  padding: 8px 0;
+}
+
+/* 菜单组的名字：正文色、中等粗细；页面名：正文色偏淡一点 */
+html.adm-shell.adm-skin-clean
+  .vben-menu.is-vertical
+  > .vben-sub-menu
+  > .vben-sub-menu-content {
+  font-weight: 500;
+  color: hsl(var(--foreground) / 90%);
+}
+
+html.adm-shell.adm-skin-clean .vben-menu .vben-menu-item {
+  color: hsl(var(--foreground) / 80%);
+}
+
+html.adm-shell.adm-skin-clean .vben-menu .vben-menu-item:hover,
+html.adm-shell.adm-skin-clean .vben-menu .vben-sub-menu-content:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+
+/* 展开的一组：子页面左边一条竖线串起来（shadcn 侧栏的子菜单就是这个样子） */
+html.adm-shell.adm-skin-clean
+  .vben-menu.is-vertical:not(.is-collapse)
+  > .vben-sub-menu
+  > .vben-menu {
+  position: relative;
+}
+
+html.adm-shell.adm-skin-clean
+  .vben-menu.is-vertical:not(.is-collapse)
+  > .vben-sub-menu
+  > .vben-menu::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 23px;
+  width: 1px;
+  content: '';
+  background: hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean
+  .vben-menu.is-vertical:not(.is-collapse)
+  > .vben-sub-menu
+  > .vben-menu
+  > .vben-menu-item {
+  padding-left: 12px;
+  margin-left: 30px;
+}
+
+/* 选中的页面：浅主色底、主色字、稍粗 */
+html.adm-shell.adm-skin-clean:not(.adm-sidebar-dark)
+  .vben-menu
+  .vben-menu-item.is-active {
+  font-weight: 500;
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 10%);
+}
+
+/* 选中页面所在的组：组名不变色（只有页面那一格亮） */
+html.adm-shell.adm-skin-clean:not(.adm-sidebar-dark)
+  .vben-menu
+  .vben-sub-menu.is-active
+  > .vben-sub-menu-content {
+  color: hsl(var(--foreground));
+}
+
+/* 暗色侧栏、暗黑模式下的竖线 */
+html.adm-shell.adm-skin-clean.adm-sidebar-dark
+  .vben-menu.is-vertical
+  > .vben-sub-menu
+  > .vben-menu::before {
+  background: rgb(255 255 255 / 12%);
+}
+
+/* ---------- 多页签：一排小圆角块，当前那块是浅主色底 + 主色描边 ---------- */
+html.adm-shell.adm-skin-clean section:has([data-tab-item]) {
+  background: hsl(var(--background));
+  border-bottom: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-clean:not(.adm-tab-card) [data-tab-item] {
+  height: 28px;
+  margin: 0 0 0 6px;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean:not(.adm-tab-card) [data-tab-item]:first-child {
+  margin-left: 10px;
+}
+
+html.adm-shell.adm-skin-clean [data-tab-item] span {
+  font-size: 13px;
+}
+
+html.adm-shell.adm-skin-clean [data-tab-item].is-active span {
+  font-weight: 500;
+}
+
+html.adm-shell.adm-skin-clean:not(.adm-tab-card) [data-tab-item] .mx-3 {
+  margin-left: 10px;
+}
+
+html.adm-shell.adm-skin-clean:not(.adm-tab-card) [data-tab-item].is-active {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 8%);
+  border-color: hsl(var(--primary) / 40%) !important;
+}
+
+html.adm-shell.adm-skin-clean:not(.adm-tab-card)
+  [data-tab-item]:not(.is-active):hover {
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean [data-tab-item].affix-tab {
+  width: 36px;
+}
+
+/* 卡片风格的页签：页签栏浅灰，页签是白块 */
+html.adm-shell.adm-skin-clean.adm-tab-card section:has([data-tab-item]) {
+  background: hsl(var(--muted));
+}
+
+/* ---------- 页脚：一行小字，灰色 ---------- */
+html.adm-shell.adm-skin-clean footer {
+  border-top: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean .as-footer {
+  gap: 4px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+
+html.adm-shell.adm-skin-clean .as-footer a {
+  color: hsl(var(--muted-foreground));
+}
+
+/* ======================================================================
+ * 三、kit 组件：页面容器、卡片、数据表格、统计卡
+ * ==================================================================== */
+
+/* 内容区四周留 20px（演示站 24px，我们的表格列多，收一点） */
+html.adm-shell.adm-skin-clean .kit-page {
+  padding: 20px;
+}
+
+/* 页面标题（简洁皮肤才画，见 kit/basic.ts 的 KitPage）：20px 粗体 */
+html.adm-shell.adm-skin-clean .kit-page__head {
+  min-height: 0;
+  margin-bottom: 16px;
+}
+
+html.adm-shell.adm-skin-clean .kit-page__head h1 {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  color: hsl(var(--foreground));
+}
+
+/*
+ * 列表页（一张占满的表格）：标题画在卡片里面最上头，和演示站的「用户管理」一样。
+ * 标题和卡片是两个元素，靠边线拼起来：标题这块画上半个卡片，下面的卡片去掉上边线和上圆角。
+ */
+html.adm-shell.adm-skin-clean
+  .kit-page.is-flex-table
+  > .kit-page__head:has(+ .kit-card) {
+  padding: 18px 20px 2px;
+  margin-bottom: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .kit-page.is-flex-table
+  > .kit-page__head
+  + .kit-card {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/*
+ * 不是「占满的表格」但整页也只有一张卡片的旧页面（会员等级、客户分组、税率、币种、业务线）：
+ * 标题同样画进卡片里，和列表页一个样。卡片自己带标题栏的、标题下面先放统计块 / 页签 / 提示条的、
+ * 一页好几张卡片的不拼（标题留在卡片外面）。
+ */
+html.adm-shell.adm-skin-clean
+  .kit-page:not(.is-flex-table)
+  > .kit-page__head:has(+ .kit-card:not(.has-header)):not(
+    :has(~ .kit-card ~ .kit-card)
+  ) {
+  padding: 18px 20px 2px;
+  margin-bottom: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .kit-page:not(.is-flex-table)
+  > .kit-page__head:not(:has(~ .kit-card ~ .kit-card))
+  + .kit-card:not(.has-header) {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .kit-page:not(.is-flex-table)
+  > .kit-page__head:not(:has(~ .kit-card ~ .kit-card))
+  + .kit-card:not(.has-header)
+  > .kit-card__body {
+  padding-top: 14px;
+}
+
+/* 占满的表格卡片里，表格上面的提示条 / 页签不贴卡片边（卡片这时没有内边距） */
+html.adm-shell.adm-skin-clean
+  .kit-card.is-flex-table
+  > .kit-card__body
+  > .el-alert {
+  width: auto;
+  margin: 12px 20px 0;
+}
+
+/* 卡片：白底、一圈细线、8px 圆角，不要阴影（经典版是去掉边线、靠灰底衬，这里反过来） */
+html.adm-shell.adm-skin-clean .kit-card {
+  border-color: hsl(var(--border));
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-clean .kit-card__header {
+  min-height: 52px;
+  padding: 12px 20px;
+  border-bottom-color: hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean .kit-card__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+html.adm-shell.adm-skin-clean .kit-card__body {
+  padding: 20px;
+}
+
+html.adm-shell.adm-skin-clean .kit-card__footer {
+  padding: 12px 20px;
+  border-top-color: hsl(var(--border));
+}
+
+/* 卡片里的数据表格：筛选栏、表格、翻页条左右都留 20px，表格本身也不贴边 */
+html.adm-shell.adm-skin-clean .kit-card__body > .kit-pro-table {
+  padding: 12px 20px 16px;
+}
+
+html.adm-shell.adm-skin-clean
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__bar {
+  gap: 8px 12px;
+  padding: 4px 0 12px;
+}
+
+/* 表格外面不画框（演示站那样）：只有浅灰表头和行间细线，表头两头留一点圆角 */
+html.adm-shell.adm-skin-clean .kit-card__body > .kit-pro-table > .el-table {
+  border: 0;
+  border-radius: 6px 6px 0 0;
+}
+
+/* 工具栏右边的小工具：32px 描边方块，和演示站「导入 / 导出 / 刷新 / 列设置」那排一样 */
+html.adm-shell.adm-skin-clean .kit-pro-table__tools {
+  gap: 6px;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__tool {
+  width: 32px;
+  height: 32px;
+  color: hsl(var(--foreground) / 85%);
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__tool:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__tool svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 翻页条：左边「共 n 条、每页、跳至」，右边页码（演示站的排法），不居中 */
+html.adm-shell.adm-skin-clean
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__pager {
+  justify-content: stretch;
+  padding: 16px 0 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .kit-card__body
+  > .kit-pro-table
+  > .kit-pro-table__pager
+  .el-pagination {
+  flex: 1;
+  gap: 0;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .el-pagination__total {
+  order: 1;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .el-pagination__sizes {
+  order: 2;
+  margin-left: 12px;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .el-pagination__jump {
+  order: 3;
+  margin-left: 12px;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .btn-prev {
+  order: 4;
+  margin-left: auto !important;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .el-pager {
+  order: 5;
+}
+
+html.adm-shell.adm-skin-clean .kit-pro-table__pager .btn-next {
+  order: 6;
+}
+
+/* 统计卡、详情页的要点卡：都描边 */
+html.adm-shell.adm-skin-clean .kit-page > .sg > .sg-card,
+html.adm-shell.adm-skin-clean .kit-fact,
+html.adm-shell.adm-skin-clean .kit-stat,
+html.adm-shell.adm-skin-clean .kit-hero {
+  border-color: hsl(var(--border));
+}
+
+/* ======================================================================
+ * 四、Element Plus 组件（只在后台身份下）
+ * ==================================================================== */
+html.adm-shell.adm-skin-clean.adm-ui {
+  --k-ink: hsl(var(--foreground));
+  --k-ink-2: hsl(var(--foreground) / 85%);
+  --k-ink-3: hsl(var(--muted-foreground));
+  --k-line: hsl(var(--border));
+  --k-line-2: hsl(var(--border));
+  --k-head: hsl(var(--muted));
+  --el-border-radius-base: 6px;
+  --el-border-color: hsl(var(--border));
+  --el-border-color-light: hsl(var(--border));
+  --el-border-color-lighter: hsl(var(--border));
+  --el-border-color-hover: hsl(var(--input));
+  --el-text-color-primary: hsl(var(--foreground));
+  --el-text-color-regular: hsl(var(--foreground) / 85%);
+  --el-text-color-secondary: hsl(var(--muted-foreground));
+  --el-fill-color-light: hsl(var(--muted));
+  --el-fill-color-lighter: hsl(var(--muted) / 60%);
+  --el-box-shadow-light:
+    0 4px 6px -1px rgb(0 0 0 / 8%), 0 2px 4px -2px rgb(0 0 0 / 6%);
+  --el-overlay-color-lighter: rgb(0 0 0 / 40%);
+}
+
+/* ---------- 按钮：32px 高、6px 圆角、字稍粗；普通按钮是白底描边，鼠标移上去浅灰底 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-button {
+  --el-button-font-weight: 500;
+
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-button:not(
+    .el-button--primary,
+    .el-button--success,
+    .el-button--warning,
+    .el-button--danger,
+    .el-button--info,
+    .is-link,
+    .is-text
+  ) {
+  --el-button-text-color: hsl(var(--foreground));
+  --el-button-bg-color: hsl(var(--background));
+  --el-button-border-color: hsl(var(--border));
+  --el-button-hover-text-color: hsl(var(--foreground));
+  --el-button-hover-bg-color: hsl(var(--muted));
+  --el-button-hover-border-color: hsl(var(--border));
+  --el-button-active-text-color: hsl(var(--foreground));
+  --el-button-active-bg-color: hsl(var(--muted));
+  --el-button-active-border-color: hsl(var(--input));
+
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+
+/* 经典版把实心绿色按钮（旧页面的「新建」「通过」）画成绿色；这里和 kit 一样并到主色 */
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-button--success:not(.is-plain, .is-link, .is-text) {
+  --el-button-bg-color: var(--el-color-primary);
+  --el-button-border-color: var(--el-color-primary);
+  --el-button-hover-bg-color: var(--el-color-primary-dark-2);
+  --el-button-hover-border-color: var(--el-color-primary-dark-2);
+  --el-button-active-bg-color: var(--el-color-primary-dark-2);
+  --el-button-active-border-color: var(--el-color-primary-dark-2);
+  --el-button-disabled-bg-color: var(--el-color-primary-light-5);
+  --el-button-disabled-border-color: var(--el-color-primary-light-5);
+}
+
+/* 浅色按钮（plain）：浅色底、同色字，不描边 */
+html.adm-shell.adm-skin-clean.adm-ui .el-button.is-plain:not(.is-disabled) {
+  --el-button-border-color: transparent;
+}
+
+/* ---------- 输入框、下拉框：描一圈线，聚焦时主色线外加一圈淡淡的光晕 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui
+  :is(.el-input, .el-select, .el-textarea, .el-input-number, .el-date-editor) {
+  --el-input-border-color: hsl(var(--border));
+  --el-input-hover-border-color: hsl(var(--input));
+  --el-select-border-color-hover: hsl(var(--input));
+  --el-input-border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-input__wrapper.is-focus,
+html.adm-shell.adm-skin-clean.adm-ui .el-select__wrapper.is-focused,
+html.adm-shell.adm-skin-clean.adm-ui .el-textarea__inner:focus {
+  box-shadow:
+    0 0 0 1px var(--el-color-primary) inset,
+    0 0 0 3px hsl(var(--primary) / 14%);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-input-group__append,
+html.adm-shell.adm-skin-clean.adm-ui .el-input-group__prepend {
+  background: hsl(var(--muted));
+}
+
+/* ---------- 表单：标签正文色、稍粗 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-form-item__label {
+  font-size: 14px;
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+/* ---------- 开关、单选按钮组 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-switch {
+  --el-switch-off-color: hsl(var(--input));
+}
+
+/* 一排连着的单选按钮：选中是整块主色（演示站「近 30 天 / 近 6 个月」） */
+html.adm-shell.adm-skin-clean.adm-ui .el-radio-button {
+  --el-radio-button-checked-bg-color: var(--el-color-primary);
+  --el-radio-button-checked-text-color: #fff;
+  --el-radio-button-checked-border-color: var(--el-color-primary);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-radio-button__inner {
+  font-weight: 500;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-radio-button.is-active
+  .el-radio-button__inner {
+  font-weight: 500;
+}
+
+/* ---------- 表格：表头浅灰底、正文色、稍粗；行之间一条细线，鼠标移上去浅灰 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-table {
+  --el-table-border-color: hsl(var(--border));
+  --el-table-header-bg-color: hsl(var(--muted));
+  --el-table-header-text-color: hsl(var(--foreground));
+  --el-table-row-hover-bg-color: hsl(var(--muted) / 60%);
+  --el-table-current-row-bg-color: hsl(var(--primary) / 6%);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table thead th.el-table__cell,
+html.adm-shell.adm-skin-clean.adm-ui .el-table thead th.el-table__cell.is-leaf {
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: hsl(var(--foreground) / 85%);
+  background: hsl(var(--muted));
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table thead .el-table__cell .cell {
+  line-height: 20px;
+  color: hsl(var(--foreground) / 85%);
+  background: transparent;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-table__cell {
+  padding: 11px 0;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .cell {
+  padding: 0 14px;
+  line-height: 22px;
+}
+
+/* 表格没有外框：最后一行的底线留着收尾，Element 自己在表格底下画的那条线不要（免得叠成两条） */
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card__body
+  > .kit-pro-table
+  > .el-table
+  .el-table__inner-wrapper::before {
+  display: none;
+}
+
+/*
+ * 旧页面里写了 border 的表格（会员等级、客户分组、税率、币种、租户详情里的小表、弹窗里的表）：
+ * 和列表页一个样，不画外框、不画列之间的竖线，只留浅灰表头和行间细线。
+ * Element 的外框是四处拼的：左边线（表格自己的 ::before）、右边线（::after）、上边线（inner-wrapper 的 ::after）、
+ * 下边线（inner-wrapper 的 ::before）；竖线是每一格的 border-right。
+ */
+html.adm-shell.adm-skin-clean.adm-ui .el-table--border {
+  border-radius: 6px 6px 0 0;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table--border::before,
+html.adm-shell.adm-skin-clean.adm-ui .el-table--border::after,
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--border
+  .el-table__inner-wrapper::before,
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--border
+  .el-table__inner-wrapper::after {
+  display: none;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table--border .el-table__cell,
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--border
+  thead
+  th.el-table__cell.is-leaf {
+  border-right: 0;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--border
+  .el-table__border-left-patch,
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--border
+  .el-table__border-bottom-patch {
+  display: none;
+}
+
+/*
+ * 固定列（多是右边的「操作」列）旁边那条竖线不要：表格能左右滚动时，kit/theme.css 给固定列左边画一条细线加一点阴影，
+ * 去掉外框以后看着像多出来一条线。去掉以后固定列和别的列之间不再有分隔，列还是照样固定着。
+ */
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table:is(.is-scrolling-left, .is-scrolling-middle, .is-scrolling-right)
+  :is(
+    .el-table-fixed-column--right.is-first-column,
+    .el-table-fixed-column--left.is-last-column
+  )::before {
+  border-right: 0;
+  border-left: 0;
+  box-shadow: none;
+}
+
+/*
+ * 表格比屏幕宽时，右边固定的「操作」列会盖住滚到它下面的那一列，没有竖线以后字是齐刷刷断开的。
+ * 在操作列左边缘外面加一段 24px 的渐隐：颜色直接拿这一格自己的底色（表头的浅灰、普通行的卡片色、
+ * 鼠标移上去 / 选中 / 隔行的颜色都跟着走，暗黑模式下也就是暗色），从全透明过渡到底色，看着像字自然滑到下面。
+ * 只在右边还有内容被盖住时出现（is-scrolling-left / middle）；滚到最右头、或者表格本来就放得下时没有。
+ * 不挡鼠标（Element 给这个伪元素设了 pointer-events: none），行底下那条细线也不盖。
+ * 渐隐靠 mask-image 做；不认它的老浏览器整段跳过，还是原来直接断开的样子（不然会变成一整块底色盖住字）。
+ */
+@supports (mask-image: linear-gradient(#000, #000)) {
+  html.adm-shell.adm-skin-clean.adm-ui
+    .el-table:is(.is-scrolling-left, .is-scrolling-middle)
+    .el-table-fixed-column--right.is-first-column::before {
+    left: -24px;
+    width: 24px;
+    background: inherit;
+    mask-image: linear-gradient(to right, transparent, #000);
+  }
+}
+
+/*
+ * 配套：简洁皮肤里鼠标移上去、隔行、选中这三种行底色是半透明的，固定列的格子要是也半透明，
+ * 滚到它下面的字会透出来。固定列的格子先垫一层不透明的行底色，再把那层半透明色叠上去，看着和同一行别的格子一个颜色。
+ * 顺序照 Element：隔行 < 选中 < 鼠标移上去。
+ */
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table--striped
+  .el-table__body
+  tr.el-table__row--striped
+  > td.el-table__cell[class*='el-table-fixed-column--'] {
+  background-color: var(--el-table-tr-bg-color);
+  background-image: linear-gradient(
+    var(--el-fill-color-lighter),
+    var(--el-fill-color-lighter)
+  );
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table
+  .el-table__body
+  tr.current-row
+  > td.el-table__cell[class*='el-table-fixed-column--'] {
+  background-color: var(--el-table-tr-bg-color);
+  background-image: linear-gradient(
+    var(--el-table-current-row-bg-color),
+    var(--el-table-current-row-bg-color)
+  );
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table
+  .el-table__body
+  tr.hover-row
+  > td.el-table__cell[class*='el-table-fixed-column--'] {
+  background-color: var(--el-table-tr-bg-color);
+  background-image: linear-gradient(
+    var(--el-table-row-hover-bg-color),
+    var(--el-table-row-hover-bg-color)
+  );
+}
+
+/*
+ * 表格里的操作链接：正文色、稍粗，鼠标移上去变主色；竖线淡一点。
+ * 旧页面有的用 el-link、有的用链接式按钮（el-button link，带 primary / danger 颜色），
+ * 同一列里黑、蓝、红混着；统一成和列表页一样的正文色（样稿「服务实例」那一列的样子）。
+ */
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-link {
+  font-weight: 500;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-button.is-link {
+  --el-button-text-color: hsl(var(--foreground));
+  --el-button-hover-link-text-color: hsl(var(--primary));
+  --el-button-active-color: hsl(var(--primary));
+
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table
+  .el-button.is-link:not(.is-disabled):hover {
+  color: hsl(var(--primary));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-button.is-link.is-disabled {
+  color: hsl(var(--muted-foreground) / 60%);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-divider--vertical {
+  /* 操作之间的竖线左右各留 6px（Element 默认 8px）：四个动作的操作列能少占十几像素 */
+  margin: 0 6px;
+  border-color: hsl(var(--border));
+}
+
+/* ---------- 标签：状态标签是胶囊（浅色底 + 同色淡边 + 小圆点），提示标签是小方块 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-tag {
+  --el-tag-font-size: 12px;
+
+  font-weight: 500;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-tag {
+  --el-tag-border-radius: 99px;
+
+  min-height: 20px;
+  padding: 0 8px;
+  line-height: 18px;
+  background: var(--el-tag-bg-color);
+  border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-table
+  .el-tag.el-tag--light:not(.is-closable, .is-round)::before {
+  display: block !important;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-table .el-tag.el-tag--plain {
+  --el-tag-border-radius: 4px;
+}
+
+/* ---------- 链接 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-link {
+  font-weight: 500;
+}
+
+/* ---------- 翻页：页码是 30px 的小方块，当前页描边（不是整块主色） ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-pagination {
+  --el-pagination-button-height: 30px;
+  --el-pagination-button-width: 30px;
+  --el-pagination-bg-color: transparent;
+  --el-pagination-button-bg-color: transparent;
+
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-pagination .el-pager li {
+  min-width: 30px;
+  height: 30px;
+  font-weight: 500;
+  line-height: 28px;
+  color: hsl(var(--foreground) / 85%);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-pagination .el-pager li:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-pagination .el-pager li.is-active {
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+  border-color: hsl(var(--border));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-pagination :is(.btn-prev, .btn-next) {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  color: hsl(var(--foreground) / 70%);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-pagination
+  :is(.btn-prev, .btn-next):not(:disabled):hover {
+  background: hsl(var(--muted));
+}
+
+/* ---------- 页签（页面里的 el-tabs）：浅灰底的分段按钮，当前那段白底 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__nav-wrap::after,
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__active-bar {
+  display: none;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__nav {
+  gap: 2px;
+  padding: 3px;
+  background: hsl(var(--muted));
+  border-radius: 8px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__item {
+  height: 30px;
+  padding: 0 12px !important;
+  margin-left: 0 !important;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__item:hover {
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .el-tabs--top:not(.el-tabs--card, .el-tabs--border-card)
+  > .el-tabs__header
+  .el-tabs__item.is-active {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+
+/* 整张卡片就是一组页签时（详情页）：分段按钮不贴边，下面不画通栏线 */
+html.adm-shell.adm-skin-clean.adm-ui .kit-card.is-tabs > .kit-card__body,
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card__body:has(> .el-tabs--top:only-child) {
+  padding: 16px 20px 20px !important;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card.is-tabs
+  > .kit-card__body
+  > .el-tabs
+  > .el-tabs__header,
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card__body
+  > .el-tabs--top:only-child
+  > .el-tabs__header {
+  padding: 0;
+  margin: 0 0 16px;
+  border-bottom: 0;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card.is-tabs
+  > .kit-card__body
+  > .el-tabs
+  > .el-tabs__header
+  .el-tabs__item,
+html.adm-shell.adm-skin-clean.adm-ui
+  .kit-card__body
+  > .el-tabs--top:only-child
+  > .el-tabs__header
+  .el-tabs__item {
+  height: 30px;
+}
+
+/* kit 自己的页签条（开放供货 API 等旧页面）：和 el-tabs 画成同一种分段按钮，不要下划线式 */
+html.adm-shell.adm-skin-clean .kit-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  margin-bottom: 14px;
+  background: hsl(var(--muted));
+  border-bottom: 0;
+  border-radius: 8px;
+}
+
+html.adm-shell.adm-skin-clean .kit-tabs__item {
+  height: 30px;
+  padding: 0 12px;
+  margin-bottom: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 30px;
+  color: hsl(var(--muted-foreground));
+  border-bottom: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean .kit-tabs__item:hover {
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean .kit-tabs__item.is-active {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+
+/*
+ * 页面自己写的页签（和客户端共用的 .pg-tabs：域名 / 邮箱「订单与上游任务」的「上游任务 | 订单行」、公用表格的状态页签；
+ * 线路页的 .rt-tabs）：原来是下划线式，简洁皮肤里和 el-tabs 画成同一种分段按钮。
+ */
+html.adm-shell.adm-skin-clean :is(.pg-tabs, .rt-tabs) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px;
+  background: hsl(var(--muted));
+  border-bottom: 0;
+  border-radius: 8px;
+}
+
+html.adm-shell.adm-skin-clean :is(.pg-tabs > button, .rt-tabs > .rt-tab) {
+  height: 30px;
+  padding: 0 12px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 30px;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean :is(.pg-tabs > button, .rt-tabs > .rt-tab):hover {
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean :is(.pg-tabs > button, .rt-tabs > .rt-tab).on {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  background: hsl(var(--background));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+
+/* 卡片没有内边距、页签直接放在卡片里最上头时（下面跟着贴边的表格）：页签自己留出和表格一样的左右边距 */
+html.adm-shell.adm-skin-clean .kit-card__body > .pg-tabs:first-child {
+  margin: 14px 20px 0;
+}
+
+/* ---------- 弹窗、抽屉、确认框：8px 圆角、细边、头尾各一条分隔线 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-overlay {
+  backdrop-filter: blur(2px);
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog {
+  --el-dialog-border-radius: 10px;
+  --el-dialog-box-shadow:
+    0 20px 25px -5px rgb(0 0 0 / 10%), 0 8px 10px -6px rgb(0 0 0 / 10%);
+
+  padding: 0;
+  border: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__header {
+  padding: 16px 48px 14px 20px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__headerbtn {
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__headerbtn:hover {
+  background: hsl(var(--muted));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__body {
+  padding: 20px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dialog__footer {
+  padding: 12px 20px;
+  border-top: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-drawer__header {
+  padding: 14px 20px;
+  margin-bottom: 0;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-drawer__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-drawer__body {
+  padding: 20px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-drawer__footer {
+  padding: 12px 20px;
+  border-top: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-message-box {
+  --el-messagebox-border-radius: 10px;
+
+  border: 1px solid hsl(var(--border));
+}
+
+/* ---------- 提示条：细边、6px 圆角 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-alert {
+  border: 1px solid color-mix(in srgb, currentcolor 18%, transparent);
+  border-radius: 6px;
+}
+
+/* ---------- 浮层：下拉菜单、选择框的选项、气泡 ---------- */
+html.adm-shell.adm-skin-clean.adm-ui .el-popper.is-light {
+  border-color: hsl(var(--border));
+  border-radius: 8px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dropdown-menu {
+  padding: 4px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-dropdown-menu__item {
+  border-radius: 4px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-select-dropdown__list {
+  padding: 4px;
+}
+
+html.adm-shell.adm-skin-clean.adm-ui .el-select-dropdown__item {
+  border-radius: 4px;
+}
+
+/* ======================================================================
+ * 五、手机宽度（≤ 767px）：后台「能看 + 常用操作」
+ * ==================================================================== */
+@media (max-width: 767px) {
+  /* 顶栏放不下：搜索本来就收成放大镜（global-search.vue 自己管），头像后面的名字、全屏按钮收起来 */
+  html.adm-shell.adm-skin-clean header .hd-user,
+  html.adm-shell.adm-skin-clean header .as-hr .as-tool:first-child {
+    display: none;
+  }
+
+  /* 点开放大镜后输入框铺满顶栏（global-search.vue 定的左右位置），不要用上面桌面宽度的 220px */
+  html.adm-shell.adm-skin-clean header .hd-search.open .gs-box {
+    width: auto;
+    background: hsl(var(--background));
+    border-color: hsl(var(--border));
+  }
+
+  html.adm-shell.adm-skin-clean .kit-page {
+    padding: 12px;
+  }
+
+  html.adm-shell.adm-skin-clean
+    .kit-page.is-flex-table
+    > .kit-page__head:has(+ .kit-card) {
+    padding: 14px 14px 0;
+  }
+
+  html.adm-shell.adm-skin-clean .kit-page__head h1 {
+    font-size: 18px;
+  }
+
+  html.adm-shell.adm-skin-clean
+    .kit-page:not(.is-flex-table)
+    > .kit-page__head:has(+ .kit-card:not(.has-header)):not(
+      :has(~ .kit-card ~ .kit-card)
+    ) {
+    padding: 14px 14px 0;
+  }
+
+  html.adm-shell.adm-skin-clean .kit-card__body {
+    padding: 14px;
+  }
+
+  html.adm-shell.adm-skin-clean
+    .kit-card.is-flex-table
+    > .kit-card__body
+    > .el-alert {
+    margin: 10px 12px 0;
+  }
+
+  /* 分页签的页面外壳：四周留白、页签那一段的内边距跟着手机上的卡片走 */
+  html.adm-shell.adm-skin-clean .adm-tabbed:has(> .kit-page.is-flex-table) {
+    padding: 12px;
+  }
+
+  html.adm-shell.adm-skin-clean
+    .adm-tabbed:has(> .kit-page.is-flex-table)
+    > .adm-tabbed__bar {
+    padding: 8px 12px 0;
+  }
+
+  /*
+   * 带框的描述列表（订单详情、租户资料）：电脑上一行放两三组「名称 + 内容」，手机上会把名称挤成一个字一行。
+   * 手机上改成一行只放一组：每一行排成两列的格子（名称、内容），一行里原来的第二、三组自动折到下面。
+   * 只管「名称在左、内容在右」的那种行；名称在上面的竖排写法不动。
+   */
+  html.adm-shell.adm-skin-clean.adm-ui
+    .el-descriptions__table.is-bordered
+    > tbody {
+    display: block;
+  }
+
+  html.adm-shell.adm-skin-clean.adm-ui
+    .el-descriptions__table.is-bordered
+    > tbody
+    > tr:has(> .el-descriptions__label + .el-descriptions__content) {
+    display: grid;
+    grid-template-columns: minmax(84px, max-content) minmax(0, 1fr);
+  }
+
+  html.adm-shell.adm-skin-clean.adm-ui
+    .el-descriptions__table.is-bordered
+    > tbody
+    > tr:has(> .el-descriptions__label + .el-descriptions__content)
+    > .el-descriptions__cell {
+    width: auto !important;
+    min-width: 0;
+    margin: 0 -1px -1px 0;
+    overflow-wrap: anywhere;
+  }
+
+  html.adm-shell.adm-skin-clean.adm-ui
+    .el-descriptions__table.is-bordered
+    > tbody
+    > tr
+    > .el-descriptions__label {
+    white-space: nowrap;
+  }
+
+  /* 工具栏里的一句提示话：手机上允许折行，不把工具栏撑出屏幕 */
+  html.adm-shell.adm-skin-clean .kit-pro-table__bar :is(.rr-tip, .kit-text) {
+    white-space: normal;
+  }
+
+  html.adm-shell.adm-skin-clean .kit-card__body > .kit-pro-table {
+    padding: 8px 12px 12px;
+  }
+
+  html.adm-shell.adm-skin-clean
+    .kit-card__body
+    > .kit-pro-table
+    > .kit-pro-table__pager {
+    padding-top: 12px;
+  }
+}
+
+/* 列表页铺满一屏：顶栏、页签栏比经典版矮，卡片撑到页脚上面要重新算 */
+html.adm-shell.adm-skin-clean .kit-page.is-flex-table {
+  min-height: calc(100vh - 48px - 38px - 76px);
+}
+
+html.adm-shell.adm-skin-clean.adm-no-tabs .kit-page.is-flex-table {
+  min-height: calc(100vh - 48px - 76px);
+}
+
+/* ======================================================================
+ * 六、页面自己写的版式
+ * 页面的 scoped 样式带一个属性选择器（[data-v-xxx]），这里多两层类就盖得过。
+ * ==================================================================== */
+
+/*
+ * ---------- 工作台（adm/views/dashboard）----------
+ * 版式、配图和它们的摆放不动（初始配置 → 横幅带背景配图、三个入口、租户 / 实例两张带 3D 图的小卡 →
+ * 一排六张指标卡 → 左业务版图、右运营待办 / 快捷导航 / 平台信息），只把卡片的样子收成简洁皮肤的：
+ * 白底、一圈细边、8px 圆角，不要渐变底、阴影和彩色顶条。指标卡右下角多摆一张淡配图。
+ */
+html.adm-shell.adm-skin-clean .wb .wb-hero {
+  margin-bottom: 16px;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean .wb :is(.wb-act, .wb-hero-card) {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-act:hover {
+  border-color: hsl(var(--primary) / 45%);
+  transform: none;
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-metrics {
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-metric {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-metric:hover {
+  border-color: hsl(var(--primary) / 45%);
+  box-shadow: none;
+}
+
+/* 圆环、数字压在淡配图上面 */
+html.adm-shell.adm-skin-clean .wb .wb-metric > :not(.wb-metric-art) {
+  position: relative;
+  z-index: 1;
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-metric-art {
+  display: block;
+}
+
+html.adm-shell.adm-skin-clean .wb :is(.wb-row, .wb-side) {
+  gap: 16px;
+}
+
+html.adm-shell.adm-skin-clean .wb .wb-card {
+  border: 1px solid hsl(var(--border));
+}
+
+/* 卡片标题：不要左边那道主色竖条 */
+html.adm-shell.adm-skin-clean .wb .wb-title {
+  padding-left: 0;
+  border-left: 0;
+}
+
+/*
+ * ---------- 商品管理（adm/views/catalog/products）----------
+ * 操作列里的「计价」「规格」是 router-link，页面自己写成主色；简洁皮肤里和同排的「编辑」「更多」一个颜色。
+ * 「在用」那一列的数字链接（prod-inuse）是跳到实例列表的，还是主色。
+ * 工单管理操作列的「处理」（.tk-op）也是 router-link，同样处理。
+ */
+html.adm-shell.adm-skin-clean :is(.prod-link:not(.prod-inuse), .tk-op) {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+}
+
+html.adm-shell.adm-skin-clean :is(.prod-link:not(.prod-inuse), .tk-op):hover {
+  color: hsl(var(--primary));
+  text-decoration: none;
+}
+
+/*
+ * ---------- 分页签的页面外壳（views/admin/tabbed.vue：实名认证、镜像）----------
+ * 模板里页签排在最上面、下面才是子页面（子页面自己带标题和卡片），看着是「页签 → 标题 → 表格」，
+ * 和别的带页签的列表页（代理商管理、分类与资源类型：标题 → 页签 → 表格）反着。
+ * 这里不动模板，只换摆放顺序：子页面的容器不占位（display: contents），标题、页签、卡片三块排成一列，
+ * 页签那块画成卡片的中间一段，三块拼成一张卡片。
+ */
+html.adm-shell.adm-skin-clean .adm-tabbed:has(> .kit-page.is-flex-table) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 48px - 38px - 76px);
+  padding: 20px;
+}
+
+html.adm-shell.adm-skin-clean.adm-no-tabs
+  .adm-tabbed:has(> .kit-page.is-flex-table) {
+  min-height: calc(100vh - 48px - 76px);
+}
+
+html.adm-shell.adm-skin-clean .adm-tabbed > .kit-page.is-flex-table {
+  display: contents;
+}
+
+html.adm-shell.adm-skin-clean
+  .adm-tabbed
+  > .kit-page.is-flex-table
+  > .kit-page__head {
+  order: 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .adm-tabbed:has(> .kit-page.is-flex-table)
+  > .adm-tabbed__bar {
+  order: 1;
+  padding: 10px 20px 0;
+  margin: 0;
+  background: hsl(var(--card));
+  border-right: 1px solid hsl(var(--border));
+  border-left: 1px solid hsl(var(--border));
+  border-radius: 0;
+}
+
+html.adm-shell.adm-skin-clean
+  .adm-tabbed
+  > .kit-page.is-flex-table
+  > .kit-card {
+  flex: 1;
+  order: 2;
+}
+
+/* ---------- 补丁：盖掉经典版样式里更具体的几条 ---------- */
+
+/* 菜单图标鼠标移上去不放大（Vben 默认放大 1.2 倍） */
+html.adm-shell.adm-skin-clean .vben-menu .vben-menu-item:hover .vben-menu__icon,
+html.adm-shell.adm-skin-clean
+  .vben-menu
+  .vben-sub-menu-content:hover
+  .vben-menu__icon {
+  transform: none;
+}

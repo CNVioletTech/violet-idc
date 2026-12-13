@@ -34,6 +34,7 @@ import {
 } from '#/api/shop';
 import { editionHas } from '#/console/edition';
 import { isGuest, loginLocation } from '#/console/guest';
+import { t } from '#/console/i18n';
 import { isRouteBlock } from '#/console/route-text';
 import {
   compareVersionDesc,
@@ -158,7 +159,7 @@ export function useConfigure() {
     r.zones.some((z) => zoneBuyable(z));
   /** 线路不能买时给客户看的原因：停售 / 售罄 / 暂不可售 */
   const routeReason = (r: PlacementRoute) =>
-    r.purchasable ? '' : (PLACEMENT_REASON[r.reason] ?? '暂不可售');
+    r.purchasable ? '' : t(PLACEMENT_REASON[r.reason] ?? '暂不可售');
 
   /**
    * 所选线路决定的规格值（spec_values）写进 specs：规格的显示条件（when）、组合规则都按它算，
@@ -173,16 +174,16 @@ export function useConfigure() {
   function applyRouteSpecs() {
     const sv = placeRoute.value?.spec_values ?? {};
     for (const k of hiddenSpecs.value) {
-      const t = product.value?.spec_templates.find((x) => x.code === k);
+      const tpl = product.value?.spec_templates.find((x) => x.code === k);
       const raw = sv[k];
       let v: number | string;
       if (raw === undefined || raw === null || raw === '') {
         // 模板里没有的键不用管：不参与显示，也不提交
-        if (!t) continue;
-        v = defaultSpec(t);
+        if (!tpl) continue;
+        v = defaultSpec(tpl);
       } else {
         v =
-          t && !t.options?.length && !Number.isNaN(Number(raw))
+          tpl && !tpl.options?.length && !Number.isNaN(Number(raw))
             ? Number(raw)
             : String(raw);
       }
@@ -201,15 +202,27 @@ export function useConfigure() {
       placeRegions.value
         .flatMap((r) => r.zones.flatMap((z) => z.routes))
         .find((x) => x.id === routeId)?.name;
-    const was = old ? `原来选的线路「${old}」` : '原来选的线路';
     const now = placeRoute.value
       ? [placeRegion.value?.name, placeZone.value?.name, placeRoute.value.name]
           .filter(Boolean)
           .join(' › ')
       : '';
-    routeChanged.value = now
-      ? `${was}现在不能买了，已换成「${now}」，价格和配置可能不一样，请确认后再提交。`
-      : `${was}现在不能买了，请重新选一条线路。`;
+    // 四种情况各写一整句（知不知道原来那条的名字 × 有没有换到另一条），英文才好调语序
+    if (now) {
+      routeChanged.value = old
+        ? t(
+            '原来选的线路「{old}」现在不能买了，已换成「{now}」，价格和配置可能不一样，请确认后再提交。',
+            { now, old },
+          )
+        : t(
+            '原来选的线路现在不能买了，已换成「{now}」，价格和配置可能不一样，请确认后再提交。',
+            { now },
+          );
+    } else {
+      routeChanged.value = old
+        ? t('原来选的线路「{old}」现在不能买了，请重新选一条线路。', { old })
+        : t('原来选的线路现在不能买了，请重新选一条线路。');
+    }
     ElMessage.warning(routeChanged.value);
   }
   function pickZone(id: number) {
@@ -277,7 +290,9 @@ export function useConfigure() {
     try {
       next = await getPlacements(pid);
     } catch {
-      ElMessage.warning('线路信息没能刷新，请稍后再试，或刷新页面后重新选择');
+      ElMessage.warning(
+        t('线路信息没能刷新，请稍后再试，或刷新页面后重新选择'),
+      );
       return;
     }
     // 途中换了商品：这份线路不是现在这个商品的
@@ -364,7 +379,7 @@ export function useConfigure() {
     numMin,
     optionsOf,
   } = useSpecRules(specTemplates, specs, minOf, (list) =>
-    ElMessage.info(`已按这款商品的配置组合规则调整：${list}`),
+    ElMessage.info(t('已按这款商品的配置组合规则调整：{list}', { list })),
   );
   /**
    * 由线路决定的规格以线路为准：组合规则自动切档、购物车 / 草稿填回来的旧值改了它们时，改回所选线路的值
@@ -493,8 +508,8 @@ export function useConfigure() {
     );
     return CYCLES.filter((c) => codes.has(c.code));
   });
-  const cycleText = computed(
-    () => cycles.value.find((c) => c.value === form.cycle)?.text ?? '',
+  const cycleText = computed(() =>
+    t(cycles.value.find((c) => c.value === form.cycle)?.text ?? ''),
   );
 
   /* ---------- 增值服务 ---------- */
@@ -571,7 +586,7 @@ export function useConfigure() {
     } catch (error: any) {
       if (mine !== seq) return;
       price.value = null;
-      quoteError.value = error?.message || '暂时算不出价格';
+      quoteError.value = error?.message || t('暂时算不出价格');
     } finally {
       if (mine === seq) quoting.value = false;
     }
@@ -633,13 +648,13 @@ export function useConfigure() {
       .filter((d) => Number(d.subtotal) > 0)
       .map((d) => ({
         amount: Number(d.subtotal) * qty,
-        name: nameOf(d.spec_code) || d.spec_name || d.spec_code || '规格',
+        name: nameOf(d.spec_code) || d.spec_name || d.spec_code || t('规格'),
       }));
     const perUnit = Number(q.original_price) / qty;
     const extra = rows.reduce((s, l) => s + l.amount / qty, 0);
     const base = Math.round((perUnit - extra) * 100) / 100;
     return base > 0
-      ? [{ amount: base * qty, name: '基础配置' }, ...rows]
+      ? [{ amount: base * qty, name: t('基础配置') }, ...rows]
       : rows;
   });
 
@@ -650,27 +665,30 @@ export function useConfigure() {
 
   function invalid(): string {
     if (placementsFailed.value)
-      return '线路信息没有取到，暂时不能提交。请点「重试」，取到后再继续';
-    if (offSale.value) return OFF_SALE_TEXT;
+      return t('线路信息没有取到，暂时不能提交。请点「重试」，取到后再继续');
+    if (offSale.value) return t(OFF_SALE_TEXT);
     if (routeMode.value) {
       if (placeRegions.value.length === 0)
-        return '这个商品暂时没有可买的线路，请联系客服';
-      if (!form.routeId) return '请选择线路';
+        return t('这个商品暂时没有可买的线路，请联系客服');
+      if (!form.routeId) return t('请选择线路');
       if (placeRoute.value && !placeRoute.value.purchasable)
-        return `这条线路${routeReason(placeRoute.value)}，请换一条`;
+        return t('这条线路{reason}，请换一条', {
+          reason: routeReason(placeRoute.value),
+        });
     }
-    for (const t of visibleSpecs.value) {
-      const v = specs[t.code];
-      if (t.required && (v === undefined || v === '')) return `请选择${t.name}`;
+    for (const tpl of visibleSpecs.value) {
+      const v = specs[tpl.code];
+      if (tpl.required && (v === undefined || v === ''))
+        return t('请选择{name}', { name: tpl.name });
     }
-    if (images.value.length > 0 && !form.osId) return '请选择操作系统';
+    if (images.value.length > 0 && !form.osId) return t('请选择操作系统');
     for (const f of fields.value) {
       if (f.required && !(inputs[f.key] ?? '').trim())
-        return `请填写${f.label}`;
+        return t('请填写{name}', { name: f.label });
     }
     if (cycles.value.length === 0)
-      return '这个商品暂时没有可买的周期，请联系客服';
-    if (!price.value) return quoteError.value || '价格还没算出来，请稍等';
+      return t('这个商品暂时没有可买的周期，请联系客服');
+    if (!price.value) return quoteError.value || t('价格还没算出来，请稍等');
     return '';
   }
 
@@ -788,11 +806,11 @@ export function useConfigure() {
           // 修改配置 = 加入新的一行，再把原来那行移走（没有「改规格」的接口）。
           // 先加后删：中途失败最多多出一行，不会把客户原来选的弄丢
           await removeCartLine(editingLine.value);
-          ElMessage.success('配置已更新');
+          ElMessage.success(t('配置已更新'));
           router.push('/cart');
           return;
         }
-        ElMessage.success('已加入购物车，可以继续选购');
+        ElMessage.success(t('已加入购物车，可以继续选购'));
         return;
       }
       if (guest.value) {

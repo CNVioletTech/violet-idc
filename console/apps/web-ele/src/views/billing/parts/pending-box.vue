@@ -5,6 +5,7 @@ import { onMounted } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
+import { t } from '#/console/i18n';
 import { usePayPoll } from '#/console/pay-poll';
 
 /**
@@ -42,7 +43,7 @@ const { checking, query, state } = usePayPoll({
   onPending: () =>
     ElMessage.info({
       grouping: true,
-      message: '还没有查到到账。付款成功后一般几秒钟就到，请稍等再查。',
+      message: t('还没有查到到账。付款成功后一般几秒钟就到，请稍等再查。'),
     }),
 });
 
@@ -54,13 +55,17 @@ onMounted(() => query(false));
   <section class="sc-card pd" role="status">
     <div class="pd-text">
       <p v-if="state === 'stale'" class="pd-main warn">
-        还没有查到这笔充值到账。已经付了的话，回调可能稍晚，请稍后刷新；没有付款的话不用管它。
+        {{
+          t(
+            '还没有查到这笔充值到账。已经付了的话，回调可能稍晚，请稍后刷新；没有付款的话不用管它。',
+          )
+        }}
       </p>
       <p v-else class="pd-main">
-        正在确认刚才那笔充值有没有到账，到账后本页会自动更新余额。
+        {{ t('正在确认刚才那笔充值有没有到账，到账后本页会自动更新余额。') }}
       </p>
       <p class="sc-muted sc-small">
-        充值 {{ amount }}，支付单号
+        {{ t('充值 {amount}，支付单号', { amount }) }}
         <span class="sc-mono">{{ paymentNo }}</span>
       </p>
     </div>
@@ -72,16 +77,17 @@ onMounted(() => query(false));
         type="button"
         @click="query(true)"
       >
-        再查一次
+        {{ t('再查一次') }}
       </button>
       <button class="sc-btn" type="button" @click="emit('dismiss')">
-        不用查了
+        {{ t('不用查了') }}
       </button>
     </div>
   </section>
 </template>
 
 <style scoped>
+/* 蓝色提示条的样子（Ant Design 的 Alert），右边带按钮 */
 .pd {
   display: flex;
   flex-wrap: wrap;
@@ -89,7 +95,8 @@ onMounted(() => query(false));
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-color: hsl(var(--primary) / 45%);
+  background: hsl(var(--primary) / 6%);
+  border: 1px solid hsl(var(--primary) / 30%);
 }
 
 .pd-text {
@@ -103,7 +110,7 @@ onMounted(() => query(false));
 }
 
 .pd-main.warn {
-  color: #b4540a;
+  color: var(--sc-warn, #d46b08);
 }
 
 .pd-row {

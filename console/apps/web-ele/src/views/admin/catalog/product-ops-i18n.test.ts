@@ -146,7 +146,8 @@ describe('英文里「下架」统一叫 Unlist', () => {
       ([k]) => /(?<!上)下架/.test(k) && !NOT_THE_ACTION.has(k),
     );
     expect(about.length).toBeGreaterThan(10);
-    expect(all['下架']).toBe('Unlist');
+    // 不带前缀的「下架」是状态（Unlisted），按钮上的动作是「按钮:下架」
+    expect(all['下架']).toBe('Unlisted');
     expect(all['批量下架']).toBe('Unlist');
     const bad = about
       .filter(([, v]) => !/unlist/i.test(v) || /off sale|unpublish/i.test(v))

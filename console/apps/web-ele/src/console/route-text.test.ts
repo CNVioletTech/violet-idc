@@ -132,3 +132,25 @@ describe('客户控制台的线路提示（console/route-text.ts）', () => {
     expect(cartLineWhy(60_107)).toBe('');
   });
 });
+
+describe('线路拦续费 / 变配的说明，写法可以换（用户端传 t，后台不传）', () => {
+  const say = (text: string, params?: Record<string, unknown>) =>
+    params ? `EN(${text.slice(0, 6)}…|${String(params.why)})` : `EN(${text})`;
+
+  it('续费被拦：说明过这个函数，后端那句原样', () => {
+    const b = routeBlockOf(new ApiError('线路已停止续费', 73_140), say);
+    expect(b?.hint.startsWith('EN(这条线路暂停了续费')).toBe(true);
+    expect(b?.message).toBe('线路已停止续费');
+  });
+
+  it('没归线路的老实例变配被拦：整句带 {why}，原因单独过一遍', () => {
+    const b = changeBlockOf(new ApiError('x', 73_132), false, say);
+    expect(b?.hint).toBe('EN(这台实例是在…|EN(要换去的这条线路已停用))');
+  });
+
+  it('不传时是中文原文', () => {
+    expect(routeBlockOf(new ApiError('x', 73_140))?.hint).toContain(
+      '这条线路暂停了续费',
+    );
+  });
+});

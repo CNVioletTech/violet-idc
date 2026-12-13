@@ -400,7 +400,10 @@ export function getTraffic(id: number, daily = false) {
 
 export interface ActionLog {
   action: string;
+  /** 可能是空串：客户自己做的操作没记名字 */
   actor_name: string;
+  /** user 客户 / admin 平台 / system 系统 / openapi 访问密钥（老版本的后端不返回） */
+  actor_type?: string;
   created_at: string;
   error: string;
   id: number;

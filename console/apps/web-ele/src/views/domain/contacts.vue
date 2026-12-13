@@ -1,12 +1,14 @@
 <script lang="ts" setup>
 import type { Contact, ContactRegistrar } from '#/api/domain';
 
-import { onMounted, ref } from 'vue';
+import { onDeactivated, onMounted, ref } from 'vue';
 
 import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { deleteContact, listContacts, refreshContact } from '#/api/domain';
+import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useTabPage } from '#/console/tab-cache';
 
 import { CONTACT_TYPE, contactStatus, fmtTime } from './parts/shared';
 import VerifyDialog from './parts/verify-dialog.vue';
@@ -58,7 +60,7 @@ function refresh(c: Contact) {
     put(next);
     const waiting = next?.registrars?.some((r) => r.status === 'pending');
     ElMessage[waiting ? 'info' : 'success'](
-      waiting ? '注册商还在审核' : '审核结果已更新',
+      waiting ? t('注册商还在审核') : t('审核结果已更新'),
     );
   });
 }
@@ -66,16 +68,22 @@ function refresh(c: Contact) {
 async function remove(c: Contact) {
   try {
     await ElMessageBox.confirm(
-      `删除信息模板「${c.owner}」？删除后不能恢复，要用得重新建、重新实名。`,
-      '删除信息模板',
-      { cancelButtonText: '取消', confirmButtonText: '删除', type: 'warning' },
+      t('删除信息模板「{name}」？删除后不能恢复，要用得重新建、重新实名。', {
+        name: c.owner,
+      }),
+      t('删除信息模板'),
+      {
+        cancelButtonText: t('取消'),
+        confirmButtonText: t('删除'),
+        type: 'warning',
+      },
     );
   } catch {
     return;
   }
   withBusy(c.id, async () => {
     await deleteContact(c.id);
-    ElMessage.success('信息模板已删除');
+    ElMessage.success(t('信息模板已删除'));
     await load();
   });
 }
@@ -94,27 +102,44 @@ function verify(c: Contact, r: ContactRegistrar) {
 const canSubmit = (r: ContactRegistrar) =>
   r.status === 'draft' || r.status === 'rejected';
 
+// 页签缓存（console/tab-cache.ts）：这页不看地址；切回来悄悄重取一遍（在编辑页改完、实名有了结果，回来能看到），不转圈
+useTabPage(() => {
+  listContacts()
+    .then((l) => (list.value = l))
+    .catch(() => {});
+});
+
+onDeactivated(() => {
+  verifyOpen.value = false;
+});
+
 onMounted(load);
 </script>
 
 <template>
   <div class="pg">
     <header class="pg-head">
-      <h1>信息模板</h1>
-      <span class="sc-muted sc-small">域名持有人</span>
+      <h1>{{ t('信息模板') }}</h1>
+      <span class="sc-muted sc-small">{{ t('域名持有人') }}</span>
       <span class="sp"></span>
-      <button class="sc-btn" type="button" @click="load">刷新</button>
+      <button class="sc-btn" type="button" @click="load">
+        {{ t('刷新') }}
+      </button>
       <RouterLink class="sc-btn sc-btn--pri" to="/domain/contacts/new">
-        新建信息模板
+        {{ t('新建信息模板') }}
       </RouterLink>
     </header>
 
     <section class="sc-card dc-intro">
       <img alt="" :src="iconUrl('icons-feature-6')" />
       <div>
-        <b>注册域名要用实名审核通过的信息模板</b>
+        <b>{{ t('注册域名要用实名审核通过的信息模板') }}</b>
         <p class="sc-muted sc-small">
-          模板是域名持有人的资料。每个注册商各自审核：在哪个注册商通过，才能在那里注册、转入和过户。证件照片只转交注册商，平台不保存。
+          {{
+            t(
+              '模板是域名持有人的资料。每个注册商各自审核：在哪个注册商通过，才能在那里注册、转入和过户。证件照片只转交注册商，平台不保存。',
+            )
+          }}
         </p>
       </div>
     </section>
@@ -122,10 +147,12 @@ onMounted(load);
     <div v-loading="loading" class="dc-body">
       <section v-if="!loading && list.length === 0" class="sc-card pg-empty">
         <img alt="" :src="iconUrl('icons-feature-6')" />
-        <p>还没有信息模板</p>
-        <p class="sc-small">建一个模板并完成实名，结算域名时就能直接选它。</p>
+        <p>{{ t('还没有信息模板') }}</p>
+        <p class="sc-small">
+          {{ t('建一个模板并完成实名，结算域名时就能直接选它。') }}
+        </p>
         <RouterLink class="sc-btn sc-btn--pri" to="/domain/contacts/new">
-          新建信息模板
+          {{ t('新建信息模板') }}
         </RouterLink>
       </section>
 
@@ -146,44 +173,50 @@ onMounted(load);
               <h2>
                 {{ c.owner }}
                 <span class="dm-badge dm-badge--no">
-                  {{ CONTACT_TYPE[c.type] ?? c.type }}
+                  {{ t(CONTACT_TYPE[c.type] ?? c.type) }}
                 </span>
-                <span v-if="c.usable" class="dm-badge dm-badge--ok">可用</span>
+                <span v-if="c.usable" class="dm-badge dm-badge--ok">{{
+                  t('可用')
+                }}</span>
               </h2>
               <div class="sc-muted sc-small">
                 <template v-if="c.alias">{{ c.alias }} · </template>
-                证件 {{ c.id_number_masked || '未填' }}
+                {{ t('证件 {no}', { no: c.id_number_masked || t('未填') }) }}
                 <template v-if="c.domain_count > 0">
-                  · 已用于 {{ c.domain_count }} 个域名</template
-                >
+                  · {{ t('已用于 {n} 个域名', { n: c.domain_count }) }}
+                </template>
               </div>
             </div>
           </header>
 
           <div class="dc-info">
-            <span>联系人 {{ c.contact || c.owner }}</span>
+            <span>{{
+              t('联系人 {name}', { name: c.contact || c.owner })
+            }}</span>
             <span>{{ c.phone }}</span>
             <span>{{ c.email }}</span>
             <span>{{ c.province }} {{ c.city }}</span>
           </div>
 
           <div class="dc-regs">
-            <div class="dc-regs-h">各注册商的实名状态</div>
+            <div class="dc-regs-h">{{ t('各注册商的实名状态') }}</div>
             <div v-for="r in c.registrars" :key="r.registrar" class="dc-reg">
               <div>
                 <b>{{ r.registrar_title || r.registrar }}</b>
                 <div class="sc-muted sc-small">
                   <template v-if="r.status === 'rejected' && r.reason">
-                    原因：{{ r.reason }}
+                    {{ t('原因：{reason}', { reason: r.reason }) }}
                   </template>
                   <template v-else-if="r.status === 'approved'">
-                    {{ fmtTime(r.reviewed_at) }} 通过
+                    {{ t('{time} 通过', { time: fmtTime(r.reviewed_at) }) }}
                   </template>
                   <template v-else-if="r.status === 'pending'">
-                    {{ fmtTime(r.submitted_at) }} 提交
+                    {{ t('{time} 提交', { time: fmtTime(r.submitted_at) }) }}
                   </template>
                   <template v-else>
-                    {{ r.need_documents ? '要传证件照片' : '只核对证件号' }}
+                    {{
+                      r.need_documents ? t('要传证件照片') : t('只核对证件号')
+                    }}
                   </template>
                 </div>
               </div>
@@ -191,7 +224,7 @@ onMounted(load);
                 class="sc-tag"
                 :class="`sc-tag--${contactStatus(r.status).kind}`"
               >
-                {{ contactStatus(r.status).text }}
+                {{ t(contactStatus(r.status).text) }}
               </span>
               <button
                 v-if="canSubmit(r)"
@@ -200,7 +233,7 @@ onMounted(load);
                 type="button"
                 @click="verify(c, r)"
               >
-                {{ r.status === 'rejected' ? '重新提交' : '提交实名' }}
+                {{ r.status === 'rejected' ? t('重新提交') : t('提交实名') }}
               </button>
               <button
                 v-else-if="r.status === 'pending'"
@@ -209,12 +242,12 @@ onMounted(load);
                 type="button"
                 @click="refresh(c)"
               >
-                查结果
+                {{ t('查结果') }}
               </button>
               <span v-else class="dc-reg-sp"></span>
             </div>
             <p v-if="c.registrars.length === 0" class="sc-muted sc-small">
-              现在没有启用的注册商。
+              {{ t('现在没有启用的注册商。') }}
             </p>
           </div>
 
@@ -222,22 +255,22 @@ onMounted(load);
             <span class="sc-muted sc-small">
               {{
                 c.locked
-                  ? '提交过实名：持有人和证件不能再改'
-                  : '还没有提交过实名'
+                  ? t('提交过实名：持有人和证件不能再改')
+                  : t('还没有提交过实名')
               }}
             </span>
             <span class="sp"></span>
             <RouterLink class="sc-link" :to="`/domain/contacts/${c.id}`">
-              修改
+              {{ t('修改') }}
             </RouterLink>
             <button
               class="sc-link"
               :disabled="busy.has(c.id) || c.domain_count > 0"
-              :title="c.domain_count > 0 ? '有域名在用，不能删除' : ''"
+              :title="c.domain_count > 0 ? t('有域名在用，不能删除') : ''"
               type="button"
               @click="remove(c)"
             >
-              删除
+              {{ t('删除') }}
             </button>
           </footer>
         </section>
@@ -258,13 +291,8 @@ onMounted(load);
   display: flex;
   gap: 14px;
   align-items: center;
-  padding: 14px 16px;
-  margin-bottom: 12px;
-  background: linear-gradient(
-    100deg,
-    hsl(var(--card)) 0 55%,
-    hsl(var(--primary) / 9%) 100%
-  );
+  padding: 16px 24px;
+  margin-bottom: 16px;
 }
 
 .dc-intro img {
@@ -285,7 +313,7 @@ onMounted(load);
 .dc-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
-  gap: 12px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -318,7 +346,7 @@ onMounted(load);
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   word-break: break-all;
 }
@@ -338,8 +366,7 @@ onMounted(load);
 
 .dc-regs {
   padding: 10px 16px 6px;
-  background: hsl(var(--muted) / 35%);
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dc-regs-h {
@@ -352,7 +379,7 @@ onMounted(load);
   gap: 10px;
   align-items: center;
   padding: 8px 0;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dc-regs-h + .dc-reg {
@@ -380,7 +407,7 @@ onMounted(load);
   gap: 14px;
   align-items: center;
   padding: 10px 16px;
-  border-top: 1px solid hsl(var(--border) / 60%);
+  border-top: 1px solid var(--sc-split);
 }
 
 .dc-foot .sp {
@@ -390,6 +417,16 @@ onMounted(load);
 @media (width <= 640px) {
   .dc-grid {
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .dc-intro {
+    padding: 12px 16px;
+    margin-bottom: 8px;
+  }
+
+  .dc-foot {
+    flex-wrap: wrap;
   }
 
   .dc-reg {

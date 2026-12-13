@@ -11,11 +11,11 @@
       <el-col :lg="14" :md="24">
         <!-- 一组设置一张带标题的卡 -->
         <el-form label-width="180px" v-loading="loading" class="auth-form">
-          <kit-card v-for="g in groups" :key="g.key" :header="g.label">
+          <kit-card v-for="g in groups" :key="g.key" :header="$t(g.label)">
               <el-form-item
                 v-for="c in g.items"
                 :key="c.config_key"
-                :label="c.label || c.config_key"
+                :label="$t(c.label || c.config_key)"
                 :data-cfg-key="c.config_key"
               >
                 <!-- 开了验证码登录自动注册：未注册的号码也会真的收到短信，发码人机验证被强制打开 -->
@@ -26,7 +26,11 @@
                 >
                   <el-switch :model-value="true" disabled />
                   <div class="auth-help auth-help-warn">
-                    已开启「验证码登录时自动注册」，发送验证码前强制人机验证，这里不能关闭
+                    {{
+                      $t(
+                        '已开启「验证码登录时自动注册」，发送验证码前强制人机验证，这里不能关闭'
+                      )
+                    }}
                   </div>
                 </template>
                 <el-switch
@@ -50,11 +54,11 @@
                   v-model="c.config_value"
                   style="width: 260px"
                 >
-                  <el-option label="不强制" value="none" />
-                  <el-option label="必须绑定邮箱" value="email" />
-                  <el-option label="必须绑定手机号" value="phone" />
-                  <el-option label="邮箱 / 手机号至少一个" value="either" />
-                  <el-option label="邮箱和手机号都要" value="both" />
+                  <el-option :label="$t('不强制')" value="none" />
+                  <el-option :label="$t('必须绑定邮箱')" value="email" />
+                  <el-option :label="$t('必须绑定手机号')" value="phone" />
+                  <el-option :label="$t('邮箱 / 手机号至少一个')" value="either" />
+                  <el-option :label="$t('邮箱和手机号都要')" value="both" />
                 </el-select>
                 <el-select
                   v-else-if="c.config_key === 'auth.captcha_provider'"
@@ -62,13 +66,15 @@
                   style="width: 320px"
                 >
                   <el-option
-                    label="自动（第一个已启用的验证码插件，否则内置图形验证码）"
+                    :label="
+                      $t('自动（第一个已启用的验证码插件，否则内置图形验证码）')
+                    "
                     value=""
                   />
                   <el-option
                     v-for="p in captchaPlugins"
                     :key="p.name"
-                    :label="p.title + (p.enabled ? '' : '（未启用）')"
+                    :label="p.title + (p.enabled ? '' : $t('（未启用）'))"
                     :value="p.name"
                   />
                 </el-select>
@@ -77,7 +83,7 @@
                   v-model="c.config_value"
                   style="width: 320px"
                 />
-                <div v-if="c.remark" class="auth-help">{{ c.remark }}</div>
+                <div v-if="c.remark" class="auth-help">{{ $t(c.remark) }}</div>
                 <!-- 关掉账号密码登录前，先说清楚会把多少人关在门外 -->
                 <el-alert
                   v-if="
@@ -102,38 +108,38 @@
             size="small"
             style="margin-bottom: 16px"
           >
-            <el-descriptions-item label="验证码插件">
+            <el-descriptions-item :label="$t('验证码插件')">
               {{ providerTitle }}
               <el-tag
                 v-if="effective?.captcha.mode === 'widget'"
                 size="small"
                 type="warning"
                 style="margin-left: 6px"
-                >第三方小组件</el-tag
+                >{{ $t('第三方小组件') }}</el-tag
               >
               <el-tag v-else size="small" style="margin-left: 6px"
-                >内置出题</el-tag
+                >{{ $t('内置出题') }}</el-tag
               >
             </el-descriptions-item>
-            <el-descriptions-item label="登录方式">
+            <el-descriptions-item :label="$t('登录方式')">
               <el-tag
                 v-if="effective?.login.password"
                 size="small"
                 style="margin-right: 4px"
-                >账号密码</el-tag
+                >{{ $t('账号密码') }}</el-tag
               >
               <el-tag
                 v-if="effective?.login.email_code"
                 size="small"
                 type="success"
                 style="margin-right: 4px"
-                >邮箱验证码</el-tag
+                >{{ $t('邮箱验证码') }}</el-tag
               >
               <el-tag
                 v-if="effective?.login.sms_code"
                 size="small"
                 type="success"
-                >手机验证码</el-tag
+                >{{ $t('手机验证码') }}</el-tag
               >
               <span
                 v-if="
@@ -144,10 +150,10 @@
                 "
                 style="color: var(--el-color-danger)"
               >
-                没有任何可用的登录方式！
+                {{ $t('没有任何可用的登录方式！') }}
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="验证码登录自动注册">
+            <el-descriptions-item :label="$t('验证码登录自动注册')">
               <template
                 v-if="
                   effective?.login.auto_register_sms ||
@@ -159,47 +165,57 @@
                   size="small"
                   type="success"
                   style="margin-right: 4px"
-                  >手机号</el-tag
+                  >{{ $t('手机号') }}</el-tag
                 >
                 <el-tag
                   v-if="effective?.login.auto_register_email"
                   size="small"
                   type="success"
-                  >邮箱</el-tag
+                  >{{ $t('邮箱') }}</el-tag
                 >
               </template>
               <span
                 v-else-if="savedAutoRegister"
                 style="color: var(--el-color-warning)"
               >
-                已开启但不生效：需开放注册、开启对应的验证码登录与通知插件，且「注册强制绑定」能被该渠道满足
+                {{
+                  $t(
+                    '已开启但不生效：需开放注册、开启对应的验证码登录与通知插件，且「注册强制绑定」能被该渠道满足'
+                  )
+                }}
               </span>
-              <span v-else>未开启</span>
+              <span v-else>{{ $t('未开启') }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="邮件 / 短信渠道">
+            <el-descriptions-item :label="$t('邮件 / 短信渠道')">
               <el-tag
                 :type="effective?.register.email_available ? 'success' : 'info'"
                 size="small"
                 style="margin-right: 4px"
               >
-                邮件{{
-                  effective?.register.email_available ? '已启用' : '未启用'
+                {{
+                  effective?.register.email_available
+                    ? $t('邮件已启用')
+                    : $t('邮件未启用')
                 }}
               </el-tag>
               <el-tag
                 :type="effective?.register.sms_available ? 'success' : 'info'"
                 size="small"
               >
-                短信{{
-                  effective?.register.sms_available ? '已启用' : '未启用'
+                {{
+                  effective?.register.sms_available
+                    ? $t('短信已启用')
+                    : $t('短信未启用')
                 }}
               </el-tag>
             </el-descriptions-item>
           </el-descriptions>
           <div class="auth-help" style="margin-bottom: 8px">
-            验证码题型、位数、尺寸在「插件管理 → 人机验证」里配置；邮件 /
-            短信验证码文案在「通知模板」的「验证码」事件下维护；用户协议 /
-            隐私政策在「网站公告」里新建，分类选「协议条款」并发布。
+            {{
+              $t(
+                '验证码题型、位数、尺寸在「插件管理 → 人机验证」里配置；邮件 / 短信验证码文案在「通知模板」的「验证码」事件下维护；用户协议 / 隐私政策在「网站公告」里新建，分类选「协议条款」并发布。'
+              )
+            }}
           </div>
           <div style="max-width: 360px">
             <captcha-box
@@ -211,7 +227,7 @@
             />
             <div style="margin-top: 8px">
               <el-button size="small" @click="previewRef?.refresh()"
-                >换一道题</el-button
+                >{{ $t('换一道题') }}</el-button
               >
               <el-button
                 size="small"
@@ -219,7 +235,7 @@
                 :disabled="!previewValue"
                 @click="tryVerify"
               >
-                试一试判题
+                {{ $t('试一试判题') }}
               </el-button>
             </div>
           </div>
@@ -232,7 +248,7 @@
 <script lang="ts" setup>
   import { ref, computed, nextTick, watch, onMounted } from 'vue';
   import { useRoute } from 'vue-router';
-  import { KitMessage } from '#/admin/kit';
+  import { KitMessage, useI18n } from '#/admin/kit';
   import { focusConfigField } from '#/admin/config-focus';
   import { siteConfigHome } from '#/admin/site-config-home';
   import CaptchaBox from '@/components/smart/captcha/CaptchaBox.vue';
@@ -252,6 +268,8 @@
   import type { ApiResult } from '@/api';
 
   defineOptions({ name: 'SysAuthSettings' });
+
+  const { t } = useI18n();
 
   const loading = ref(false);
   const saving = ref(false);
@@ -348,13 +366,18 @@
   };
   const passwordOffWarning = computed(() => {
     const st = contactless.value;
-    if (!st) return '关闭后，没有绑定手机号或邮箱的用户将无法登录';
+    if (!st) return t('关闭后，没有绑定手机号或邮箱的用户将无法登录');
     let msg =
       st.count > 0
-        ? `有 ${st.count} 个用户没有绑定手机号或邮箱，关闭后将无法登录`
-        : '所有用户都绑定了手机号或邮箱，关闭后可用验证码登录';
+        ? t('有 {v1} 个用户没有绑定手机号或邮箱，关闭后将无法登录', {
+            v1: st.count
+          })
+        : t('所有用户都绑定了手机号或邮箱，关闭后可用验证码登录');
     if (st.oauth_only > 0) {
-      msg += `（另有 ${st.oauth_only} 个只绑定了第三方登录的用户不受影响，仍可用第三方登录）`;
+      msg += t(
+        '（另有 {v1} 个只绑定了第三方登录的用户不受影响，仍可用第三方登录）',
+        { v1: st.oauth_only }
+      );
     }
     return msg;
   });
@@ -367,7 +390,7 @@
 
   const providerTitle = computed(() => {
     const name = effective.value?.captcha.provider;
-    if (!name) return '（未配置）';
+    if (!name) return t('（未配置）');
     return captchaPlugins.value.find((p) => p.name === name)?.title ?? name;
   });
 
@@ -393,7 +416,7 @@
       previewKey.value++;
       previewValue.value = null;
     } catch (e: any) {
-      KitMessage.error(e.message || '加载失败');
+      KitMessage.error(e.message || t('加载失败'));
     } finally {
       loading.value = false;
     }
@@ -403,10 +426,10 @@
     saving.value = true;
     try {
       await saveSiteConfigs(configs.value);
-      KitMessage.success('已保存，立即生效');
+      KitMessage.success(t('已保存，立即生效'));
       await reload();
     } catch (e: any) {
-      KitMessage.error(e.message || '保存失败');
+      KitMessage.error(e.message || t('保存失败'));
     } finally {
       saving.value = false;
     }
@@ -422,10 +445,10 @@
         answer: v.captcha_code ?? '',
         token: v.captcha_token ?? ''
       });
-      if (res.data.code === 0) KitMessage.success('判题通过');
-      else KitMessage.error(res.data.message || '判题未通过');
+      if (res.data.code === 0) KitMessage.success(t('判题通过'));
+      else KitMessage.error(res.data.message || t('判题未通过'));
     } catch (e: any) {
-      KitMessage.error(e.message || '判题未通过');
+      KitMessage.error(e.message || t('判题未通过'));
     } finally {
       previewRef.value?.refresh();
     }
