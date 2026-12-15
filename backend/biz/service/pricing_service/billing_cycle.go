@@ -3,10 +3,10 @@ package pricing_service
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/code"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -70,27 +70,12 @@ func CycleCode(name string) int32 {
 	return 0
 }
 
-// cycleAliases 历史/展示写法 → 规范值。
-//
-// 库里落的一直是 cycleNames 那几个规范值，但周期字符串还从三个地方流进来：
-// 运营在官网模板里手填的 "月"/"年"、service_instance 早期写入的 half_yearly/6m、
-// 以及出账引擎认的 yearly/year。各处此前各带一张别名表且互不相同
-// （service_instance_service/mapper.go 认 1m/3m/6m/1y，billing_engine 认 yearly/year，
-// sitecms 认中文），同一个 "6m" 在一处是半年、在另一处回落成月付。
-// 别名一律在这里收口，新增写法只改这一张表。
-var cycleAliases = map[string]string{
-	"month": "monthly", "1m": "monthly", "月": "monthly", "monthly": "monthly",
-	"quarter": "quarterly", "3m": "quarterly", "季": "quarterly", "季度": "quarterly", "quarterly": "quarterly",
-	"half_yearly": "semi_annually", "halfyearly": "semi_annually", "semiannually": "semi_annually",
-	"6m": "semi_annually", "半年": "semi_annually", "semi_annually": "semi_annually",
-	"yearly": "annually", "year": "annually", "annual": "annually", "1y": "annually",
-	"年": "annually", "annually": "annually",
-	"hour": "hourly", "1h": "hourly", "小时": "hourly", "hourly": "hourly",
-}
+// 历史/展示写法 → 规范值的别名表搬到了 pkg/billingcycle（#116 R11：repo 的续费也要按同一张表认周期，repo 引用不了本包），
+// 仍是全系统唯一的一张，新增写法只改那里。
 
 // NormalizeCycle 把任意历史写法归一到 cycleNames 的规范值；认不出返回空串。
 func NormalizeCycle(name string) string {
-	return cycleAliases[strings.ToLower(strings.TrimSpace(name))]
+	return billingcycle.Normalize(name)
 }
 
 // CycleCodeLoose 同 CycleCode，但先过一遍别名表（"月"/"6m"/"yearly"…）。

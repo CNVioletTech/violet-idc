@@ -650,6 +650,8 @@
   "notice.service_expiring.subject": "服务到期提醒：{name} 还有 {days} 天到期",
   "notice.service_expiring.content": "您的服务「{name}」将在 {days} 天后到期。\n\n为避免服务中断，请及时续费；如已开启自动续费，请确保账户余额充足。",
   "notice.service_expiring.renew_notice": "注意：该服务所在的线路「{route}」已停止续费，到期后无法续费（自动续费也不会扣款），请提前备份数据。如需继续使用，请联系客服。",
+  "notice.service_auto_renew_failed.subject": "自动续费扣款失败：{name}",
+  "notice.service_auto_renew_failed.content": "您的服务「{name}」开启了自动续费（到期时间 {expires_at}），本次需从余额扣 {renew_price} 元，当前可用余额 {balance} 元，余额不足，扣款没有成功。\n\n请尽快充值，系统会自动再试；到期后余额仍不足，服务将按欠费处理，逾期可能被暂停。",
   "notice.low_balance.subject": "账户余额不足提醒",
   "notice.low_balance.content": "您的账户可用余额为 {balance} 元，已低于预警阈值。\n\n余额不足可能导致服务到期无法自动续费或按量计费扣款失败，请及时充值。",
   "notice.invoice_overdue.subject": "账单逾期提醒：{invoice_no}",

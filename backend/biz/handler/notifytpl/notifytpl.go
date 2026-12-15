@@ -300,7 +300,8 @@ type settingRow struct {
 	Channel    string `json:"channel"`
 	TemplateId int64  `json:"template_id"`
 	Enabled    bool   `json:"enabled"`
-	// Configured 库里有没有这一行（没有 = 缺省：启用 + 系统模板）
+	// Configured 库里有没有这一行（没有 = 缺省：系统模板；启用与否看 notify_service.DefaultEnabled，
+	// 目前只有「自动续费扣款失败」的短信缺省关）
 	Configured bool `json:"configured"`
 }
 
@@ -333,7 +334,7 @@ func ListSettings(ctx context.Context, c *app.RequestContext) {
 		}
 		r, ok := saved[e.Key]
 		if !ok {
-			r = settingRow{Event: e.Key, Enabled: true}
+			r = settingRow{Event: e.Key, Enabled: notify_service.DefaultEnabled(e.Key, channel)}
 		}
 		r.Channel = channel
 		list = append(list, r)

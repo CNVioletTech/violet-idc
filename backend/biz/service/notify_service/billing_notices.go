@@ -47,6 +47,14 @@ func fromBillingEvent(ctx context.Context, subject string, payload []byte) *Noti
 			vars["renew_notice"] = i18n.T(lang, "notice.service_expiring.renew_notice",
 				map[string]string{"route": asString(p["route_name"])})
 		}
+	case mq.SubjectServiceAutoRenewFailed:
+		key = "service_auto_renew_failed"
+		vars = map[string]string{
+			"name":        asString(p["name"]),
+			"expires_at":  asString(p["expires_at"]),
+			"renew_price": fmtAmount(asString(p["renew_price"])),
+			"balance":     fmtAmount(asString(p["balance"])),
+		}
 	case mq.SubjectAccountLowBalance:
 		key = "low_balance"
 		vars = map[string]string{"balance": fmtAmount(asString(p["total_balance"]))}

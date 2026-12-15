@@ -3,7 +3,7 @@
 //	metered_billing     每小时   按量实时扣费（仅 APP_BILLING_METERED_MODE=realtime）
 //	invoice_generation  每日01:00 未出账用量 + 到期后付费周期费 → 生成 invoices
 //	invoice_auto_pay    每日02:00 到期待付账单自动余额扣费
-//	billing_cycle_check 每日00:05 到期实例自动续费或过期
+//	billing_cycle_check 每分钟   自动续费提前 24 小时扣；没开的到期即过期停机（#116）
 //	overdue_check       每日06:00 欠费状态机: 宽限 → 暂停 → 终止; 结清自动恢复
 //	coupon_expiry       每日00:00 过期优惠券置为已过期
 //	expiry_reminder     每日09:00 到期提醒 (7/3/1 天) → service.expiring 事件
@@ -39,7 +39,10 @@ func RegisterJobs(scheduler *cron.Scheduler, cfg *config.Config) []string {
 		{"invoice_generation", "0 0 1 * * *", runInvoiceGeneration},
 		{"provision_reconcile", "0 */5 * * * *", runProvisionReconcile},
 		{"invoice_auto_pay", "0 0 2 * * *", runInvoiceAutoPay},
-		{"billing_cycle_check", "0 5 0 * * *", runBillingCycleCheck},
+		// 每分钟（#116）：没开自动续费的到期一分钟内停机，开了的提前 24 小时扣。一轮超过一分钟时，
+		// 下一轮靠 runExclusive 的 advisory lock 跳过（job_runs 记「跳过」）；job_runs 一天多约 1440 行，
+		// 由 operation_records_cleanup 按 30 天清理（同 oem_webhook_dispatch）。
+		{"billing_cycle_check", "0 * * * * *", runBillingCycleCheck},
 		{"overdue_check", "0 0 6 * * *", runOverdueCheck},
 		{"coupon_expiry", "0 0 0 * * *", runCouponExpiry},
 		{"expiry_reminder", "0 0 9 * * *", runExpiryReminder},

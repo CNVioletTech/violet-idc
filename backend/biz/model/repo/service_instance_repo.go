@@ -10,6 +10,7 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/postgres"
 	"Printf/backend_template/pkg/postgres/types"
 	"Printf/backend_template/pkg/suspendreason"
@@ -205,6 +206,9 @@ func (r *ServiceInstanceRepoImpl) GetServiceInstance(ctx context.Context, id int
 // 的字符串口径（hourly/monthly/quarterly/semi_annually/annually/biennially/triennially），
 // 与新购路径 service_instance_service.addBillingCycle 保持一致。
 //
+// 算法是 pkg/billingcycle.Add，和续费预览、自动续费共用一个（#116 R11）：以前这里只认规范值，
+// 迁移来的半年付（semiannually）落到 default 按「月」延期——收半年的钱只续 1 个月；按天付（daily）也按 1 个月。
+//
 // 这里原来收的是「协议整型 1月 2季 3半年 4年」，而实例真实周期是字符串：
 // hourly / biennially / triennially 三档在整型里没有对应值，转换时全部落到
 // default 按「月」延期 —— 两年期客户付了两年的钱只拿到一个月，是直接资损。
@@ -215,25 +219,7 @@ func addCycle(base time.Time, billingCycle string, periods int32) time.Time {
 	if base.IsZero() {
 		base = time.Now()
 	}
-	if periods <= 0 {
-		periods = 1
-	}
-	switch billingCycle {
-	case "hourly":
-		return base.Add(time.Duration(periods) * time.Hour)
-	case "quarterly":
-		return base.AddDate(0, int(3*periods), 0)
-	case "semi_annually":
-		return base.AddDate(0, int(6*periods), 0)
-	case "annually", "yearly", "year":
-		return base.AddDate(int(periods), 0, 0)
-	case "biennially":
-		return base.AddDate(int(2*periods), 0, 0)
-	case "triennially":
-		return base.AddDate(int(3*periods), 0, 0)
-	default: // monthly / 空值
-		return base.AddDate(0, int(periods), 0)
-	}
+	return billingcycle.Add(base, billingCycle, int(periods))
 }
 
 // renewExtend 在 expires_at / next_billing_at 之上叠加新的周期。

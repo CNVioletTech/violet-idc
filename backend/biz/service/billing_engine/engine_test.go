@@ -13,7 +13,7 @@ func TestAddBillingCycleTime(t *testing.T) {
 		"semi_annually": time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC),
 		"annually":      time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC),
 		"unknown":       time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC), // 未知回退按月
-		// 别名一律以 pricing_service 的 cycleAliases 为唯一定义（各处手写的别名表
+		// 别名一律以 pkg/billingcycle 的别名表为唯一定义（原 pricing_service.cycleAliases；各处手写的别名表
 		// 已经删干净）。库里存量实例的 billing_cycle 有 half_yearly / 6m / 3m / 1y
 		// 这些历史写法，认不出就会落进 default 按月延期（半年付只延一个月 = 白收钱）。
 		"1m":          time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC),

@@ -117,6 +117,7 @@ func PrefCatalog() (channels, events []PrefItem) {
 	}
 	events = []PrefItem{
 		{Key: "service.expiring", Label: "服务到期提醒"},
+		{Key: EventServiceAutoRenewFailed, Label: "自动续费扣款失败提醒"},
 		{Key: "account.low_balance", Label: "余额不足提醒"},
 		{Key: "invoice.generated", Label: "新账单通知"},
 		{Key: "invoice.overdue", Label: "账单逾期提醒"},

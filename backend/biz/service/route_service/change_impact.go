@@ -64,13 +64,14 @@ func sameParams(a, b map[string]string) bool {
 }
 
 // willTerminate 按 days 天的保留期，线路上下一轮出账会被终止的实例数。条件与出账引擎的两条终止 SQL 一致
-// （billing_engine 的 queryReapExpired：已过期 status=3 按到期时间；queryOverdueTerminate：欠费暂停 status=2 按暂停时间）。
+// （billing_engine 的 queryReapExpired：已过期 status=3 按到期时间和标过期时间里晚的那个；queryOverdueTerminate：欠费暂停 status=2 按暂停时间）。
 func willTerminate(ctx context.Context, routeID int64, days int) int64 {
 	var n int64
 	if err := globals.DB.Pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM service_instance_routes sir JOIN service_instances si ON si.id = sir.service_instance_id
 		 WHERE sir.route_id = $1 AND si.deleted_at IS NULL AND (
-		       (si.status = 3 AND si.expires_at IS NOT NULL AND si.expires_at < NOW() - make_interval(hours => $2::int * 24))
+		       (si.status = 3 AND si.expires_at IS NOT NULL
+		        AND GREATEST(si.expires_at, (si.extra->>'expired_since')::timestamptz) < NOW() - make_interval(hours => $2::int * 24))
 		    OR (si.status = 2 AND si.billing_status IN ('overdue', 'grace_period')
 		        AND si.suspended_at IS NOT NULL AND si.suspended_at < NOW() - make_interval(hours => $2::int * 24)))`,
 		routeID, days).Scan(&n); err != nil {

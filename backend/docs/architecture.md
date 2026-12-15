@@ -1279,7 +1279,7 @@ CREATE INDEX idx_coupons_tenant_status ON coupons(tenant_id, status);
 
 | 任务 | 调度周期 | 说明 |
 |------|---------|------|
-| `billing_cycle_check` | 每日 00:05 | 扫描到期服务实例，执行自动续费或暂停 |
+| `billing_cycle_check` | 每分钟 | 自动续费提前 24 小时扣费续期；没开自动续费的到期即置过期并停机 |
 | `invoice_generation` | 每日 01:00 | 为按量/后付费服务生成周期账单 |
 | `invoice_auto_pay` | 每日 02:00 | 自动扣费支付待付账单 |
 | `overdue_check` | 每日 06:00 | 检查逾期账单，执行欠费处理 |

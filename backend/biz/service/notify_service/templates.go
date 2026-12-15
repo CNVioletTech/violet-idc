@@ -120,6 +120,8 @@ func resolveOutbound(ctx context.Context, channel string, n *Notice, settings ma
 			return out, true
 		}
 		t = findTemplate(ctx, s.TemplateID, channel)
+	} else if !DefaultEnabled(n.Event, channel) {
+		return out, true // 没配过、缺省关（如自动续费扣款失败的短信）
 	}
 	if t == nil {
 		t = systemTemplate(ctx, channel, n.Event)

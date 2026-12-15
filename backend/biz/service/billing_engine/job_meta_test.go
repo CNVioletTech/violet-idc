@@ -3,6 +3,9 @@ package billing_engine
 import (
 	"testing"
 
+	"Printf/backend_template/internal/config"
+	pkgcron "Printf/backend_template/pkg/cron"
+
 	"github.com/robfig/cron/v3"
 )
 
@@ -51,6 +54,27 @@ func TestJobMetaTitlesFilled(t *testing.T) {
 	for _, m := range JobMetas() {
 		if m.Title == "" || m.Desc == "" {
 			t.Errorf("%q 的标题或说明为空", m.Name)
+		}
+	}
+}
+
+// 到期处理每分钟跑一次（#116 R1）：没开自动续费的到期一分钟内停机，自动续费提前 24 小时扣。
+// 后台任务页显示的表达式（jobMetas）和实际注册的必须一致，否则运维照着后台看会以为还是每天 00:05。
+func TestBillingCycleCheckRunsEveryMinute(t *testing.T) {
+	s := pkgcron.New()
+	cfg := &config.Config{}
+	cfg.Billing.JobsEnabled = true
+	RegisterJobs(s, cfg)
+	registered := map[string]string{}
+	for _, j := range s.Jobs() {
+		registered[j.Name] = j.Spec
+	}
+	if got := registered["billing_cycle_check"]; got != "0 * * * * *" {
+		t.Errorf("billing_cycle_check 应每分钟跑（0 * * * * *），注册的是 %q", got)
+	}
+	for _, m := range JobMetas() {
+		if spec, ok := registered[m.Name]; ok && spec != m.Spec {
+			t.Errorf("%q 后台显示 %q，实际注册 %q", m.Name, m.Spec, spec)
 		}
 	}
 }

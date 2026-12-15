@@ -650,6 +650,8 @@
   "notice.service_expiring.subject": "Service expiring: {name} expires in {days} day(s)",
   "notice.service_expiring.content": "Your service \"{name}\" will expire in {days} day(s).\n\nPlease renew in time to avoid interruption. If auto-renewal is enabled, make sure your account balance is sufficient.",
   "notice.service_expiring.renew_notice": "Note: the route \"{route}\" of this service no longer accepts renewals. The service cannot be renewed after it expires (auto-renewal will not charge either). Please back up your data in advance and contact support if you need to keep using it.",
+  "notice.service_auto_renew_failed.subject": "Auto-renewal payment failed: {name}",
+  "notice.service_auto_renew_failed.content": "Auto-renewal is enabled for your service \"{name}\" (expires at {expires_at}). It needs {renew_price} CNY from your balance, but your available balance is {balance} CNY, so the payment did not go through.\n\nPlease top up soon; the system will retry automatically. If the balance is still insufficient after the service expires, it will be treated as overdue and may be suspended.",
   "notice.low_balance.subject": "Low balance alert",
   "notice.low_balance.content": "Your available balance is {balance} CNY, which is below the alert threshold.\n\nAn insufficient balance may cause auto-renewal or metered charges to fail. Please top up in time.",
   "notice.invoice_overdue.subject": "Invoice overdue: {invoice_no}",

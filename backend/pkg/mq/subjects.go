@@ -15,4 +15,7 @@ const (
 	SubjectInvoiceGenerated  = "invoice.generated"   // 账单生成
 	SubjectInvoiceOverdue    = "invoice.overdue"     // 账单逾期
 	SubjectAccountLowBalance = "account.low_balance" // 余额不足预警
+
+	// SubjectServiceAutoRenewFailed 自动续费扣款失败（余额不够），每台每个周期只发一次（#116）
+	SubjectServiceAutoRenewFailed = "service.auto_renew_failed"
 )

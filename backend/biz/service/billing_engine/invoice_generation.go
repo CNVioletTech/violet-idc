@@ -4,12 +4,11 @@ import (
 	"Printf/backend_template/pkg/currency"
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
-	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/mq"
 
@@ -285,9 +284,11 @@ func collectDueRecurring(ctx context.Context, now time.Time) []recurringInstance
 	return out
 }
 
-// addBillingCycleTime 以 base 为起点叠加一个计费周期。
+// addBillingCycleTime 以 base 为起点叠加一个计费周期。算法是 pkg/billingcycle.Add，
+// 和手动续费（repo.addCycle）、续费预览共用一个（#116 R11），以前三处各写一张 switch、认法不一样；
+// 迁移来的按天付（daily）以前在这里按一个月延，现在是一天。
 //
-// 别名先经 pricing_service.NormalizeCycle 归一 —— 那张 cycleAliases 表是全系统
+// 别名先经 pricing_service.NormalizeCycle（即 billingcycle.Normalize）归一 —— 那张别名表是全系统
 // 计费周期别名的唯一定义（half_yearly / 6m / 3m / 1m / 1y / quarterly / 中文 …）。
 //
 // 对齐之前这里只认规范值加 yearly/year：库里 billing_cycle='half_yearly' 或 '6m'
@@ -306,26 +307,7 @@ func collectDueRecurring(ctx context.Context, now time.Time) []recurringInstance
 // default 仍是按月：认不出的周期宁可少延（下个周期还会再出一次账、可人工纠正），
 // 也不能多延（多延就是白送服务）。
 func addBillingCycleTime(base time.Time, cycle string) time.Time {
-	normalized := pricing_service.NormalizeCycle(cycle)
-	if normalized == "" {
-		normalized = strings.ToLower(strings.TrimSpace(cycle))
-	}
-	switch normalized {
-	case "hourly":
-		return base.Add(time.Hour)
-	case "quarterly":
-		return base.AddDate(0, 3, 0)
-	case "semi_annually":
-		return base.AddDate(0, 6, 0)
-	case "annually":
-		return base.AddDate(1, 0, 0)
-	case "biennially":
-		return base.AddDate(2, 0, 0)
-	case "triennially":
-		return base.AddDate(3, 0, 0)
-	default: // monthly + 认不出的写法
-		return base.AddDate(0, 1, 0)
-	}
+	return billingcycle.Add(base, cycle, 1)
 }
 
 func nullIfEmpty(s string) *string {

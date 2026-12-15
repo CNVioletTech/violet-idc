@@ -6,6 +6,7 @@ import (
 	"Printf/backend_template/biz/service/renewal_policy"
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/errdetail"
@@ -68,21 +69,9 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 	resp.DiscountAmount = money.Format(discount)
 	resp.Total = money.Format(total)
 
-	// 续费后的预测到期时间
-	monthsToAdd := int(req.Cycles)
-	switch billingCycle {
-	case "yearly", "annually", "year":
-		monthsToAdd *= 12
-	case "quarterly":
-		monthsToAdd *= 3
-	case "semi_annually":
-		monthsToAdd *= 6
-	case "biennially":
-		monthsToAdd *= 24
-	case "triennially":
-		monthsToAdd *= 36
-	}
-	resp.NewExpiresAt = cycleEnd.AddDate(0, monthsToAdd, 0).Unix()
+	// 续费后的预测到期时间：和实际续费（repo.addCycle）、自动续费同一个算法（#116 R11）。
+	// 以前这里自己按月数算，不认迁移来的 semiannually（显示 +1 个月）、daily 也按月显示
+	resp.NewExpiresAt = billingcycle.Add(cycleEnd, billingCycle, int(req.Cycles)).Unix()
 	return resp, code.PricingSuccess
 }
 

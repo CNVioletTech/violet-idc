@@ -181,9 +181,11 @@ func sameExpiry(expected string, cur time.Time) bool {
 // 全部落到 default 按「月」延期：给两年期实例续 1 期只延了 1 个月。
 // 所以对整型表达不出来的周期，一律回退到实例自身的 billing_cycle；
 // 其余四档仍尊重管理员显式选择（"再给他加 3 个月"这类运营操作）。
+// daily（迁移来的按天付，#116 R11）同样表达不出来：后台实例列表的续费弹窗对它默认传 1（按月），
+// 不回退的话续 1 期给一个月。
 func adminRenewCycle(reqCycle int32, instanceCycle string) string {
 	switch instanceCycle {
-	case "hourly", "biennially", "triennially":
+	case "hourly", "biennially", "triennially", "daily":
 		return instanceCycle
 	}
 	switch reqCycle {

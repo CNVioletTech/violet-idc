@@ -16,6 +16,7 @@ import (
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
+	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/mq"
 	"Printf/backend_template/pkg/postgres/types"
@@ -370,27 +371,11 @@ func publishServiceEvent(ctx context.Context, si *entity.ServiceInstance, orderI
 	emitInstanceChanged(ctx, si, changeType, orderID)
 }
 
-// addBillingCycle 以 base 为起点叠加 periods 个计费周期（与 repo.addCycle 的映射一致）
+// addBillingCycle 以 base 为起点叠加 periods 个计费周期。算法是 pkg/billingcycle.Add，和手动续费（repo.addCycle）、
+// 续费预览、自动续费共用一个（#116 R11）：以前这里自己一张 switch，迁移来的按天付（daily）方案新购给一个月，
+// 迁移写法 semiannually 也只给一个月。renewLocalFrom 往回推本地周期也走这里，和本地续费延期对得上。
 func addBillingCycle(base time.Time, cycle string, periods int32) time.Time {
-	if periods <= 0 {
-		periods = 1
-	}
-	switch cycle {
-	case "hourly":
-		return base.Add(time.Duration(periods) * time.Hour)
-	case "quarterly":
-		return base.AddDate(0, int(3*periods), 0)
-	case "semi_annually":
-		return base.AddDate(0, int(6*periods), 0)
-	case "annually", "yearly", "year":
-		return base.AddDate(int(periods), 0, 0)
-	case "biennially":
-		return base.AddDate(int(2*periods), 0, 0)
-	case "triennially":
-		return base.AddDate(int(3*periods), 0, 0)
-	default: // monthly / 空值
-		return base.AddDate(0, int(periods), 0)
-	}
+	return billingcycle.Add(base, cycle, int(periods))
 }
 
 // domainIDFromSpecs 从订单项的 specs 快照里取出下单时选定的资源域。

@@ -242,6 +242,96 @@ BEGIN
 END $$;`,
 		},
 		{
+			// 2.6.2.1（#116）之前，从魔方财务 3.x / 业务系统 v10 迁移建的计价方案把续费价写成了商品价
+			// （migration_service/writer.go）。方案有续费价就盖过实例现价，迁来的机器续费不按魔方里每台的原价
+			// （shd_host.amount → current_price）收：改过价、有优惠的多收，带配置项加价的少收，余额够现价也可能续不上。
+			// 根因已修（迁移不再写续费价），这里清掉存量：只动迁移建的方案（extra.source）里续费价等于商品价的，
+			// 站长改过的（不等于商品价）不动。
+			//
+			// 只跑一次（在 migrations 表记一行 data_2621_migrated_renewal_price）：之后站长自己把续费价设成和商品价一样，
+			// 每次启动都清掉就成了改他的配置。
+			name: "迁移方案续费价回退实例现价",
+			sql: `DO $$
+DECLARE n bigint;
+BEGIN
+  SET LOCAL statement_timeout = 0;
+  SET LOCAL lock_timeout = '30s'; -- 理由同上：不限时长，但不无限等锁
+  IF to_regclass('public.pricing_plans') IS NULL OR to_regclass('public.migrations') IS NULL THEN RETURN; END IF;
+  IF EXISTS (SELECT 1 FROM public.migrations WHERE version = 'data_2621_migrated_renewal_price') THEN RETURN; END IF;
+  UPDATE pricing_plans SET renewal_price = NULL, updated_at = NOW()
+   WHERE extra->>'source' IN ('mofang3', 'zjmf10')
+     AND renewal_price IS NOT NULL AND renewal_price = base_price;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  INSERT INTO public.migrations (version, name, checksum)
+  VALUES ('data_2621_migrated_renewal_price', '2.6.2.1 迁移方案续费价回退实例现价（清了 ' || n || ' 条）', '2621')
+  ON CONFLICT (version) DO NOTHING;
+  IF n > 0 THEN RAISE NOTICE '已清空迁移方案里等于商品价的续费价: %', n; END IF;
+END $$;`,
+		},
+		{
+			// 2.6.2.1（#116）之前，迁移时魔方里是 Active、但已经过了到期时间的实例被直接落成「已过期」（status=3），
+			// 到期处理不再看它；过期回收又按到期日算保留期，过期好几天的迁进来第一轮就会被终止、上游被释放。
+			// 新版迁移改成落运行中交给到期处理，保留期从「被标成已过期的那一刻」（extra.expired_since）算。
+			// 已经迁完的站：给这批实例把标过期时间补成升级这一刻，重新有完整的保留期。不改状态、不扣钱、不去上游。
+			//
+			// 怎么认这一批（都要满足）：
+			//   - migration_links 有这台的登记（来源 mofang3 / zjmf10 的 host）：登记是和实例同一个事务写的，created_at 就是迁移那一刻；
+			//   - 到期日不晚于登记时间（迁移那一刻已过期）、来源状态是 Active：迁移写成 3 的只有这一种；
+			//   - 现在仍是已过期（status=3）：老版本到期处理只看 1/2，过期回收会改成 4，所以还是 3 就是之后没被动过；
+			//     迁移以后续过费的，到期日会晚于登记时间，不在其列；
+			//   - 还没有 expired_since：新版到期处理置过期时会写，补过一次也有了，天然只补一次。
+			name: "迁移时已过期实例补标过期时间",
+			sql: `DO $$
+DECLARE n bigint;
+BEGIN
+  SET LOCAL statement_timeout = 0;
+  SET LOCAL lock_timeout = '30s'; -- 理由同上：不限时长，但不无限等锁
+  IF to_regclass('public.service_instances') IS NULL OR to_regclass('public.migration_links') IS NULL THEN RETURN; END IF;
+  UPDATE service_instances si
+     SET extra = jsonb_set(COALESCE(si.extra, '{}'::jsonb), '{expired_since}', to_jsonb(NOW())),
+         updated_at = NOW()
+    FROM migration_links ml
+   WHERE ml.target_table = 'service_instances' AND ml.target_id = si.id
+     AND ml.source_table = 'host' AND ml.source_system IN ('mofang3', 'zjmf10')
+     AND si.deleted_at IS NULL AND si.status = 3
+     AND si.extra->>'source_status' = 'Active'
+     AND si.expires_at IS NOT NULL AND si.expires_at <= ml.created_at
+     AND NOT (COALESCE(si.extra, '{}'::jsonb) ? 'expired_since');
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n > 0 THEN RAISE NOTICE '已给迁移时就已过期的实例补标过期时间（重新计保留期）: %', n; END IF;
+END $$;`,
+		},
+		{
+			// 2.6.2.1（#116 R11）之前，迁移把魔方的周期原样写进库，半年付是 semiannually；本平台的规范写法是 semi_annually，
+			// 2.6.2.1 之前手动续费、续费预览不认 semiannually，半年付只续 1 个月。新版迁移写入就存规范写法，已经迁完的站在这里改过来：
+			// 实例、计价方案的 billing_cycle，商品的 billing_cycles（jsonb 数组，去重保序）。实例和方案一起改：续费价按「商品 + 周期」
+			// 找方案（renewal_policy），两边写法要一样。商品开通参数里的 billingcycle 是给老财务上游的（它的写法就是 semiannually），不动。
+			// semiannually 只有迁移会写；WHERE 只挑它，改完就没有了，天然幂等。
+			name: "迁移来的半年付周期写法（semiannually → semi_annually）",
+			sql: `DO $$
+DECLARE a bigint; b bigint; c bigint;
+BEGIN
+  SET LOCAL statement_timeout = 0;
+  SET LOCAL lock_timeout = '30s'; -- 理由同上：不限时长，但不无限等锁
+  IF to_regclass('public.service_instances') IS NULL OR to_regclass('public.pricing_plans') IS NULL
+     OR to_regclass('public.products') IS NULL THEN RETURN; END IF;
+  UPDATE service_instances SET billing_cycle = 'semi_annually', updated_at = NOW() WHERE billing_cycle = 'semiannually';
+  GET DIAGNOSTICS a = ROW_COUNT;
+  UPDATE pricing_plans SET billing_cycle = 'semi_annually', updated_at = NOW() WHERE billing_cycle = 'semiannually';
+  GET DIAGNOSTICS b = ROW_COUNT;
+  UPDATE products p
+     SET billing_cycles = (SELECT jsonb_agg(x.v ORDER BY x.o) FROM (
+           SELECT DISTINCT ON (y.v) y.v, y.o FROM (
+             SELECT CASE WHEN e = '"semiannually"'::jsonb THEN '"semi_annually"'::jsonb ELSE e END AS v, o
+               FROM jsonb_array_elements(p.billing_cycles) WITH ORDINALITY AS t(e, o)) y
+           ORDER BY y.v, y.o) x),
+         updated_at = NOW()
+   WHERE jsonb_typeof(p.billing_cycles) = 'array' AND p.billing_cycles @> '["semiannually"]'::jsonb;
+  GET DIAGNOSTICS c = ROW_COUNT;
+  IF a + b + c > 0 THEN RAISE NOTICE '迁移来的半年付周期写法改成 semi_annually：实例 %、计价方案 %、商品 %', a, b, c; END IF;
+END $$;`,
+		},
+		{
 			// updated_at 的数据库侧兜底。pkg/postgres.Update() 不维护 updated_at
 			// （见该函数上方注释：曾经那行 Set 是空操作，改成生效会打挂 17 个调用点），
 			// 各 repo 靠自觉写显式 Set("updated_at", pgq.Expr("NOW()"))。

@@ -20,6 +20,8 @@ type EventDef struct {
 	Vars     []VarDef `json:"vars"`
 	// Ops 运营侧事件（发给管理员而不是客户），短信不适用
 	Ops bool `json:"ops,omitempty"`
+	// SMSOff 短信默认不发：发送设置里没配过这一行时按关闭处理，站长在发送设置里打开后照发
+	SMSOff bool `json:"sms_off,omitempty"`
 }
 
 // CategoryDef 事件分类。
@@ -50,6 +52,9 @@ const (
 	EventNotifyTest = "notify.test"
 	// EventSiteLead 官网「关于我们」页收到一条新留言（2.5.0.0）。运营侧事件：发到客服邮箱和钉钉 / 企微 / Webhook。
 	EventSiteLead = "site.lead"
+	// EventServiceAutoRenewFailed 自动续费扣款失败（余额不够，#116）。与 mq.SubjectServiceAutoRenewFailed 同值。
+	// 默认只发站内信和邮件，短信默认关（SMSOff）。
+	EventServiceAutoRenewFailed = "service.auto_renew_failed"
 )
 
 // 自动补齐的变量
@@ -80,6 +85,9 @@ var events = []EventDef{
 	{Key: "service.expiring", Label: "产品即将到期", Category: "product", Vars: []VarDef{
 		{Name: "name", Label: "实例名称"}, {Name: "days", Label: "剩余天数"},
 		{Name: "renew_notice", Label: "线路停止续费的说明（只有所在线路关了续费才有内容；模板里没写它时自动接在正文末尾）"}}},
+	{Key: EventServiceAutoRenewFailed, Label: "自动续费扣款失败", Category: "product", SMSOff: true, Vars: []VarDef{
+		{Name: "name", Label: "实例名称"}, {Name: "expires_at", Label: "到期时间"},
+		{Name: "renew_price", Label: "续费价"}, {Name: "balance", Label: "当前余额"}}},
 	{Key: "service.suspended", Label: "产品欠费暂停", Category: "product", Vars: []VarDef{
 		{Name: "instance_id", Label: "实例ID"}}},
 	{Key: "service.traffic_over", Label: "流量超出配额", Category: "product", Vars: []VarDef{
@@ -149,13 +157,24 @@ func eventDef(key string) *EventDef {
 // IsKnownEvent 事件是否在目录里。
 func IsKnownEvent(key string) bool { return eventDef(key) != nil }
 
+// DefaultEnabled 发送设置里没配过这一行（event + channel）时是否发送。缺省都发，
+// 标了 SMSOff 的事件短信缺省不发。后台「发送设置」列表的缺省值用的也是它。
+func DefaultEnabled(event, channel string) bool {
+	if channel == ChannelSMS {
+		if d := eventDef(event); d != nil && d.SMSOff {
+			return false
+		}
+	}
+	return true
+}
+
 // SampleVars 给模板测试发送用的示例变量。
 func SampleVars(event string) map[string]string {
 	v := map[string]string{
 		"tenant_name": "示例客户", "subject": "示例标题", "content": "这是一条测试通知的默认正文。",
 		"name": "示例云服务器-01", "identifier": "vm-demo01", "expires_at": "2026-12-31 23:59:59",
 		"order_no": "SO20260901000001", "amount": "199.00", "pay_method": "支付宝",
-		"days": "3", "instance_id": "1001", "used": "1024.5", "quota": "1000", "action": "已发送提醒",
+		"days": "3", "instance_id": "1001", "used": "1024.5", "quota": "1000", "action": "已发送提醒", "renew_price": "48.00",
 		"invoice_no": "INV20260901000001", "ticket_no": "TK20260901000001",
 		"title": "示例标题", "replier": "客服小云", "balance": "12.50", "reason": "证件照片不清晰，请重新上传",
 		"detail": "示例详情内容", "change_type": "升配", "count": "3",
