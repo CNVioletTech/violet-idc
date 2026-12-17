@@ -16,7 +16,7 @@ vi.mock('vue-router', () => ({
 vi.mock('element-plus', () => ({
   ElMessage: { info: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 vi.mock('#/console/guest', () => ({
   isGuest: () => true,
   loginLocation: (p: string) => p,

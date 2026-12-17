@@ -3,7 +3,7 @@ import type { Paged } from '#/api/billing';
 import { requestClient } from '#/api/request';
 
 /**
- * 实例过户（商业版）：A 发起，B 看过续费价和到期时间后接受才生效；72 小时没人处理自动失效。
+ * 实例过户：A 发起，B 看过续费价和到期时间后接受才生效；72 小时没人处理自动失效。
  * 接口文档：smart/docs/console-api-2026-12.md 第 2 节。
  */
 

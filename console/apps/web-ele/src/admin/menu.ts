@@ -10,24 +10,23 @@
  * 看不到这一项（超级管理员都能看到）；一组里一项都看不到时整组不显示。hide 的是详情页这类不进菜单的页面。
  * legacy 是旧控制台里对应的页面目录（旧控制台的 src/views 下，搬到了 src/adm/views），页面文件是目录里的 index.vue。
  * 新写的页面没有 legacy，用 view 指到 src/views/admin 下的文件（不带 .vue），如 /product-lines。
- * edition 标的是只进商业版的功能（docs/editions.md 的 feature 键）：社区版构建里、或后端
- * /site/version 的 features 说没有时，这一项不显示，见 console/edition.ts。
+ * module 标的是站点能在配置文件里关掉的模块（访问密钥、实例过户、数据迁移）：后端
+ * /site/version 的 features 明说关了时这一项不显示，见 console/edition.ts。2.6.3.0 起只有一个版本，
+ * 别的页面不再按版本藏。
  *
- * 一页里分页签的（实名认证、镜像），页签写在 tabs 里，每个页签各带自己的权限点和功能键：
+ * 一页里分页签的（实名认证、镜像），页签写在 tabs 里，每个页签各带自己的权限点：
  * 管理员只看得到自己有权限的页签，一个都没有时整个菜单项不出现。
  * 地址改过的页面，老地址记在 was 里，自动跳到新地址（页签带 ?tab=，审批中心带 ?type=）。
  *
- * 这份文件只放数据，不引别的运行时代码：scripts-local/admin-nav-audit.mjs 直接读它，
- * 和 2.6.0.0 的菜单比对权限点、功能键（改排法前后同一个角色能看到的功能不多不少）。
+ * 这份文件只放数据，不引别的运行时代码（单测和本机脚本可以直接读它）。
  */
-import type { EditionFeature } from '#/console/edition';
+import type { ModuleSwitch } from '#/console/edition';
 
 /** 页里的一个页签（实名认证的「待审批」「全部记录」，镜像的「镜像版本」「系统类别」） */
 export interface AdminTab {
   /** 哪一批新加的功能（新页面，用新的权限点），权限比对脚本单独列出 */
   added?: string;
   authority: string;
-  edition?: EditionFeature;
   /** 地址上的 ?tab= */
   key: string;
   legacy?: string;
@@ -45,7 +44,6 @@ export interface AdminKind {
   /** 这一类在新页面里由哪一批加进来（以前没有单独的页面），权限比对脚本单独列出 */
   added?: string;
   authority: string;
-  edition?: EditionFeature;
   /** 地址上的 ?type= */
   key: string;
   title: string;
@@ -61,16 +59,16 @@ export interface AdminPage {
   /** 聚合页（设置总览）：有其中任何一个权限点就能进，页里各部分再按各自的权限点显示 */
   anyOf?: string[];
   authority?: string;
-  /** 只进商业版的功能的页面：这一版没有时不显示（社区版构建里不打进包） */
-  edition?: EditionFeature;
   hide?: boolean;
   legacy?: string;
   /** 传给页面的额外信息（放进路由的 meta） */
   meta?: Record<string, unknown>;
+  /** 站点能在配置文件里关掉的模块的页面：后端说关了时不显示 */
+  module?: ModuleSwitch;
   path: string;
   /** 页里按类型分的页签，见 AdminKind */
   kinds?: AdminKind[];
-  /** 页里分页签，权限点、功能键写在每个页签上 */
+  /** 页里分页签，权限点写在每个页签上 */
   tabs?: AdminTab[];
   title: string;
   /** 新写的页面：src/views/admin 下的文件，如 /domain/suffixes */
@@ -120,7 +118,7 @@ export const adminGroups: AdminGroup[] = [
         title: '用户管理',
       },
       {
-        // 2.6.0.0 需求表 #12：原「实名审批」扩成「实名认证」，页内两个页签，只在商业版。
+        // 2.6.0.0 需求表 #12：原「实名审批」扩成「实名认证」，页内两个页签。
         // 原来的 /customer/real-name（工作台的「待审实名」、老链接、菜单定制的老配置都认它）
         // 记在「待审批」页签的 was 上，自动跳到这一页的「待审批」
         path: '/customer/realname',
@@ -128,7 +126,6 @@ export const adminGroups: AdminGroup[] = [
         tabs: [
           {
             authority: 'admin:real-name:pending:get',
-            edition: 'realname',
             key: 'pending',
             legacy: '/admin-tenant/real-name',
             title: '待审批',
@@ -139,7 +136,6 @@ export const adminGroups: AdminGroup[] = [
             // 升级时自动授给原来有「实名待审-查看」的角色
             added: '需求表12',
             authority: 'admin:real-name:records:get',
-            edition: 'realname',
             key: 'records',
             title: '全部记录',
             view: '/customer/realname-records',
@@ -148,7 +144,6 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:membership-levels:get',
-        edition: 'membership',
         legacy: '/customer/membership',
         path: '/customer/membership',
         title: '会员等级',
@@ -161,28 +156,25 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:resellers:get',
-        edition: 'reseller',
         legacy: '/customer/reseller',
         path: '/customer/reseller',
         title: '代理商管理',
       },
       {
         authority: 'admin:open-api:keys:get',
-        edition: 'reseller',
         legacy: '/ops/openapi',
         path: '/customer/open-api',
         title: '开放供货 API',
       },
       {
         authority: 'admin:access-keys:get',
-        edition: 'access_key',
+        module: 'access_key',
         path: '/customer/access-keys',
         title: '访问密钥',
         view: '/access-keys',
       },
       {
         authority: 'admin:health:scores:get',
-        edition: 'analytics',
         legacy: '/customer/health',
         path: '/customer/health',
         title: '客户健康',
@@ -221,12 +213,11 @@ export const adminGroups: AdminGroup[] = [
         title: '规格模板',
       },
       {
-        // 需求表 #3（2026-12）：从上游批量导入商品（魔方 V10、老财务），只在商业版。
+        // 需求表 #3（2026-12）：从上游批量导入商品（魔方 V10、老财务）。
         // 入口是商品管理列表顶上的按钮，不单独占菜单；权限点是后端 2.6.0.0 新加的「商品-批量导入上游目录」
         active: '/catalog/products',
         added: '需求表3',
         authority: 'admin:products:upstream-batch:catalog:get',
-        edition: 'upstream',
         hide: true,
         // 正在看的任务记在 ?job= 上：多页签栏里还是同一个页签
         meta: { fullPathKey: false },
@@ -262,7 +253,6 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:channel-codes:get',
-        edition: 'channel',
         legacy: '/catalog/channel-codes',
         path: '/catalog/channel-codes',
         title: '渠道码',
@@ -301,8 +291,7 @@ export const adminGroups: AdminGroup[] = [
         title: '支付记录',
       },
       {
-        // 资金流水两种版本都有，所以不放「经营分析」（那一组其余三项只在商业版，社区版里会只剩它一项），
-        // 和 2.5 新控制台一样排在支付记录后面。2.5 时的地址 /analytics/transactions 跳到这里
+        // 资金流水不放「经营分析」，和 2.5 新控制台一样排在支付记录后面。2.5 时的地址 /analytics/transactions 跳到这里
         authority: 'admin:transaction-records:get',
         legacy: '/finance/transactions',
         path: '/finance/transactions',
@@ -321,7 +310,6 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         // 2026-12 批次 C：退款、提现、线下入款、开票的待办并到一页，排在经典版「退款审批」「提现审批」的位置。
-        // 版本：开票这一类跟着电子发票（fapiao），只在商业版；多步审核配置跟着 approval_flow，见下一项。
         // 谁能进：authority 或任一类的 authority（见 pageAuthorities）
         added: '批次C',
         authority: 'admin:approvals:get',
@@ -349,7 +337,6 @@ export const adminGroups: AdminGroup[] = [
             // 原来在「开票管理」页开票、驳回，那一页照旧
             added: '批次C',
             authority: 'admin:fapiao-requests:get',
-            edition: 'fapiao',
             key: 'fapiao',
             title: '开票',
           },
@@ -361,12 +348,11 @@ export const adminGroups: AdminGroup[] = [
         view: '/finance/approvals',
       },
       {
-        // 审批流程配置（每类 1 到 3 步、每步哪些角色、能否连审），只在商业版。
+        // 审批流程配置（每类 1 到 3 步、每步哪些角色、能否连审）。
         // 入口在审批中心页上和设置总览里，不单独占菜单
         active: '/finance/approvals',
         added: '批次C',
         authority: 'admin:approval-flows:get',
-        edition: 'approval_flow',
         hide: true,
         path: '/finance/approval-flows',
         title: '审批流程',
@@ -374,14 +360,12 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:fapiao-requests:get',
-        edition: 'fapiao',
         legacy: '/finance/fapiao',
         path: '/finance/fapiao',
         title: '开票管理',
       },
       {
         authority: 'admin:contracts:get',
-        edition: 'contract',
         legacy: '/finance/contracts',
         path: '/finance/contracts',
         title: '电子合同',
@@ -401,28 +385,24 @@ export const adminGroups: AdminGroup[] = [
     ],
   },
   {
-    // 三项都只在商业版：社区版里这一组不出现
     icon: 'chart-column',
     key: 'analytics',
     title: '经营分析',
     pages: [
       {
         authority: 'admin:reports:summary:get',
-        edition: 'analytics',
         legacy: '/analytics/reports',
         path: '/analytics/reports',
         title: '经营报表',
       },
       {
         authority: 'admin:insight:advices:get',
-        edition: 'analytics',
         legacy: '/ops/insight',
         path: '/analytics/insight',
         title: '资源洞察',
       },
       {
         authority: 'admin:referral:commissions:get',
-        edition: 'referral',
         legacy: '/finance/referral',
         path: '/analytics/referral',
         title: '返佣结算',
@@ -453,7 +433,7 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:instance-transfers:get',
-        edition: 'instance_transfer',
+        module: 'instance_transfer',
         path: '/res/transfers',
         title: '过户记录',
         view: '/instance-transfers',
@@ -493,7 +473,7 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         // 2026-12 第三步一期：线路挂在可用区下面，所有业务线共用一张表（按适用业务线筛）。
-        // 两个版本都有；可见范围的「仅会员」「仅代理商」和迁移小工具只在商业版（admin/route-edition.ts）
+        // 可见范围的「仅会员」「仅代理商」和迁移小工具有没有看后端（admin/route-edition.ts）
         added: '第三步一期',
         authority: 'admin:routes:get',
         // 筛选条件（?zone= 等）记在地址上：多页签栏里还是同一个页签
@@ -684,7 +664,7 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:migration:jobs:get',
-        edition: 'migration',
+        module: 'migration',
         legacy: '/platform/data-migration',
         path: '/platform/data-migration',
         title: '数据迁移',
@@ -703,7 +683,6 @@ export const adminGroups: AdminGroup[] = [
       },
       {
         authority: 'admin:risk:blacklists:get',
-        edition: 'risk',
         legacy: '/platform/risk',
         path: '/platform/risk',
         title: '风控管理',
@@ -711,7 +690,6 @@ export const adminGroups: AdminGroup[] = [
       {
         // 渠道码的统计给外部平台读的接口密钥，和渠道码是同一个功能键
         authority: 'admin:platform-api-keys:get',
-        edition: 'channel',
         legacy: '/platform/platform-keys',
         path: '/platform/platform-keys',
         title: '平台只读 API',
@@ -788,9 +766,8 @@ export const adminGroups: AdminGroup[] = [
         title: '推送日志',
       },
       {
-        // 开放供货 API 的调用流水，社区版没有开放 API
+        // 开放供货 API 的调用流水
         authority: 'admin:logs:api-calls:get',
-        edition: 'reseller',
         legacy: '/logs/api',
         path: '/logs/api',
         title: 'API 日志',
@@ -901,14 +878,6 @@ export const adminGroups: AdminGroup[] = [
         legacy: '/sys/admin-entry',
         path: '/sys/admin-entry',
         title: '后台入口',
-      },
-      {
-        // 全站用新版还是经典版控制台。只有带经典版的商业版有；后端的切换入口指向这个地址
-        authority: 'admin:console-ui:get',
-        edition: 'classic_console',
-        path: '/sys/console-ui',
-        title: '控制台版本',
-        view: '/sys/console-ui',
       },
     ],
   },

@@ -32,7 +32,7 @@ const (
 	// ---- 任务 / 管理端 72500-72549 ----
 	MailTaskNotFound     = 72500 // 任务不存在
 	MailTaskNotRetryable = 72501 // 任务当前状态不能重试 / 取消
-	MailProviderNotFound = 72510 // 邮箱服务商插件不存在或未启用
+	MailProviderNotFound = 72510 // 邮箱服务商插件不存在、未启用，或授权不可用
 	MailSyncFailed       = 72511 // 同步失败（带上游原话）
 	MailPriceInvalid     = 72512 // 价格或加价规则不合法
 	MailSaveFailed       = 72513 // 保存失败

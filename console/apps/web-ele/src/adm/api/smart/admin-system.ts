@@ -99,6 +99,15 @@ export interface PluginItem {
   product_param_schema?: PluginConfigField[];
   /** 进程外插件（后台登记的第三方 HTTP 服务），版本随远端清单走 */
   external?: boolean;
+  /**
+   * 库里的启用开关（管理员点的那个）。enabled 是「现在生效吗」：收费插件授权不可用时
+   * switched_on=true、enabled=false——开关没动，授权恢复后自动恢复（接口约定 10.4）。老后端不给，按 enabled 算
+   */
+  switched_on?: boolean;
+  /** 收费插件、现在没有可用的授权：标「授权不可用，已停用」；启用会被后端拒（71003），关闭永远可以 */
+  license_blocked?: boolean;
+  /** license_blocked 时给管理员看的一句话（为什么停、怎么恢复），后端给的 */
+  license_message?: string;
 }
 
 export async function listPlugins(type?: string): Promise<PluginItem[]> {

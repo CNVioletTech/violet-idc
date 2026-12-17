@@ -87,12 +87,12 @@ func boundPlugin(name string, cfg map[string]string) (plugin.Plugin, *Fail) {
 	return conf.WithConfig(cfg), nil
 }
 
-// savedPlugin 已保存的接入点用哪个插件实例：开通链路缓存的那一份（globals.ProvisionerForEndpoint，带着登录令牌，
+// savedPlugin 已保存的接入点用哪个插件实例：开通链路缓存的那一份（globals.ProvisionerForExisting，带着登录令牌，
 // 配置一改就自动换新实例），调上游走现有会话，不新登录（#40 调研：魔方云这类上游要是「新登录顶掉旧令牌」，
 // 每次新建副本登录都可能把开通用的令牌顶掉）。接入点停用、插件没启用时缓存里没有实例，才退回新副本——那时开通链路
 // 本来就不用这个接入点，新副本登录不会和它抢令牌。
 func savedPlugin(ctx context.Context, e *endpointRow) (plugin.Plugin, *Fail) {
-	if inst, err := globals.ProvisionerForEndpoint(ctx, e.PluginName, e.ID); err == nil {
+	if inst, err := globals.ProvisionerForExisting(ctx, e.PluginName, e.ID); err == nil {
 		return inst, nil
 	}
 	return boundPlugin(e.PluginName, e.Config)

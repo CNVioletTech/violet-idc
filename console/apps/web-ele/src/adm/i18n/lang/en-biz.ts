@@ -43,7 +43,6 @@ export const enBiz: Record<string, string> = {
   '（本位币）': ' (base currency)',
   '（还没填完）': '(incomplete)',
   '（剩 {n} 天）': '({n} days left)',
-  '{d} 天后进入只读模式': 'Read-only mode in {d} day(s)',
   '{n} 处价格变化': '{n} price changes',
   '{n} 个 7 天内到期': '{n} expiring within 7 days',
   '{n}s 后可重发': 'Resend in {n}s',
@@ -193,7 +192,6 @@ export const enBiz: Record<string, string> = {
   绑定时间: 'Linked at',
   绑定于: 'Linked on',
   绑定域名: 'Bound domain',
-  包含功能: 'Included features',
   包周期: 'Subscription',
   保持登录: 'Stay signed in',
   保存: 'Save',
@@ -790,7 +788,6 @@ export const enBiz: Record<string, string> = {
   服务器: 'Servers',
   '服务器无法出网时使用。请把上面的机器码发给服务商，换取一份证书粘贴到这里。':
     'For servers without internet access. Send the machine ID above to your vendor and paste the certificate you receive here.',
-  '服务商提供的一串 32 位字符': 'A 32-character key provided by your vendor',
   服务实例: 'Service Instances',
   服务停机: 'Service suspended',
   '服务重启超时，请检查服务日志':

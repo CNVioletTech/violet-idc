@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // guest.ts 引的这两个模块要发请求，这里用不到
 vi.mock('./edition', () => ({
-  editionHas: () => true,
+  moduleOn: () => true,
   loadEdition: async () => {},
 }));
 vi.mock('./guest-cart', () => ({ mergeGuestCart: async () => 0 }));

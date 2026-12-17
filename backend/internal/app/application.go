@@ -16,6 +16,7 @@ import (
 	"Printf/backend_template/biz/service/admin_role_service"
 	"Printf/backend_template/biz/service/asset_service"
 	"Printf/backend_template/biz/service/notify_service"
+	"Printf/backend_template/biz/service/referral_service"
 	"Printf/backend_template/internal/builtintpl"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
@@ -96,6 +97,9 @@ func New(opts Options) (*Application, error) {
 		runtime.Close()
 		return nil, fmt.Errorf("run migrations: %w", err)
 	}
+	// 迁移清单里的表是不是都在（主人 Q72）：关了自动迁移、升级时又没跑 smart migrate 的站会缺新版本的表。
+	// 只提醒不拦：日志里一段醒目的提示，后台首页（部署自检）一条红色提示。
+	checkSchemaAtStartup(runtime.DB, opts.MigrationEntities)
 
 	// 插件管理器：建 plugins 表并加载运行时启停/配置（须在迁移后、模块注册前）
 	if err := globals.InitPluginManager(context.Background()); err != nil {
@@ -121,6 +125,13 @@ func New(opts Options) (*Application, error) {
 	sitecms.CleanupLegacyDemoContent(context.Background(), runtime.DB.Pool)
 	// 「系统配置」页的可调参数（订单超时、日志保留期…）：老库升级上来也要能看到这些键
 	configrows.Ensure(context.Background(), runtime.DB.Pool)
+	// 推广返佣出厂默认关（主人 Q78）：从没用过返佣的库写 referral.enabled=false，只做一次。
+	// 不看自动迁移开没开：返佣表在原社区版库里本来就有，关了自动迁移的站换上程序一启动返佣就生效（见函数注释）
+	if did, err := referral_service.EnsureDefaultOff(context.Background(), runtime.DB.Pool); err != nil {
+		hlog.Warnf("[REFERRAL] 推广返佣默认关这一步没做成（不影响启动，下次启动再试）: %v", err)
+	} else if did != "" {
+		hlog.Infof("[REFERRAL] %s", did)
+	}
 
 	// 官网 HTML 的品牌/SEO 注入读的是同一张 site_configs；webassets 不能反向
 	// 依赖 handler 层，所以在这里把读取函数塞过去。
@@ -177,6 +188,7 @@ func New(opts Options) (*Application, error) {
 		runtime.Close()
 		return nil, err
 	}
+	logSuspendedPlugins()
 	setupMarket(runtime.Config)
 
 	if err := observability.Setup(runtime.Config); err != nil {

@@ -455,6 +455,7 @@ const en: Record<string, string> = {
   // 第 3 批：推广返佣、代理商中心
   // =====================================================================
   // ---- 推广返佣 ----
+  本站暂未开放推广返佣: 'Referral rewards are not available on this site',
   专属推广码: 'Your referral code',
   '推广链接（好友注册即绑定，其消费你得佣金）':
     'Referral link (anyone who signs up through it is linked to you, and you earn commission on what they spend)',

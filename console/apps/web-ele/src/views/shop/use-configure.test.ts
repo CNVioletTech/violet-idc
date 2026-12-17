@@ -16,7 +16,7 @@ const message = {
   warning: vi.fn(),
 };
 vi.mock('element-plus', () => ({ ElMessage: message }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 vi.mock('#/console/guest', () => ({
   isGuest: () => false,
   loginLocation: (p: string) => p,

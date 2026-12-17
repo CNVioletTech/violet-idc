@@ -1,0 +1,1560 @@
+openapi: 3.1.0
+info:
+  title: 紫薇 IDC 业务管理系统开放接口
+  version: "1.0"
+  summary: 分销供货接口、代理商自助接口与登录令牌
+  description: |
+    面向第三方开发者的机器可读规范。可直接导入 Apifox / Postman / Insomnia。
+
+    三类接口的鉴权方式不同：
+
+    | 分组 | 鉴权 | 说明 |
+    |---|---|---|
+    | `/api/open/v1/*` | HMAC 签名（`X-Api-Key` `X-Timestamp` `X-Nonce` `X-Api-Sign`） | 服务器到服务器；以密钥所属代理商租户身份调用 |
+    | `/api/v1/reseller/*` | `Authorization: Bearer <JWT>` | 代理商本人登录后的自助接口 |
+    | `/api/v1/auth/*` | 无 | 换取 / 刷新 / 注销 JWT |
+    | `/api/open/v1/channel-codes*` | 同上 HMAC 签名，但用**平台只读 Key**（`pk_` 开头，后台「平台运维 → 平台只读 API」生成） | 平台级只读汇总，不挂在任何租户下；代理商的 Key 调用回 403 |
+
+    签名算法：`sign = hex(HMAC-SHA256(secret, timestamp + nonce + METHOD + path + query + body))`，
+    五段直接拼接、无分隔符；`query` 是不含 `?` 的原始查询串；`body` 是请求体原文。详见指南「鉴权」一章。
+
+    响应统一包装为 `{code, success, message, data}`，业务错误返回 HTTP 200，只看 `success`。
+    只有鉴权失败（401）与限流（429）返回真实状态码。金额一律为两位小数字符串。
+  contact:
+    name: 紫薇科技
+servers:
+  - url: https://cloud.example.com
+    description: 你的部署域名
+tags:
+  - name: 商品与计价
+    description: 目录、规格模板、镜像与试算（HMAC）
+  - name: 订单
+    description: 下单、支付、查询（HMAC）
+  - name: 服务实例
+    description: 实例查询、续费、升配、退订（HMAC）
+  - name: 登录令牌
+    description: 用户 JWT 的获取与刷新
+  - name: 代理商自助
+    description: 申请代理、密钥、风控、调用记录（JWT）
+  - name: 事件回调管理
+    description: Webhook 地址与投递记录（JWT）
+  - name: Webhook 载荷
+    description: 平台推送给你的事件（非请求接口，仅描述载荷）
+  - name: 平台只读统计
+    description: 渠道码与渠道统计（HMAC，平台只读 Key，按 scope 授权）
+
+security:
+  - HmacKey: []
+    HmacTimestamp: []
+    HmacNonce: []
+    HmacSign: []
+
+paths:
+  # ===================== 商品与计价 =====================
+  /api/open/v1/products:
+    get:
+      tags: [商品与计价]
+      operationId: listProducts
+      summary: 商品列表
+      description: 只返回上架商品，按 `sort_order DESC, id DESC` 排序。所在分类被删、停用或上级分类停用的商品不返回（2.6.0.0 起；这些商品下单回 60723 商品不可购买），按这种分类筛选返回空列表。
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: name
+          in: query
+          schema: { type: string }
+          description: 名称模糊匹配
+        - name: category_id
+          in: query
+          schema: { type: integer, format: int64 }
+          description: 分类筛选，含子分类（分类最多两级，传一级分类返回整组商品；停用的子分类不算在内）
+        - name: resource_type_id
+          in: query
+          schema: { type: integer, format: int64 }
+          description: 云资源类型（云主机 / 域名 / SSL…）
+      responses:
+        "200":
+          description: 商品分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Product" }
+                          count: { type: integer, format: int64, description: 过滤后的总条数 }
+              example:
+                code: 60100
+                success: true
+                message: 操作成功
+                data:
+                  list:
+                    - id: 12
+                      name: 上海 · 云服务器 · 基础型
+                      code: sh-vps-basic
+                      category_id: 3
+                      resource_type_id: 1
+                      description: KVM 虚拟化，SSD 存储
+                      cover_image: https://cloud.example.com/uploads/vps.png
+                      status: 1
+                      sort_order: 100
+                      created_at: "2026-06-01 10:00:00"
+                      updated_at: "2026-08-20 09:12:33"
+                  count: 1
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /api/open/v1/products/{id}:
+    get:
+      tags: [商品与计价]
+      operationId: getProduct
+      summary: 商品详情（规格模板 + 计价方案）
+      description: |
+        `spec_templates[].code` 的并集就是下单 / 试算 / 升配时 `specs` 允许的键；
+        取值来自 `options[].value`（选择型）或 `min_value`–`max_value`（输入 / 滑块型）。
+        不存在返回 `60104`，已下架返回 `60107`。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 商品详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ProductDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/products/{id}/images:
+    get:
+      tags: [商品与计价]
+      operationId: listProductImages
+      summary: 可选镜像（云主机类商品）
+      description: 非云主机商品、未配置节点或人工开通的商品返回空列表，不报错。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 镜像列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Image" }
+              example:
+                code: 10000
+                success: true
+                data:
+                  list:
+                    - { id: 3, os_id: "1001", os_name: Ubuntu-22.04-x64, group_name: Linux, sort: 1 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/pricing/calculate:
+    post:
+      tags: [商品与计价]
+      operationId: calculatePrice
+      summary: 价格试算
+      description: |
+        规则与下单完全一致，已含代理折扣，无副作用。`quantity` 是**周期数**而非台数。
+        `specs` 里方案没有的键会被忽略而不是报错。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CalculateRequest" }
+            example:
+              product_id: 12
+              billing_type: 1
+              billing_cycle: 1
+              quantity: 12
+              specs: { cpu: "2", memory: "4", os: "1001" }
+      responses:
+        "200":
+          description: 试算结果。失败时 `data` 仍返回但金额全部为 "0.00"，以 `success` 为准。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/CalculateResult" }
+              example:
+                code: 60300
+                success: true
+                message: 计价操作成功
+                data:
+                  original_price: "708.00"
+                  discount_amount: "106.20"
+                  final_price: "601.80"
+                  currency: CNY
+                  member_discount: "106.20"
+                  member_discount_name: 黄金代理
+                  details:
+                    - { spec_code: cpu, spec_name: "2", unit_price: "10", quantity: "2", subtotal: "20.00" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ===================== 订单 =====================
+  /api/open/v1/orders:
+    post:
+      tags: [订单]
+      operationId: createOrder
+      summary: 创建订单
+      description: |
+        只创建待支付订单，不扣款。**不幂等**：重复调用创建多张订单。
+        受密钥额度约束：商品白名单 `60760`、单笔上限 `60761`、单日额度 `60762`（按下单统计，取消 / 退款 / 关闭释放）。
+        租户被冻结时返回租户冻结业务码。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrderRequest" }
+            example:
+              product_id: 12
+              billing_type: 1
+              billing_cycle: 1
+              quantity: 1
+              specs: { cpu: "2", memory: "4", os: "1001" }
+      responses:
+        "200":
+          description: 订单已创建
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/CreateOrderResult" }
+              example:
+                code: 60700
+                success: true
+                message: 操作成功
+                data:
+                  order_id: 8813
+                  order_no: "20260903101522004217391"
+                  payable_amount: "50.15"
+                  currency: CNY
+                  exchange_rate: "1"
+                  foreign_amount: "50.15"
+                  expires_at: "2026-09-03T12:15:22+08:00"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    get:
+      tags: [订单]
+      operationId: listOrders
+      summary: 订单列表
+      description: 只含本租户；排序固定 `id DESC`；本接口 `limit` 上限 200。
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/OrderStatus" }
+        - name: order_type
+          in: query
+          schema: { $ref: "#/components/schemas/OrderType" }
+          description: 0 或不传 = 不过滤；未知值返回空集
+        - name: product_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: start_time
+          in: query
+          schema: { type: string }
+          description: 创建时间起（`YYYY-MM-DD`、`YYYY-MM-DD HH:MM:SS` 或 RFC 3339）
+        - name: end_time
+          in: query
+          schema: { type: string }
+          description: 创建时间止；只给日期时取该日末尾
+      responses:
+        "200":
+          description: 订单分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Order" }
+                          count: { type: integer, format: int64 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/orders/{id}:
+    get:
+      tags: [订单]
+      operationId: getOrder
+      summary: 订单详情
+      description: 不存在或不属于你的订单统一返回 `110005`，不区分。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 订单
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Order" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/orders/{id}/pay:
+    post:
+      tags: [订单]
+      operationId: payOrder
+      summary: 支付订单
+      description: |
+        密钥调用**只接受 `pay_method=balance`**（租户余额），其他值返回 `10003`。
+        余额支付在一个数据库事务内完成，成功后立即触发异步开通。余额不足 `60610`（月结授信可透支到额度）。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pay_method]
+              properties:
+                pay_method:
+                  type: string
+                  enum: [balance]
+                  description: 服务器对接固定 balance
+            example: { pay_method: balance }
+      responses:
+        "200":
+          description: 支付结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/PayResult" }
+              example:
+                code: 60700
+                success: true
+                data: { order_no: "20260903101522004217391", pay_status: paid, amount: "50.15", pay_url: "", payment_no: "", instructions: "", manual: false }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ===================== 服务实例 =====================
+  /api/open/v1/instances:
+    get:
+      tags: [服务实例]
+      operationId: listInstances
+      summary: 实例列表
+      description: 列表中的 `extra.access` **不解密**凭据字段；需要密码时调详情接口。
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - name: product_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/InstanceStatus" }
+        - name: name
+          in: query
+          schema: { type: string }
+          description: 名称模糊匹配
+      responses:
+        "200":
+          description: 实例分页
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Instance" }
+                          count: { type: integer, format: int64 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}:
+    get:
+      tags: [服务实例]
+      operationId: getInstance
+      summary: 实例详情（含接入凭据）
+      description: |
+        `extra.access` 中的凭据字段（`password` 等）以**明文**返回，请只在服务端调用、落库前加密、不要写日志。
+        `product_name` / `tenant_name` / `username` 在详情里不填充。不存在或不属于你返回 `60501`。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 实例
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    delete:
+      tags: [服务实例]
+      operationId: deleteInstance
+      summary: 退订（立即销毁，不可撤销）
+      description: 幂等：已退订的实例重复调用返回成功且不再下发销毁。已产生的费用不退。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, description: 退订原因 }
+      responses:
+        "200":
+          description: 已退订。`data` 为保留结构 `{code:0,msg:""}`，以外层 `success` 为准。
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/renew:
+    post:
+      tags: [服务实例]
+      operationId: renewInstance
+      summary: 续费（生成续费订单）
+      description: |
+        两步式：返回订单后再调支付。`billing_cycle` 只做校验，**续费周期始终沿用实例自身周期**。
+        续费订单 30 分钟内有效。已终止 `60507`；按量 / 小时计费不可续费 `60514`。
+        多期折扣：3 期 95 折、6 期 9 折、12 期 85 折、24 期 8 折、36 期 75 折。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [billing_cycle]
+              properties:
+                billing_cycle: { $ref: "#/components/schemas/BillingCycle" }
+                periods: { type: integer, default: 1, description: 续费期数 }
+                coupon_code: { type: string }
+            example: { billing_cycle: 1, periods: 3 }
+      responses:
+        "200":
+          description: 续费订单
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ChangeOrderResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/upgrade:
+    post:
+      tags: [服务实例]
+      operationId: upgradeInstance
+      summary: 升配
+      description: |
+        `specs` 是**增量**：只传要改的键，平台按「现有 ∪ 提交」计价落库。键必须是商品规格编码；
+        `_limit` 结尾的配额键拒绝；`_` 开头的内部键忽略。仅运行中实例可升配（`60511`），必须是「升」（`60520`）。
+        差价 = (新周期价 − 旧周期价) × 本周期剩余比例：差价 > 0 返回订单待支付；差价 = 0 立即生效、`order_id` 为 0。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [specs]
+              properties:
+                specs:
+                  type: object
+                  additionalProperties: { type: string }
+                coupon_code: { type: string }
+            example: { specs: { memory: "8" } }
+      responses:
+        "200":
+          description: 升配结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/ChangeOrderResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ===================== 登录令牌 =====================
+  # ===================== 平台只读统计 =====================
+  /api/open/v1/channel-codes:
+    get:
+      tags: [平台只读统计]
+      operationId: listChannelCodes
+      summary: 渠道码列表
+      description: |
+        需要 scope `channel:read`。返回全部渠道码（含停用的），不分页。
+        签名的 path 带 `/api` 前缀：`/api/open/v1/channel-codes`。
+      responses:
+        "200":
+          description: 渠道码列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      code: { type: integer, example: 0 }
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/ChannelCode" }
+        "401": { $ref: "#/components/responses/PlatformUnauthorized" }
+        "403": { $ref: "#/components/responses/PlatformForbidden" }
+        "429": { $ref: "#/components/responses/PlatformRateLimited" }
+
+  /api/open/v1/channel-codes/{code}/stats:
+    get:
+      tags: [平台只读统计]
+      operationId: getChannelStats
+      summary: 渠道统计
+      description: |
+        需要 scope `stats:read`。日期按北京时间；区间最长 90 天（含首尾）。
+        `from`/`to` 都不传 = 最近 30 天（含今天）；只传一个时另一个按 30 天补齐。
+
+        口径：
+        - **totals 按人群**：区间内（按绑定日）绑了这个码的租户，订单数 / 金额算到查询那一刻（不限支付日）。
+        - **daily 按事件日**：`bound` 按绑定日；`orders` / `amount` 按支付日，覆盖所有绑过这个码的租户。
+        - 计入的订单：已支付、支付时间不早于绑定时间、实付 > 0；新购 / 续费 / 升配都算。
+        - 实付 = (订单已付 − 赠送余额抵扣) × (1 − 已完成退款 / 订单已付)。余额支付算，赠送余额不算；
+          退款冲减到原订单的支付日，所以过去某天的金额之后可能变小。全额退款的订单不计入。
+        - 不统计内部 / 测试账号（后台租户详情里标记）和代理商。
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{4,32}$" }
+          description: 渠道码，不分大小写
+        - name: from
+          in: query
+          schema: { type: string, format: date, example: "2026-11-01" }
+        - name: to
+          in: query
+          schema: { type: string, format: date, example: "2026-11-24" }
+      responses:
+        "200":
+          description: 统计
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      code: { type: integer, example: 0 }
+                      data: { $ref: "#/components/schemas/ChannelStats" }
+        "400":
+          description: 日期格式错误、from 晚于 to，或区间超过 90 天
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformError" }
+              example: { code: 400, success: false, error: invalid_date_range, message: "from/to must be YYYY-MM-DD, from <= to, at most 90 days inclusive" }
+        "401": { $ref: "#/components/responses/PlatformUnauthorized" }
+        "403": { $ref: "#/components/responses/PlatformForbidden" }
+        "404":
+          description: 渠道码不存在
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformError" }
+              example: { code: 404, success: false, error: channel_code_not_found, message: channel code not found }
+        "429": { $ref: "#/components/responses/PlatformRateLimited" }
+
+  /api/v1/auth/login:
+    post:
+      tags: [登录令牌]
+      operationId: login
+      summary: 账号密码登录
+      description: IP 限流约 12 次/分钟。平台开启验证码时需先完成人机验证（`GET /api/v1/auth/options`、`GET /api/v1/auth/captcha`）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, minLength: 3, maxLength: 64, description: 用户名 / 邮箱 / 手机号 }
+                password: { type: string, minLength: 6 }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Token" }
+        "401":
+          description: 用户名或密码错误（含账号锁定，统一 `30005`）
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [登录令牌]
+      operationId: refreshToken
+      summary: 刷新令牌
+      description: 把（可已过期、签发 7 天内的）令牌放在 `Authorization` 头，空请求体。
+      security:
+        - BearerJWT: []
+      responses:
+        "200":
+          description: 新令牌
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/Token" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [登录令牌]
+      operationId: logout
+      summary: 注销令牌（立即失效）
+      security:
+        - BearerJWT: []
+      responses:
+        "200":
+          description: 已注销
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Envelope" }
+
+  # ===================== 代理商自助 =====================
+  /api/v1/reseller/apply:
+    post:
+      tags: [代理商自助]
+      operationId: resellerApply
+      summary: 申请成为代理商
+      description: 审核中或已通过时返回 `66402`；被驳回后可重新提交。
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                company_name: { type: string }
+                contact: { type: string }
+                phone: { type: string }
+                description: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/ResellerOK" }
+
+  /api/v1/reseller/my:
+    get:
+      tags: [代理商自助]
+      operationId: resellerMy
+      summary: 我的代理状态
+      security: [{ BearerJWT: [] }]
+      responses:
+        "200":
+          description: 代理状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          status: { $ref: "#/components/schemas/ResellerStatus" }
+                          reseller_no: { type: string }
+                          reject_reason: { type: string }
+                          level_name: { type: string }
+                          discount: { type: string, description: 采购折扣率，如 "0.85" }
+
+  /api/v1/reseller/api-keys:
+    post:
+      tags: [代理商自助]
+      operationId: createApiKey
+      summary: 创建 API 密钥（secret 仅返回一次）
+      description: 最多 5 把启用中（`66407`）；代理未通过审核 `66404`。
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, description: 用途备注 }
+      responses:
+        "200":
+          description: 新密钥
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          key_id: { type: string, example: ak_0123456789abcdef01234567 }
+                          secret: { type: string, description: 64 位十六进制，只在此处下发 }
+    get:
+      tags: [代理商自助]
+      operationId: listApiKeys
+      summary: 密钥列表（不含 secret）
+      security: [{ BearerJWT: [] }]
+      responses:
+        "200":
+          description: 密钥
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/ApiKey" }
+
+  /api/v1/reseller/api-keys/{id}:
+    delete:
+      tags: [代理商自助]
+      operationId: deleteApiKey
+      summary: 删除密钥（立即生效）
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/ResellerOK" }
+
+  /api/v1/reseller/api-keys/{id}/controls:
+    put:
+      tags: [代理商自助]
+      operationId: updateApiKeyControls
+      summary: 密钥风控设置（省略的字段不变）
+      description: "`rate_limit` 只能收紧：不能超过平台为该密钥设定的上限（未单独设定即 300），超过返回 `10003`。"
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rate_limit: { type: integer, description: 每分钟请求上限，0 = 平台默认 }
+                product_scope:
+                  type: array
+                  items: { type: integer, format: int64 }
+                  description: 可售商品白名单，[] = 不限
+                max_order_amount: { type: string, description: 单笔应付上限（CNY），"0" = 不限 }
+                daily_amount_limit: { type: string, description: 单日累计下单上限（CNY），"0" = 不限 }
+            example: { rate_limit: 120, product_scope: [12, 15], max_order_amount: "2000", daily_amount_limit: "20000" }
+      responses:
+        "200": { $ref: "#/components/responses/ResellerOK" }
+
+  /api/v1/reseller/api-keys/{id}/logs:
+    get:
+      tags: [代理商自助]
+      operationId: listApiCallLogs
+      summary: 调用记录自查（最近 200 条）
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: 调用记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/ApiCallLog" }
+                          count: { type: integer }
+
+  /api/v1/reseller/api-keys/{id}/rotate-secret:
+    post:
+      tags: [代理商自助]
+      operationId: rotateApiKeySecret
+      summary: 重置 secret（旧的立即失效，新的只下发一次）
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: 新 secret
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          key_id: { type: string }
+                          secret: { type: string }
+                          username: { type: string }
+                          supplier_url: { type: string, description: 魔方对接用的供应商地址 }
+
+  /api/v1/reseller/api-keys/{id}/zjmf:
+    get:
+      tags: [代理商自助]
+      operationId: zjmfInfo
+      summary: 魔方（ZJMF）对接信息
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: 对接信息
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          supplier_url: { type: string }
+                          username: { type: string }
+                          key_id: { type: string }
+                          has_keypair: { type: boolean }
+                          key_created_at: { type: string }
+                          public_key: { type: string, description: PEM }
+
+  /api/v1/reseller/api-keys/{id}/zjmf-keypair:
+    post:
+      tags: [代理商自助]
+      operationId: zjmfKeypair
+      summary: 生成魔方回推 RSA-4096 密钥对（私钥只下发一次）
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: 密钥对
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          supplier_url: { type: string }
+                          username: { type: string }
+                          key_id: { type: string }
+                          private_key: { type: string, description: PKCS#8 PEM，只下发一次 }
+                          public_key: { type: string, description: PKIX PEM }
+
+  # ===================== 事件回调管理 =====================
+  /api/v1/reseller/webhooks:
+    post:
+      tags: [事件回调管理]
+      operationId: createWebhook
+      summary: 新增回调地址（secret 仅返回一次，最多 5 个）
+      description: 地址须公网可达；解析到内网、环回、链路本地、云元数据地址返回 `10003`。
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                events: { type: string, description: 逗号分隔的事件名，或 "*"（默认）；精确匹配，不支持通配 }
+                remark: { type: string }
+            example: { url: https://your-host/smart-callback, events: "instance.activated,instance.renewed", remark: 生产 }
+      responses:
+        "200":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id: { type: integer, format: int64 }
+                          secret: { type: string, description: 验签用，64 位十六进制，与密钥 secret 无关 }
+                          events: { type: array, items: { type: string }, description: 可订阅事件的完整目录 }
+    get:
+      tags: [事件回调管理]
+      operationId: listWebhooks
+      summary: 回调地址列表
+      security: [{ BearerJWT: [] }]
+      responses:
+        "200":
+          description: 回调地址
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/Webhook" }
+                          count: { type: integer }
+                          available_events: { type: array, items: { type: string } }
+
+  /api/v1/reseller/webhooks/{id}:
+    delete:
+      tags: [事件回调管理]
+      operationId: deleteWebhook
+      summary: 删除回调地址
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200": { $ref: "#/components/responses/ResellerOK" }
+
+  /api/v1/reseller/webhooks/{id}/deliveries:
+    get:
+      tags: [事件回调管理]
+      operationId: listWebhookDeliveries
+      summary: 投递记录（最近 100 条）
+      security: [{ BearerJWT: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses:
+        "200":
+          description: 投递记录
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          list:
+                            type: array
+                            items: { $ref: "#/components/schemas/WebhookDelivery" }
+                          count: { type: integer }
+
+webhooks:
+  instance.activated:
+    post:
+      tags: [Webhook 载荷]
+      summary: 实例开通完成 / 变配生效
+      description: |
+        平台 `POST` 到你的回调地址，头：`X-Smart-Event`、`X-Smart-Timestamp`、`X-Smart-Sign`、`X-Smart-Delivery`。
+        `X-Smart-Sign = hex(HMAC-SHA256(webhook_secret, timestamp + body))`。响应 2xx 视为成功；
+        失败按 1/2/4/8/16/32 分钟退避重试共 6 次，重试携带同一个 `X-Smart-Delivery`。
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceEvent" }
+      responses:
+        "200": { description: 已收到 }
+  instance.renewed:
+    post:
+      tags: [Webhook 载荷]
+      summary: 续费生效（change_type = renew）
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceEvent" }
+      responses:
+        "200": { description: 已收到 }
+  instance.suspended:
+    post:
+      tags: [Webhook 载荷]
+      summary: 欠费暂停
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event: { type: string, const: instance.suspended }
+                instance_id: { type: integer, format: int64 }
+                product_id: { type: integer, format: int64 }
+                reason: { type: string, example: overdue }
+                occurred_at: { type: string, format: date-time }
+      responses:
+        "200": { description: 已收到 }
+  instance.expiring:
+    post:
+      tags: [Webhook 载荷]
+      summary: 即将到期（到期前 7 / 3 / 1 天）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event: { type: string, const: instance.expiring }
+                instance_id: { type: integer, format: int64 }
+                name: { type: string }
+                expires_at: { type: string, format: date-time }
+                days_left: { type: integer, enum: [7, 3, 1] }
+                occurred_at: { type: string, format: date-time }
+      responses:
+        "200": { description: 已收到 }
+
+components:
+  securitySchemes:
+    HmacKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: 密钥 key_id（ak_ + 24 位十六进制）
+    HmacTimestamp:
+      type: apiKey
+      in: header
+      name: X-Timestamp
+      description: Unix 秒，与服务器相差 ±300 秒内有效
+    HmacNonce:
+      type: apiKey
+      in: header
+      name: X-Nonce
+      description: 16–64 字节随机串，10 分钟内不得重复
+    HmacSign:
+      type: apiKey
+      in: header
+      name: X-Api-Sign
+      description: hex(HMAC-SHA256(secret, timestamp + nonce + METHOD + path + query + body))
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 用户登录令牌，访问令牌默认 2 小时有效
+
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 500, default: 20 }
+
+  responses:
+    Unauthorized:
+      description: 鉴权失败。message 为 missing auth headers / invalid nonce / invalid timestamp / timestamp expired / invalid api key or reseller not approved / signature mismatch / duplicate nonce 之一。
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: { type: integer, example: 401 }
+              success: { type: boolean, example: false }
+              message: { type: string, example: signature mismatch }
+    RateLimited:
+      description: 超过该密钥的每分钟请求上限（默认 300）
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: { type: integer, example: 429 }
+              success: { type: boolean, example: false }
+              message: { type: string, example: rate limit exceeded }
+    ResellerOK:
+      description: 成功（code 66400）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Envelope" }
+          example: { code: 66400, success: true, message: 代理操作成功 }
+
+    PlatformUnauthorized:
+      description: 平台只读接口鉴权失败（error = invalid_api_key）：没带 Key、Key 不对、签名不对、时间戳过期、nonce 重复、Key 已吊销。
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlatformError" }
+          example: { code: 401, success: false, error: invalid_api_key, message: signature mismatch }
+    PlatformForbidden:
+      description: 权限范围不够，或者用的是代理商的 Key（error = scope_denied）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlatformError" }
+          example: { code: 403, success: false, error: scope_denied, message: "scope stats:read required" }
+    PlatformRateLimited:
+      description: 超过该 Key 的每分钟上限（默认 60，后台可调；error = rate_limited）
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PlatformError" }
+          example: { code: 429, success: false, error: rate_limited, message: rate limit exceeded }
+
+  schemas:
+    Envelope:
+      type: object
+      description: 统一响应包装。成功码是各模块自己的成功码而非 0，判断成败只看 success。
+      required: [code, success]
+      properties:
+        code: { type: integer, description: 业务码 }
+        success: { type: boolean }
+        message: { type: string }
+        data: { description: 业务数据；为空时省略 }
+
+    PlatformError:
+      type: object
+      description: 平台只读接口的错误：HTTP 状态码与 code 相同，error 是机器可读标识（按它分支），message 只给人看。
+      properties:
+        code: { type: integer, example: 401 }
+        success: { type: boolean, example: false }
+        error: { type: string, enum: [invalid_api_key, scope_denied, rate_limited, channel_code_not_found, invalid_date_range, internal_error] }
+        message: { type: string }
+
+    ChannelCode:
+      type: object
+      properties:
+        code: { type: string, example: DOUYIN-PL, description: 渠道码（大写） }
+        name: { type: string, example: 抖音评论 }
+        status: { type: integer, enum: [1, 2], description: 1 启用 / 2 停用（停用后不能再绑新客户，已绑的照常统计） }
+        coupon_template_id: { type: integer, format: int64, description: 绑码时自动发券的模板 ID，0 = 不发券 }
+        created_at: { type: string, example: "2026-11-24T10:00:00+08:00" }
+
+    ChannelTotals:
+      type: object
+      properties:
+        bound: { type: integer, description: 区间内绑码的租户数 }
+        paid_tenants: { type: integer, description: 其中有计入订单的租户数 }
+        orders: { type: integer, description: 这些租户的计入订单数（算到现在） }
+        amount: { type: string, example: "1288.50", description: 实付金额（扣退款、不含赠送余额），两位小数字符串，单位见 currency }
+
+    ChannelDay:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        bound: { type: integer, description: 当天新绑定的租户数 }
+        orders: { type: integer, description: 当天支付的计入订单数 }
+        amount: { type: string, example: "128.80" }
+
+    ChannelStats:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        timezone: { type: string, example: Asia/Shanghai }
+        currency: { type: string, example: CNY, description: 记账本位币 }
+        totals: { $ref: "#/components/schemas/ChannelTotals" }
+        daily:
+          type: array
+          description: 区间内每一天一行（含首尾，没有数据的日子补 0），按日期升序
+          items: { $ref: "#/components/schemas/ChannelDay" }
+
+    Money:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      description: 两位小数的字符串，请用 decimal 处理
+      example: "199.00"
+    DateTime:
+      type: string
+      description: "YYYY-MM-DD HH:MM:SS（服务器时区）"
+      example: "2026-09-03 10:15:30"
+
+    BillingType:
+      type: integer
+      enum: [1, 2, 3]
+      description: 1 包周期预付 / 2 按量后付 / 3 一次性
+    BillingCycle:
+      type: integer
+      enum: [1, 2, 3, 4, 5]
+      description: 1 月付 / 2 季付 / 3 半年付 / 4 年付 / 5 小时
+    OrderStatus:
+      type: integer
+      enum: [0, 1, 2, 3, 4]
+      description: 0 待支付 / 1 已支付 / 2 已取消 / 3 已退款 / 4 已关闭
+    OrderType:
+      type: integer
+      enum: [1, 2, 3, 4, 5]
+      description: 1 新购 / 2 续费 / 3 升配 / 4 降配 / 5 附加项
+    InstanceStatus:
+      type: integer
+      enum: [0, 1, 2, 3, 4]
+      description: 0 待开通 / 1 运行中 / 2 已暂停 / 3 已过期 / 4 已终止
+    ResellerStatus:
+      type: integer
+      enum: [0, 1, 2, 3, 4]
+      description: 0 未申请 / 1 审核中 / 2 已通过 / 3 已驳回 / 4 已停用
+
+    Product:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string, description: 商品编码，站内唯一 }
+        category_id: { type: integer, format: int64, description: 商品直属分类（一级或二级） }
+        resource_type_id: { type: integer, format: int64 }
+        description: { type: string, description: 可能含 HTML }
+        cover_image: { type: string }
+        status: { type: integer, description: 固定 1（上架） }
+        sort_order: { type: integer }
+        created_at: { $ref: "#/components/schemas/DateTime" }
+        updated_at: { $ref: "#/components/schemas/DateTime" }
+        category_name: { type: string, description: 保留字段，恒为空 }
+        resource_type_name: { type: string, description: 保留字段，恒为空 }
+        billing_type: { type: integer, description: 保留字段，恒为 0；计费方式看详情的 pricing_plans }
+    SpecOption:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        label: { type: string }
+        value: { type: string, description: "提交时填入 specs[code] 的值" }
+        sort_order: { type: integer }
+        status: { type: integer }
+    SpecTemplate:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        code: { type: string, description: 规格编码，即 specs 的键 }
+        input_type: { type: string, enum: [select, input, slider] }
+        unit: { type: string }
+        required: { type: integer, enum: [0, 1] }
+        options: { type: array, items: { $ref: "#/components/schemas/SpecOption" } }
+        min_value: { type: string }
+        max_value: { type: string }
+        step: { type: string }
+        default_value: { type: string }
+        sort_order: { type: integer }
+    PricingPlan:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        billing_type: { $ref: "#/components/schemas/BillingType" }
+        billing_cycle: { type: string, enum: [monthly, quarterly, semi_annually, annually, hourly, ""], description: 空串等同 monthly }
+        base_price: { $ref: "#/components/schemas/Money" }
+        currency: { type: string, example: CNY }
+    ProductDetail:
+      type: object
+      properties:
+        product: { $ref: "#/components/schemas/Product" }
+        spec_templates: { type: array, items: { $ref: "#/components/schemas/SpecTemplate" } }
+        pricing_plans: { type: array, items: { $ref: "#/components/schemas/PricingPlan" } }
+    Image:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        os_id: { type: string, description: 下单时填入 specs.os 的值 }
+        os_name: { type: string }
+        group_name: { type: string, description: 为空时该字段不出现 }
+        sort: { type: integer }
+
+    CalculateRequest:
+      type: object
+      required: [product_id, billing_type]
+      properties:
+        product_id: { type: integer, format: int64 }
+        billing_type: { $ref: "#/components/schemas/BillingType" }
+        billing_cycle: { $ref: "#/components/schemas/BillingCycle" }
+        specs:
+          type: object
+          additionalProperties: { type: string }
+          description: 最多 64 项，键 / 值各不超过 64 字节
+        quantity: { type: integer, default: 1, description: 周期数 }
+        coupon_code: { type: string, description: 试算阶段不生效 }
+    PriceDetail:
+      type: object
+      properties:
+        spec_code: { type: string }
+        spec_name: { type: string }
+        unit_price: { type: string }
+        quantity: { type: string }
+        subtotal: { $ref: "#/components/schemas/Money" }
+    CalculateResult:
+      type: object
+      properties:
+        original_price: { $ref: "#/components/schemas/Money" }
+        discount_amount: { $ref: "#/components/schemas/Money" }
+        final_price: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        member_discount: { type: string, description: 身份折扣金额；无折扣为空串 }
+        member_discount_name: { type: string }
+        details: { type: array, items: { $ref: "#/components/schemas/PriceDetail" } }
+
+    CreateOrderRequest:
+      type: object
+      required: [product_id, billing_type, specs]
+      properties:
+        product_id: { type: integer, format: int64 }
+        billing_type: { $ref: "#/components/schemas/BillingType" }
+        billing_cycle: { $ref: "#/components/schemas/BillingCycle" }
+        specs:
+          type: object
+          additionalProperties: { type: string }
+          description: 云主机在 specs.os 传镜像 os_id；_limit 结尾的键拒绝，_ 开头的键忽略
+        quantity: { type: integer, default: 1, description: 周期数 }
+        domain_id: { type: integer, format: int64, description: 资源域（地域）ID }
+        coupon_code: { type: string }
+        addon_ids: { type: array, items: { type: integer, format: int64 } }
+    CreateOrderResult:
+      type: object
+      properties:
+        order_id: { type: integer, format: int64 }
+        order_no: { type: string }
+        payable_amount: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        exchange_rate: { type: string, description: 下单时锁定的汇率，人民币商品为 "1" }
+        foreign_amount: { $ref: "#/components/schemas/Money" }
+        expires_at: { type: string, format: date-time, description: 待支付截止，默认 2 小时 }
+    PayResult:
+      type: object
+      properties:
+        order_no: { type: string }
+        pay_status: { type: string, enum: [paid, pending] }
+        amount: { $ref: "#/components/schemas/Money" }
+        pay_url: { type: string }
+        payment_no: { type: string }
+        instructions: { type: string }
+        manual: { type: boolean }
+    Order:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        order_no: { type: string }
+        tenant_id: { type: integer, format: int64 }
+        tenant_name: { type: string }
+        user_id: { type: integer, format: int64 }
+        username: { type: string }
+        order_type: { $ref: "#/components/schemas/OrderType" }
+        product_id: { type: integer, format: int64 }
+        product_name: { type: string, description: 下单时的快照 }
+        service_instance_id: { type: integer, format: int64, description: 新购订单开通前为 0 }
+        specs: { type: object, additionalProperties: true, description: "规格快照，可能含 _addons（附加项明细）。不含 _domain_id：下单时选的资源域见 domain_id" }
+        domain_id: { type: integer, format: int64, description: 下单时选的资源域 ID，没选为 0 }
+        domain_name: { type: string, description: 资源域名称，没选为空串 }
+        billing_type: { $ref: "#/components/schemas/BillingType" }
+        billing_cycle: { type: integer, description: 同 BillingCycle；小时计费的订单为 0 }
+        quantity: { type: integer }
+        original_amount: { $ref: "#/components/schemas/Money" }
+        discount_amount: { $ref: "#/components/schemas/Money" }
+        payable_amount: { $ref: "#/components/schemas/Money" }
+        paid_amount: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        exchange_rate: { type: string }
+        foreign_amount: { type: string }
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        coupon_id: { type: integer, format: int64 }
+        paid_at: { $ref: "#/components/schemas/DateTime" }
+        cancelled_at: { $ref: "#/components/schemas/DateTime" }
+        remark: { type: string }
+        extra: { type: object, additionalProperties: true, description: 含 api_key_id、provisioned_at 等；平台管理员改价、代客下单的内部记录（原因、备注、管理员编号、管理员成交价）不对外返回 }
+        created_at: { $ref: "#/components/schemas/DateTime" }
+        updated_at: { $ref: "#/components/schemas/DateTime" }
+        offline_payment_rejected:
+          description: |
+            这张订单**最近的一张**支付单是被驳回关闭的线下付款单（对公转账 / USDT）时给出驳回信息，否则为 null
+            （之后又发起了付款、订单已付、最近那张是超时 / 随订单取消关闭的都是 null）。列表和详情都有（列表 2.6.0.0 起）。
+          nullable: true
+          type: object
+          properties:
+            payment_id: { type: integer, format: int64 }
+            payment_no: { type: string }
+            payment_method: { type: string, description: "offline（对公转账）或 usdt" }
+            reason: { type: string, description: 驳回原因（同支付记录的 reject_reason） }
+            rejected_at: { $ref: "#/components/schemas/DateTime" }
+    ChangeOrderResult:
+      type: object
+      properties:
+        order_id: { type: integer, format: int64, description: 0 表示已直接生效、无需支付（仅升配） }
+        order_no: { type: string }
+        payable_amount: { $ref: "#/components/schemas/Money" }
+        code: { type: integer, description: 保留字段，恒为 0 }
+        msg: { type: string, description: 保留字段，恒为空 }
+
+    Access:
+      type: object
+      description: 实例接入信息（规范键；渠道特有键原样保留）
+      properties:
+        main_ip: { type: string }
+        ips: { type: array, items: { type: string } }
+        ipv6: { type: array, items: { type: string } }
+        hostname: { type: string }
+        username: { type: string }
+        password: { type: string, description: 详情接口明文；列表接口不解密 }
+        port: { type: integer }
+        os_name: { type: string }
+        os_icon: { type: string }
+        panel_url: { type: string }
+      additionalProperties: true
+    Instance:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        instance_no: { type: string, description: 开通前为平台编号 INS…，渠道开通后替换为上游资源 ID }
+        name: { type: string }
+        product_id: { type: integer, format: int64 }
+        product_name: { type: string, description: 仅列表填充 }
+        tenant_id: { type: integer, format: int64 }
+        tenant_name: { type: string, description: 仅列表填充 }
+        user_id: { type: integer, format: int64 }
+        username: { type: string, description: 仅列表填充 }
+        specs: { type: object, additionalProperties: true }
+        billing_type: { $ref: "#/components/schemas/BillingType" }
+        billing_cycle: { $ref: "#/components/schemas/BillingCycle" }
+        status: { $ref: "#/components/schemas/InstanceStatus" }
+        start_at: { $ref: "#/components/schemas/DateTime" }
+        expire_at: { $ref: "#/components/schemas/DateTime" }
+        auto_renew: { type: integer, enum: [0, 1] }
+        domain_id: { type: integer, format: int64 }
+        remark: { type: string, description: 保留字段，恒为空串（平台内部备注不对外返回） }
+        suspend_reason: { type: string, description: 暂停原因，可直接展示给客户；只有 status=2（已暂停）时有值，其余为空串 }
+        extra:
+          type: object
+          properties:
+            provisioner: { type: string }
+            external_id: { type: string }
+            access: { $ref: "#/components/schemas/Access" }
+            custom_fields: { type: object, additionalProperties: true }
+            reinstall_failed: { type: boolean, description: 重装失败标记（失败原因只在平台后台看） }
+            terminate_failed: { type: boolean, description: 销毁失败标记（失败原因只在平台后台看） }
+            suspension:
+              type: object
+              description: 暂停中的实例才有；展示请用 suspend_reason。本功能上线前就暂停的实例没有这个键
+              properties:
+                code: { type: string, enum: [overdue, traffic_over, admin, downstream, migrated] }
+                text: { type: string, description: 平台填了说明时才有 }
+                at: { type: string, format: date-time }
+          additionalProperties: true
+          description: 平台内部的键（接入点编号、数据迁移带来的老系统原始数据和推送令牌、管理员续费记录、渠道失败原话）不对外返回
+        created_at: { $ref: "#/components/schemas/DateTime" }
+        updated_at: { $ref: "#/components/schemas/DateTime" }
+
+    Token:
+      type: object
+      properties:
+        token: { type: string, description: JWT，不含 Bearer 前缀 }
+        expire: { type: string, format: date-time }
+    ApiKey:
+      type: object
+      properties:
+        id: { type: integer, format: int64, description: 数字主键，子路径 :id 用它 }
+        key_id: { type: string }
+        name: { type: string }
+        status: { type: integer, enum: [1, 2], description: 1 启用 / 2 停用 }
+        last_used_at: { type: string }
+        created_at: { type: string }
+    ApiCallLog:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        method: { type: string }
+        path: { type: string, description: 不含查询串 }
+        status_code: { type: integer }
+        biz_code: { type: integer }
+        duration_ms: { type: integer }
+        client_ip: { type: string }
+        created_at: { type: string }
+    Webhook:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        url: { type: string }
+        events: { type: string }
+        enabled: { type: boolean }
+        remark: { type: string }
+        created_at: { type: string }
+        pending: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+    WebhookDelivery:
+      type: object
+      properties:
+        id: { type: integer, format: int64, description: 等于回调头 X-Smart-Delivery }
+        event: { type: string }
+        status: { type: integer, enum: [0, 1, 2], description: 0 待投递 / 1 已送达 / 2 已放弃 }
+        attempts: { type: integer }
+        response_code: { type: integer, description: 0 表示连接层失败 }
+        last_error: { type: string }
+        created_at: { type: string }
+        delivered_at: { type: string }
+    InstanceEvent:
+      type: object
+      description: instance.activated / instance.renewed 的载荷（无外层包装）
+      properties:
+        event: { type: string, enum: [instance.activated, instance.renewed] }
+        instance_id: { type: integer, format: int64 }
+        identifier: { type: string }
+        name: { type: string }
+        product_id: { type: integer, format: int64 }
+        status: { $ref: "#/components/schemas/InstanceStatus" }
+        change_type: { type: string, description: 首次开通为空；renew / upgrade / downgrade }
+        order_id: { type: integer, format: int64 }
+        billing_cycle: { type: string }
+        expires_at: { type: string, format: date-time }
+        occurred_at: { type: string, format: date-time }

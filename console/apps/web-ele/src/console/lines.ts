@@ -10,7 +10,7 @@ import { useUserStore } from '@vben/stores';
 import { listProductLines } from '#/api/product-line';
 import { requestClient } from '#/api/request';
 
-import { editionHas } from './edition';
+import { moduleOn } from './edition';
 import { isAdminMode } from './mode';
 
 /**
@@ -22,7 +22,7 @@ import { isAdminMode } from './mode';
  *    还能自建业务线）。客户看到的是业务（云服务器、物理服务器、裸金属、SSL 证书、其他、自建的线），
  *    开通渠道（资源类型）只在后台出现。实例类的线按页面样式 kind 套一套内置的页面结构，见 KIND_PANELS；
  *    固定线（域名、企业邮箱）不是实例，页面是各自写的，页面结构登记在 FIXED_LINES 里，
- *    后端说可用（available）才显示。
+ *    后端说能卖（available）或入口要留着（entry）才显示，见 lineOn / lineSellable。
  *  - 各个中心（费用、支持、账号）：写在代码里，见 centerGroups。
  *
  * 地址的第一段就是业务线的 key：/vm/instances、/cl-3/overview、/domain/list。
@@ -57,11 +57,6 @@ export function lineIcon(name: string): Component {
 }
 
 export interface ServiceItem {
-  /**
-   * 只进商业版的功能（docs/editions.md 的功能键）：这一版没有时不显示。
-   * 有站点开关的用 feature 就够了（featureOn 已经带上版本），没有开关的写这个。
-   */
-  edition?: string;
   /** 受哪个功能开关控制（后台关掉这个功能时不显示）。见 console/site.ts 的 features */
   feature?: string;
   /** 运营在「菜单定制」里加的外部链接：点了在新标签页打开这个地址，不走控制台的路由 */
@@ -221,16 +216,8 @@ export const centerGroups: ServiceGroup[] = [
       { feature: 'invoice', path: '/billing/invoices', title: '发票管理' },
       { path: '/billing/coupons', title: '优惠券' },
       { path: '/billing/usage', title: '用量记录' },
-      {
-        edition: 'analytics',
-        path: '/billing/insight',
-        title: '资源洞察',
-      },
-      {
-        edition: 'referral',
-        path: '/billing/referral',
-        title: '推广返佣',
-      },
+      { path: '/billing/insight', title: '资源洞察' },
+      { feature: 'referral', path: '/billing/referral', title: '推广返佣' },
       {
         feature: 'reseller',
         path: '/billing/reseller',
@@ -332,12 +319,12 @@ function groupOf(line: ProductLine, full = false): null | ServiceGroup {
     title,
   };
   if (isFixedLine(line)) {
-    // 固定线的 key 就是版本功能键（domain、mail）：这一版没有就整条不出现
-    if (!editionHas(line.key)) return null;
+    // 固定线的 key 就是模块名（domain、mail）：站点在配置文件里关掉了就整条不出现
+    if (!moduleOn(line.key)) return null;
     const fixed = FIXED_LINES[line.key];
-    // 不可用（没启用上游插件、没东西可卖）或还没有页面的固定线不显示。
-    // 可用不可用只看产品线接口的 available，和 lineOn 是同一个口径
-    if ((!full && !line.available) || !fixed || fixed.items.length === 0)
+    // 没入口（没启用上游插件、没东西可卖，也不是「授权停了只暂停新单」）或还没有页面的固定线不显示。
+    // 和 lineOn 是同一个口径（fixedEntry）
+    if ((!full && !fixedEntry(line)) || !fixed || fixed.items.length === 0)
       return null;
     return {
       ...common,
@@ -456,13 +443,33 @@ export function loadLinesForAdmin(force = false): Promise<void> {
 }
 
 /**
- * 固定产品线（域名、企业邮箱）现在能不能用：后端的产品线里有它、而且 available。
- * 没取到之前、取不到的时候都当不可用（不摆点进去用不了的入口）。不是固定线（没有 key）的一直能用。
- * 客户端的路由（meta.line）、访客页头、购物车里的域名入口都看它。
+ * 固定线的入口在不在：能卖（available），或者不能卖但已有的还能管（entry：收费注册商 / 邮箱服务商授权停了，
+ * 只暂停新单，已有域名、邮箱照常续费、改解析，主人 Q84）。老后端不给 entry，就只看 available。
+ */
+function fixedEntry(l: ProductLine) {
+  return l.available || l.entry === true;
+}
+
+/**
+ * 固定产品线（域名、企业邮箱）的入口在不在：后端的产品线里有它、而且 available 或 entry。
+ * 没取到之前、取不到的时候都当没有（不摆点进去用不了的入口）。不是固定线（没有 key）的一直在。
+ * 客户端的路由（meta.line）、菜单、「我的域名 / 邮箱」里的互相跳转、全局搜索都看它。
+ * 新购入口（访客页头、购物车里的「注册域名 / 购买邮箱」）看 lineSellable。
  */
 export const lineOn = (key?: string) =>
   !key ||
-  (editionHas(key) &&
+  (moduleOn(key) &&
+    productLines.value.some(
+      (l) => l.key === key && fixedEntry(l) && l.visible !== false,
+    ));
+
+/**
+ * 固定产品线现在能不能卖（available）：访客页头、购物车、「还没有域名先注册一个」这类新购入口看它。
+ * 授权停了只暂停新单时入口还在（lineOn）、但不能卖，这些新购入口就不摆。
+ */
+export const lineSellable = (key?: string) =>
+  !key ||
+  (moduleOn(key) &&
     productLines.value.some(
       (l) => l.key === key && l.available && l.visible !== false,
     ));
@@ -472,7 +479,7 @@ export const lineOn = (key?: string) =>
  * 管理后台用：还没开通（没启用注册商、没上架后缀）也要能进去配置，所以不看 lineOn。
  */
 export const lineInstalled = (key?: string) =>
-  !key || (editionHas(key) && productLines.value.some((l) => l.key === key));
+  !key || (moduleOn(key) && productLines.value.some((l) => l.key === key));
 
 /**
  * 取固定产品线的可用性。和产品线是同一个接口：管理后台取后台那份，客户端和访客取公开的那份。

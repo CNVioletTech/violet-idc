@@ -38,7 +38,7 @@ func (s *PaymentService) AdminSyncPayment(ctx context.Context, c *app.RequestCon
 	}
 
 	// 走支付插件查单（余额支付无回调，不在此列）
-	pp, ok := globals.PaymentPluginFor(method)
+	pp, ok := globals.PaymentPluginForSettle(method)
 	if !ok {
 		return resp, code.InvalidGatewayCallback
 	}

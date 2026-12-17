@@ -21,7 +21,6 @@ import (
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
-	"Printf/backend_template/pkg/edition"
 	"Printf/backend_template/pkg/license"
 	"Printf/backend_template/pkg/plugin"
 
@@ -82,7 +81,7 @@ func Status(ctx context.Context, c *app.RequestContext) {
 		"blocked":   blocked,
 		// 部署自检：反代少配了什么。与上面的步骤不同，这些不是"还没做的配置"，
 		// 而是"已经在坏了但不会报错的东西"，所以配完之后也要继续报。
-		"deploy_issues": deployIssues(),
+		"deploy_issues": deployIssues(ctx),
 	})
 }
 
@@ -94,14 +93,31 @@ type DeployIssue struct {
 	// Fix 直接给出要往站点配置里加的那一行/那一段，让管理员能照抄。
 	Fix   string `json:"fix"`
 	Count int64  `json:"count"`
+	// Level 醒目程度：error（红色，比如数据库缺表）；空 = warning（黄色，反代少配了什么）。
+	Level string `json:"level,omitempty"`
 }
+
+// DeployIssueMissingTables 数据库缺表（关了自动迁移、升级时没跑 smart migrate，主人 Q72）。
+const DeployIssueMissingTables = "db_missing_tables"
 
 // deployIssues 把探针的观测翻译成"照着改就能好"的说明。
 //
 // 这里不做任何判断，只翻译 —— 判定逻辑在 biz/middleware/deploy_probe.go，
 // 而"该怎么改"属于面向管理员的话术，放在 handler 层。
-func deployIssues() []DeployIssue {
+func deployIssues(ctx context.Context) []DeployIssue {
 	out := []DeployIssue{}
+	// 数据库缺表放最前面、标红：它比反代少一行严重得多——用到这些表的页面和定时任务一直在报错。
+	// 判据是启动时对着迁移清单查的（internal/globals/schema_check.go），缺过的每次打开都重查，跑完 smart migrate 自己消失。
+	if missing := globals.MissingTables(ctx); len(missing) > 0 {
+		out = append(out, DeployIssue{
+			Key:    DeployIssueMissingTables,
+			Level:  "error",
+			Count:  int64(len(missing)),
+			Title:  "数据库缺表：请先运行 smart migrate",
+			Detail: globals.SchemaHint(missing) + "怎么办：" + globals.SchemaFix,
+			Fix:    globals.SchemaFixCommand,
+		})
+	}
 	for _, sig := range middleware.DeployProbeRead() {
 		switch sig.Key {
 		case middleware.DeployIssueForwardedProto:
@@ -146,26 +162,22 @@ func deployIssues() []DeployIssue {
 	return out
 }
 
-// licenseStep 授权激活。
+// licenseStep 授权码（可选）。
+//
+// 不激活也能用全部功能：授权只管在线更新和收费插件，所以这一步永远不是必做。
 func licenseStep(_ context.Context) Step {
 	st := Step{
 		// 不能以 license 结尾：宝塔站点默认规则会把这类网址在 nginx 拦成 404
-		Key: "license", Title: "授权激活", Path: "/sys/authorization",
-		Desc: "填入授权码激活本系统",
+		Key: "license", Title: "授权码（可选）", Path: "/sys/authorization",
+		Desc: "激活授权码（免费的社区授权码就行）后可以在线更新、使用收费插件；不激活也能使用全部功能",
 	}
 	m := license.Global()
 	if m == nil {
-		// 未启用授权（开源/自建部署）。这一步不适用，标记完成且**不设为必做**——
+		// 未启用授权（从源码自建的部署）。这一步不适用，标记完成 ——
 		// 否则引导条会一直显示"还差 1 步"，而那一步永远做不完。
 		st.Done = true
-		st.Desc = "本部署未启用授权校验"
+		st.Desc = "本部署未启用授权（全部功能照常；在线更新和收费插件需要启用授权并激活）"
 		return st
-	}
-	if edition.IsCommunity() {
-		// 社区版不激活也能用全部功能：激活只为在线更新与已购插件，不算必做步骤
-		st.Title, st.Desc = "社区授权码（可选）", "激活免费社区授权码后可以在线更新、购买插件；不激活也能使用全部功能"
-	} else {
-		st.Required = true
 	}
 	s := m.Status()
 	switch s.State {
@@ -175,14 +187,8 @@ func licenseStep(_ context.Context) Step {
 		if s.ExpiresAt > 0 {
 			st.Detail += "（证书到期 " + time.Unix(s.ExpiresAt, 0).Format("2006-01-02") + "）"
 		}
-	case license.StateUnlicensed:
-		st.Detail = "机器码 " + m.MachineIDValue() + "，激活时需提供给服务商"
-		if edition.IsCommunity() {
-			st.Detail = s.Message
-		}
 	default:
-		// 宽限期/只读：证书是有的，但状态不对。不算完成，
-		// 并把原因直接写进引导条 —— 管理员通常只看这一条。
+		// 没激活 / 宽限中 / 授权不可用：把原因直接写进引导条 —— 管理员通常只看这一条。
 		st.Detail = s.Message
 	}
 	return st

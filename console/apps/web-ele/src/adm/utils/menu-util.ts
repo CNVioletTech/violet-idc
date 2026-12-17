@@ -93,7 +93,7 @@ export const loadClientMenuSource = () =>
 export function rawMenusOf(scope: 'admin' | 'user'): Menu[] {
   if (scope === 'admin') {
     // 菜单组 → 页面。标题过一遍词表：后台切成英文时，这里显示的默认名和菜单上看到的一致；
-    // 这一版没有的功能（社区版里的商业版页面、域名邮箱整组）不进树
+    // 模块被站点关掉的功能（域名邮箱整组等）不进树
     const walk = (list: AdminMenuNode[]): Menu[] =>
       list.map((n) => ({
         ...(n.children ? { children: walk(n.children) } : {}),

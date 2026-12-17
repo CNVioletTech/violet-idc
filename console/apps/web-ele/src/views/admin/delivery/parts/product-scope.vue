@@ -7,7 +7,7 @@
  * - 没勾的线路里不能勾的置灰写原因。后端的 eligible 是「在已保存的勾选上再勾它」算的：
  *   页面上取消了已保存的线路以后，原来不能勾的可能已经能勾了，这时放开让管理员勾，保存时后端再查；
  * - 保存被拒（73121 / 73122）时把是哪几条、为什么逐条列出来。
- * 只在商业版的两个迁移小工具（从规格生成线路、把已有实例归到线路）在 route-tools.vue，开源导出时整份删掉：
+ * 两个迁移小工具（从规格生成线路、把已有实例归到线路）在 route-tools.vue：
  * 这里按 glob 取，文件不在就不出那两个按钮。
  */
 import type { Component } from 'vue';
@@ -61,7 +61,7 @@ const can = {
   save: hasPermission('admin:products::routes:put'),
 };
 
-/** 迁移小工具（商业版）：开源导出时 route-tools.vue 整份删掉，glob 取不到就不出 */
+/** 迁移小工具：按 glob 取 route-tools.vue */
 const toolFiles = import.meta.glob('./route-tools.vue');
 const RouteTools: Component | null = toolFiles['./route-tools.vue']
   ? defineAsyncComponent(toolFiles['./route-tools.vue'] as any)
@@ -178,7 +178,7 @@ async function load() {
   }
 }
 
-/** 本构建和后端有没有迁移小工具：线路列表接口带回 capabilities */
+/** 后端有没有迁移小工具：线路列表接口带回 capabilities */
 async function loadCaps() {
   if (!RouteTools || !can.routes) return;
   try {

@@ -4,6 +4,8 @@ package pluginmarket
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -73,14 +75,38 @@ func List(ctx context.Context, c *app.RequestContext) {
 		})
 		return
 	}
-	out, cur, warn := buildItems(ctx, c.Query("refresh") == "1")
+	out, svc, cur, warn, licWarn := buildItems(ctx, c.Query("refresh") == "1")
 	utils.Ok(ctx, c, code.Success, map[string]any{
 		"enabled": true, "list": out, "count": len(out),
 		"version": cur,
 		// warning 而不是 error：目录拉不到时仍然回缓存内容，
-		// 页面照常显示，只是顶上挂一条提示。
+		// 页面照常显示，只是顶上挂一条提示。只说目录的事（「插件市场暂时不可达」）。
 		"warning": warn,
+		// license_warning：点「刷新」时顺带回连授权服务器没成功——连不上，还是被授权服务器拒了（吊销、域名不符……），
+		// 两种说法不一样（联调问题 #5）。和 warning 分开放：被拒时目录其实是新拉的，不能说成「市场不可达」。
+		"license_warning": licWarn,
+		// 本站授权归属账号的售后服务档位（接口约定 7.2），只用来显示；没授权、授权不可用、服务端没给时为 null。
+		// 档位名按看的人的语言挑（tier_names，接口约定 11.2）
+		"service": parseService(svc, utils.RequestLang(ctx, c)),
 	})
+}
+
+// marketAuth 拉目录时带不带本站授权（接口约定 7.2）：授权有效（正常 / 宽限中）才带授权码和域名，
+// 好让授权服务器回「我的档位 + 折后价」；没启用授权、没激活、授权不可用时一律按公开目录拉（原价），页面照常。
+func marketAuth() market.Auth {
+	m := license.Global()
+	if m == nil {
+		return market.Auth{}
+	}
+	if st := m.Status(); st.State != license.StateActive && st.State != license.StateGrace {
+		return market.Auth{}
+	}
+	return market.Auth{LicenseID: m.UpdateLicenseID(), Domain: m.Domain()}
+}
+
+// parseService 目录响应里的 service：只认对象、链接只认 http(s)（license.ParseService），档位名按语言挑。
+func parseService(raw json.RawMessage, lang string) *license.Service {
+	return license.ParseService(raw).ForLang(lang)
 }
 
 // UpgradeCount 需要升级主程序才能用上的插件数量（商城里有、本机二进制里没有，
@@ -90,7 +116,7 @@ func UpgradeCount(ctx context.Context) int {
 	if client == nil || !client.Enabled() {
 		return 0
 	}
-	items, _, _ := buildItems(ctx, false)
+	items, _, _, _, _ := buildItems(ctx, false)
 	n := 0
 	for i := range items {
 		if items[i].NeedUpgrade {
@@ -115,7 +141,12 @@ const refreshLicenseTimeout = 10 * time.Second
 // false，页面照旧显示「尚未购买」—— 要等下一次例行回连，最长 14 天。
 // 客户会以为是没买上，然后来找客服。
 //
-// 失败不影响出页面：拿缓存证书上的权益继续渲染，只是把原因写进 warning。
+// 失败不影响出页面：拿缓存证书上的权益继续渲染，只是把原因写进 license_warning。
+// 失败要分开说（联调问题 #5）：
+//   - 没激活：没什么可刷新的，不提示（目录照常按原价显示）；
+//   - 授权服务器明确拒绝（吊销、到期、域名 / 机器不符……）：授权服务器是连得上的，说成「连不上」会把人往网络上引，
+//     要说清是授权出了问题、收费插件已按「授权不可用」处理、去哪儿看；
+//   - 别的（网络不通、超时、对端异常）：才是「未能连上授权服务器」。
 func refreshEntitlements(ctx context.Context) string {
 	m := license.Global()
 	if m == nil {
@@ -123,29 +154,42 @@ func refreshEntitlements(ctx context.Context) string {
 	}
 	cctx, cancel := context.WithTimeout(ctx, refreshLicenseTimeout)
 	defer cancel()
-	if err := m.Refresh(cctx); err != nil {
+	return refreshWarning(m.Refresh(cctx), func(err error) {
 		hlog.CtxWarnf(ctx, "[MARKET] 刷新授权失败，权益按本地证书显示: %v", err)
-		return "未能连上授权服务器，「是否已购买」按本地证书显示，可能不是最新的。"
-	}
-	return ""
+	})
 }
 
-// buildItems 拉目录并按本机状态标注每个插件。
-func buildItems(ctx context.Context, refresh bool) (out []item, cur string, warn string) {
+// refreshWarning 回连授权服务器的结果 → 插件市场顶上那句话（空串 = 不提示）。单独拿出来好测。
+func refreshWarning(err error, logf func(error)) string {
+	switch {
+	case err == nil, errors.Is(err, license.ErrNotActivated):
+		return ""
+	case license.IsRejected(err):
+		logf(err)
+		why := strings.TrimRight(strings.TrimSpace(err.Error()), "。.")
+		if why == "" {
+			why = "授权服务器没有说原因"
+		}
+		return "授权服务器拒绝了本站的授权（" + why + "）。授权不可用时收费插件已停用，" +
+			"下面「是否已购买」按授权不可用显示；到「系统管理 → 系统授权」查看原因和怎么恢复，恢复后回到这里点「刷新」。"
+	default:
+		logf(err)
+		return "未能连上授权服务器，「是否已购买」按本地证书显示，可能不是最新的。"
+	}
+}
+
+// buildItems 拉目录并按本机状态标注每个插件；svc 是目录响应里本站的 service（原样）。
+// licWarn 是点「刷新」时顺带回连授权服务器的结果（见 refreshEntitlements），warn 只管目录拉没拉到。
+func buildItems(ctx context.Context, refresh bool) (out []item, svc json.RawMessage, cur string, warn string, licWarn string) {
 	// 只在**显式刷新**时回连，不在每次打开页面时连：那是一次跨公网请求，
 	// 挂在列表接口上会让页面平白慢一截，而权益并不会自己变。
 	if refresh {
-		if w := refreshEntitlements(ctx); w != "" {
-			warn = w
-		}
+		licWarn = refreshEntitlements(ctx)
 	}
-	list, listWarn := client.List(ctx, refresh)
-	if listWarn != "" {
-		if warn != "" {
-			warn += " "
-		}
-		warn += listWarn
-	}
+	// 回连（上面）在前、取授权在后：刚激活 / 刚恢复的授权这次就能带上
+	cat, listWarn := client.List(ctx, refresh, marketAuth())
+	list, svc := cat.List, cat.Service
+	warn = listWarn
 	cur = currentVersion()
 
 	out = make([]item, 0, len(list))
@@ -175,7 +219,7 @@ func buildItems(ctx context.Context, refresh bool) (out []item, cur string, warn
 		it.Status, it.Hint = describe(&it, cur)
 		out = append(out, it)
 	}
-	return out, cur, warn
+	return out, svc, cur, warn, licWarn
 }
 
 // describe 把三个布尔量翻译成「现在是什么状态、下一步做什么」。
@@ -226,7 +270,7 @@ func Detail(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	slug := c.Param("slug")
-	p, docs, err := client.Detail(ctx, slug)
+	p, docs, svc, err := client.Detail(ctx, slug, marketAuth())
 	if err != nil {
 		utils.BadRequest(ctx, c, err)
 		return
@@ -252,6 +296,7 @@ func Detail(ctx context.Context, c *app.RequestContext) {
 
 	utils.Ok(ctx, c, code.Success, map[string]any{
 		"enabled": true, "data": it, "docs": docs, "version": cur,
+		"service": parseService(svc, utils.RequestLang(ctx, c)),
 	})
 }
 

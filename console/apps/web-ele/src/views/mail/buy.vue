@@ -19,7 +19,7 @@ import { ApiError } from '#/api/request';
 import { getCart, money } from '#/api/shop';
 import { isGuest, loginLocation } from '#/console/guest';
 import { t } from '#/console/i18n';
-import { iconUrl, lineOn } from '#/console/lines';
+import { iconUrl, lineSellable } from '#/console/lines';
 import { useTabPage } from '#/console/tab-cache';
 
 // 「域名」那一行的小标题用的是 parts/shared.ts 里登记的词条
@@ -471,7 +471,7 @@ onMounted(() => {
                     t(
                       '一般填主域名，不用带 www。域名要是你自己的：开通后要给它添加解析记录才能收发信。',
                     )
-                  }}<template v-if="lineOn('domain')">
+                  }}<template v-if="lineSellable('domain')">
                     {{ t('还没有域名可以先') }}
                     <RouterLink class="mby-a" to="/domain/register">
                       {{ t('mail:注册一个') }} </RouterLink

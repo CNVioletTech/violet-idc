@@ -1,17 +1,17 @@
 <!--
-  授权降级横幅。
+  授权提醒横幅。
 
-  只读模式必须在**每一页**都看得见，不能只放在授权页——真出问题时管理员
-  是在下单页发现"点了没反应"，那时候他不会想到去系统设置里翻授权状态。
+  2.6.3.0 起授权只管在线更新和收费插件：没激活不是要处理的事，不挂横幅；
+  授权不可用（被吊销 / 过期 / 绑定不符）或宽限期里，收费插件会停（或快要停）——
+  微信支付这类停了客户就付不了款，所以要在**每一页**都看得见，不能只放在授权页。
+  停了哪几个按后端的 suspended_plugins 写出来（接口约定 4.2 第 5 条、10.2）；没激活 / 没启用授权
+  但库里开着收费插件的（比如老商业站升级上来），插件也停了，同样要挂。
+  不再有「只读模式」，横幅都可以收起。
 
   做成固定底栏而不是顶部条：不挤压既有布局，也不与页头抢位置。
 -->
 <template>
-  <div
-    v-if="show"
-    class="license-banner"
-    :class="{ 'is-readonly': state === 'readonly' }"
-  >
+  <div v-if="show" class="license-banner">
     <el-icon class="license-banner__icon">
       <WarningFilled />
     </el-icon>
@@ -23,13 +23,8 @@
       @click="goLicense"
       >{{ $t('去处理') }}</el-link
     >
-    <!-- 宽限期可以临时收起（还有十几天，天天挡着底部很烦）；
-         只读模式不给关：系统已经不能正常下单了，藏起来只会让人更晚发现。 -->
-    <el-icon
-      v-if="state !== 'readonly'"
-      class="license-banner__close"
-      @click="dismiss"
-    >
+    <!-- 可以临时收起（天天挡着底部很烦），只在本次会话内有效 -->
+    <el-icon class="license-banner__close" @click="dismiss">
       <CloseOutlined />
     </el-icon>
   </div>
@@ -44,7 +39,7 @@
   import {
     getLicenseInfo,
     LICENSE_CHANGED,
-    type LicenseState
+    licenseBannerText
   } from '@/api/smart/license';
   import { LICENSE_PATH } from '@/utils/license-state';
   import { hasPermission } from '#/admin/kit';
@@ -52,13 +47,11 @@
   defineOptions({ name: 'LicenseBanner' });
 
   const router = useRouter();
-  const state = ref<LicenseState | ''>('');
+  /** 横幅上那句话；空串 = 不挂（规则在 licenseBannerText） */
   const message = ref('');
   const hidden = ref(false);
 
-  const show = computed(
-    () => !!state.value && state.value !== 'active' && !hidden.value
-  );
+  const show = computed(() => !!message.value && !hidden.value);
 
   const goLicense = () => router.push(LICENSE_PATH);
 
@@ -73,22 +66,7 @@
     // 没有「系统授权-查看」权限的管理员不去请求（请求了也是 403），横幅不显示——和原来请求失败时一样
     if (!hasPermission('admin:license:get')) return;
     getLicenseInfo()
-      .then((d) => {
-        if (!d.enabled || !d.status) {
-          state.value = '';
-          return;
-        }
-        // 社区版不激活也能用全部功能：「未激活」不是要处理的事，不在每一页底下挂横幅。
-        // 授权失效（update_off）只是在线更新关了，照常提示，可以收起
-        if (d.community && d.status.state === 'unlicensed') {
-          state.value = '';
-          return;
-        }
-        state.value = d.status.state;
-        message.value = d.status.message;
-        // 只读模式无视本次会话的隐藏：系统已经不能正常工作了
-        if (d.status.state === 'readonly') hidden.value = false;
-      })
+      .then((d) => (message.value = licenseBannerText(d)))
       .catch(() => {
         // 拿不到授权状态（没权限、接口不通）就什么都不显示。
         // 在这里报错等于给每个没有授权权限的管理员弹一个红叉。
@@ -104,7 +82,7 @@
     }
     load();
     // 授权页改动授权后要立刻反映到横幅上 —— 否则用户在授权页激活完，
-    // 底部还挂着「系统尚未激活」，看起来像是激活没生效。
+    // 底部还挂着旧的提示，看起来像是激活没生效。
     window.addEventListener(LICENSE_CHANGED, load);
   });
 
@@ -130,12 +108,6 @@
     background: var(--el-color-warning-light-9);
     border: 1px solid var(--el-color-warning-light-5);
     box-shadow: var(--el-box-shadow-light);
-
-    &.is-readonly {
-      color: var(--el-color-danger);
-      background: var(--el-color-danger-light-9);
-      border-color: var(--el-color-danger-light-5);
-    }
   }
 
   .license-banner__icon {

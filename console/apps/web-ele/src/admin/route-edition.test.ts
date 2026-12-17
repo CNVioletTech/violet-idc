@@ -1,14 +1,9 @@
 import type { Route } from '#/api/admin-routes';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-// 按版本开关：测试里自己决定哪些商业版功能在
-const on = new Set<string>();
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/adm/utils/request', () => ({ default: {} }));
-vi.mock('#/console/edition', () => ({
-  editionHas: (key?: string) => !key || on.has(key),
-}));
 
 const { routeToolsEnabled, visibilityOptions } =
   await import('./route-edition');
@@ -22,45 +17,30 @@ const CAP = {
   visibility_member: true,
 };
 
-describe('线路的版本判断（admin/route-edition.ts）', () => {
-  beforeEach(() => on.clear());
-
-  it('商业版：不限、仅会员、仅代理商都有，迁移小工具可用', () => {
-    on.add('membership');
-    on.add('reseller');
-    on.add('upstream');
+describe('线路里后端说有没有的几样（admin/route-edition.ts）', () => {
+  it('后端说都有：不限、仅会员、仅代理商都有，迁移小工具可用（2.6.3.0 起前端不再按版本藏）', () => {
     expect(visibilityOptions(CAP)).toEqual([0, 1, 2]);
     expect(routeToolsEnabled(CAP)).toBe(true);
   });
 
-  it('社区版构建（功能键都没有）：只有「不限」，没有迁移小工具；后端说有也不出', () => {
-    expect(visibilityOptions(CAP)).toEqual([0]);
-    expect(routeToolsEnabled(CAP)).toBe(false);
-  });
-
-  it('商业版前端连社区版后端（capabilities 都是 false）：同样只有「不限」、没有小工具', () => {
-    on.add('membership');
-    on.add('reseller');
-    on.add('upstream');
-    const ce = {
+  it('后端说没有（capabilities 都是 false）：只有「不限」、没有小工具', () => {
+    const none = {
       migrate_tools: false,
       retain_days: true,
       visibility_agent: false,
       visibility_member: false,
     };
-    expect(visibilityOptions(ce)).toEqual([0]);
-    expect(routeToolsEnabled(ce)).toBe(false);
+    expect(visibilityOptions(none)).toEqual([0]);
+    expect(routeToolsEnabled(none)).toBe(false);
   });
 
-  it('只开了代理商功能：多一个「仅代理商」', () => {
-    on.add('reseller');
-    expect(visibilityOptions(CAP)).toEqual([0, 2]);
+  it('后端只说有「仅代理商」：多一个「仅代理商」', () => {
+    expect(visibilityOptions({ ...CAP, visibility_member: false })).toEqual([
+      0, 2,
+    ]);
   });
 
-  it('还没取到 capabilities：可见范围按构建算，迁移小工具先不出', () => {
-    on.add('membership');
-    on.add('reseller');
-    on.add('upstream');
+  it('还没取到 capabilities：可见范围当都有，迁移小工具先不出', () => {
     expect(visibilityOptions(null)).toEqual([0, 1, 2]);
     expect(routeToolsEnabled(null)).toBe(false);
   });
@@ -124,7 +104,7 @@ describe('线路卖不卖得动（admin/route-text.ts routeSaleState）', () => 
       '在售，选购页不列出',
     );
   });
-  it('社区版库里留着的仅代理商：谁都看不到', () => {
+  it('后端说不生效的可见范围（库里留着的仅代理商）：谁都看不到', () => {
     expect(
       routeSaleState({ ...base, visibility: 2, visibility_effective: false })
         .kind,

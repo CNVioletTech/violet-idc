@@ -6,7 +6,7 @@
         <template #sub-title>
           <div style="line-height: 1.9">
             {{ data.message }}<br />
-            {{ $t('当前程序版本') }}：<b>{{ versionLabel }}</b>
+            {{ $t('当前程序版本') }}{{ $t('：') }}<b>{{ versionLabel }}</b>
           </div>
         </template>
       </el-result>
@@ -61,7 +61,7 @@
           :title="$t('开发版本不参与在线更新')"
         />
 
-        <!-- 检查更新直接报错（商业版连不上更新 / 授权服务器）：说出原因；
+        <!-- 检查更新直接报错（连不上更新 / 授权服务器）：说出原因；
              下面的上次升级（回滚）、数据库备份照常能用，右上角「检查更新」能重试 -->
         <el-alert
           v-else-if="checkFailed"
@@ -81,15 +81,15 @@
           </div>
         </el-alert>
 
-        <!-- 社区版被更新服务器拒绝：说清楚是什么情况、该去哪儿办。
-             没激活不是故障；领取 / 换绑的地址由服务端给，不写死 -->
+        <!-- 被更新服务器拒绝：说清楚是什么情况、该去哪儿办。
+             没激活不是故障；领取 / 换绑 / 续费的地址由服务端给，不写死 -->
         <div v-else-if="checkError" class="up-reject">
           <img alt="" :src="art('icons-product-6')" />
           <div class="up-reject__main">
             <div class="up-reject__title">
               {{ rejectTitle }}
               <el-tag
-                v-if="checkError.not_activated"
+                v-if="rejectKind === 'license_required'"
                 type="info"
                 size="small"
                 effect="plain"
@@ -98,14 +98,26 @@
             </div>
             <div class="up-reject__text">{{ rejectText }}</div>
             <div
-              v-if="checkError.message && !checkError.not_activated"
+              v-if="checkError.message && rejectKind === 'other'"
               class="up-reject__text up-reject__muted"
             >
-              {{ $t('更新服务器的说明') }}：{{ checkError.message }}
+              {{ $t('更新服务器的说明') }}{{ $t('：') }}{{ checkError.message }}
             </div>
             <div class="up-reject__ops">
               <el-button
-                v-if="checkError.claim_url"
+                v-if="rejectKind === 'service_expired' && renewUrl"
+                type="primary"
+                tag="a"
+                :href="renewUrl"
+                target="_blank"
+                rel="noopener"
+              >
+                {{ $t('去续费') }}
+              </el-button>
+              <el-button
+                v-else-if="
+                  rejectKind !== 'service_expired' && checkError.claim_url
+                "
                 type="primary"
                 tag="a"
                 :href="checkError.claim_url"
@@ -113,9 +125,9 @@
                 rel="noopener"
               >
                 {{
-                  checkError.code === 'domain_mismatch'
+                  rejectKind === 'domain_mismatch'
                     ? $t('去换绑授权')
-                    : $t('领取社区授权码')
+                    : $t('去领免费授权码')
                 }}
               </el-button>
               <el-button @click="goLicense">{{ $t('去系统授权') }}</el-button>
@@ -124,19 +136,6 @@
         </div>
 
         <template v-else-if="info?.has_update">
-          <!-- 这次更新会换成另一个构建（社区版 → 商业版）：升级前必须让人看到 -->
-          <el-alert
-            v-if="data.switch_notice"
-            type="warning"
-            :closable="false"
-            show-icon
-            style="margin-top: 14px"
-          >
-            <template #title>
-              <b>{{ $t('这次更新会切换到商业版') }}</b>
-            </template>
-            <div style="line-height: 1.8">{{ data.switch_notice }}</div>
-          </el-alert>
           <el-alert
             :type="
               info.security ? 'error' : info.blocked ? 'warning' : 'success'
@@ -156,15 +155,12 @@
               >
               {{ $t('发现新版本') }} <b>{{ info.version }}</b>
               <span v-if="info.package" style="margin-left: 6px; opacity: 0.75"
-                >（{{ info.package }}）</span
+                >{{ $t('（') }}{{ info.package }}{{ $t('）') }}</span
               >
             </template>
             <div style="line-height: 1.8">
               <div v-if="info.security" style="font-weight: 600">
                 {{ $t('这是一次安全补发，修复了安全问题，建议立即升级。') }}
-              </div>
-              <div v-if="communityLine" style="opacity: 0.75">
-                {{ communityLine }}
               </div>
               <div v-if="info.blocked" style="margin-top: 6px">
                 {{
@@ -186,13 +182,7 @@
               :loading="running"
               @click="upgradeVisible = true"
             >
-              {{
-                running
-                  ? $t('升级中…')
-                  : data.switch_notice
-                    ? $t('升级并切换到商业版')
-                    : $t('立即升级')
-              }}
+              {{ running ? $t('升级中…') : $t('立即升级') }}
             </el-button>
           </div>
         </template>
@@ -218,7 +208,7 @@
       >
         <template v-if="notesOf.published_at" #extra>
           <kit-text type="placeholder" size="sm">
-            {{ $t('发布时间') }}：{{ notesOf.published_at }}
+            {{ $t('发布时间') }}{{ $t('：') }}{{ notesOf.published_at }}
           </kit-text>
         </template>
         <release-notes
@@ -435,14 +425,6 @@
       <div style="line-height: 1.9">
         {{ $t('将下载新版本并替换程序文件，完成后服务自动重启（约 30 秒）。') }}
       </div>
-      <el-alert
-        v-if="data?.switch_notice"
-        type="warning"
-        :closable="false"
-        show-icon
-        style="margin-top: 10px"
-        :title="data.switch_notice"
-      />
       <div style="margin-top: 12px">
         <el-checkbox
           v-model="backupBeforeUpgrade"
@@ -502,6 +484,11 @@
   } from '@/api/smart/backup';
   import { useUpdateStore } from '@/store/modules/update';
   import { getServerBuild } from '@/api/smart/update';
+  import { serviceExpiredText } from '@/api/smart/service';
+  import {
+    updateRejectKind,
+    updateRenewUrl
+  } from '@/api/smart/update-reject';
   import {
     checkUpdate,
     setUpdateChannel,
@@ -523,7 +510,7 @@
   const data = ref<UpdateCheck | null>(null);
   const checking = ref(true);
   /**
-   * 检查更新失败的原因（商业版连不上更新 / 授权服务器时后端直接报错）。
+   * 检查更新失败的原因（连不上更新 / 授权服务器时后端直接报错）。
    * 一次都没检查成功过时，页面照样画出来（版本号从 /site/version 取），不然只剩一张空卡片，
    * 连「检查更新」重试、上次升级的回滚、数据库备份都没有了
    */
@@ -568,7 +555,7 @@
   );
   /** 更新日志里的历史是不是展开的（从弹窗点「查看完整更新日志」进来时展开） */
   const logOpen = ref(false);
-  /** 界面上的版本号一律用后端给的 version_label（社区版「2.5.0.0 社区版」） */
+  /** 界面上的版本号一律用后端给的 version_label */
   const versionLabel = computed(
     () =>
       data.value?.version_label ||
@@ -576,49 +563,48 @@
       data.value?.version ||
       ''
   );
-  /** 社区版被更新服务器拒绝（info 为 null 时才有） */
+  /** 被更新服务器拒绝（info 为 null 时才有）：没激活、授权不对、售后服务到期…… */
   const checkError = computed(() =>
     data.value?.info ? null : (data.value?.error ?? null)
   );
+  const rejectKind = computed(() => updateRejectKind(checkError.value));
+  const renewUrl = computed(() => updateRenewUrl(checkError.value));
   const rejectTitle = computed(() => {
     const e = checkError.value;
     if (!e) return '';
-    if (e.not_activated || e.code === 'community_license_required')
-      return t('社区版在线更新需要免费社区授权码');
-    if (e.code === 'domain_mismatch')
+    if (rejectKind.value === 'license_required')
+      return t('在线更新需要授权码，免费的社区授权码就行');
+    if (rejectKind.value === 'service_expired') return t('售后服务已到期');
+    if (rejectKind.value === 'domain_mismatch')
       return t('授权绑定的是 {d}', { d: e.licensed_domain || '-' });
     return t('授权不可用，在线更新已关闭');
   });
   const rejectText = computed(() => {
     const e = checkError.value;
     if (!e) return '';
-    if (e.not_activated || e.code === 'community_license_required')
+    if (rejectKind.value === 'license_required')
       return t(
-        '未激活不是故障：社区版不激活也能使用全部功能。领取免费社区授权码，在「系统授权」里激活后，就能在这里在线更新。'
+        '未激活不是故障：不领授权也能使用全部功能。领一份免费的社区授权码，在「系统授权」里激活后，就能在这里在线更新。'
       );
-    if (e.code === 'domain_mismatch')
+    // 更新服务器既然回了 service_expired，就是不能在线更新——不管 service 里怎么写都按「不能」说
+    if (rejectKind.value === 'service_expired')
+      return (
+        serviceExpiredText(
+          e.service ? { ...e.service, can_update: false } : null
+        ) + t('续费后自动恢复，不用重新激活。')
+      );
+    if (rejectKind.value === 'domain_mismatch')
       return t(
         '本站的域名和授权绑定的不一致。到授权领取页换绑成本站域名，或者把配置文件里的 APP_LICENSE_DOMAIN 改成授权绑定的域名。'
       );
     return t(
-      '社区版功能照常使用，只是暂时不能在线更新。到「系统授权」里看授权状态，或者换一个授权码。'
+      '网站功能照常使用，只是暂时不能在线更新。到「系统授权」里看授权状态，或者换一个授权码。'
     );
   });
-  /** 社区通道的说明：社区版落后商业版两个功能版 */
-  const communityLine = computed(() => {
-    const c = info.value?.community;
-    if (!c?.pro_latest) return '';
-    return c.max_feature
-      ? t('商业版最新 {v1}，社区版目前可升级到 {v2} 这一线', {
-          v1: c.pro_latest,
-          v2: c.max_feature
-        })
-      : t('商业版最新 {v1}', { v1: c.pro_latest });
-  });
   const goLicense = () => router.push(LICENSE_PATH);
-  /** 当前程序是哪个构建：版本号加包名。切换构建时版本号可能不变，要连包名一起比 */
+  /** 当前程序：版本号加包名。升级后靠它变没变判断新程序上线了没有 */
   const currentBuild = () =>
-    `${data.value?.version ?? ''}|${data.value?.package || data.value?.edition || ''}`;
+    `${data.value?.version ?? ''}|${data.value?.package || ''}`;
   const percent = computed(() => {
     const p = progress.value;
     if (p.stage === 'done') return 100;
@@ -633,7 +619,7 @@
         done: t('已完成'),
         failed:
           t('失败') +
-          (progress.value.message ? '：' + progress.value.message : '')
+          (progress.value.message ? t('：') + progress.value.message : '')
       })[progress.value.stage] ?? ''
   );
 
@@ -662,7 +648,6 @@
           getUpdateProgress().catch(() => null)
         ]);
         data.value = {
-          edition: edition.edition,
           enabled: true,
           info: null,
           package: edition.packageName,
@@ -745,7 +730,7 @@
     restartTimer = window.setInterval(() => {
       getServerBuild()
         .then(({ build, version: v }) => {
-          // 版本号或构建变了就是新程序上线了（社区版切到商业版时版本号可以不变）
+          // 版本号或包名变了就是新程序上线了
           if (v && build !== fromBuild) {
             if (restartTimer) window.clearInterval(restartTimer);
             restartTimer = void 0;
@@ -875,7 +860,7 @@
 </script>
 
 <style scoped>
-  /* 社区版被更新服务器拒绝时的说明卡：左边配图，右边原因和去处 */
+  /* 被更新服务器拒绝时的说明卡：左边配图，右边原因和去处 */
   .up-reject {
     display: flex;
     gap: 16px;

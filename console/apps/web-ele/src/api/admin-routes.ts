@@ -3,8 +3,8 @@ import { call } from '#/api/admin-delivery';
 /**
  * 线路（资源与实例 › 线路）、商品的可售范围的后台接口（后台改造第三步一期）。
  * 照 smart 仓库 docs/route-frontend-api.md（f569c5d）写，字段名与后端一致；代码和接口里线路叫 route，
- * 界面上叫「线路」，别和业务线（line）混。两个版本都有这些接口；只在商业版的两个迁移小工具在
- * api/admin-route-tools.ts（开源导出时整份删掉）。
+ * 界面上叫「线路」，别和业务线（line）混。两个迁移小工具的接口在
+ * api/admin-route-tools.ts。
  *
  * 失败抛 DeliveryError：message 已是能直接展示的中文（原因接在后面），data.error 是同一段原因。
  */
@@ -37,7 +37,7 @@ export interface Route {
   upstream_params: Record<string, string>;
   /** 0 不限 / 1 仅会员 / 2 仅代理商 */
   visibility: number;
-  /** 本构建里这个可见范围是否生效（社区版库里留着的 1 / 2 为 false） */
+  /** 这个可见范围是否生效 */
   visibility_effective: boolean;
   zone_endpoint_id: number;
   zone_endpoint_title: string;
@@ -48,7 +48,7 @@ export interface Route {
   zone_storefront_status: 'hidden' | 'sold_out' | 'visible';
 }
 
-/** 本构建有没有「仅会员」「仅代理商」、迁移小工具（社区版都是 false） */
+/** 后端有没有「仅会员」「仅代理商」、迁移小工具 */
 export interface RouteCapabilities {
   migrate_tools: boolean;
   retain_days: boolean;
@@ -229,7 +229,7 @@ export interface OrderRouteOptions {
 }
 
 /**
- * 代客下单弹窗取线路 GET /admin/orders/route-options（后端 6524a75 起，只读、两版都有）：
+ * 代客下单弹窗取线路 GET /admin/orders/route-options（后端 6524a75 起，只读）：
  * 有「订单-代客下单」权限就能调，不需要可售范围的查看权限。不传 tenant_id 时可见范围按访客算。
  */
 export const getOrderRouteOptions = (productId: number, tenantId?: number) =>

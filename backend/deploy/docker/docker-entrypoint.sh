@@ -11,6 +11,8 @@
 #   - 镜像比卷里的新（重新 --build 部署了新版本）→ 用镜像的覆盖卷；
 #   - 同版本号但内容不同（没改 APP_VERSION 就重部署）→ 以镜像为准。
 # 版本用 `server --version` 输出的语义化版本比较；dev/解析失败视为 0.0.0。
+# 2.6.3.0 起只有一个版本，不再有「卷里是在线切换来的商业版、镜像是社区版」这种要特殊照顾的情况，
+# 选哪份只看版本号和内容。
 #
 # 上面这套"按版本号选"有一个真实咬过人的缺口：**镜像的版本号来自
 # /opt/smart/.env 的 APP_VERSION，而它是首次部署写下的占位，谁也不会想起去改**。
@@ -34,17 +36,13 @@ IMAGE_BIN=/app/server
 BIN_DIR=${APP_BIN_DIR:-/app/storage/bin}
 RUN_BIN=$BIN_DIR/server
 
-# version_of 打印二进制自报的版本号（"smart 2.5.0.0 (abc)" / "smart 2.5.0.0 社区版 (abc)" → 2.5.0.0），失败打印 0.0.0.0。
+# version_of 打印二进制自报的版本号（"smart 2.6.3.0 (abc)" → 2.6.3.0；2.6.2.0 及以前的社区版是
+# "smart 2.5.0.0 社区版 (abc)"，同样取第二段），失败打印 0.0.0.0。
 # 2.4.0.0 起版本号是四段；三段的老版本按第四段为 0 处理。
 version_of() {
     v=$("$1" --version 2>/dev/null | awk '{print $2}' | sed 's/^v//; s/[-+].*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$')
     [ -n "$v" ] || { echo 0.0.0.0; return; }
     case "$v" in *.*.*.*) echo "$v" ;; *) echo "$v.0" ;; esac
-}
-
-# edition_of 打印二进制的构建：社区版 --version 里带「社区版」，其余是商业版
-edition_of() {
-    if "$1" --version 2>/dev/null | grep -q '社区版'; then echo community; else echo pro; fi
 }
 
 # newer A B：A 比 B 新返回 0
@@ -77,9 +75,6 @@ else
     if newer "$img" "$cur"; then
         echo "[entrypoint] 镜像版本 $img 比卷里的 $cur 新，用镜像覆盖"
         install_from_image
-    elif [ "$img" = "$cur" ] && [ "$(edition_of "$RUN_BIN")" = pro ] && [ "$(edition_of "$IMAGE_BIN")" = community ]; then
-        # 社区版在线切到了商业版（同版本号换包，见 docs/editions.md）：镜像还是社区版，不能拿它覆盖回去
-        echo "[entrypoint] 卷里是在线切换来的商业版 $cur（镜像是社区版），使用卷里的二进制"
     elif [ "$img" = "$cur" ] && ! cmp -s "$IMAGE_BIN" "$RUN_BIN"; then
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image

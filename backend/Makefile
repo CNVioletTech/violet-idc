@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: build-community vet-community test-community check-community check-doc-editions export-community bootstrap doctor dev dev-notification dev-identity dev-iam dev-data-transfer build test vet lint lint-fields lint-codes lint-enums codegen compose-up compose-down compose-logs seed swagger reconcile web-assets web-assets-clean dist dist-single publish publish-docs
+.PHONY: build-paid vet-paid test-paid bootstrap doctor dev dev-notification dev-identity dev-iam dev-data-transfer build test vet lint lint-fields lint-codes lint-enums codegen compose-up compose-down compose-logs seed swagger reconcile web-assets web-assets-clean
 
 # 财务三表对账扫描连接参数（可用环境变量覆盖，默认对本地开发库）
 PGHOST ?= localhost
@@ -51,106 +51,42 @@ build:
 	@go build ./...
 
 # 前端仓库位置，默认与本仓库并排：
-#   CONSOLE_DIR  新控制台（Vben 工作区根目录，产物在 apps/web-ele/dist，base=/console/）
-#   CLASSIC_DIR  经典版控制台（冻结的 code_eleadmim，只进商业版，挂在 /classic/）
+#   CONSOLE_DIR  控制台（Vben 工作区根目录，产物在 apps/web-ele/dist，base=/console/）
 CONSOLE_DIR ?= ../code_console
-CLASSIC_DIR ?= ../code_eleadmim
-# 构建：pro（默认）/ community。community 不带经典版控制台
-EDITION ?= pro
-# 社区版官方构建的 build tag：带 paidplugins 预置收费插件；开源仓库自己编译时只有 community
-COMMUNITY_TAGS ?= community,paidplugins
+# 官方包的 build tag：带闭源收费插件。不带标签编出来的是开源核心（见 docs/editions.md）
+PAID_TAGS ?= paidplugins
 
 # 把前端产物放进 internal/webassets 供 go:embed。生产二进制必须先跑这一步，
 # 否则 /console/ 回 404（启动日志会 Warn）。产物不进仓库。
-#   make web-assets                    # 构建新控制台 + 经典版（商业版）
-#   make web-assets EDITION=community  # 只构建新控制台
-#   make web-assets SKIP_NPM=1         # 已经有产物时只复制（经典版要已按 base=/classic/ 构建在 dist/.web/classic）
-# 复制前核对新控制台产物里的版本标记（VITE_SMART_EDITION）与 EDITION 一致，不一致直接失败，
-# 见 scripts/check-console-edition.sh。
+#   make web-assets                    # 构建控制台并放进来
+#   make web-assets SKIP_NPM=1         # 已经有产物时只复制
 web-assets:
-	@test -d "$(CONSOLE_DIR)" || { echo "找不到新控制台仓库 $(CONSOLE_DIR)，用 CONSOLE_DIR=... 指定"; exit 1; }
+	@test -d "$(CONSOLE_DIR)" || { echo "找不到控制台仓库 $(CONSOLE_DIR)，用 CONSOLE_DIR=... 指定"; exit 1; }
 	@if [ -z "$(SKIP_NPM)" ]; then \
-		echo ">> 清空旧产物 $(CONSOLE_DIR)/apps/web-ele/dist（vite 不清，换 EDITION 后旧版本的文件会混进来）"; \
+		echo ">> 清空旧产物 $(CONSOLE_DIR)/apps/web-ele/dist（vite 不清，旧文件会混进来）"; \
 		rm -rf "$(CONSOLE_DIR)/apps/web-ele/dist"; \
-		echo ">> 构建新控制台 ($(CONSOLE_DIR), $(EDITION))"; \
-		cd "$(CONSOLE_DIR)" && VITE_SMART_EDITION=$(EDITION) pnpm run build:ele; \
+		echo ">> 构建控制台 ($(CONSOLE_DIR))"; \
+		cd "$(CONSOLE_DIR)" && pnpm run build:ele; \
 	fi
 	@test -f "$(CONSOLE_DIR)/apps/web-ele/dist/index.html" || { echo "$(CONSOLE_DIR)/apps/web-ele/dist/index.html 不存在"; exit 1; }
-	@scripts/check-console-edition.sh "$(CONSOLE_DIR)/apps/web-ele/dist" "$(EDITION)"
-	@rm -rf internal/webassets/console/* internal/webassets/classic/*
+	@rm -rf internal/webassets/console/* internal/webassets/classic
 	@cp -r "$(CONSOLE_DIR)/apps/web-ele/dist/." internal/webassets/console/
-	@if [ "$(EDITION)" = pro ]; then \
-		test -d "$(CLASSIC_DIR)" || { echo "找不到经典版控制台仓库 $(CLASSIC_DIR)，用 CLASSIC_DIR=... 指定"; exit 1; }; \
-		if [ -z "$(SKIP_NPM)" ]; then \
-			echo ">> 构建经典版控制台 ($(CLASSIC_DIR), base=/classic/)"; \
-			mkdir -p dist/.web/classic; \
-			(cd "$(CLASSIC_DIR)" && NODE_OPTIONS=--max-old-space-size=8192 npx vite build --base /classic/ --outDir "$(CURDIR)/dist/.web/classic" --emptyOutDir) || exit 1; \
-		fi; \
-		test -f dist/.web/classic/index.html || { echo "dist/.web/classic/index.html 不存在"; exit 1; }; \
-		cp -r dist/.web/classic/. internal/webassets/classic/; \
-	fi
-	@echo ">> 已放入 internal/webassets：新控制台 $$(du -sh internal/webassets/console | cut -f1)，经典版 $$(du -sh internal/webassets/classic | cut -f1)"
-
-# 客户离线安装包 + 在线更新包（商业版 smart-pro-* 与社区版 smart-community-* 各一套），见 scripts/dist.sh 头部注释
-#   make dist VERSION=2.5.0.0 RELEASE_KEY=release-key.pem LICENSE_SERVER_URL=https://auth.example.com
-#   make dist VERSION=2.5.0.0 EDITIONS=community ...   只出社区版
-dist:
-	@VERSION="$(VERSION)" RELEASE_KEY="$(RELEASE_KEY)" LICENSE_SERVER_URL="$(LICENSE_SERVER_URL)" \
-	 LICENSE_PUBLIC_KEY="$(LICENSE_PUBLIC_KEY)" RELEASE_PUBLIC_KEY="$(RELEASE_PUBLIC_KEY)" \
-	 EDITIONS="$(EDITIONS)" CONSOLE_DIR="$(CONSOLE_DIR)" CLASSIC_DIR="$(CLASSIC_DIR)" COMMUNITY_TAGS="$(COMMUNITY_TAGS)" \
-	 SKIP_WEB="$(SKIP_WEB)" SAVE_IMAGES="$(SAVE_IMAGES)" scripts/dist.sh
-
-# 单文件包（宝塔面板 / systemd 部署）：一个可执行文件 + 一份配置模板
-#   make dist-single VERSION=1.0.0 RELEASE_KEY=release-key.pem LICENSE_SERVER_URL=https://auth.example.com
-dist-single:
-	@MODE=single VERSION="$(VERSION)" RELEASE_KEY="$(RELEASE_KEY)" LICENSE_SERVER_URL="$(LICENSE_SERVER_URL)" \
-	 LICENSE_PUBLIC_KEY="$(LICENSE_PUBLIC_KEY)" RELEASE_PUBLIC_KEY="$(RELEASE_PUBLIC_KEY)" \
-	 EDITIONS="$(EDITIONS)" CONSOLE_DIR="$(CONSOLE_DIR)" CLASSIC_DIR="$(CLASSIC_DIR)" COMMUNITY_TAGS="$(COMMUNITY_TAGS)" \
-	 SKIP_WEB="$(SKIP_WEB)" scripts/dist.sh
-
-# 上传更新包到授权服务器并登记版本：make publish VERSION=1.0.0 AUTH_URL=… AUTH_ADMIN_TOKEN=…
-publish:
-	@AUTH_URL="$(AUTH_URL)" AUTH_ADMIN_TOKEN="$(AUTH_ADMIN_TOKEN)" CHANNEL="$(CHANNEL)" NOTES="$(NOTES)" \
-	 MIN_VERSION="$(MIN_VERSION)" DRAFT="$(DRAFT)" scripts/publish-release.sh "$(VERSION)"
-
-# 上传文档包（docs/install、docs/manual、docs/developer）到门户文档中心：
-#   make publish-docs VERSION=1.0.4 AUTH_URL=… AUTH_ADMIN_TOKEN=…
-#   make publish-docs DOCS=manual …   只发其中一份
-#   make publish-docs EDITION=community …          社区版那组（按版本标记裁剪，见 docs/editions.md §9）
-#   make publish-docs EDITION=community DRY_RUN=1  只在本地打 zip，不上传
-publish-docs:
-	@AUTH_URL="$(AUTH_URL)" AUTH_ADMIN_TOKEN="$(AUTH_ADMIN_TOKEN)" PRODUCT="$(PRODUCT)" DOCS="$(DOCS)" \
-	 EDITION="$(EDITION)" DRY_RUN="$(DRY_RUN)" DIST_DIR="$(DIST_DIR)" scripts/publish-docs.sh "$(VERSION)"
+	@echo ">> 已放入 internal/webassets：控制台 $$(du -sh internal/webassets/console | cut -f1)"
 
 web-assets-clean:
-	@find internal/webassets/console internal/webassets/classic -mindepth 1 ! -name .keep -delete
+	@find internal/webassets/console -mindepth 1 ! -name .keep -delete
+	@rm -rf internal/webassets/classic
 
-# ---- 社区版构建（见 docs/editions.md）----
-# 社区版 = -tags community；官方编译的社区版二进制再加 paidplugins（预置收费插件）
-build-community:
-	@go build -tags community ./... && go build -tags community,paidplugins ./... && echo ">> 社区版两种构建都能编译"
+# ---- 开源核心 / 官方包两种构建（见 docs/editions.md）----
+# 不带标签 = 开源核心（全部功能，不含收费插件）；-tags paidplugins = 官方包（多带闭源收费插件）
+build-paid:
+	@go build -tags $(PAID_TAGS) ./... && echo ">> 官方包构建（-tags $(PAID_TAGS)）能编译"
 
-vet-community:
-	@go vet -tags community ./... && go vet -tags community,paidplugins ./...
+vet-paid:
+	@go vet -tags $(PAID_TAGS) ./...
 
-test-community:
-	@go test -tags community ./...
-
-# 提交前跑：商业版、社区版、官方社区版三种构建都能编译、vet 通过；列出社区版排除的文件数
-check-community: build-community vet-community
-	@go build ./... && go vet ./...
-	@echo ">> 社区版排除 $$(go run ./tools/edition excluded | wc -l | tr -d ' ') 个 Go 文件（其中收费插件 $$(go run ./tools/edition excluded -paid | wc -l | tr -d ' ') 个）"
-
-# 文档版本标记（docs/editions.md §9）：校验写法 + 两个版本的文档包在临时目录里试打并自检，不上传
-check-doc-editions:
-	@go run ./tools/edition doc -edition community -l docs
-	@DRY_RUN=1 EDITION=pro DIST_DIR="$${TMPDIR:-/tmp}/smart-doc-editions" scripts/publish-docs.sh
-	@DRY_RUN=1 EDITION=community DIST_DIR="$${TMPDIR:-/tmp}/smart-doc-editions" scripts/publish-docs.sh
-
-# 生成开源仓库的本地目录（不推送），见 scripts/export-community.sh 头部注释
-#   make export-community CONSOLE_DIR=../code_console OUT=../smart-community-export
-export-community:
-	@CONSOLE_DIR="$(CONSOLE_DIR)" CLASSIC_DIR="$(CLASSIC_DIR)" OUT="$(OUT)" scripts/export-community.sh
+test-paid:
+	@go test -tags $(PAID_TAGS) ./...
 
 test:
 	@go test ./...
@@ -215,3 +151,6 @@ reconcile:
 	fi
 	@PGPASSWORD=$(PGPASSWORD) psql -h $(PGHOST) -p $(PGPORT) -U $(PGUSER) -d $(PGDATABASE) -f docs/finance_reconcile.sql
 
+# 打包、发布、开源导出、「开源核心不含收费插件」检查这些内部目标在 Makefile.release 里。
+# 那个文件和它调用的脚本不进开源仓库，所以用 -include：没有它时上面的目标照常可用。
+-include Makefile.release

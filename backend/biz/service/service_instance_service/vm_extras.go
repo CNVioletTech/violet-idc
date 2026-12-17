@@ -27,7 +27,8 @@ func boundPlugin(ctx context.Context, si *entity.ServiceInstance) (plugin.Provis
 	if !ok {
 		return nil, plugin.ResourceRef{}, code.VMNotProvisioned
 	}
-	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, name, endpointID)
+	// 已经开出来的实例上的操作（重装、救援、快照、控制台…）不看授权（Q71，只挡新开通）
+	pp, enabled := globals.ProvisionerPluginForExisting(ctx, name, endpointID)
 	if !enabled {
 		return nil, plugin.ResourceRef{}, code.VMNotProvisioned
 	}

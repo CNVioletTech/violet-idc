@@ -61,6 +61,10 @@ licprobe
 internal/webassets/console/*
 !internal/webassets/console/.keep
 
+# 经典版控制台（EleAdmin 模板，不能开源）2.6.3.0 起整个拿掉。老工作区里 make web-assets 留下的
+# 几十 MB 构建产物可能还在这个目录，忽略掉防止误提交；目录本身可以直接删。
+internal/webassets/classic/
+
 # make dist 产物
 /dist/
 

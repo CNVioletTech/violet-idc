@@ -307,7 +307,7 @@ docker exec smart-backend /app/seed --minimal --i-know   # Docker</pre></div>
 <h3 id="firstrun-1">登录后先做四件事</h3>
 <ol class="steps">
 <li><b>改掉管理员密码</b>，并在 <span class="ui">系统管理 › 管理员</span> 里给每个同事开各自的账号，不要共用。</li>
-<li><b>激活授权</b>：<span class="ui">系统管理 › 系统授权</span>，见 <a href="#license">授权激活</a>。</li>
+<li><b>激活授权（可选）</b>：<span class="ui">系统管理 › 系统授权</span>。不激活也能用全部功能；要在线更新、要用官方收费插件才需要，见 <a href="#license">授权激活</a>。</li>
 <li><b>换一次后台入口码</b>（可选）：<span class="ui">系统管理 › 后台入口</span>。安装日志里那串码在终端记录、聊天记录里可能到处都是。</li>
 <li><b>按业务把系统配起来</b>：站点信息、支付与通知插件、商品与定价。这部分见《紫薇 IDC 业务管理系统使用手册》。</li>
 </ol>
@@ -399,14 +399,17 @@ docker compose -f release/deploy/docker-compose.yml --env-file .env up -d</pre><
 
 <section>
 <h2 id="license">授权激活</h2>
-<p>授权与<b>本机机器码 + 域名</b>双绑定。管理端 <span class="ui">系统管理 › 系统授权</span> 里能看到本机机器码、当前授权状态与到期时间。</p>
+<p><b>不激活也能使用全部功能。</b>授权码只管两件事：<b>在线更新</b>和<b>官方收费插件</b>（微信支付、USDT、极验 / Turnstile、钉钉 / 企业微信 / 公众号、AI、西部数码）。没有授权、授权过期或失效，都不会让系统只读，也不会停掉别的功能。</p>
+<p>要在后台一键在线更新，领一份<b>免费的社区授权码</b>就行：到官网用户中心申请（需要先实名，每个实名一份），一份授权码绑定 1 个域名、不限机器，换域名可以自助换绑。买了售后服务或官方收费插件的，用对应的授权码。</p>
+<p>授权绑定<b>域名</b>（部分授权还绑定本机机器码）。管理端 <span class="ui">系统管理 › 系统授权</span> 里能看到本机机器码、当前授权状态、到期时间和售后服务情况。配置文件里的本站域名 <code>APP_LICENSE_DOMAIN</code> 必须填对，否则激活不了。</p>
 <div class="two-col">
-<div class="card"><h4>在线激活</h4><p>把供应商给的一串 32 位授权码填进去即可。需要这台服务器能访问授权服务器；激活后每 7 天自动续期一次。</p></div>
+<div class="card"><h4>在线激活</h4><p>把一串 32 位授权码填进去即可。需要这台服务器能访问授权服务器；激活后每 7 天自动续期一次。</p></div>
 <div class="card"><h4>离线激活</h4><p>服务器不能出网时用：把页面上的机器码发给供应商，换回一份授权证书（<code>eyJhbGciOiJFZERTQSIs…</code>），整段粘贴进「离线激活」页签。</p></div>
 </div>
 <h3 id="license-1">断网了会怎样</h3>
-<p>续期失败不会立刻停机：从最后一次成功回连算起有 <b>14 天宽限期</b>，宽限期内一切照常；超过之后进入<b>只读降级</b>——已有业务继续跑，但下单、开通这类写操作会被拦住。恢复出网并成功续期后自动解除。</p>
-<div class="callout"><span class="t">换机器或换域名</span><p>机器码跟着硬件走，域名写在 <code>.env</code> 里。迁移服务器或更换域名后授权会失配，需要联系供应商重新签发——先联系再迁，别在迁移当天才发现。</p></div>
+<p>续期失败不会立刻有影响：授权证书有效期 14 天，从最后一次成功回连算起 <b>14 天内一切照常</b>，后台会提前提示哪一天到期。超过之后授权变成「不可用」：<b>在线更新关闭、官方收费插件停用</b>（收费支付方式不再出现在结账页，已经发起的支付照常入账、照常可以退款；收费验证码自动换回内置验证码），<b>其它功能全部照常</b>。恢复出网并成功续期后自动恢复，插件不用重新启用、重新配置。</p>
+<p>售后服务到期和授权失效是两回事：服务到期后网站和已经买的插件照常用，只是不能在线更新、不能新买插件，续费后自动恢复。</p>
+<div class="callout"><span class="t">换机器或换域名</span><p>域名写在配置文件里。换了域名后授权会对不上：社区授权码到官网用户中心自助换绑；其它授权联系供应商处理。先换绑再迁，别在迁移当天才发现在线更新和收费插件停了。</p></div>
 </section>
 
 <section>
@@ -661,9 +664,6 @@ version_of() {
     [ -n "$v" ] || { echo 0.0.0.0; return; }
     case "$v" in *.*.*.*) echo "$v" ;; *) echo "$v.0" ;; esac
 }
-edition_of() {
-    if "$1" --version 2&gt;/dev/null | grep -q '社区版'; then echo community; else echo pro; fi
-}
 newer() {
     [ "$1" != "$2" ] &amp;&amp; [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)" = "$1" ]
 }
@@ -689,8 +689,6 @@ else
     if newer "$img" "$cur"; then
         echo "[entrypoint] 镜像版本 $img 比卷里的 $cur 新，用镜像覆盖"
         install_from_image
-    elif [ "$img" = "$cur" ] &amp;&amp; [ "$(edition_of "$RUN_BIN")" = pro ] &amp;&amp; [ "$(edition_of "$IMAGE_BIN")" = community ]; then
-        echo "[entrypoint] 卷里是在线切换来的商业版 $cur（镜像是社区版），使用卷里的二进制"
     elif [ "$img" = "$cur" ] &amp;&amp; ! cmp -s "$IMAGE_BIN" "$RUN_BIN"; then
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image
@@ -753,6 +751,16 @@ sh fix-entrypoint.sh --check</pre></div>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">sh fix-entrypoint.sh            # 修复
 docker logs smart-backend 2&gt;&amp;1 | grep entrypoint | tail -1    # 升级后应显示「使用卷里的二进制 新版本号（镜像 …）」</pre></div>
 <p>不想用脚本的话，也可以拿新版本的安装包重新跑一次 <code>install.sh</code>（见上面的「离线包」）：镜像连同入口脚本一起换新。</p>
+<h3 id="upgrade-4">升级到 2.6.3.0（全部开源、只有一个版本）</h3>
+<p>2.6.3.0 起不再区分社区版 / 商业版，只有一个安装包 <code>smart-&lt;版本&gt;</code>。原来的社区版、商业版站点都可以直接在后台在线更新上来，数据原样保留。升级前请知道：</p>
+<ul>
+<li><b>关了自动迁移的站点，先跑一次 <code>smart migrate</code>。</b>原社区版的数据库里没有域名、企业邮箱、访问密钥策略、实例过户这几组表，新版本要把它们建出来。安装包默认开着自动迁移（<code>APP_DATABASE_AUTO_MIGRATE=true</code>），启动时自己会建；自己把它改成了 <code>false</code> 的，换上新程序后、启动前在程序目录下执行 <code>./smart migrate</code>（配置文件不在当前目录的用 <code>./smart -c /路径/smart.conf migrate</code>）；Docker 部署的，把 <code>backend.env</code> 里这一项临时改回 <code>true</code> 重启一次后端，建完表再改回去。不跑的话站点能起来，但域名、企业邮箱、访问密钥、实例过户这几块页面会报错；启动时程序会对着迁移清单查表，缺表就在启动日志里、后台首页顶部醒目提示「请先运行 smart migrate」（只提醒不拦，建完表自动消失）。</li>
+<li><b>没授权也能用全部功能，授权过期不再只读。</b>授权只管在线更新和官方收费插件。升级后再查更新必须带授权码（免费的社区授权码就行）；没有的话系统照常用，只是不能一键在线更新。</li>
+<li><b>原来没有启用授权的站点</b>（配置里 <code>APP_LICENSE_ENABLED=false</code>，多见于自己从源码部署的），升级后官方收费插件会停用并在后台提示：启用授权并激活后自动恢复。原来的商业版在这种情况下收费插件是放行的，这是有意改掉的。</li>
+<li><b>经典版控制台没有了。</b>原来全站切到经典版的站点，升级后自动回到新控制台；旧书签里的 <code>/classic/…</code> 会自动跳到 <code>/console/…</code>。</li>
+<li><b>原社区版站点会多出一批功能和菜单</b>（域名、企业邮箱、实名认证、代理分销、会员、上游对接等）。超级管理员直接能看到；别的角色要到「角色管理」里按需勾上新出现的权限点。以前在库里存着、但社区版不生效的设置现在会生效：全站或可用区的「下单要求实名」是开着的话，没实名的客户会下不了单；可见范围是「仅会员」「仅代理商」的线路，会员 / 代理商现在看得到。升级后请到这两处看一眼。</li>
+<li>租户数量不再受授权限制。</li>
+</ul>
 <h3 id="upgrade-1">升级前的三分钟</h3>
 <ul>
 <li>跑一次备份脚本，确认 <code>db-*.sql.gz</code> 真的生成了、大小正常。</li>
@@ -854,8 +862,8 @@ cd /www/wwwroot/smart &amp;&amp; ./smart initdb --dsn 'postgres://postgres:超�
 <p>多半是数据目录属主不对（手工放过文件、或没用 root 跑安装脚本）：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo chown -R 100:101 /opt/smart/data/{uploads,logs,templates,nats,bin,license,backups}</pre></div>
 
-<h3 id="troubleshoot-7">页面能开，但下单/开通报「只读」</h3>
-<p>授权已过宽限期进入只读降级。检查这台服务器能否访问授权服务器，然后到 <span class="ui">系统管理 › 系统授权</span> 看状态与最后回连时间。</p>
+<h3 id="troubleshoot-7">微信支付等收费插件突然用不了 / 在线更新提示需要授权码</h3>
+<p>2.6.3.0 起不存在「只读」：授权只管在线更新和官方收费插件。收费插件停用、或在线更新提示需要授权码时，到 <span class="ui">系统管理 › 系统授权</span> 看状态和原因——没激活就填授权码（免费的社区授权码就能在线更新）；显示连不上授权服务器就检查这台服务器的出站网络；显示域名不符就核对 <code>APP_LICENSE_DOMAIN</code> 或去换绑。授权恢复后收费插件自动恢复，不用重新启用。</p>
 
 <h3 id="troubleshoot-8">客户 IP 全变成同一个</h3>
 <p>前面挂了 CDN 但没配 <code>TRUSTED_PROXY_CIDRS</code>，见 <a href="#cdn">前置 CDN</a>。</p>
@@ -870,7 +878,7 @@ cd /www/wwwroot/smart &amp;&amp; ./smart initdb --dsn 'postgres://postgres:超�
 <thead><tr><th>项</th><th>怎么确认</th></tr></thead>
 <tbody>
 <tr><td>HTTPS 生效、http 自动跳转</td><td>浏览器打开 <code>http://域名</code> 应跳到 https，证书有效期正常</td></tr>
-<tr><td>授权已激活</td><td><span class="ui">系统管理 › 系统授权</span> 状态正常、有下次续期时间</td></tr>
+<tr><td>授权已激活（要在线更新或用收费插件时）</td><td><span class="ui">系统管理 › 系统授权</span> 状态正常、有下次续期时间</td></tr>
 <tr><td>Swagger 已关闭</td><td><code>APP_SERVER_SWAGGER_ENABLED=false</code>，访问 <code>/swagger/index.html</code> 应打不开</td></tr>
 <tr><td>后台入口码已更换并记录</td><td><span class="ui">系统管理 › 后台入口</span></td></tr>
 <tr><td>每个管理员有独立账号</td><td><span class="ui">系统管理 › 管理员</span>，删掉共用账号</td></tr>
@@ -885,12 +893,12 @@ cd /www/wwwroot/smart &amp;&amp; ./smart initdb --dsn 'postgres://postgres:超�
 <h2 id="build">从源码打包（供应商）</h2>
 <p>客户不需要这一节。发版方在开发机上执行：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash"># Docker 离线安装包
-make dist VERSION=1.9.0 \
+make dist VERSION=2.6.3.0 \
      RELEASE_KEY=release-key.pem \
      LICENSE_SERVER_URL=https://auth.example.com
 
 # 单文件包（宝塔面板 / systemd）
-make dist-single VERSION=1.9.0 \
+make dist-single VERSION=2.6.3.0 \
      RELEASE_KEY=release-key.pem \
      LICENSE_SERVER_URL=https://auth.example.com</pre></div>
 <p>产物在 <code>dist/</code>：</p>
@@ -903,15 +911,16 @@ make dist-single VERSION=1.9.0 \
 </tbody></table></div>
 <ul>
 <li><code>RELEASE_KEY</code> 决定客户端能不能在线更新：公钥编进二进制，客户端只认这把签名。缺了它打出来的包永远只能上门装。</li>
-<li><code>LICENSE_SERVER_URL</code> 决定客户包默认是否启用授权；缺授权公钥的包等于免费送。这两项在正式发版路径上是硬失败，不是警告。</li>
+<li><code>LICENSE_SERVER_URL</code> 决定客户包默认是否启用授权；缺授权公钥的包激活不了、不能在线更新、收费插件全部用不了。这两项在正式发版路径上是硬失败，不是警告。</li>
+<li>只打一份官方包：开源核心加官方收费插件（<code>-tags paidplugins</code>）。发布登记时版本类型固定填 <code>oss</code>，一个版本只登记一条。</li>
 <li><code>SAVE_IMAGES=1</code> 把基础镜像一起打进包（约 +300MB），给完全离线的客户机器用（仅 <code>make dist</code>）。</li>
 <li>两种包里是<b>同一个二进制</b>，在线更新包也只有一份：客户装的是哪条路线都能用同一个版本升级。</li>
 <li>版本号<b>逢十进一</b>：<code>1.0.9</code> 的下一个是 <code>1.1.0</code>，<code>1.9.x</code> 的下一个是 <code>2.0.0</code>。打包脚本会拦住不合规的版本号。</li>
 </ul>
 <p>发版与文档发布：</p>
-<div class="code"><span class="lang">bash</span><pre data-lang="bash">make publish VERSION=1.9.0 AUTH_URL=https://auth.example.com AUTH_ADMIN_TOKEN=…
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">make publish VERSION=2.6.3.0 AUTH_URL=https://auth.example.com AUTH_ADMIN_TOKEN=…
 # 发版后会自动上传 docs/ 下的文档包；只想发文档时：
-make publish-docs VERSION=1.9.0 AUTH_URL=… AUTH_ADMIN_TOKEN=…</pre></div>
+make publish-docs VERSION=2.6.3.0 AUTH_URL=… AUTH_ADMIN_TOKEN=…</pre></div>
 </section>
 
 <section>

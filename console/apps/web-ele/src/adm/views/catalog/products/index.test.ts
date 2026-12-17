@@ -15,7 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * 商品管理列表（搬来的老页面，页面用真的，表格和几个弹窗用替身）：
- *  - 顶上的「从上游批量导入」（需求表 #3）：商业版且有「商品-批量导入上游目录」权限点才显示，点了去批量导入页；
+ *  - 顶上的「从上游批量导入」（需求表 #3）：有「商品-批量导入上游目录」权限点才显示，点了去批量导入页；
  *  - 认地址上的 ?category_id=、?name=（批量导入的结果页链过来）：第一次取列表就带上，左边分类树选中那个分类；
  *    页签留着时又带着新的筛选链过来也会套上；同一组筛选只套一次，不把管理员后来自己改的冲掉。
  *
@@ -30,7 +30,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const t = (s: string, p?: Record<string, any>) =>
   s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? ''));
 const env = vi.hoisted(() => ({
-  features: new Set<string>(['upstream']),
   perms: new Set<string>(),
   push: vi.fn(),
   query: {} as Record<string, any>
@@ -59,9 +58,6 @@ vi.mock('#/admin/kit', () => ({
         .replace(/^按钮:/, '')
         .replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? ''))
   })
-}));
-vi.mock('#/console/edition', () => ({
-  editionHas: (f: string) => env.features.has(f)
 }));
 vi.mock('@/utils/currency', () => ({
   currencyState: { base: 'CNY' },
@@ -379,7 +375,6 @@ async function open() {
 
 beforeEach(() => {
   document.body.innerHTML = '';
-  env.features = new Set(['upstream']);
   env.perms = new Set(['admin:products:upstream-batch:catalog:get']);
   env.query = {};
   env.push.mockClear();
@@ -404,7 +399,7 @@ beforeEach(() => {
 });
 
 describe('商品管理列表 ·「从上游批量导入」的入口', () => {
-  it('商业版、有权限点：按钮在，点了去批量导入页', async () => {
+  it('有权限点：按钮在，点了去批量导入页', async () => {
     const p = await open();
     expect(button('新建商品')).toBeDefined();
     button('从上游批量导入')!.click();
@@ -415,14 +410,6 @@ describe('商品管理列表 ·「从上游批量导入」的入口', () => {
 
   it('没有「商品-批量导入上游目录」的权限点：没有按钮（只有老的单个导入权限也不算）', async () => {
     env.perms = new Set(['admin:products:import-upstream:post']);
-    const p = await open();
-    expect(button('新建商品')).toBeDefined();
-    expect(button('从上游批量导入')).toBeUndefined();
-    p.unmount();
-  });
-
-  it('社区版（没有上游对接）：没有按钮', async () => {
-    env.features = new Set();
     const p = await open();
     expect(button('新建商品')).toBeDefined();
     expect(button('从上游批量导入')).toBeUndefined();

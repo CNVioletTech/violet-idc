@@ -416,6 +416,23 @@ BEGIN
 END
 $fixup$;`,
 		},
+		{
+			// 2.6.3.0 拿掉了经典版控制台（/classic/，基于买来的 EleAdmin 模板）。原来「全站用哪套控制台」
+			// 存在 config 表 console.ui（new / classic）；现在只剩一套，这一行没人读了，删掉免得
+			// 后台「系统配置」里还挂着一个不起作用的开关。切到过经典版的站点升级后自动就是新控制台。
+			//
+			// 只删这一个键；没有这一行时匹配不到，天然幂等。
+			name: "经典版控制台的全站设置（config.console.ui）",
+			sql: `DO $$
+DECLARE n bigint;
+BEGIN
+  SET LOCAL lock_timeout = '30s';
+  IF to_regclass('public.config') IS NULL THEN RETURN; END IF;
+  DELETE FROM config WHERE key = 'console.ui';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n > 0 THEN RAISE NOTICE '已删除经典版控制台的全站设置 console.ui'; END IF;
+END $$;`,
+		},
 	}
 	for _, f := range fixups {
 		if _, err := pool.Exec(ctx, f.sql); err != nil {

@@ -21,6 +21,7 @@ import (
 	"log"
 	"os"
 
+	"Printf/backend_template/biz/service/referral_service"
 	"Printf/backend_template/internal/app"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
@@ -69,6 +70,13 @@ func Migrate() int {
 	if err := globals.RunLegacyFixups(ctx, pool); err != nil {
 		fmt.Fprintf(os.Stderr, "历史遗留清理失败: %v\n", err)
 		return 1
+	}
+	// 推广返佣出厂默认关（主人 Q78）：服务启动时也会做，这里先做掉，迁移日志里看得到结果
+	if did, err := referral_service.EnsureDefaultOff(ctx, pool); err != nil {
+		fmt.Fprintf(os.Stderr, "推广返佣默认关失败: %v\n", err)
+		return 1
+	} else if did != "" {
+		log.Println(did)
 	}
 	log.Println("数据库迁移完成")
 	return 0

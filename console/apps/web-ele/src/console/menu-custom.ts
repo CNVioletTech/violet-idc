@@ -6,11 +6,10 @@ import { computed, defineComponent, h, shallowRef } from 'vue';
 
 import { IFrameView } from '#/layouts';
 
-import { editionHas } from './edition';
 import { firstLine, lineByKey, loadLines, serviceGroups } from './lines';
 import { MENU_LINK_ICON } from './menu-icons';
 import { ROLE_CUSTOMER } from './mode';
-import { featureInEdition, featureOn, loadSite, menuCustomRaw } from './site';
+import { featureModuleOn, featureOn, loadSite, menuCustomRaw } from './site';
 
 /**
  * 客户端的菜单定制（后台「平台运维 › 菜单定制」里「用户端菜单」那一页）：
@@ -154,9 +153,9 @@ export function clientMenuTree(): ClientMenuNode[] {
   return [
     { path: '/overview', title: '总览' },
     ...serviceGroups.value.map((g) => ({
-      // 这一版没有的功能不进树（后台关掉的照常在：管理员可能还要定制它）
+      // 站点在配置文件里关掉的模块不进树（后台开关关掉的照常在：管理员可能还要定制它）
       children: g.items
-        .filter((i) => editionHas(i.edition) && featureInEdition(i.feature))
+        .filter((i) => featureModuleOn(i.feature))
         .map((i) => ({ path: i.path, title: i.title })),
       path: `/${g.key}`,
       title: g.title,
@@ -394,10 +393,7 @@ export const clientGroups = computed<ServiceGroup[]>(() => {
         const gov = overrides[`/${g.key}`];
         const items: Array<{ sort: number; v: ServiceItem }> = g.items
           .map((it, i) => ({ it, ov: overrides[it.path], sort: i * 10 }))
-          .filter(
-            ({ it, ov }) =>
-              !ov?.hidden && featureOn(it.feature) && editionHas(it.edition),
-          )
+          .filter(({ it, ov }) => !ov?.hidden && featureOn(it.feature))
           .map(({ it, ov, sort }) => ({
             sort: ov?.sort ?? sort,
             v: ov?.title ? { ...it, title: ov.title } : it,

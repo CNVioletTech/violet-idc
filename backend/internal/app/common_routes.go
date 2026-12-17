@@ -633,8 +633,8 @@ func RegisterCommonRoutes(r *server.Hertz) {
 
 	// 运维：手动补跑计费任务 + 通知渠道测试 + 手工出账
 	adminOps := r.Group("/api/v1/admin", middleware.AdminJWTAuth())
-	// 授权管理。注意 LicenseGuard 会放行整个 /api/v1/admin/license 前缀——
-	// 只读模式下唯一的出路就是在这里改授权，拦了会死锁。
+	// 授权管理。2.6.3.0 起没有任何接口因为授权被拦（原来的 LicenseGuard 拿掉了），
+	// 授权只管在线更新和收费插件。
 	adminLicense := r.Group("/api/v1/admin/license", middleware.AdminJWTAuth())
 	adminLicense.GET("", licensing.Status)
 	// 同一个接口换个不以 license 结尾的地址：宝塔站点默认的「禁止访问敏感文件」规则

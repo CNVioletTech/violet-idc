@@ -21,7 +21,7 @@ func WechatPayNotify(ctx context.Context, c *app.RequestContext) {
 		header.Add(string(k), string(v))
 	})
 
-	pp, ok := globals.PaymentPluginFor("wechat")
+	pp, ok := globals.PaymentPluginForSettle("wechat")
 	if !ok {
 		hlog.CtxWarnf(ctx, "WechatPayNotify: wechat plugin disabled")
 		c.JSON(consts.StatusInternalServerError, map[string]string{"code": "FAIL", "message": "disabled"})

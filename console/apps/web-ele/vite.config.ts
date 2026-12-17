@@ -5,8 +5,6 @@ import { defineConfig } from '@vben/vite-config';
 
 import ElementPlus from 'unplugin-element-plus/vite';
 
-import { editionStrip } from './edition-strip';
-
 /**
  * 本地开发时接口转给哪个后端。默认本机开发用的 3002；
  * 想直接连一套已经在跑的环境（比如本机的 3250 验证环境）看界面，起开发服务时设
@@ -34,8 +32,6 @@ export default defineConfig(async () => {
         ElementPlus({
           format: 'esm',
         }),
-        // 社区版构建（VITE_SMART_EDITION=community）不打包商业版页面，见 edition-strip.ts
-        editionStrip(process.env.VITE_SMART_EDITION),
       ],
       server: {
         proxy: {

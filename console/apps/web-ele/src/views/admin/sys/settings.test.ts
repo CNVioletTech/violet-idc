@@ -46,7 +46,7 @@ vi.mock('#/admin/kit', async () => {
       s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
   };
 });
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 const settingsApi = {
   getBaseCurrency: vi.fn(async () => 'CNY'),
   listPluginBriefs: vi.fn(async () => [
@@ -228,7 +228,7 @@ describe('设置总览：只查不改', () => {
     off();
   });
 
-  it('进不去那一页的（没有权限、这一版没有）：不是链接，写明进不去', async () => {
+  it('进不去那一页的（没有权限、模块被站点关掉）：不是链接，写明进不去', async () => {
     visitable = (path) => path !== '/sys/configs' && path !== '/deliver/zones';
     const off = await mountPage();
     const grace = rowOf('欠费宽限期');

@@ -14,7 +14,7 @@ vi.mock('#/admin/shell/look', () => ({
 }));
 vi.mock('@vben/preferences', () => ({ updatePreferences: vi.fn() }));
 vi.mock('#/preferences', () => ({ overridesPreferences: {} }));
-vi.mock('./edition', () => ({ editionHas: () => true }));
+vi.mock('./edition', () => ({ moduleOn: () => true }));
 
 const { loadSite, site } = await import('./site');
 

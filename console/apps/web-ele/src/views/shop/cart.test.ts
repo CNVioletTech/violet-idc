@@ -25,7 +25,7 @@ vi.mock('#/api/mail', () => ({
   tidyDomain: (s: string) => s,
   updateMailLine: vi.fn(),
 }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 vi.mock('#/console/guest', () => ({
   isGuest: () => false,
   loginLocation: (p: string) => p,
@@ -39,6 +39,7 @@ vi.mock('#/console/guest-cart', () => ({
 vi.mock('#/console/lines', () => ({
   iconUrl: () => '',
   lineOn: () => false,
+  lineSellable: () => false,
   loadFixedLines: vi.fn(),
 }));
 vi.mock('#/views/domain/parts/shared', () => ({

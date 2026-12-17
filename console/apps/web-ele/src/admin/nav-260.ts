@@ -354,7 +354,6 @@ export const NAV_260: Top260[] = [
         pages: [
           page('/sys/authorization', '系统授权'),
           page('/sys/update', '在线更新'),
-          page('/sys/console-ui', '控制台版本'),
           page('/sys/admin-entry', '后台入口'),
         ],
       },

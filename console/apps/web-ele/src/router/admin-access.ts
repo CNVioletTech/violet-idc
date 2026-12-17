@@ -1,30 +1,27 @@
 import type { RouteRecordRaw } from 'vue-router';
 
 import type { MovedMeta } from '#/admin/nav-260';
-import type { TabMeta } from '#/router/routes/modules/admin';
 
 import { movedRedirect } from '#/admin/nav-260';
-import { SUPER_ADMIN } from '#/console/mode';
 
 /**
  * 管理后台路由的两道裁剪，从 router/guard.ts 拆出来、不发请求，好写单测（admin-access.test.ts）：
- *  - keepAdminRoutes：去掉这一版没有的页面、页签、整个菜单组（守卫先取好产品线和版本功能再调它）；
+ *  - keepAdminRoutes：去掉后端没有的固定业务线、站点关掉的模块的页面（守卫先取好产品线和模块开关再调它）；
  *  - pruneAdminGroups：按这个管理员的权限点去掉进不去的菜单组，点菜单组进的第一页跟着重算；
  *    旧地址（2.6.0.0 的入口、小组、合并页）要跳去的页面也按他进得去的收窄。
  */
 
-/** 这一版有没有：固定业务线装没装、商业版功能在不在 */
+/** 有没有：固定业务线装没装、模块开没开（console/edition.ts 的 moduleOn） */
 export interface AdminPresence {
-  edition: (feature?: string) => boolean;
   line: (line?: string) => boolean;
+  module: (name?: string) => boolean;
 }
 
 /**
- * 管理后台：去掉这一版没有的东西——后端没有的固定业务线（域名模块没编进来或关掉了）那一组页面，
- * 和商业版才有的页面（访问密钥、过户记录）。
- * 分页签的页面（实名认证、镜像）里这一版没有的页签也去掉；
- * 页签都去掉了的页面整个不出现，权限点也只剩还在的页签的。
- * 一组里的页面都不在这一版里（社区版的「经营分析」），整组不出现。
+ * 管理后台：去掉后端没有的固定业务线（域名、企业邮箱模块关掉了）那一组页面，
+ * 和站点在配置文件里关掉的模块的页面（访问密钥、过户记录、数据迁移）。
+ * 一组里的页面都去掉了，整组不出现。
+ * 2.6.3.0 起只有一个版本，不再按「社区版 / 商业版」去掉页面和页签。
  */
 export function keepAdminRoutes(
   routes: RouteRecordRaw[],
@@ -32,28 +29,12 @@ export function keepAdminRoutes(
 ): RouteRecordRaw[] {
   const present = (r: RouteRecordRaw) =>
     has.line(r.meta?.line as string | undefined) &&
-    has.edition(r.meta?.edition as string | undefined);
+    has.module(r.meta?.module as string | undefined);
   const keep = (list: RouteRecordRaw[]): RouteRecordRaw[] =>
     list
       .filter((r) => present(r))
-      .flatMap((r) => {
-        const tabs = r.meta?.tabs as TabMeta[] | undefined;
-        if (!tabs) return [r];
-        const left = tabs.filter((t) => has.edition(t.edition));
-        if (left.length === 0) return [];
-        return [
-          {
-            ...r,
-            meta: {
-              ...r.meta,
-              authority: [...left.map((t) => t.authority), SUPER_ADMIN],
-              tabs: left,
-            },
-          } as RouteRecordRaw,
-        ];
-      })
       .map((r) => (r.children ? { ...r, children: keep(r.children) } : r))
-      // 一个菜单组里的页面都不在这一版里，整组不出现
+      // 一个菜单组里的页面都去掉了，整组不出现
       .filter((r) => !r.children || r.children.length > 0);
   return keep(routes);
 }

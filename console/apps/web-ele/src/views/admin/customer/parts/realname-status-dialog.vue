@@ -29,11 +29,10 @@ import {
   targetHint,
 } from '#/admin/realname-status';
 import { REALNAME_STATUS_CODE, setRealNameStatus } from '#/api/admin-realname';
-import { editionHas } from '#/console/edition';
 
 /**
- * 「设置实名状态」弹窗（2.6.0.0 需求表 #12 第 1 条，两个版本都有）。
- * 租户详情的按钮、商业版「实名认证 › 全部记录」每行的「设置状态」都开它。
+ * 「设置实名状态」弹窗（2.6.0.0 需求表 #12 第 1 条）。
+ * 租户详情的按钮、「实名认证 › 全部记录」每行的「设置状态」都开它。
  * 只能设成已实名 / 未实名，必须填原因；后端把谁、什么时候、从什么改成什么、原因记进变更记录和操作日志。
  * 设置成功后后端会通知客户新的状态（待定单 #10：站内信一定发，邮件 / 短信按通知模板和发送设置），
  * 通知里不带原因——原因是写给后台看的，弹窗里把这两点都写明。
@@ -58,11 +57,7 @@ const error = ref('');
 const saving = ref(false);
 
 const current = computed(() => Number(props.tenant?.real_name_status ?? 0));
-/** 这一版下单按不按实名拦（社区版没有实名认证功能，状态只作记录） */
-const gated = computed(() => editionHas('realname'));
-const hint = computed(() =>
-  targetHint(current.value, target.value, gated.value),
-);
+const hint = computed(() => targetHint(current.value, target.value, true));
 
 // 每次打开：默认选和当前相反的那个，原因清空
 watch(
@@ -180,7 +175,7 @@ async function submit() {
           '这次设置会记入操作日志和实名状态变更记录（谁、什么时候、从什么改成什么、原因）。',
         )
       }}
-      <template v-if="gated && current === 2">
+      <template v-if="current === 2">
         {{ t('客户如果正在走在线核验，渠道之后回来的结果仍会覆盖这次设置。') }}
       </template>
     </p>

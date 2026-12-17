@@ -1,10 +1,10 @@
 <script lang="ts" setup>
 /**
- * 审批中心（交易与账务 › 审批中心）：退款、提现、线下入款、开票（商业版）四类待办在一页里审。
+ * 审批中心（交易与账务 › 审批中心）：退款、提现、线下入款、开票四类待办在一页里审。
  * 换掉原来的「退款审批」「提现审批」两个菜单，旧地址带 ?type= 跳到这里。
  *
  * 审批中心不另写业务动作：最后一步「通过」执行的就是原来的退款 / 放款 / 确认收款 / 开票，任一步「驳回」就是原来的驳回。
- * 多步审核（商业版可配）：前面的步骤通过只流转到下一步，钱和单据都不动。
+ * 多步审核（可配）：前面的步骤通过只流转到下一步，钱和单据都不动。
  * 能不能通过、能不能驳回按接口给每张单据返回的 can_approve / can_reject / reject_supported 出按钮，不按类型写死：
  * 线下入款里只有对公转账、USDT 的单子能驳回，支付宝、微信等网关渠道的只能通过（reject_supported=false）。
  * 驳回原因会写进原单据给客户看（线下入款在充值页、开票在发票页），驳回对话框里提醒审批人。
@@ -53,7 +53,6 @@ import {
 import {
   APPROVAL_ACTION_AUTHORITIES,
   approvalDetailAuthorities,
-  approvalFlowEnabled,
   approvalKindEnabled,
   FINAL_ACTION,
 } from '#/admin/finance-edition';
@@ -87,7 +86,7 @@ const can = {
   approve: APPROVAL_ACTION_AUTHORITIES.approve.some((a) => hasPermission(a)),
   // 只勾了老查看权限（比如只有退款查看）的角色也能看详情：后端登记了替代权限点
   detail: approvalDetailAuthorities().some((a) => hasPermission(a)),
-  flows: approvalFlowEnabled() && hasPermission('admin:approval-flows:get'),
+  flows: hasPermission('admin:approval-flows:get'),
   reject: APPROVAL_ACTION_AUTHORITIES.reject.some((a) => hasPermission(a)),
 };
 
@@ -118,7 +117,7 @@ const BLOCKED: Record<string, string> = {
 
 const types = ref<ApprovalTypeCount[]>([]);
 const loaded = ref(false);
-/** 页签：这一版有、这个管理员看得到的类型（接口返回的，再按版本过滤一次） */
+/** 页签：这个管理员看得到的类型（接口返回的，只留菜单表里认识的那几类） */
 const tabs = computed(() =>
   types.value.filter((x) => approvalKindEnabled(x.type)),
 );
@@ -127,7 +126,7 @@ const pendingTotal = computed(() =>
 );
 
 const tableRef = ref<InstanceType<typeof KitProTable>>();
-/** 地址上带的类型：这一版没有的（社区版的开票）当成「全部」 */
+/** 地址上带的类型：不认识的当成「全部」 */
 function knownType(v: unknown) {
   const s = v === undefined || v === null ? '' : String(v);
   return approvalKindEnabled(s) ? s : '';
@@ -999,7 +998,7 @@ const approveText = (x: ApprovalItem) =>
               <ElButton type="primary" @click="reload">{{
                 t('查询')
               }}</ElButton>
-              <!-- 审批流程（商业版）：放在筛选条后面，不进页面右上角 -->
+              <!-- 审批流程：放在筛选条后面，不进页面右上角 -->
               <ElButton
                 v-if="can.flows"
                 @click="router.push('/finance/approval-flows')"

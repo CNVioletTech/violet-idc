@@ -174,8 +174,9 @@ const data: OverviewData = {
   ],
 };
 
-const ALL: OverviewCtx = { can: () => true, edition: () => true };
-const CE: OverviewCtx = { can: () => true, edition: (f) => !f };
+const ALL: OverviewCtx = { can: () => true, module: () => true };
+/** 站点在配置文件里把能关的模块（访问密钥、实例过户……）都关了 */
+const OFF: OverviewCtx = { can: () => true, module: (m) => !m };
 const rowsOf = (ctx: OverviewCtx = ALL, d: OverviewData = data) =>
   buildOverview(d, ctx).flatMap((g) => g.rows);
 const byKey = (key: string, ctx?: OverviewCtx) =>
@@ -257,6 +258,8 @@ describe('设置总览：2.6.0.0 设置中心里能改的每一项，清单里�
     }
     expect(rows.some((r) => r.page === '/platform/menu-custom')).toBe(true);
     for (const c of data.sys!) {
+      // 经典版控制台已经拿掉：库里剩下的 console.ui 不列
+      if (c.key === 'console.ui') continue;
       expect([c.key, keys.includes(c.key)]).toEqual([c.key, true]);
     }
     // 以后新加的分组、新加的系统配置行：不用改代码也在
@@ -293,14 +296,14 @@ describe('设置总览：2.6.0.0 设置中心里能改的每一项，清单里�
     expect(siteConfigHome()).toBe('content');
   });
 
-  it('后台入口码、控制台版本有自己的页面：去各自的页面改，入口码的值不显示', () => {
+  it('后台入口码有自己的页面：去那一页改，值不显示；经典版控制台已经拿掉，库里剩下的 console.ui 不列', () => {
     const entry = byKey('admin.entry_code')[0]!;
     expect([entry.page, entry.value]).toEqual([
       '/sys/admin-entry',
       { kind: 'secret' },
     ]);
     expect(JSON.stringify(rowsOf())).not.toContain('s3cret-entry');
-    expect(byKey('console.ui')[0]!.page).toBe('/sys/console-ui');
+    expect(byKey('console.ui')).toEqual([]);
   });
 });
 
@@ -402,7 +405,7 @@ describe('设置总览：现在的值只读展示', () => {
     // 没有「可用区-列表」权限的不带这一句
     const noZones = rowsOf({
       can: (a) => a !== 'admin:zones:get',
-      edition: () => true,
+      module: () => true,
     });
     expect(
       noZones.find((r) => r.key === 'compliance.realname_required')!.zones,
@@ -431,49 +434,55 @@ describe('配置回原页面改以后，设置中心里那几句说明跟着过�
   });
 });
 
-describe('设置总览：按版本、按权限', () => {
-  it('社区版：商业版才有的开关和页面不列（下单必须实名、发票管理、审批流程、开放供货 API……）', () => {
-    const keys = rowsOf(CE).map((r) => r.key);
+describe('设置总览：按模块开关、按权限', () => {
+  it('站点关掉的模块（访问密钥、实例过户）：它们的开关和页面不列；原来只在商业版的（下单必须实名、发票管理、审批流程、开放供货 API……）人人都列', () => {
+    const keys = new Set(rowsOf(OFF).map((r) => r.key));
+    for (const key of [
+      'features.instance_transfer',
+      'access_key.max_per_tenant',
+    ]) {
+      expect([key, keys.has(key)]).toEqual([key, false]);
+    }
     for (const key of [
       'compliance.realname_required',
       'features.realname',
       'features.invoice',
       'features.contract',
       'features.reseller',
-      'features.instance_transfer',
-      'access_key.max_per_tenant',
-      'console.ui',
+      'compliance.icp_required',
+      'features.icp',
     ]) {
-      expect([key, keys.includes(key)]).toEqual([key, false]);
+      expect([key, keys.has(key)]).toEqual([key, true]);
     }
-    const pages = new Set(rowsOf(CE).map((r) => target(r)));
+    const pages = new Set(rowsOf(OFF).map((r) => target(r)));
+    expect(pages.has('/customer/access-keys')).toBe(false);
     for (const to of [
       '/finance/fapiao',
       '/finance/approval-flows',
       '/customer/open-api',
-      '/customer/access-keys',
       '/platform/platform-keys',
       '/platform/plugins?type=realname',
+      '/finance/reconcile',
     ]) {
-      expect([to, pages.has(to)]).toEqual([to, false]);
+      expect([to, pages.has(to)]).toEqual([to, true]);
     }
-    // 两个版本都有的还在
-    expect(keys).toContain('compliance.icp_required');
-    expect(keys).toContain('features.icp');
-    expect(pages.has('/finance/reconcile')).toBe(true);
+    // 模块都开着：访问密钥那几行在
+    const all = rowsOf(ALL);
+    expect(all.map((r) => r.key)).toContain('access_key.max_per_tenant');
+    expect(all.some((r) => target(r) === '/customer/access-keys')).toBe(true);
   });
 
   it('没有「系统配置-查看」的看不到系统配置那几行，没有「站点配置-查看」的看不到站点配置那几行（和原来各页一样）', () => {
     const noSys = rowsOf({
       can: (a) => a !== 'admin:config:list:get',
-      edition: () => true,
+      module: () => true,
     });
     expect(noSys.some((r) => r.page === '/sys/configs')).toBe(false);
     expect(noSys.some((r) => r.key === 'admin.entry_code')).toBe(false);
     expect(noSys.some((r) => r.key === 'site.name')).toBe(true);
     const noSite = rowsOf({
       can: (a) => a !== 'admin:site:configs:get',
-      edition: () => true,
+      module: () => true,
     });
     expect(noSite.some((r) => r.key === 'site.name')).toBe(false);
     expect(noSite.some((r) => r.key === 'auth.login_password')).toBe(false);
@@ -481,7 +490,7 @@ describe('设置总览：按版本、按权限', () => {
     // 没有插件、币种的查看权限：行还在（去哪改照样告诉他），只是不显示现在的值
     const bare = rowsOf({
       can: (a) => a === 'admin:config:list:get',
-      edition: () => true,
+      module: () => true,
     });
     expect(bare.find((r) => r.query?.type === 'payment')!.value).toEqual({
       kind: 'none',

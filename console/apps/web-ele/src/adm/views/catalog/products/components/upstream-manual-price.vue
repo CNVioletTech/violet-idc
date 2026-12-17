@@ -4,7 +4,6 @@
  * 后端 GET /v1/admin/products/upstream-preview 的 specs[] 从 3314649c 起带
  * needs_manual_price / manual_price_reason / manual_price_cycles（为 false 时三个键都不出，老后端也没有）。
  * 付费镜像、档位不是数值、上游没给某些周期的价……这些规格导入后在部分或全部周期里没有计价项，不填就等于白送。
- * 两个版本都有这个向导：这个组件不引商业版的源码。
  */
 import { computed } from 'vue';
 

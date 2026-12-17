@@ -261,8 +261,6 @@ function groupRoute(group: ServiceGroup, order: number): RouteRecordRaw {
             ? {}
             : { newTabTitle: lineTabTitle(group.short, item.title) }),
           ...(item.feature ? { feature: item.feature } : {}),
-          // 只进商业版的功能：这一版没有时 router/guard.ts 会去掉这一页
-          ...(item.edition ? { edition: item.edition } : {}),
         },
         name: `${group.key}:${item.path}`,
         path: item.path,

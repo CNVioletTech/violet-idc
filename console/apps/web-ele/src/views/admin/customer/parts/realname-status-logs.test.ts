@@ -3,7 +3,7 @@ import { createApp, h, nextTick, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 实名状态变更记录（2.6.0.0 需求表 #12 第 1 条，两个版本都有）：后台每手工设置一次记一条。
+ * 实名状态变更记录（2.6.0.0 需求表 #12 第 1 条）：后台每手工设置一次记一条。
  * 组件和接口封装用真的，请求客户端换成假的（信封照后端）。
  */
 vi.mock('#/admin/kit', () => ({

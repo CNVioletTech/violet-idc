@@ -7,7 +7,6 @@ import { useRoute } from 'vue-router';
 
 import { cycleUnit, getCatalog, money } from '#/api/shop';
 import { getStoreBlocks, parseDesc, parseTagline } from '#/api/storefront';
-import { editionHas } from '#/console/edition';
 import { loginLocation } from '#/console/guest';
 import { guestCartCount } from '#/console/guest-cart';
 import { CLIENT_LANGS, locale, switchClientLang, t } from '#/console/i18n';
@@ -274,11 +273,7 @@ onMounted(() => {
           <p class="gb-guest">
             {{ t('现在显示的是访客价，')
             }}<RouterLink :to="loginTo">{{ t('登录') }}</RouterLink
-            >{{
-              editionHas('membership')
-                ? t('后按你的会员等级计价，还能用优惠券。')
-                : t('后按你的账号计价，还能用优惠券。')
-            }}
+            >{{ t('后按你的会员等级计价，还能用优惠券。') }}
           </p>
 
           <!-- 线路没取到：不知道商品勾没勾线路，不当成老商品——说清楚、给重试，取到之前不让提交 -->

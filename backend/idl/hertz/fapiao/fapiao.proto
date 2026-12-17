@@ -1,0 +1,206 @@
+// idl/hertz/fapiao/fapiao.proto - 发票抬头/开票申请 HTTP API定义
+syntax = "proto3";
+
+package fapiao;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/fapiao";
+
+// ==================== 数据模型 ====================
+
+// InvoiceTitleInfo 发票抬头
+message InvoiceTitleInfo {
+  int64 id = 1; // 抬头ID
+  int32 title_type = 2; // 1个人 2企业
+  string title = 3; // 抬头名称
+  string tax_no = 4; // 税号
+  string bank_name = 5; // 开户银行
+  string bank_account = 6; // 银行账号
+  string address = 7; // 注册地址
+  string phone = 8; // 注册电话
+  string email = 9; // 收票邮箱
+  bool is_default = 10; // 是否默认
+}
+
+// FapiaoRequestInfo 开票申请
+message FapiaoRequestInfo {
+  int64 id = 1; // 申请ID
+  string request_no = 2; // 申请单号
+  int64 tenant_id = 3; // 租户ID
+  string tenant_name = 4; // 租户名称（管理端展示）
+  int64 invoice_id = 5; // 关联账单ID
+  string invoice_no = 6; // 账单号
+  int32 fapiao_type = 7; // 1电子普票 2纸质普票 3增值税专票
+  string amount = 8; // 开票金额
+  string title_snapshot = 9; // 抬头快照JSON
+  int32 status = 10; // 1待开票 2已开票 3已驳回 4已作废
+  string reject_reason = 11; // 驳回原因
+  string file_url = 12; // 电子发票文件
+  string express_company = 13; // 快递公司
+  string express_no = 14; // 快递单号
+  string remark = 15; // 备注
+  string issued_at = 16; // 开票时间
+  string created_at = 17; // 申请时间
+}
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码
+  string msg = 2; // 响应消息
+}
+
+// ==================== 用户端 ====================
+
+// ListInvoiceTitleReq 我的抬头
+message ListInvoiceTitleReq {
+}
+
+message ListInvoiceTitleResp {
+  repeated InvoiceTitleInfo list = 1; // 抬头列表
+}
+
+// CreateInvoiceTitleReq 新建抬头
+message CreateInvoiceTitleReq {
+  int32 title_type = 1 [(api.body) = "title_type", (api.vd) = "$>=1&&$<=2"]; // 1个人 2企业
+  string title = 2 [(api.body) = "title", (api.vd) = "len($)>=2"]; // 抬头名称
+  optional string tax_no = 3 [(api.body) = "tax_no"]; // 税号（企业必填，服务端校验）
+  optional string bank_name = 4 [(api.body) = "bank_name"]; // 开户银行
+  optional string bank_account = 5 [(api.body) = "bank_account"]; // 银行账号
+  optional string address = 6 [(api.body) = "address"]; // 注册地址
+  optional string phone = 7 [(api.body) = "phone"]; // 注册电话
+  optional string email = 8 [(api.body) = "email"]; // 收票邮箱
+  optional bool is_default = 9 [(api.body) = "is_default"]; // 设为默认
+}
+
+// UpdateInvoiceTitleReq 更新抬头
+message UpdateInvoiceTitleReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 抬头ID
+  optional int32 title_type = 2 [(api.body) = "title_type"]; // 类型
+  optional string title = 3 [(api.body) = "title"]; // 抬头名称
+  optional string tax_no = 4 [(api.body) = "tax_no"]; // 税号
+  optional string bank_name = 5 [(api.body) = "bank_name"]; // 开户银行
+  optional string bank_account = 6 [(api.body) = "bank_account"]; // 银行账号
+  optional string address = 7 [(api.body) = "address"]; // 注册地址
+  optional string phone = 8 [(api.body) = "phone"]; // 注册电话
+  optional string email = 9 [(api.body) = "email"]; // 收票邮箱
+  optional bool is_default = 10 [(api.body) = "is_default"]; // 设为默认
+}
+
+// DeleteInvoiceTitleReq 删除抬头
+message DeleteInvoiceTitleReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 抬头ID
+}
+
+// CreateFapiaoRequestReq 对已支付账单申请开票
+message CreateFapiaoRequestReq {
+  int64 invoice_id = 1 [(api.body) = "invoice_id", (api.vd) = "$>0"]; // 账单ID
+  int64 title_id = 2 [(api.body) = "title_id", (api.vd) = "$>0"]; // 抬头ID
+  int32 fapiao_type = 3 [(api.body) = "fapiao_type", (api.vd) = "$>=1&&$<=3"]; // 发票类型
+  optional string remark = 4 [(api.body) = "remark"]; // 备注
+}
+
+// ListFapiaoRequestReq 我的开票申请
+message ListFapiaoRequestReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态筛选
+}
+
+message ListFapiaoRequestResp {
+  repeated FapiaoRequestInfo list = 1; // 申请列表
+  int64 count = 2; // 总数
+}
+
+// CancelFapiaoRequestReq 撤销待开票申请
+message CancelFapiaoRequestReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 申请ID
+}
+
+// ==================== 管理端 ====================
+
+// AdminListFapiaoRequestReq 管理端开票申请列表
+message AdminListFapiaoRequestReq {
+  int32 page = 1 [(api.query) = "page", (api.vd) = "$>0"]; // 页码
+  int32 limit = 2 [(api.query) = "limit", (api.vd) = "$>0"]; // 每页数量
+  optional int32 status = 3 [(api.query) = "status"]; // 状态
+  optional int32 fapiao_type = 4 [(api.query) = "fapiao_type"]; // 类型
+  optional int64 tenant_id = 5 [(api.query) = "tenant_id"]; // 租户
+  optional string request_no = 6 [(api.query) = "request_no"]; // 申请单号
+}
+
+// AdminIssueFapiaoReq 开票（电子:填文件地址；纸质:填快递）
+message AdminIssueFapiaoReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 申请ID
+  optional string file_url = 2 [(api.body) = "file_url"]; // 电子发票文件地址
+  optional string express_company = 3 [(api.body) = "express_company"]; // 快递公司
+  optional string express_no = 4 [(api.body) = "express_no"]; // 快递单号
+  optional string remark = 5 [(api.body) = "remark"]; // 备注
+}
+
+// AdminRejectFapiaoReq 驳回
+message AdminRejectFapiaoReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 申请ID
+  string reason = 2 [(api.body) = "reason", (api.vd) = "len($)>=1"]; // 驳回原因
+}
+
+// ==================== 服务定义 ====================
+
+// FapiaoService 发票服务
+service FapiaoService {
+  // ---- 用户端：抬头 ----
+
+  // ListInvoiceTitle 我的抬头
+  rpc ListInvoiceTitle(ListInvoiceTitleReq) returns (ListInvoiceTitleResp) {
+    option (api.get) = "/api/v1/invoice-titles";
+  }
+
+  // CreateInvoiceTitle 新建抬头
+  rpc CreateInvoiceTitle(CreateInvoiceTitleReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/invoice-titles";
+  }
+
+  // UpdateInvoiceTitle 更新抬头
+  rpc UpdateInvoiceTitle(UpdateInvoiceTitleReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/invoice-titles/:id";
+  }
+
+  // DeleteInvoiceTitle 删除抬头
+  rpc DeleteInvoiceTitle(DeleteInvoiceTitleReq) returns (CommonResp) {
+    option (api.delete) = "/api/v1/invoice-titles/:id";
+  }
+
+  // ---- 用户端：开票申请 ----
+
+  // CreateFapiaoRequest 申请开票
+  rpc CreateFapiaoRequest(CreateFapiaoRequestReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/fapiao-requests";
+  }
+
+  // ListFapiaoRequest 我的开票申请
+  rpc ListFapiaoRequest(ListFapiaoRequestReq) returns (ListFapiaoRequestResp) {
+    option (api.get) = "/api/v1/fapiao-requests";
+  }
+
+  // CancelFapiaoRequest 撤销待开票申请
+  rpc CancelFapiaoRequest(CancelFapiaoRequestReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/fapiao-requests/:id/cancel";
+  }
+
+  // ---- 管理端 ----
+
+  // AdminListFapiaoRequest 开票申请列表
+  rpc AdminListFapiaoRequest(AdminListFapiaoRequestReq) returns (ListFapiaoRequestResp) {
+    option (api.get) = "/api/v1/admin/fapiao-requests";
+  }
+
+  // AdminIssueFapiao 开票
+  rpc AdminIssueFapiao(AdminIssueFapiaoReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/fapiao-requests/:id/issue";
+  }
+
+  // AdminRejectFapiao 驳回
+  rpc AdminRejectFapiao(AdminRejectFapiaoReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/admin/fapiao-requests/:id/reject";
+  }
+}

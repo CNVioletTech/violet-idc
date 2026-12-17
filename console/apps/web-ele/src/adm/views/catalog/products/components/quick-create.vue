@@ -109,8 +109,7 @@
             {{ newResType ? $t('选已有') : $t('+ 新建资源类型') }}
           </el-link>
         </el-form-item>
-        <!-- 跟随上游定价只进商业版：社区版里只有自定价，不出这一项 -->
-        <el-form-item v-if="editionHas('upstream')" :label="$t('定价方式')">
+        <el-form-item :label="$t('定价方式')">
           <el-radio-group v-model="form.pricing_mode">
             <el-radio value="custom">{{ $t('自定价') }}</el-radio>
             <el-radio value="follow" :disabled="!hasProvisioner">{{
@@ -732,7 +731,6 @@
   import { ref, reactive, computed, watch } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
-  import { editionHas } from '#/console/edition';
   import type { FormInstance, FormRules } from 'element-plus';
   import {
     adminCreateCategory,

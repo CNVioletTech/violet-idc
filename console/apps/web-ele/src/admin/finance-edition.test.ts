@@ -1,46 +1,28 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-// 按版本开关：测试里自己决定哪些商业版功能在
-const on = new Set<string>();
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({
-  editionHas: (key?: string) => !key || on.has(key),
-}));
 
 const {
   APPROVAL_ACTION_AUTHORITIES,
   approvalCenterViewAuthorities,
   approvalDetailAuthorities,
-  approvalFlowEnabled,
   approvalKindEnabled,
   approvalKinds,
 } = await import('./finance-edition');
 
-describe('财务这一批的版本判断（admin/finance-edition.ts）', () => {
-  beforeEach(() => on.clear());
-
-  it('商业版：四类都在，审批流程配置可用', () => {
-    on.add('fapiao');
-    on.add('approval_flow');
+describe('财务这一批有哪几类、谁能进（admin/finance-edition.ts）', () => {
+  it('2.6.3.0 起只有一个版本：退款、提现、线下入款、开票四类都在，不再按版本去掉开票', () => {
     expect(approvalKinds().map((k) => k.key)).toEqual([
       'refund',
       'withdrawal',
       'offline_payment',
       'fapiao',
     ]);
-    expect(approvalFlowEnabled()).toBe(true);
-  });
-
-  it('社区版：没有开票这一类，也没有审批流程配置', () => {
-    expect(approvalKinds().map((k) => k.key)).toEqual([
-      'refund',
-      'withdrawal',
-      'offline_payment',
-    ]);
-    expect(approvalKindEnabled('fapiao')).toBe(false);
+    expect(approvalKindEnabled('fapiao')).toBe(true);
     expect(approvalKindEnabled('refund')).toBe(true);
-    expect(approvalFlowEnabled()).toBe(false);
+    // 不认识的类型（地址上乱写的）不算
+    expect(approvalKindEnabled('nope')).toBe(false);
   });
 
   it('谁能进审批中心：自己的查看权限点，或任一类的老查看权限点（和后端的替代权限点一致）', () => {

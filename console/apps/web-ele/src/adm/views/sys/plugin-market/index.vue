@@ -20,6 +20,64 @@
       >
         <div class="hint">{{ data.warning }}</div>
       </el-alert>
+      <!-- 刷新时顺带回连授权服务器没成功：是被拒（吊销、域名不符）还是连不上，后端分开说好了；
+           和上面那条分开放——被拒时目录是新拉的，不是「市场不可达」 -->
+      <el-alert
+        v-if="data?.license_warning"
+        type="warning"
+        :closable="false"
+        show-icon
+        style="margin-bottom: 12px"
+        :title="$t('本站授权没有刷新成功')"
+      >
+        <div class="hint">{{ data.license_warning }}</div>
+      </el-alert>
+
+      <!-- 我的档位（接口约定 7.2）：买了售后服务的显示档位和官方插件折扣；服务到期的提示续费 -->
+      <el-alert
+        v-if="note === 'tier'"
+        type="success"
+        :closable="false"
+        show-icon
+        class="tier-note"
+      >
+        <template #title>
+          {{ $t('当前服务档位') }}{{ $t('：') }}<b>{{ service?.tier_name }}</b
+          ><template v-if="isDiscount(service?.official_discount_bp)"
+            >{{ $t('，') }}{{ $t('官方插件') }}
+            {{ discountText(service?.official_discount_bp) }}</template
+          >
+        </template>
+        <div class="hint">
+          {{
+            $t(
+              '下面的折后价按本站授权所属账号的档位估算，实际价格以官网下单页为准。'
+            )
+          }}
+        </div>
+      </el-alert>
+      <el-alert
+        v-else-if="note === 'expired'"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="tier-note"
+      >
+        <template #title>
+          {{ $t('售后服务已到期，续费后才能购买插件') }}
+          <el-link
+            v-if="service?.renew_url"
+            type="primary"
+            :underline="false"
+            :href="service.renew_url"
+            target="_blank"
+            rel="noopener"
+            style="margin-left: 8px"
+            >{{ $t('去续费') }}</el-link
+          >
+        </template>
+        <div class="hint">{{ $t('已经买的插件照常使用。') }}</div>
+      </el-alert>
 
       <kit-card>
         <template #header>
@@ -67,13 +125,23 @@
                 v-if="p.delivery && DELIVERY_LABEL[p.delivery]"
                 class="hint"
               >
-                {{ $t('交付') }}：{{ $t(DELIVERY_LABEL[p.delivery]) }}
+                {{ $t('交付') }}{{ $t('：') }}{{ $t(DELIVERY_LABEL[p.delivery]) }}
               </span>
               <span v-if="p.latest_version" class="hint mono">
                 v{{ p.latest_version }}
               </span>
               <div style="flex: 1"></div>
-              <span class="price">{{ fmtPrice(p.price_cents) }}</span>
+              <!-- 只按月卖的写「¥x / 月」，不写「免费」（priceLabel） -->
+              <span class="price-box">
+                <s v-if="labelOf(p).old" class="price-old">{{
+                  labelOf(p).old
+                }}</s>
+                <span class="price">{{ labelOf(p).now }}</span>
+              </span>
+            </div>
+            <!-- 没买服务的：告诉他三档各打几折（都不打折的插件没有这行） -->
+            <div v-if="priceOf(p).tiers.length" class="hint card__tiers">
+              {{ tiersText(p) }}
             </div>
             <!-- 装 WASM / 接外部服务不用进详情，卡片上就能动手 -->
             <div
@@ -108,6 +176,13 @@
             style="grid-column: 1 / -1"
           />
         </div>
+        <div v-if="shown.length" class="hint price-note">
+          {{
+            $t(
+              '收费插件在官网购买，按站点授权解锁；这里的价格仅供参考，实际价格以官网下单页为准。'
+            )
+          }}
+        </div>
       </kit-card>
     </template>
 
@@ -136,7 +211,25 @@
             }}
           </el-descriptions-item>
           <el-descriptions-item :label="$t('价格')">
-            {{ fmtPrice(cur.price_cents) }}
+            <template v-if="labelOf(cur).old">
+              <s class="price-old">{{ labelOf(cur).old }}</s>
+              <b class="price">{{ labelOf(cur).now }}</b>
+            </template>
+            <template v-else>{{ labelOf(cur).now }}</template>
+            <!-- 既能买断又能按月的，月价另起一行；只按月卖的上面已经是月价 -->
+            <div
+              v-if="priceOf(cur).original > 0 && priceOf(cur).monthly > 0"
+              class="hint"
+            >
+              {{ $t('按月') }}{{ $t('：') }}<template v-if="priceOf(cur).mine">
+                <s class="price-old">{{ fmtPrice(priceOf(cur).monthly) }}</s>
+                {{ fmtPrice(priceOf(cur).mine!.monthly) }}</template
+              ><template v-else>{{ fmtPrice(priceOf(cur).monthly) }}</template>
+              {{ $t('/ 月') }}
+            </div>
+            <div v-if="priceOf(cur).tiers.length" class="hint">
+              {{ tiersText(cur) }}
+            </div>
           </el-descriptions-item>
           <el-descriptions-item :label="$t('交付')">
             {{
@@ -255,12 +348,17 @@
     getMarketDetail,
     getMarketDoc,
     fmtPrice,
+    marketPrice,
+    priceLabel,
+    marketServiceNote,
     MARKET_STATUS,
     PLUGIN_KINDS,
     DELIVERY_LABEL,
+    TIER_NAMES,
     type MarketItem,
     type MarketDoc
   } from '@/api/smart/plugin-market';
+  import { discountText, isDiscount } from '@/api/smart/service';
 
   defineOptions({ name: 'SysPluginMarket' });
 
@@ -279,6 +377,19 @@
   const docSlug = ref('');
   const docContent = ref('');
   const docLoading = ref(false);
+
+  /** 本站授权归属账号的售后服务档位（没激活、没拿到是 null） */
+  const service = computed(() => data.value?.service ?? null);
+  /** 页面顶上那一条：tier 显示档位和折扣，expired 提示续费，none 不显示 */
+  const note = computed(() => marketServiceNote(service.value));
+  /** 一个插件的价格怎么显示：原价、我的折后价、三档各打几折 */
+  const priceOf = (p: MarketItem) => marketPrice(p, service.value);
+  const labelOf = (p: MarketItem) => priceLabel(priceOf(p));
+  /** 「标准版 8 折 · 企业版 7 折 · 定制版 6 折」 */
+  const tiersText = (p: MarketItem) =>
+    priceOf(p)
+      .tiers.map((x) => `${t(TIER_NAMES[x.tier])} ${discountText(x.bp)}`)
+      .join(' · ');
 
   const shown = computed(() => {
     const list = data.value?.list ?? [];
@@ -326,7 +437,8 @@
     // 列表接口不带详细介绍和文档目录（列表要轻），选中时才拉
     getMarketDetail(p.slug)
       .then((d) => {
-        if (d.data) cur.value = d.data;
+        // 详情里没带的字段（比如按档位算的折后价）沿用列表里的
+        if (d.data) cur.value = { ...p, ...d.data };
         docs.value = d.docs ?? [];
       })
       .catch((e: Error) => KitMessage.error(e.message));
@@ -474,6 +586,31 @@
   .price {
     font-weight: 600;
     color: var(--el-color-danger);
+  }
+
+  .price-box {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+
+  .price-old {
+    margin-right: 4px;
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+  }
+
+  .tier-note {
+    margin-bottom: 12px;
+  }
+
+  .price-note {
+    margin-top: 12px;
+  }
+
+  .card__tiers {
+    margin-top: 6px;
+    text-align: right;
   }
 
   .tabs {

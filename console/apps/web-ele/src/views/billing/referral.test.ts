@@ -153,6 +153,14 @@ describe('推广返佣', () => {
     expect(numsOf(el)).toEqual(['3', '¥42.50', '¥12.50', '¥30.00']);
   });
 
+  it('推广返佣关着（接口回 enabled=false、不给推广码）：说明没开放，不出推广码和链接', async () => {
+    summary = { ...summary, code: '', enabled: false };
+    const el = await mount();
+    expect(el.textContent).toContain('本站暂未开放推广返佣');
+    expect(el.querySelector('#rf-link')).toBeNull();
+    expect(el.textContent).not.toContain('专属推广码');
+  });
+
   it('没取到推广码时链接是空的，复制按钮点不了', async () => {
     summary = {};
     const el = await mount();

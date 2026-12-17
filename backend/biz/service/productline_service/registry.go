@@ -180,7 +180,7 @@ func AutoKind(code, name, provisioner string) string {
 // 固定业务线（域名、企业邮箱…）不是开通渠道，由各业务包往 pkg/productline 登记
 // （Register：是否可用、默认名称 / 排序，可选 Count / AdminCount / Icon / Kind）。
 // 这里只补两件事：已知固定线的默认图标与面板种类，和管理员在后台改过的名称 / 图标 / 排序 / 显示。
-// 业务包没编进来（社区版剔除）就不会有那一行，这里不用知道。
+// 业务包没编进来就不会有那一行，这里不用知道。
 
 // fixedKindOf 固定线的面板种类：登记时给了就用，否则与 key 相同（domain / mail）。
 func fixedKindOf(l productline.Line) string {

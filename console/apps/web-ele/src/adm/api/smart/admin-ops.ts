@@ -359,8 +359,13 @@ export interface DeployIssue {
   detail: string;
   /** 照着改就能好：要往站点配置里加的那一行 */
   fix: string;
-  /** 24 小时内命中次数 */
+  /** 24 小时内命中次数（缺表那条是缺几张表） */
   count: number;
+  /**
+   * 醒目程度：error 用红色（目前只有 db_missing_tables「数据库缺表：请先运行 smart migrate」，
+   * 后端启动时查出来的，建完表自己消失）；不给 = 黄色。
+   */
+  level?: 'error' | '';
 }
 
 export interface SetupStatus {

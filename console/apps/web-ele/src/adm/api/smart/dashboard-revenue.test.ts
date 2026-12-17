@@ -3,19 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 /**
  * 后台工作台「近 7 日收款 / 本月合计」（getAdminDashboard 的 revenueDays、revenueMonth）：
  *  - 以前只拿最近 200 笔成功支付在前端加，支付一多就少算；
- *  - 有经营报表的权限点（admin:reports:daily:get / admin:reports:summary:get，只在商业版）时，
+ *  - 有经营报表的权限点（admin:reports:daily:get / admin:reports:summary:get）时，
  *    走 /v1/admin/reports/daily?days=7 和 /v1/admin/reports/summary 的 month_income（后端按全部成功支付聚合）；
  *  - 没有这两个权限点、只有「支付记录-查看」的管理员照旧按最近 200 笔算——原来看得到的不能变成看不到；
- *    社区版没有报表接口，报表接口失败也退回老算法。
+ *    报表接口失败也退回老算法。
  * 请求层换成假的，按地址回数据。
  */
 const get = vi.hoisted(() => vi.fn());
 vi.mock('@/utils/request', () => ({ default: { get } }));
 vi.mock('@/utils/login-mode', () => ({ getLoginMode: () => 'admin' }));
-const env = vi.hoisted(() => ({ analytics: true }));
-vi.mock('#/console/edition', () => ({
-  editionHas: (f: string) => (f === 'analytics' ? env.analytics : true),
-}));
 
 const { getAdminDashboard } = await import('./index');
 
@@ -45,7 +41,6 @@ const reportsFail = { daily: false, summary: false };
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
-  env.analytics = true;
   reportsFail.daily = false;
   reportsFail.summary = false;
   get.mockReset();
@@ -115,14 +110,6 @@ describe('工作台的近 7 日收款、本月合计', () => {
     expect(asked('/v1/admin/reports/daily')).toHaveLength(0);
     expect(d.revenueMonth).toBe(12_345.67);
     expect(d.revenueDays.at(-1)!.amount).toBe(2000);
-  });
-
-  it('社区版（没有报表接口）：不去问，照旧算', async () => {
-    env.analytics = false;
-    const d = await getAdminDashboard(all);
-    expect(asked('/v1/admin/reports/daily')).toHaveLength(0);
-    expect(asked('/v1/admin/reports/summary')).toHaveLength(0);
-    expect(d.revenueMonth).toBe(2000);
   });
 
   it('报表接口失败：退回老算法，不是 0', async () => {

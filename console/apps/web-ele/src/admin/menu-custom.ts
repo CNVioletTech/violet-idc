@@ -3,7 +3,7 @@ import type { RouteRecordRaw } from 'vue-router';
 import { adminGroups, eachAdminPage, groupPath } from '#/admin/menu';
 import { NAV_260, pagesNow, sectionPath260, topPath260 } from '#/admin/nav-260';
 import { requestClient } from '#/api/request';
-import { editionHas } from '#/console/edition';
+import { moduleOn } from '#/console/edition';
 import { ROLE_ADMIN, SUPER_ADMIN } from '#/console/mode';
 import { IFrameView } from '#/layouts';
 
@@ -71,19 +71,14 @@ export interface AdminMenuNode {
 
 /**
  * 代码里的后台菜单树：菜单组 → 页面。
- * 这一版没有的功能（社区版里的商业版页面、域名邮箱整组）不进树。
+ * 站点关掉的模块（域名、邮箱整组，访问密钥、过户记录、数据迁移）不进树。
  */
 export function adminMenuTree(): AdminMenuNode[] {
   return adminGroups
-    .filter((g) => editionHas(g.line))
+    .filter((g) => moduleOn(g.line))
     .map((g) => ({
       children: g.pages
-        .filter(
-          (p) =>
-            !p.hide &&
-            editionHas(p.edition) &&
-            (!p.tabs || p.tabs.some((t) => editionHas(t.edition))),
-        )
+        .filter((p) => !p.hide && moduleOn(p.module))
         .map((p) => ({ path: p.path, title: p.title })),
       icon: g.icon,
       path: groupPath(g),

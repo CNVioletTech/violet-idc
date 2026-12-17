@@ -5,6 +5,7 @@
  */
 import request from '@/utils/request';
 import type { ApiResult } from '@/api';
+import type { ServiceInfo } from './service';
 
 export interface UpdateInfo {
   has_update: boolean;
@@ -17,26 +18,20 @@ export interface UpdateInfo {
   /** 当前版本太旧，不能直升——中间版本可能有必须依次执行的数据迁移 */
   blocked: boolean;
   published_at: string;
-  /** 给出的包是哪个构建：community / pro（老更新服务器不带） */
-  edition?: string;
-  /** 给的包和当前构建不同（社区版 → 商业版）。版本号相同也算有更新 */
-  switch_edition?: boolean;
-  /** 包名，如 smart-pro-2.5.0.0，只用于显示 */
+  /** 包名，如 smart-2.6.3.0，只用于显示 */
   package?: string;
   /** 安全补发：醒目提示，建议立即升级 */
   security?: boolean;
-  /** 社区通道的判定依据：商业版最新、社区可得的最高功能线、社区首发版本 */
-  community?: {
-    first_release?: string;
-    max_feature?: string;
-    pro_latest?: string;
-  } | null;
 }
 
 /**
- * 社区版被更新服务器拒绝时的结构化结果（info 为 null）。
- * community_license_required：还没激活免费社区授权码，不是故障；
- * domain_mismatch：授权绑定的域名和本站不一致。claim_url 由服务端给，不要写死
+ * 查更新被更新服务器拒绝时的结构化结果（info 为 null）。2.6.3.0 起在线更新要带有效授权，
+ * 免费的社区授权码就行。code 照《接口约定》3.2（3）的错误码总表：
+ *  - license_required：还没激活授权码，不是故障（community_license_required 是老叫法，一样处理）；
+ *  - license_invalid / license_revoked / license_expired：授权码不对、被吊销、过期；
+ *  - domain_mismatch / machine_mismatch：授权绑定的域名 / 机器和本站不一致；
+ *  - service_expired：这份授权挂的售后服务到期了，带 renew_url 和 service。
+ * claim_url、renew_url 都由服务端给，不要写死
  */
 export interface UpdateCheckError {
   code: string;
@@ -44,6 +39,10 @@ export interface UpdateCheckError {
   claim_url?: string;
   licensed_domain?: string;
   not_activated?: boolean;
+  /** 续费页（service_expired 时有） */
+  renew_url?: string;
+  /** 售后服务档位（service_expired 时有），只用来显示 */
+  service?: null | ServiceInfo;
 }
 
 export interface UpdateResult {
@@ -64,16 +63,11 @@ export interface UpdateProgress {
 export interface UpdateCheck {
   enabled: boolean;
   version: string;
-  /** 当前构建：community / pro */
-  edition?: string;
-  edition_label?: string;
-  /** 界面上显示的版本号（社区版「2.5.0.0 社区版」） */
+  /** 界面上显示的版本号 */
   version_label?: string;
   /** 当前程序的包名 */
   package?: string;
-  /** 这次更新会换构建时的提示（如「将切换到商业版…」）；空串表示不换 */
-  switch_notice?: string;
-  /** 社区版被更新服务器拒绝时才有 */
+  /** 被更新服务器拒绝时才有（没激活、授权不对、售后服务到期……） */
   error?: UpdateCheckError | null;
   channel?: string;
   message?: string;
@@ -144,15 +138,14 @@ export const getServerVersion = () =>
   ).then((d) => d.version || '');
 
 /**
- * 当前运行的是哪个程序：版本号加构建。社区版在线切到商业版时版本号可以不变，
- * 只看版本号就发现不了「已经换成新程序了」
+ * 当前运行的是哪个程序：版本号加包名。升级后靠它变没变判断新程序上线了没有
  */
 export const getServerBuild = () =>
-  unwrap<{ version?: string; edition?: string; package?: string }>(
+  unwrap<{ version?: string; package?: string }>(
     request.get<ApiResult<any>>('/v1/site/version')
   ).then((d) => ({
     version: d.version || '',
-    build: `${d.version || ''}|${d.package || d.edition || ''}`
+    build: `${d.version || ''}|${d.package || ''}`
   }));
 
 /** 更新通道的中文名。后端只认这两个值 */

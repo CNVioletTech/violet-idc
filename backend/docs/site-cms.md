@@ -51,6 +51,8 @@
 官网商品投影（热门推荐、核心产品、分类区、最新产品、活动页 `/api/v1/site/products?ids=`，运营按编号勾的也一样；
 白名单里的分类自己启用但上级停用的整组不展示）。口径同下单拦截（`product_service.CategoryHidden`），上级被删的按一级算，
 SQL 条件是 `repo.BuyerVisibleProductCond`。后台商品列表（代客下单选商品）不受影响；`GET /api/v1/products/:id` 商品详情照常返回（升降配要读）。
+商业版另外两处同样过滤：开放接口 `GET /api/open/v1/products`（和 `/api/v1/products` 同一个 handler）、下游魔方的 `GET /zjmf/api/v1/product`
+（按编号取详情照旧，已导入的商品不受影响）。
 `activities` 的 payload 多了 `ends_at`（倒计时）；`site_solutions` 多了 `advantages`、`product_ids` 两列
 （读取用 `to_jsonb(s)->'列名'`，库没迁移时得到空值而不是报错）。
 

@@ -112,7 +112,7 @@ describe('检查结果值不值得弹', () => {
   it.each([
     ['没配更新服务器', check({}, { enabled: false })],
     ['没有新版本', check({ has_update: false })],
-    ['社区版没激活（info 为空）', check({}, { info: null })],
+    ['没激活授权码、被更新服务器拒绝（info 为空）', check({}, { info: null })],
     ['版本过低不能直升', check({ blocked: true })],
     ['有人正在升级', check({}, { running: true })],
     [

@@ -32,8 +32,13 @@ export interface LineIcon {
 }
 
 export interface ProductLine {
-  /** 内置 / 自建线：至少一个开通渠道启用中；固定线：对应模块报告可用 */
+  /** 内置 / 自建线：至少一个开通渠道启用中；固定线：对应模块报告能卖 */
   available: boolean;
+  /**
+   * 仅固定线：不能卖、但客户中心入口要留着（收费的注册商 / 邮箱服务商授权停了，已有域名、邮箱照常续费、改解析，
+   * 主人 Q84）。菜单、「我的域名 / 邮箱」看 available || entry（lineOn），新购入口只看 available（lineSellable）
+   */
+  entry?: boolean;
   /** 仅固定线：业务自己的细节（域名的在售后缀数、能力开关等） */
   detail?: Record<string, unknown>;
   icon: LineIcon;

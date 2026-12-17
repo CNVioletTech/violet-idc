@@ -47,8 +47,7 @@ vi.mock('@vben/stores', () => ({
 }));
 vi.mock('#/console/edition', () => ({
   edition: {
-    edition: 'pro',
-    packageName: 'smart-pro-2.5.0.2',
+    packageName: 'smart-2.5.0.2',
     version: '2.5.0.2',
     versionLabel: '',
   },
@@ -94,11 +93,10 @@ const { default: UpdatePage } = await import('./index.vue');
 const release = (over = {}) => ({
   blocked: false,
   channel: 'stable',
-  edition: 'pro',
   has_update: true,
   min_version: '',
   notes: PRO,
-  package: 'smart-pro-2.5.0.3',
+  package: 'smart-2.5.0.3',
   published_at: '2026-12-04 10:03:42',
   security: false,
   sha256: 'a'.repeat(64),
@@ -108,13 +106,11 @@ const release = (over = {}) => ({
 });
 const check = (info: any = release(), over = {}) => ({
   channel: 'stable',
-  edition: 'pro',
   enabled: true,
   info,
   last: { at: '', backup: '', message: '', ok: false, version: '' },
   latest: info,
   running: false,
-  switch_notice: '',
   version: '2.5.0.2',
   version_label: '2.5.0.2',
   ...over,
@@ -288,7 +284,7 @@ describe('从「新版本发布」弹窗点进来', () => {
   });
 });
 
-describe('检查更新失败（商业版连不上更新 / 授权服务器时后端直接报错）', () => {
+describe('检查更新失败（连不上更新 / 授权服务器时后端直接报错）', () => {
   const lastOk = {
     at: '2026-12-10 21:00:00',
     backup: '/opt/smart/smart.bak-2.5.0.1',
@@ -418,5 +414,142 @@ describe('回滚（上次升级卡片里）', () => {
     expect(box.querySelector('.el-message-box__message')!.textContent).toBe(
       reason,
     );
+  });
+});
+
+describe('被更新服务器拒绝：2.6.3.0 起在线更新要带有效授权（接口约定 3.2 的错误码）', () => {
+  const rejected = (error: Record<string, unknown>) =>
+    check(null, { error, latest: null });
+  const link = (el: Element, label: string) =>
+    [...el.querySelectorAll<HTMLAnchorElement>('.up-reject a')].find(
+      (a) => a.textContent!.trim() === label,
+    );
+  const SERVICE = {
+    can_buy_plugin: false,
+    can_update: false,
+    license_service: 'expired',
+    official_discount_bp: 10_000,
+    renew_url: 'https://auth.example.com/user/service',
+    sites_max: 0,
+    sites_used: 0,
+    tier: 'community',
+    tier_name: '社区版',
+    // 2026-11-30（本地时间）
+    until: Math.floor(new Date(2026, 10, 30, 12).getTime() / 1000),
+  };
+
+  it('license_required（没激活）：不是故障，说清免费的社区授权码就行，给「去领免费授权码」和「去系统授权」', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({
+        claim_url: 'https://auth.example.com/community',
+        code: 'license_required',
+        message: '在线更新需要授权码',
+        not_activated: true,
+      }),
+    );
+    const el = await open();
+    const card = el.querySelector('.up-reject')!;
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain(
+      '在线更新需要授权码，免费的社区授权码就行',
+    );
+    expect(card.textContent).toContain('不是故障');
+    expect(card.textContent).toContain('不领授权也能使用全部功能');
+    expect(link(el, '去领免费授权码')!.getAttribute('href')).toBe(
+      'https://auth.example.com/community',
+    );
+    expect(card.textContent).toContain('去系统授权');
+    // 不出现两版的说法，也不当成「检查更新失败」
+    expect(el.textContent).not.toMatch(/社区版|商业版/);
+    expect(el.textContent).not.toContain('检查更新失败');
+    expect(el.textContent).not.toContain('已是最新版本');
+  });
+
+  it('老叫法 community_license_required（更新服务器没升级完）：当 license_required 处理', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({
+        claim_url: 'https://auth.example.com/community',
+        code: 'community_license_required',
+        message: 'x',
+      }),
+    );
+    const el = await open();
+    expect(el.querySelector('.up-reject')!.textContent).toContain(
+      '在线更新需要授权码，免费的社区授权码就行',
+    );
+    expect(link(el, '去领免费授权码')).toBeDefined();
+  });
+
+  it('service_expired（售后服务到期）：说清不能在线更新、不能新买插件、网站和已买插件照常用，给「去续费」', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({
+        claim_url: 'https://auth.example.com/community',
+        code: 'service_expired',
+        message: '售后服务已到期',
+        renew_url: 'https://auth.example.com/user/service?renew=1',
+        service: SERVICE,
+      }),
+    );
+    const el = await open();
+    const card = el.querySelector('.up-reject')!;
+    expect(card.textContent).toContain('售后服务已到期');
+    expect(card.textContent).toContain(
+      '售后服务已于 2026-11-30 到期：不能在线更新、不能新买插件；网站和已买插件照常使用。',
+    );
+    expect(card.textContent).toContain('续费后自动恢复，不用重新激活。');
+    expect(card.textContent).not.toContain('不是故障');
+    // 续费地址用错误里直接给的；这时候不给「去领免费授权码」
+    expect(link(el, '去续费')!.getAttribute('href')).toBe(
+      'https://auth.example.com/user/service?renew=1',
+    );
+    expect(link(el, '去领免费授权码')).toBeUndefined();
+  });
+
+  it('service_expired 没单独给 renew_url：用 service 里的；连 service 都没有就只剩「去系统授权」', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({ code: 'service_expired', message: 'x', service: SERVICE }),
+    );
+    let el = await open();
+    expect(link(el, '去续费')!.getAttribute('href')).toBe(
+      'https://auth.example.com/user/service',
+    );
+    unmount?.();
+    api.check.mockImplementation(async () =>
+      rejected({ code: 'service_expired', message: 'x' }),
+    );
+    el = await open();
+    const card = el.querySelector('.up-reject')!;
+    expect(card.textContent).toContain(
+      '售后服务已到期：不能在线更新、不能新买插件；网站和已买插件照常使用。',
+    );
+    expect(link(el, '去续费')).toBeUndefined();
+    expect(card.textContent).toContain('去系统授权');
+  });
+
+  it('domain_mismatch：写出授权绑定的域名，给「去换绑授权」', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({
+        claim_url: 'https://auth.example.com/community',
+        code: 'domain_mismatch',
+        licensed_domain: 'old.example.com',
+        message: 'x',
+      }),
+    );
+    const el = await open();
+    expect(el.querySelector('.up-reject')!.textContent).toContain(
+      '授权绑定的是 old.example.com',
+    );
+    expect(link(el, '去换绑授权')).toBeDefined();
+  });
+
+  it('别的错误码（被吊销、过期、机器不符）：通用说法，带上更新服务器的说明', async () => {
+    api.check.mockImplementation(async () =>
+      rejected({ code: 'license_revoked', message: '授权已被吊销' }),
+    );
+    const el = await open();
+    const card = el.querySelector('.up-reject')!;
+    expect(card.textContent).toContain('授权不可用，在线更新已关闭');
+    expect(card.textContent).toContain('网站功能照常使用');
+    expect(card.textContent).toContain('更新服务器的说明：授权已被吊销');
   });
 });

@@ -3,7 +3,7 @@ import { call, DeliveryError } from '#/api/admin-delivery';
 /**
  * 商品管理 2.6.0.0 新加的后台接口（需求表 #13–#16）：删除前看有没有人在用、已删除商品的列表和恢复、
  * 批量删除 / 批量上下架、按上游来源筛选。照后端《商品管理前端对接说明》（后端仓库 docs/product-frontend-api.md）写，
- * 字段名与后端一致；两个版本都有这些接口（批量导入的批次只有商业版会有数据，社区版里恒为空）。
+ * 字段名与后端一致。
  *
  * 「在用」的口径（后端统一算）：这个商品下没有终止、也没有被删除的实例——待开通、运行中、已暂停、已过期未释放。
  *
@@ -30,7 +30,7 @@ export const PRODUCT_PERMS = {
 export interface ProductUsage {
   /** 开通参数里的接入点 id，没填是 0 */
   endpoint_id?: number;
-  /** 批量导入的批次号，不是批量导入建的是空串（社区版恒为空串） */
+  /** 批量导入的批次号，不是批量导入建的是空串 */
   import_batch?: string;
   /** 在用台数 */
   in_use_count?: number;
@@ -48,7 +48,7 @@ export interface UpstreamBatch {
 
 /** 一个上游来源：对接平台 + 接入点 */
 export interface UpstreamSource {
-  /** 这个来源下批量导入过的批次，按时间倒序；社区版恒为空 */
+  /** 这个来源下批量导入过的批次，按时间倒序 */
   batches: UpstreamBatch[];
   /** 0 = 插件的全局配置 / 没填接入点 */
   endpoint_id: number;

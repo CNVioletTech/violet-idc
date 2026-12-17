@@ -109,7 +109,8 @@ func ManualPaymentMethod(name string) bool {
 	return name == "offline" || name == "usdt"
 }
 
-// OnlinePaymentEnabled 站点是否至少启用了一个在线收款网关（支付宝/微信/易支付…）。
+// OnlinePaymentEnabled 站点现在是否至少有一个能用的在线收款网关（支付宝/微信/易支付…；
+// 授权停用的收费支付插件不算——只剩它时对公转账会自动兜底，站点不会没有收款口子）。
 func OnlinePaymentEnabled() bool {
 	if PluginManager == nil {
 		return false
@@ -130,7 +131,8 @@ func OfflineFallback() bool {
 	return PluginManager != nil && !OnlinePaymentEnabled()
 }
 
-// PaymentPluginFor 取指定支付方式对应的、已启用的 payment 插件（含兜底的对公转账）。
+// PaymentPluginFor 取指定支付方式对应的、**现在能发起新支付**的 payment 插件（含兜底的对公转账）。
+// 收费支付插件（微信支付、USDT…）授权不可用时取不到：结账页不列它、不能新发起支付。
 // （放这里是因为 globals 持有 PluginManager；纯类型断言，无 DB 依赖。）
 func PaymentPluginFor(method string) (plugin.PaymentPlugin, bool) {
 	if PluginManager == nil {
@@ -139,6 +141,25 @@ func PaymentPluginFor(method string) (plugin.PaymentPlugin, bool) {
 	if !PluginManager.IsEnabled(method) && !(method == "offline" && OfflineFallback()) {
 		return nil, false
 	}
+	return paymentPlugin(method)
+}
+
+// PaymentPluginForSettle 给「收尾」用的 payment 插件：支付回调、主动查单、退款、人工确认到账。
+//
+// 和 PaymentPluginFor 的唯一区别是**不看授权**，只看库里的启用开关：收费支付插件因为授权停用以后，
+// 停用之前已经发起的支付单照常入账、照常能退（钱已经付了，不能丢单；接口约定 4.2 第 3 条）。
+// 管理员自己把插件关掉的，这里和以前一样取不到。
+func PaymentPluginForSettle(method string) (plugin.PaymentPlugin, bool) {
+	if PluginManager == nil {
+		return nil, false
+	}
+	if !PluginManager.SwitchedOn(method) && !(method == "offline" && OfflineFallback()) {
+		return nil, false
+	}
+	return paymentPlugin(method)
+}
+
+func paymentPlugin(method string) (plugin.PaymentPlugin, bool) {
 	p, ok := plugin.Get(method)
 	if !ok {
 		return nil, false
@@ -149,7 +170,7 @@ func PaymentPluginFor(method string) (plugin.PaymentPlugin, bool) {
 
 // ProvisionerPluginFor 取指定名称的、已启用的 provisioner 插件。
 func ProvisionerPluginFor(name string) (plugin.ProvisionerPlugin, bool) {
-	pp, err := provisionerFor(name)
+	pp, err := provisionerFor(name, false)
 	return pp, err == nil
 }
 
@@ -162,9 +183,37 @@ func unavailable(format string, args ...any) error {
 	return fmt.Errorf("%w：%s", ErrProvisionerUnavailable, fmt.Sprintf(format, args...))
 }
 
-func provisionerFor(name string) (plugin.ProvisionerPlugin, error) {
-	if PluginManager == nil || !PluginManager.IsEnabled(name) {
-		return nil, unavailable("开通插件「%s」未启用", name)
+// 开通插件的授权闸门（主人 12-14 定 Q71，照支付插件「只挡新发起、回调退款照常」的做法）：
+//
+//   - **新开通**（provisionRemote 调 Provision、商品从上游导入 / 同步）问 ProvisionerForEndpoint：
+//     收费的开通插件授权不可用时取不到，新订单的开通任务失败重试、用尽转待人工，授权恢复后自动重排；
+//   - **已经开出来的实例**（开关机、重装、救援 / 快照 / 控制台这些面板操作、续费同步、暂停 / 解除暂停 /
+//     退订这些到期处理、变配、查状态、拉信息、指标采集、接入点探测）问 ProvisionerForExisting：
+//     只看库里的启用开关，不看授权——客户的机器已经在跑、钱已经收了，授权断了也得能管、能停、能续。
+//
+// 管理员自己把插件关掉的，两边都取不到（和以前一样）。免费的开通插件两边没有区别。
+//
+// existing=true 只看开关；false 看开关 + 授权。
+func provisionerOn(name string, existing bool) bool {
+	if PluginManager == nil {
+		return false
+	}
+	if existing {
+		return PluginManager.SwitchedOn(name)
+	}
+	return PluginManager.IsEnabled(name)
+}
+
+func provisionerOffReason(name string) string {
+	if PluginManager == nil {
+		return "未启用"
+	}
+	return PluginManager.OffReason(name)
+}
+
+func provisionerFor(name string, existing bool) (plugin.ProvisionerPlugin, error) {
+	if !provisionerOn(name, existing) {
+		return nil, unavailable("开通插件「%s」%s", name, provisionerOffReason(name))
 	}
 	p, ok := plugin.Get(name)
 	if !ok {
@@ -193,9 +242,9 @@ func InvalidateEndpointCache(endpointID int64) {
 	endpointPluginCache.Delete(endpointID)
 }
 
-// ProvisionerPluginForEndpoint 取绑定了指定接入点配置的 provisioner 插件实例。
-// endpointID<=0 回退全局配置（兼容旧行为）。要求：基础插件已启用（总开关）、
-// 接入点存在且启用且插件名匹配、插件实现 Configurable。
+// ProvisionerPluginForEndpoint 取绑定了指定接入点配置的 provisioner 插件实例，**给新开通用**（带授权闸门）。
+// endpointID<=0 回退全局配置（兼容旧行为）。要求：基础插件已启用（总开关）且收费的有授权、
+// 接入点存在且启用且插件名匹配、插件实现 Configurable。已开通实例上的操作用 ProvisionerPluginForExisting。
 func ProvisionerPluginForEndpoint(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, bool) {
 	pp, err := ProvisionerForEndpoint(ctx, name, endpointID)
 	return pp, err == nil
@@ -204,11 +253,27 @@ func ProvisionerPluginForEndpoint(ctx context.Context, name string, endpointID i
 // ProvisionerForEndpoint 同 ProvisionerPluginForEndpoint（判断条件逐条相同），取不到时返回原因。
 // 渠道配置层面的原因都包着 ErrProvisionerUnavailable；读库失败是另一种错误（暂时性的）。
 func ProvisionerForEndpoint(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, error) {
+	return provisionerForEndpoint(ctx, name, endpointID, false)
+}
+
+// ProvisionerPluginForExisting 给**已经开出来的实例**用的 provisioner 插件实例：和 ProvisionerPluginForEndpoint
+// 的唯一区别是不看授权，只看库里的启用开关（Q71，见 provisionerOn）。
+func ProvisionerPluginForExisting(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, bool) {
+	pp, err := ProvisionerForExisting(ctx, name, endpointID)
+	return pp, err == nil
+}
+
+// ProvisionerForExisting 同 ProvisionerPluginForExisting，取不到时返回原因（错误的包法同 ProvisionerForEndpoint）。
+func ProvisionerForExisting(ctx context.Context, name string, endpointID int64) (plugin.ProvisionerPlugin, error) {
+	return provisionerForEndpoint(ctx, name, endpointID, true)
+}
+
+func provisionerForEndpoint(ctx context.Context, name string, endpointID int64, existing bool) (plugin.ProvisionerPlugin, error) {
 	if endpointID <= 0 {
-		return provisionerFor(name)
+		return provisionerFor(name, existing)
 	}
-	if PluginManager == nil || !PluginManager.IsEnabled(name) {
-		return nil, unavailable("开通插件「%s」未启用", name)
+	if !provisionerOn(name, existing) {
+		return nil, unavailable("开通插件「%s」%s", name, provisionerOffReason(name))
 	}
 	if DB == nil || DB.Pool == nil {
 		return nil, errors.New("数据库未就绪，读不到接入点")

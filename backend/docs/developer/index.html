@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>紫薇 IDC 业务管理系统开发者文档</title>
-<meta name="description" content="紫薇 IDC 业务管理系统社区版开发者文档：主题与官网可用的公开接口、HTTP 开通驱动、进程外插件与 WASM 插件开发契约、错误码与枚举参考。">
+<title>紫薇 IDC 业务管理系统开放接口</title>
+<meta name="description" content="紫薇 IDC 业务管理系统面向第三方开发者的 HTTP 接口文档：HMAC 签名鉴权、开放供货接口、代理商自助接口、主题可用的公开接口、事件回调与错误码。">
 <style>
 @font-face{font-family:"Inter";font-style:normal;font-weight:400 800;font-display:swap;src:url("/site/inter-latin.woff2") format("woff2");
   unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -179,13 +179,54 @@ pre{border-radius:10px;background:#060a1c}
 <body>
 <div class="layout">
 <aside class="sidebar" id="sidebar">
-  <div class="brand"><div class="brand-mark">VI</div><div><div class="brand-name">紫薇 IDC</div><div class="brand-sub">开发者文档 · 社区版</div></div></div>
+  <div class="brand"><div class="brand-mark">VI</div><div><div class="brand-name">紫薇 IDC</div><div class="brand-sub">开放接口文档 · v2026.09</div></div></div>
   <input class="nav-search" id="nav-search" type="search" placeholder="搜索接口或路径…" aria-label="搜索接口">
   <nav class="nav" id="nav">
     <div class="nav-group"><div class="nav-group-title">开始</div>
       <a href="#overview">概述与约定</a>
+      <a href="#auth">鉴权：HMAC 签名</a>
+      <a href="#security">安全边界</a>
+      <a href="api/">接口参考（OpenAPI）↗</a>
+      <a href="openapi/open-api.yaml" download="smart-open-api.yaml">下载 OpenAPI 规范 ↓</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">开放供货接口 /api/open/v1</div>
+      <a href="#ep-products-list"><span class="m m-get">GET</span>商品列表</a>
+      <a href="#ep-products-get"><span class="m m-get">GET</span>商品详情</a>
+      <a href="#ep-products-images"><span class="m m-get">GET</span>可选镜像</a>
+      <a href="#ep-pricing-calculate"><span class="m m-post">POST</span>价格试算</a>
+      <a href="#ep-orders-create"><span class="m m-post">POST</span>创建订单</a>
+      <a href="#ep-orders-pay"><span class="m m-post">POST</span>支付订单</a>
+      <a href="#ep-orders-list"><span class="m m-get">GET</span>订单列表</a>
+      <a href="#ep-orders-get"><span class="m m-get">GET</span>订单详情</a>
+      <a href="#ep-instances-list"><span class="m m-get">GET</span>实例列表</a>
+      <a href="#ep-instances-get"><span class="m m-get">GET</span>实例详情</a>
+      <a href="#ep-instances-renew"><span class="m m-post">POST</span>续费</a>
+      <a href="#ep-instances-upgrade"><span class="m m-post">POST</span>升配</a>
+      <a href="#ep-instances-delete"><span class="m m-del">DEL</span>退订</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">代理商自助 /api/v1/reseller</div>
+      <a href="#ep-auth-login"><span class="m m-post">POST</span>登录与令牌</a>
+      <a href="#ep-reseller-apply"><span class="m m-post">POST</span>申请代理</a>
+      <a href="#ep-reseller-my"><span class="m m-get">GET</span>我的代理状态</a>
+      <a href="#ep-reseller-keys-create"><span class="m m-post">POST</span>创建密钥</a>
+      <a href="#ep-reseller-keys-list"><span class="m m-get">GET</span>密钥列表</a>
+      <a href="#ep-reseller-keys-delete"><span class="m m-del">DEL</span>删除密钥</a>
+      <a href="#ep-reseller-controls"><span class="m m-put">PUT</span>密钥风控设置</a>
+      <a href="#ep-reseller-logs"><span class="m m-get">GET</span>调用记录</a>
+      <a href="#ep-reseller-rotate"><span class="m m-post">POST</span>重置 secret</a>
+      <a href="#ep-reseller-zjmf"><span class="m m-get">GET</span>魔方对接信息</a>
+      <a href="#ep-reseller-webhooks-create"><span class="m m-post">POST</span>新增回调地址</a>
+      <a href="#ep-reseller-webhooks-list"><span class="m m-get">GET</span>回调地址列表</a>
+      <a href="#ep-reseller-webhooks-delete"><span class="m m-del">DEL</span>删除回调地址</a>
+      <a href="#ep-reseller-deliveries"><span class="m m-get">GET</span>投递记录</a>
+    </div>
+    <div class="nav-group"><div class="nav-group-title">平台只读接口 /api/open/v1</div>
+      <a href="#platform">平台只读 Key 与口径</a>
+      <a href="#ep-channel-codes"><span class="m m-get">GET</span>渠道码列表</a>
+      <a href="#ep-channel-stats"><span class="m m-get">GET</span>渠道统计</a>
     </div>
     <div class="nav-group"><div class="nav-group-title">集成</div>
+      <a href="#webhooks">事件回调（Webhook）</a>
       <a href="#public">公开接口（主题可用）</a>
       <a href="#plugins">插件开发接口面</a>
       <a href="#ext-plugins" style="padding-left:1.6em">进程外插件（任意语言）</a>
@@ -201,21 +242,22 @@ pre{border-radius:10px;background:#060a1c}
 <button class="menu-btn" id="menu-btn" aria-controls="sidebar" aria-expanded="false">☰ 目录</button>
 <section id="overview">
 <div class="eyebrow">紫薇 IDC 业务管理系统 · 开发者文档</div>
-<h1>开发者文档</h1>
-<p class="lede">面向在紫薇 IDC 业务管理系统社区版之上做二次开发的开发者：制作官网/商城主题、接入自有资源池（HTTP 开通驱动），以及编写支付、通知、验证码等进程外或 WASM 插件。本文档只收录<b>允许对外暴露</b>的接口面与插件契约；管理后台接口与内部接口不在其中，也不应被第三方代码调用。</p>
-<div class="meta-row"><span>适用版本 <b>社区版</b></span><span>公开接口前缀 <b><code>/api/v1</code></b></span><span>响应格式 <b>JSON</b></span><span>字符编码 <b>UTF-8</b></span></div>
+<h1>开放接口文档</h1>
+<p class="lede">面向在紫薇 IDC 业务管理系统之上做二次开发的第三方开发者：接入分销供货、编写插件、制作官网/商城主题，或把自己的业务系统与平台打通。本文档只收录<b>允许对外暴露</b>的接口面；管理后台接口与内部接口不在其中，也不应被第三方代码调用。</p>
+<div class="meta-row"><span>文档版本 <b>2026-09-03</b></span><span>接口前缀 <b><code>/api/open/v1</code></b></span><span>响应格式 <b>JSON</b></span><span>字符编码 <b>UTF-8</b></span></div>
 
-<h2>两类扩展面</h2>
-<p>社区版面向开发者的扩展面分为两类：面向浏览器的匿名公开接口，以及面向服务端的插件开发接口面。先认清自己属于哪一类，再看对应章节。</p>
+<h2>三类访问面</h2>
+<p>平台按「谁在调、代表谁、能做什么」把接口分成三层。先认清自己属于哪一层，再看对应章节。</p>
 <div class="grid2">
-  <div class="tier"><h4>① 匿名公开接口</h4><div class="who">主题 / 官网前端 · 无需任何凭据</div><ul><li>商品目录、分类、促销、站点内容、服务状态页</li><li>只读，可以直接在浏览器里调用（匿名报价除外）</li><li>不返回任何价格以外的商业数据，也不返回租户数据</li></ul><p><a href="#public">→ 公开接口</a></p></div>
-  <div class="tier"><h4>② 插件开发接口面</h4><div class="who">资源池 / 支付 / 通知 / 验证码扩展</div><ul><li>支持进程内 Go 插件、HTTP 开通驱动、进程外 HTTP 插件（任意语言）与 WASM 插件（客户零部署）</li><li>HTTP 开通驱动与进程外插件由平台带 HMAC-SHA256 签名出站调用</li><li>支持本地 <code>smart plugin-check</code> 一键自检</li></ul><p><a href="#plugins">→ 插件开发</a> · <a href="#ext-plugins">→ 进程外插件</a> · <a href="#wasm-plugins">→ WASM 插件</a></p></div>
+  <div class="tier"><h4>① 匿名公开接口</h4><div class="who">主题 / 官网前端 · 无需任何凭据</div><ul><li>商品目录、分类、促销、站点内容、服务状态页</li><li>只读，可以直接在浏览器里调用</li><li>不返回任何价格以外的商业数据，也不返回租户数据</li></ul><p><a href="#public">→ 公开接口</a></p></div>
+  <div class="tier"><h4>② 开放供货接口（HMAC 签名）</h4><div class="who">代理商的服务器 · <code>X-Api-Key</code> + 签名</div><ul><li>以代理商租户身份选品、算价、下单、付款、管理实例</li><li>服务器到服务器调用；<b>禁止</b>在浏览器、App、主题里使用</li><li>每把密钥可设频率、商品白名单、单笔与单日额度</li></ul><p><a href="#auth">→ 鉴权</a> · <a href="#products">→ 接口</a></p></div>
+  <div class="tier"><h4>③ 用户自助接口（JWT）</h4><div class="who">代理商本人登录后 · <code>Authorization: Bearer</code></div><ul><li>申请代理、创建/停用密钥、配置回调、自查调用记录</li><li>是控制台「代理商中心」用的同一组接口</li><li>需要租户 owner / admin 角色才能写</li></ul><p><a href="#reseller">→ 代理商自助</a></p></div>
 </div>
-<div class="callout danger"><span class="t">不对外的接口面</span><p>以下前缀属于平台内部或管理后台，<b>不在本文档范围内，也不应出现在任何第三方代码里</b>：<code>/api/v1/admin/*</code>（管理端）、<code>/api/internal/*</code>（服务间用量上报）、<code>/api/v1/setup</code> / <code>updater</code> / <code>data-transfer</code>（安装、升级、数据导入导出）、<code>/api/v1/admin/ws</code>（管理端 WebSocket）。它们受管理员 JWT 保护，普通用户令牌无法调用。</p></div>
+<div class="callout danger"><span class="t">不对外的接口面</span><p>以下前缀属于平台内部或管理后台，<b>不在本文档范围内，也不应出现在任何第三方代码里</b>：<code>/api/v1/admin/*</code>（管理端）、<code>/api/internal/*</code>（服务间用量上报）、<code>/api/v1/setup</code> / <code>updater</code> / <code>data-transfer</code>（安装、升级、迁移）、<code>/api/v1/admin/ws</code>（管理端 WebSocket）。它们受管理员 JWT 保护，密钥或用户令牌无法调用。</p></div>
 
 <h2>基本约定</h2>
 <h3>基础地址</h3>
-<p>以下文档中的路径都相对于你的部署域名，例如 <code>https://cloud.example.com</code>。生产环境必须使用 HTTPS，避免请求内容被明文窃听；HTTP 开通驱动与进程外插件的服务地址同样要求使用 <code>https://</code>（与主程序同机的 127.0.0.1 / localhost 除外）。</p>
+<p>以下文档中的路径都相对于你的部署域名，例如 <code>https://cloud.example.com</code>。生产环境必须使用 HTTPS：签名只保证请求没有被篡改，不保证请求内容不被窃听。</p>
 
 <h3>响应包装</h3>
 <p>除鉴权失败外，所有接口都返回 HTTP 200，业务成败看响应体：</p>
@@ -226,23 +268,950 @@ pre{border-radius:10px;background:#060a1c}
   "data": { }
 }</pre></div>
 <div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
-<tr><td class="f">code</td><td class="t">int</td><td>业务码。<b>成功时是各模块自己的成功码</b>（商品 60100、计价 60300、实例 60500、订单 60700…），不是 0。</td></tr>
+<tr><td class="f">code</td><td class="t">int</td><td>业务码。<b>成功时是各模块自己的成功码</b>（商品 60100、计价 60300、实例 60500、订单 60700、代理 66400…），不是 0。</td></tr>
 <tr><td class="f">success</td><td class="t">bool</td><td><b>判断成败请只看这个字段。</b> 为 true 即业务成功。</td></tr>
 <tr><td class="f">message</td><td class="t">string</td><td>人类可读的文案，随 <code>?lang=en</code> 或 <code>Accept-Language</code> 切换中英文。为空时省略。</td></tr>
 <tr><td class="f">data</td><td class="t">any</td><td>业务数据。为空时省略。列表接口固定为 <code>{"list": [...], "count": n}</code>。</td></tr>
 </tbody></table></div>
-<p>只有两种情况 HTTP 状态码不是 200：登录态或令牌校验失败返回 <b>401</b>，触发频率限制返回 <b>429</b>。这两种响应体同样是 <code>{code, success:false, message}</code>。</p>
+<p>只有两种情况 HTTP 状态码不是 200：签名/密钥/令牌校验失败返回 <b>401</b>，触发频率限制返回 <b>429</b>。这两种响应体同样是 <code>{code, success:false, message}</code>。</p>
 
 <h3>分页</h3>
 <p>列表接口通过查询参数 <code>page</code>（从 1 起）与 <code>limit</code> 分页；省略时服务端按 <code>page=1&amp;limit=20</code> 处理，<code>limit</code> 上限 500。响应中 <code>count</code> 是过滤后的总条数。</p>
+<div class="callout"><span class="t">分页与签名</span><p>省略 <code>page</code>/<code>limit</code> 时服务端会在内部补默认值，但<b>签名串用的是你实际发出的原始查询串</b>。发什么签什么即可，不必把默认值也签进去。</p></div>
 
 <h3>金额与时间</h3>
 <ul>
 <li>金额一律是<b>两位小数的字符串</b>，如 <code>"199.00"</code>，请用 decimal 类型处理，不要用浮点数。</li>
-<li>时间字段一律是 <code>YYYY-MM-DD HH:MM:SS</code>（服务器时区）。</li>
+<li>时间字段大多是 <code>YYYY-MM-DD HH:MM:SS</code>（服务器时区）；Webhook 中的 <code>expires_at</code>/<code>occurred_at</code> 为 RFC 3339。文档中逐字段标明。</li>
 <li>ID 一律是 64 位整数。JavaScript 侧请注意 <code>Number.MAX_SAFE_INTEGER</code>，必要时按字符串处理。</li>
 </ul>
 
+<h3>典型流程</h3>
+<div class="flow">
+<span class="n">1</span><span>代理商在控制台「代理商中心」申请并通过审核，创建 API 密钥，拿到 <code>key_id</code> 与只展示一次的 <code>secret</code>。</span>
+<span class="n">2</span><span><a href="#ep-products-list">GET /products</a> 选品 → <a href="#ep-products-get">GET /products/:id</a> 取规格模板和计价方案 → 云主机类再取 <a href="#ep-products-images">镜像列表</a>。</span>
+<span class="n">3</span><span><a href="#ep-pricing-calculate">POST /pricing/calculate</a> 试算，拿到含代理折扣的 <code>final_price</code>，在此基础上向你的客户报价。</span>
+<span class="n">4</span><span>你的客户付款后：<a href="#ep-orders-create">POST /orders</a> 下单 → <a href="#ep-orders-pay">POST /orders/:id/pay</a> 余额支付。支付成功即自动开通。</span>
+<span class="n">5</span><span>配置 <a href="#webhooks">事件回调</a>，开通完成时平台主动通知；或轮询 <a href="#ep-instances-get">GET /instances/:id</a>，拿到 <code>identifier</code> 即为接入信息。</span>
+<span class="n">6</span><span>存续期内按需 <a href="#ep-instances-renew">续费</a>、<a href="#ep-instances-upgrade">升配</a>、<a href="#ep-instances-delete">退订</a>；续费与差价升配都会生成新订单，需再付一次。</span>
+</div>
+</section>
+<section id="auth">
+<h2>鉴权：HMAC-SHA256 签名</h2>
+<p>开放供货接口（<code>/api/open/v1/*</code>）不使用登录态，每个请求独立签名。签名同时覆盖时间戳、随机数、方法、路径、查询串和请求体，任何一处被改动都会导致 401。</p>
+
+<h3>请求头</h3>
+<div class="tbl"><table><thead><tr><th>Header</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">X-Api-Key</td><td class="req">必填</td><td>密钥的 <code>key_id</code>，形如 <code>ak_</code> + 24 位十六进制。</td></tr>
+<tr><td class="f">X-Timestamp</td><td class="req">必填</td><td>Unix 秒。与服务器时间相差超过 ±300 秒的请求被拒绝，请保证服务器 NTP 对时。</td></tr>
+<tr><td class="f">X-Nonce</td><td class="req">必填</td><td>调用方生成的随机串，<b>16 到 64 字节</b>，同一密钥下 10 分钟内不得重复。推荐用 UUID v4 的 32 位十六进制。</td></tr>
+<tr><td class="f">X-Api-Sign</td><td class="req">必填</td><td>签名，小写十六进制，算法见下。</td></tr>
+<tr><td class="f">Content-Type</td><td class="opt">POST 时</td><td><code>application/json</code>。</td></tr>
+</tbody></table></div>
+
+<h3>签名算法</h3>
+<div class="code"><span class="lang">formula</span><pre>sign = hex( HMAC-SHA256( secret, timestamp + nonce + METHOD + path + query + body ) )</pre></div>
+<div class="tbl"><table><thead><tr><th>片段</th><th>取值</th><th>示例</th></tr></thead><tbody>
+<tr><td class="f">timestamp</td><td>与 <code>X-Timestamp</code> 逐字节一致的字符串</td><td class="t">1756876800</td></tr>
+<tr><td class="f">nonce</td><td>与 <code>X-Nonce</code> 逐字节一致的字符串</td><td class="t">3f9c…e1a0</td></tr>
+<tr><td class="f">METHOD</td><td>大写 HTTP 方法</td><td class="t">GET / POST / DELETE</td></tr>
+<tr><td class="f">path</td><td>不含查询串的完整路径</td><td class="t">/api/open/v1/products</td></tr>
+<tr><td class="f">query</td><td><b>原始查询串，不含 <code>?</code></b>；没有参数时为空串。必须与实际发出的 URL 逐字节一致（参数顺序、URL 编码都算数），服务端不做任何归一化</td><td class="t">page=1&amp;limit=20</td></tr>
+<tr><td class="f">body</td><td>请求体原文；GET / DELETE 无 body 时为空串。序列化后的字节必须与发出的完全一致</td><td class="t">{"product_id":12,…}</td></tr>
+</tbody></table></div>
+<p>五段之间<b>没有任何分隔符</b>，直接拼接。</p>
+
+<h3>签名示例</h3>
+<div class="tabs" data-tabs>
+<div class="tab-bar" role="tablist"><button role="tab" aria-selected="true">Python</button><button role="tab" aria-selected="false">Node.js</button><button role="tab" aria-selected="false">PHP</button><button role="tab" aria-selected="false">Go</button></div>
+<div class="tab-panel" role="tabpanel"><div class="code"><span class="lang">python</span><pre data-lang="py">import time, uuid, hmac, hashlib, json, requests
+
+KEY_ID = "ak_xxxxxxxxxxxxxxxxxxxxxxxx"
+SECRET = b"your_secret"
+BASE   = "https://cloud.example.com"
+
+def call(method, path, query="", body=None):
+    ts    = str(int(time.time()))
+    nonce = uuid.uuid4().hex                       # 32 字节
+    raw   = json.dumps(body, separators=(",", ":")) if body is not None else ""
+    msg   = (ts + nonce + method + path + query).encode() + raw.encode()
+    sign  = hmac.new(SECRET, msg, hashlib.sha256).hexdigest()
+    url   = BASE + path + ("?" + query if query else "")
+    r = requests.request(method, url, data=raw or None, headers={
+        "Content-Type": "application/json",
+        "X-Api-Key": KEY_ID, "X-Timestamp": ts,
+        "X-Nonce": nonce,    "X-Api-Sign": sign,
+    }, timeout=15)
+    return r.json()
+
+print(call("GET",  "/api/open/v1/products", "page=1&amp;limit=20"))
+print(call("POST", "/api/open/v1/pricing/calculate",
+           body={"product_id": 12, "specs": {"cpu": "2", "memory": "4"},
+                 "billing_type": 1, "billing_cycle": 1}))</pre></div></div>
+<div class="tab-panel" role="tabpanel" hidden><div class="code"><span class="lang">node.js</span><pre data-lang="js">import crypto from "node:crypto";
+
+const KEY_ID = "ak_xxxxxxxxxxxxxxxxxxxxxxxx";
+const SECRET = "your_secret";
+const BASE   = "https://cloud.example.com";
+
+async function call(method, path, query = "", body) {
+  const ts    = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomUUID().replace(/-/g, "");
+  const raw   = body === undefined ? "" : JSON.stringify(body);   // 发什么签什么
+  const sign  = crypto.createHmac("sha256", SECRET)
+                      .update(ts + nonce + method + path + query + raw)
+                      .digest("hex");
+  const res = await fetch(BASE + path + (query ? "?" + query : ""), {
+    method,
+    headers: { "Content-Type": "application/json", "X-Api-Key": KEY_ID,
+               "X-Timestamp": ts, "X-Nonce": nonce, "X-Api-Sign": sign },
+    body: raw || undefined,
+  });
+  return res.json();
+}
+
+console.log(await call("GET", "/api/open/v1/instances", "page=1&amp;limit=50"));</pre></div></div>
+<div class="tab-panel" role="tabpanel" hidden><div class="code"><span class="lang">php</span><pre data-lang="php">&lt;?php
+const KEY_ID = 'ak_xxxxxxxxxxxxxxxxxxxxxxxx';
+const SECRET = 'your_secret';
+const BASE   = 'https://cloud.example.com';
+
+function call(string $method, string $path, string $query = '', ?array $body = null): array {
+    $ts    = (string) time();
+    $nonce = bin2hex(random_bytes(16));                       // 32 字节
+    $raw   = $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $sign  = hash_hmac('sha256', $ts . $nonce . $method . $path . $query . $raw, SECRET);
+
+    $ch = curl_init(BASE . $path . ($query !== '' ? '?' . $query : ''));
+    curl_setopt_array($ch, [
+        CURLOPT_CUSTOMREQUEST  => $method,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POSTFIELDS     => $raw !== '' ? $raw : null,
+        CURLOPT_HTTPHEADER     => [
+            'Content-Type: application/json',
+            'X-Api-Key: ' . KEY_ID, 'X-Timestamp: ' . $ts,
+            'X-Nonce: ' . $nonce,   'X-Api-Sign: ' . $sign,
+        ],
+    ]);
+    return json_decode(curl_exec($ch), true);
+}
+
+print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div></div>
+<div class="tab-panel" role="tabpanel" hidden><div class="code"><span class="lang">go</span><pre data-lang="go">func sign(secret, ts, nonce, method, path, query string, body []byte) string {
+    mac := hmac.New(sha256.New, []byte(secret))
+    mac.Write([]byte(ts))
+    mac.Write([]byte(nonce))
+    mac.Write([]byte(method))
+    mac.Write([]byte(path))
+    mac.Write([]byte(query))
+    mac.Write(body)
+    return hex.EncodeToString(mac.Sum(nil))
+}</pre></div></div>
+</div>
+
+<h3>鉴权失败的响应</h3>
+<p>鉴权在业务逻辑之前完成，失败时返回真实的 HTTP 状态码，响应体格式不变：</p>
+<div class="tbl"><table><thead><tr><th>HTTP</th><th>message</th><th>原因与处理</th></tr></thead><tbody>
+<tr><td class="num">401</td><td class="f">missing auth headers</td><td>四个鉴权头缺一个。</td></tr>
+<tr><td class="num">401</td><td class="f">invalid nonce</td><td><code>X-Nonce</code> 长度不在 16–64 字节内。</td></tr>
+<tr><td class="num">401</td><td class="f">invalid timestamp</td><td><code>X-Timestamp</code> 不是正整数。</td></tr>
+<tr><td class="num">401</td><td class="f">timestamp expired</td><td>与服务器相差超过 300 秒。检查对时。</td></tr>
+<tr><td class="num">401</td><td class="f">invalid api key or reseller not approved</td><td>密钥不存在、已停用，或所属代理商不是「已通过」状态。</td></tr>
+<tr><td class="num">401</td><td class="f">signature mismatch</td><td>签名不一致。最常见原因：query 未签、body 序列化后与发出的不一致、路径带了域名。</td></tr>
+<tr><td class="num">401</td><td class="f">duplicate nonce</td><td>10 分钟内重复使用了同一个 nonce，视为重放。</td></tr>
+<tr><td class="num">429</td><td class="f">rate limit exceeded</td><td>超过该密钥的每分钟请求上限（默认 300，可在密钥上收紧）。退避后重试。</td></tr>
+</tbody></table></div>
+<div class="callout warn"><span class="t">重试策略</span><p>收到 401 <code>duplicate nonce</code> 或 <code>timestamp expired</code> 时，<b>不要原样重发</b>——重新生成时间戳、nonce 并重新签名。收到 429 时按指数退避重试，不要立即重发。</p></div>
+
+<h3>频率限制</h3>
+<p>按<b>密钥</b>限流，不按 IP：同一把密钥在多台机器上使用共享同一份配额。默认每分钟 300 次，令牌桶允许一分钟内的突发批量调用，但总量不变。密钥持有者可在 <a href="#ep-reseller-controls">密钥风控设置</a> 里自行收紧。</p>
+</section>
+<section id="security">
+<h2>安全边界</h2>
+<p>这一章写给两类人：准备接入的开发者（知道平台保证了什么、你自己要守住什么），以及平台运营者（知道哪些开关必须打开）。</p>
+
+<h3>平台侧保证</h3>
+<div class="tbl"><table><thead><tr><th>方面</th><th>保证</th></tr></thead><tbody>
+<tr><td>租户隔离</td><td>经密钥访问的每一个订单、实例、密钥、回调对象都按密钥所属租户过滤。猜 ID 访问别人的对象一律返回「不存在」，与真不存在不可区分。</td></tr>
+<tr><td>身份前置</td><td>密钥必须启用、所属租户未注销且<b>未被冻结</b>、代理商处于「已通过」状态，三者缺一都是 401。租户被冻结后密钥立即失效，与网页端策略一致。</td></tr>
+<tr><td>签名与重放</td><td>签名覆盖时间戳、nonce、方法、路径、查询串、请求体，常量时间比较；时间窗 ±300 秒；nonce 单次有效 600 秒，按密钥分桶，且只在签名验证通过后才被占用，外人无法用你的 key_id 抢占你的 nonce。</td></tr>
+<tr><td>数据投影</td><td>商品接口只返回上架商品，不返回开通参数、成本、上游配置；密钥 secret 只在创建与重置时下发一次，列表永不回显；Webhook 载荷只含实例 ID、状态、到期时间，<b>不含任何凭据</b>。</td></tr>
+<tr><td>下单闸门</td><td>规格键白名单（配额键拒绝、内部键丢弃）、商品白名单、单笔与单日额度在数据库行锁下串行判定，任何查询失败一律拒绝而不是放行。</td></tr>
+<tr><td>支付方式</td><td>经密钥调用的支付接口<b>只接受 <code>balance</code></b>，不会触发任何需要人机交互的网关流程。</td></tr>
+<tr><td>调用留痕</td><td>每次调用（含被限流的）记录接口、HTTP 状态、业务码、耗时、来源 IP，密钥持有者可自查；不记录请求体与响应体。</td></tr>
+<tr><td>回调安全</td><td>回调地址创建与每次投递时都做 SSRF 校验（拒绝内网、环回、链路本地、云元数据地址，DNS 结果钉死到连接，不跟随重定向）。回调有独立 secret 与签名。</td></tr>
+<tr><td>浏览器隔离</td><td>平台默认不开跨域；开放接口设计为服务器到服务器调用，无法从第三方网页直接发起。</td></tr>
+</tbody></table></div>
+
+<h3>你必须做到的</h3>
+<ul>
+<li><b>secret 只存在服务端。</b>不要写进前端代码、主题包、移动 App、公开仓库。主题只能调用 <a href="#public">公开接口</a>，需要登录态的功能走用户自己的 JWT。</li>
+<li><b>最小权限。</b>创建密钥后立即在 <a href="#ep-reseller-controls">风控设置</a> 里限定可售商品、单笔与单日额度；测试与生产用不同的密钥。</li>
+<li><b>凭据落地要加密。</b>实例详情返回的登录密码是明文，请勿写日志，落库前加密，向你的客户展示后即时失效更好。</li>
+<li><b>验证每一条回调签名，按投递 ID 去重。</b>不验签，任何人都能伪造一条「实例已开通」骗过你的发货逻辑。</li>
+<li><b>泄露即重置。</b>怀疑 secret 泄露时用 <a href="#ep-reseller-rotate">重置 secret</a>（旧的立即失效）或直接删除密钥，然后查 <a href="#ep-reseller-logs">调用记录</a> 里陌生的来源 IP。</li>
+<li><b>对时。</b>时间戳窗口只有 ±300 秒，服务器请开 NTP。</li>
+</ul>
+
+<h3>已知的取舍</h3>
+<div class="callout warn"><span class="t">重放保护的降级</span><p>nonce 去重依赖缓存。缓存不可用期间平台选择<b>放行</b>而不是把所有代理商的对接一起打挂，此时重放保护退化为 ±300 秒的时间窗，平台侧会计数告警。若你的业务对重复下单敏感，请在自己这边对订单做幂等（比如以你的内部单号为键，先查 <a href="#ep-orders-list">订单列表</a> 再下单）。</p></div>
+<div class="callout warn"><span class="t">实例详情包含明文凭据</span><p>这是分销场景的必需能力（你要把机器交付给下游），但也意味着<b>一把密钥等于名下全部实例的登录口令</b>。请把该接口的调用限制在最少的服务器上，并考虑只在交付那一刻调用一次。</p></div>
+
+<h3>运营者须知</h3>
+<ul>
+<li>生产环境务必启用 HTTPS，并把全局 IP 限流打开（<code>APP_SECURITY_RATE_LIMIT_ENABLED=true</code>）：匿名的商品搜索、报价、验证码、状态页接口默认没有单独限流。</li>
+<li>不要配置 <code>APP_SECURITY_CORS_ALLOW_ORIGINS</code> 包含第三方站点；开放接口不应被浏览器直接调用。</li>
+<li>密钥与回调 secret 在数据库中明文存储（HMAC 需要原文），请保护好数据库备份。</li>
+<li>密钥的频率上限默认 300 次/分钟，代理商只能在此基础上<b>收紧</b>；需要更高上限时由运营在后台「开放 API」页面为该密钥设置。</li>
+</ul>
+</section>
+<section id="products">
+<h2>商品与计价</h2>
+<p>四个只读/试算接口。所有价格都已按你的代理等级折扣计算；公开商品接口与匿名的 <code>/api/v1/products</code> 返回同一投影，但经密钥调用时算价会带上你的折扣。</p>
+
+<article class="endpoint" id="ep-products-list">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/products</span><h3>商品列表</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">分页</span><span class="chip">只返回上架商品</span></div>
+<h4>查询参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">page</td><td class="t">int</td><td class="opt">否</td><td>页码，从 1 起，默认 1。</td></tr>
+<tr><td class="f">limit</td><td class="t">int</td><td class="opt">否</td><td>每页条数，默认 20，最大 500。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td class="opt">否</td><td>按名称模糊匹配。</td></tr>
+<tr><td class="f">category_id</td><td class="t">int64</td><td class="opt">否</td><td>按分类过滤。</td></tr>
+<tr><td class="f">resource_type_id</td><td class="t">int64</td><td class="opt">否</td><td>按云资源类型过滤（云主机 / 域名 / SSL 证书…）。</td></tr>
+</tbody></table></div>
+<p>排序固定为 <code>sort_order DESC, id DESC</code>；下架与草稿商品不会出现。所在分类被删、停用或上级分类停用的商品也不会出现（2.6.0.0 起；这些商品下单会回 <code>60723</code> 商品不可购买），按这种分类筛选返回空列表。</p>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">list</td><td class="t">Product[]</td><td>商品数组，见下。</td></tr>
+<tr><td class="f">count</td><td class="t">int64</td><td>过滤后的总条数。</td></tr>
+</tbody></table></div>
+<h4>Product 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>商品 ID。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td>名称。</td></tr>
+<tr><td class="f">code</td><td class="t">string</td><td>商品编码，站内唯一。</td></tr>
+<tr><td class="f">category_id</td><td class="t">int64</td><td>分类 ID。</td></tr>
+<tr><td class="f">resource_type_id</td><td class="t">int64</td><td>云资源类型 ID。</td></tr>
+<tr><td class="f">description</td><td class="t">string</td><td>商品描述（可能含 HTML）。</td></tr>
+<tr><td class="f">cover_image</td><td class="t">string</td><td>封面图 URL。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td>固定为 1（上架）。</td></tr>
+<tr><td class="f">sort_order</td><td class="t">int</td><td>排序权重。</td></tr>
+<tr><td class="f">created_at / updated_at</td><td class="t">string</td><td><code>YYYY-MM-DD HH:MM:SS</code>。</td></tr>
+<tr><td class="f">category_name, resource_type_name, short_description, icon, billing_type, attributes, extra, provision_params</td><td class="t">—</td><td>保留字段，公开投影下恒为空 / 0 / null。计费方式请看商品详情的 <code>pricing_plans</code>；开通参数（节点、模板等平台内部信息）不对外返回。</td></tr>
+</tbody></table></div>
+<h4>示例</h4>
+<div class="code"><span class="lang">request</span><pre>GET /api/open/v1/products?page=1&amp;limit=20&amp;resource_type_id=1</pre></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60100, "success": true, "message": "操作成功",
+  "data": {
+    "list": [{
+      "id": 12, "name": "上海 · 云服务器 · 基础型", "code": "sh-vps-basic",
+      "category_id": 3, "resource_type_id": 1,
+      "description": "KVM 虚拟化，SSD 存储", "cover_image": "https://cloud.example.com/uploads/vps.png",
+      "status": 1, "sort_order": 100,
+      "created_at": "2026-06-01 10:00:00", "updated_at": "2026-08-20 09:12:33"
+    }],
+    "count": 1
+  }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-products-get">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/products/<i>:id</i></span><h3>商品详情（规格模板 + 计价方案）</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span></div>
+<p>下单、试算、升配时 <code>specs</code> 里能用的键，就是这里 <code>spec_templates[].code</code> 的并集；每个键的合法取值来自 <code>options[].value</code>（选择型）或 <code>min_value</code>–<code>max_value</code>（输入 / 滑块型）。请把这个响应当作白名单来用。</p>
+<h4>路径参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td class="req">必填</td><td>商品 ID。不存在返回 <code>60104</code>，已下架返回 <code>60107</code>。</td></tr>
+</tbody></table></div>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">product</td><td class="t">Product</td><td>同列表中的 Product 对象。</td></tr>
+<tr><td class="f">spec_templates</td><td class="t">SpecTemplate[]</td><td>已启用的规格模板，按 <code>sort_order</code> 升序。</td></tr>
+<tr><td class="f">pricing_plans</td><td class="t">PricingPlan[]</td><td>已启用的计价方案。</td></tr>
+</tbody></table></div>
+<h4>SpecTemplate 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>模板 ID。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td>显示名，如「CPU」「内存」「操作系统」。</td></tr>
+<tr><td class="f">code</td><td class="t">string</td><td><b>规格编码</b>，即 <code>specs</code> 的键，如 <code>cpu</code> / <code>memory</code> / <code>os</code>。</td></tr>
+<tr><td class="f">input_type</td><td class="t">string</td><td><code>select</code> 选择 / <code>input</code> 输入 / <code>slider</code> 滑块。</td></tr>
+<tr><td class="f">unit</td><td class="t">string</td><td>单位，如「核」「GB」「Mbps」。</td></tr>
+<tr><td class="f">required</td><td class="t">int</td><td>1 必填，0 可选。</td></tr>
+<tr><td class="f">options</td><td class="t">SpecOption[]</td><td>选择型的可选项；输入 / 滑块型为空数组。</td></tr>
+<tr><td class="f">min_value / max_value / step</td><td class="t">string</td><td>输入 / 滑块型的范围与步长；未配置为空串。</td></tr>
+<tr><td class="f">default_value</td><td class="t">string</td><td>默认值。</td></tr>
+<tr><td class="f">sort_order</td><td class="t">int</td><td>排序权重。</td></tr>
+</tbody></table></div>
+<h4>SpecOption 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>选项 ID。</td></tr>
+<tr><td class="f">label</td><td class="t">string</td><td>显示文案。</td></tr>
+<tr><td class="f">value</td><td class="t">string</td><td><b>提交时用的值</b>，填入 <code>specs[code]</code>。</td></tr>
+<tr><td class="f">sort_order</td><td class="t">int</td><td>排序权重。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td>固定 1（禁用项不返回）。</td></tr>
+</tbody></table></div>
+<h4>PricingPlan 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>方案 ID。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td>方案名。</td></tr>
+<tr><td class="f">billing_type</td><td class="t">int</td><td>1 包周期预付 / 2 按量后付 / 3 一次性。</td></tr>
+<tr><td class="f">billing_cycle</td><td class="t">string</td><td><code>monthly</code> / <code>quarterly</code> / <code>semi_annually</code> / <code>annually</code> / <code>hourly</code>；空串等同 monthly。</td></tr>
+<tr><td class="f">base_price</td><td class="t">string</td><td><b>整个周期</b>的底价（年付方案就是一整年的价），未含规格加价、未含折扣。</td></tr>
+<tr><td class="f">currency</td><td class="t">string</td><td>标价币种，如 <code>CNY</code> / <code>USD</code>。</td></tr>
+</tbody></table></div>
+<h4>示例响应</h4>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60100, "success": true, "message": "操作成功",
+  "data": {
+    "product": { "id": 12, "name": "上海 · 云服务器 · 基础型", "code": "sh-vps-basic", "status": 1 },
+    "spec_templates": [
+      { "id": 1, "name": "CPU", "code": "cpu", "input_type": "select", "unit": "核", "required": 1,
+        "options": [ { "id": 11, "label": "2 核", "value": "2", "sort_order": 1, "status": 1 },
+                     { "id": 12, "label": "4 核", "value": "4", "sort_order": 2, "status": 1 } ],
+        "min_value": "", "max_value": "", "step": "", "default_value": "2", "sort_order": 1 },
+      { "id": 2, "name": "内存", "code": "memory", "input_type": "slider", "unit": "GB", "required": 1,
+        "options": [], "min_value": "2", "max_value": "64", "step": "2", "default_value": "4", "sort_order": 2 },
+      { "id": 3, "name": "操作系统", "code": "os", "input_type": "select", "unit": "", "required": 1,
+        "options": [], "min_value": "", "max_value": "", "step": "", "default_value": "", "sort_order": 3 }
+    ],
+    "pricing_plans": [
+      { "id": 7, "name": "月付", "billing_type": 1, "billing_cycle": "monthly",  "base_price": "39.00",  "currency": "CNY" },
+      { "id": 8, "name": "年付", "billing_type": 1, "billing_cycle": "annually", "base_price": "399.00", "currency": "CNY" }
+    ]
+  }
+}</pre></div>
+<div class="callout"><span class="t">os 规格</span><p>云主机类商品的 <code>os</code>（或 <code>image</code>）规格通常没有 <code>options</code>，其取值来自下面的镜像接口，提交时 <code>specs.os</code> 填镜像的 <code>os_id</code>。</p></div>
+</article>
+
+<article class="endpoint" id="ep-products-images">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/products/<i>:id</i>/images</span><h3>可选镜像（云主机类商品）</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span></div>
+<p>返回该商品所在节点已同步的系统镜像。非云主机商品、未配置节点、或人工开通的商品返回空列表，不报错。</p>
+<h4>路径参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td class="req">必填</td><td>商品 ID。</td></tr>
+</tbody></table></div>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">list</td><td class="t">Image[]</td><td>镜像数组（没有 <code>count</code>）。</td></tr>
+<tr><td class="f">list[].id</td><td class="t">int64</td><td>平台内部记录 ID，仅用于展示。</td></tr>
+<tr><td class="f">list[].os_id</td><td class="t">string</td><td><b>下单时填入 <code>specs.os</code> 的值。</b></td></tr>
+<tr><td class="f">list[].os_name</td><td class="t">string</td><td>显示名，如 <code>Ubuntu-22.04-x64</code>。</td></tr>
+<tr><td class="f">list[].group_name</td><td class="t">string</td><td>镜像分组（Linux / Windows…）；为空时该字段不出现。</td></tr>
+<tr><td class="f">list[].sort</td><td class="t">int</td><td>排序权重。</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 10000, "success": true, "message": "操作成功",
+  "data": { "list": [
+    { "id": 3, "os_id": "1001", "os_name": "Ubuntu-22.04-x64", "group_name": "Linux", "sort": 1 },
+    { "id": 9, "os_id": "2003", "os_name": "Windows Server 2022", "group_name": "Windows", "sort": 5 }
+  ] }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-pricing-calculate">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/pricing/calculate</span><h3>价格试算</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">无副作用</span><span class="chip">含代理折扣</span></div>
+<p>按商品、规格、计费方式算出应付金额，规则与下单完全一致。建议在向你的客户展示价格前调用，并在 <code>final_price</code> 之上加价。</p>
+<h4>请求体</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">product_id</td><td class="t">int64</td><td class="req">必填</td><td>商品 ID。</td></tr>
+<tr><td class="f">billing_type</td><td class="t">int</td><td class="req">必填</td><td>1 包周期 / 2 按量 / 3 一次性。未传 <code>billing_cycle</code> 时按它选方案。</td></tr>
+<tr><td class="f">billing_cycle</td><td class="t">int</td><td class="opt">否</td><td>1 月付 / 2 季付 / 3 半年付 / 4 年付 / 5 小时。传了就按周期选方案（商品没有该周期的方案返回 <code>60518</code>）。</td></tr>
+<tr><td class="f">specs</td><td class="t">object</td><td class="opt">否</td><td>规格键值，键为规格编码，值为字符串或数字。省略时只算底价。最多 64 项，键/值各不超过 64 字节。<b>方案里没有的键会被忽略而不是报错</b>。</td></tr>
+<tr><td class="f">quantity</td><td class="t">int</td><td class="opt">否</td><td><b>购买的周期数</b>（月付 12 个周期 = 一年），默认 1。不是实例台数。</td></tr>
+<tr><td class="f">coupon_code</td><td class="t">string</td><td class="opt">否</td><td>试算阶段<b>不生效</b>，优惠券在下单时才计算。</td></tr>
+</tbody></table></div>
+<h4>计算规则</h4>
+<ol>
+<li>每个匹配上的规格按计价项类型计算：固定价 / 单价 × 数量 / 阶梯价；开通费（setup_fee）单独累加，只收一次。</li>
+<li>加上方案 <code>base_price</code>。选择型规格若配置了加价系数，会对<b>当前累计总额</b>做乘法并在 <code>details</code> 追加一行。</li>
+<li>乘以周期数 <code>quantity</code>，再加开通费。</li>
+<li>最后应用身份折扣：代理等级折扣与平台促销活动<b>取更优者，不叠加</b>。折扣金额写入 <code>member_discount</code>。</li>
+</ol>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">original_price</td><td class="t">string</td><td>折前总额。</td></tr>
+<tr><td class="f">discount_amount</td><td class="t">string</td><td>折扣总额 = original_price − final_price。</td></tr>
+<tr><td class="f">final_price</td><td class="t">string</td><td><b>你的应付金额</b>（已含代理折扣）。</td></tr>
+<tr><td class="f">currency</td><td class="t">string</td><td>方案币种，默认 CNY。</td></tr>
+<tr><td class="f">member_discount</td><td class="t">string</td><td>身份折扣金额；无折扣时为空串。</td></tr>
+<tr><td class="f">member_discount_name</td><td class="t">string</td><td>折扣名称，如「黄金代理」；无折扣时为空串。</td></tr>
+<tr><td class="f">details</td><td class="t">Detail[]</td><td>明细：<code>spec_code</code>、<code>spec_name</code>、<code>unit_price</code>、<code>quantity</code>、<code>subtotal</code>。</td></tr>
+</tbody></table></div>
+<p>失败时（<code>60370</code> 计算失败、<code>60722</code> 商品无效、<code>60301</code> 无匹配方案、<code>60518</code> 周期不可用）<code>data</code> 仍会返回，但金额全部为 <code>"0.00"</code>，请以 <code>success</code> 为准。</p>
+<h4>示例</h4>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/pricing/calculate
+{ "product_id": 12, "billing_type": 1, "billing_cycle": 1, "quantity": 12,
+  "specs": { "cpu": "2", "memory": "4", "os": "1001" } }</pre></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60300, "success": true, "message": "计价操作成功",
+  "data": {
+    "original_price": "708.00",
+    "discount_amount": "106.20",
+    "final_price": "601.80",
+    "currency": "CNY",
+    "member_discount": "106.20",
+    "member_discount_name": "黄金代理",
+    "details": [
+      { "spec_code": "cpu",    "spec_name": "2", "unit_price": "10", "quantity": "2", "subtotal": "20.00" },
+      { "spec_code": "memory", "spec_name": "4", "unit_price": "5",  "quantity": "4", "subtotal": "20.00" }
+    ]
+  }
+}</pre></div>
+</article>
+</section>
+<section id="orders">
+<h2>订单</h2>
+<p>下单只创建待支付订单，不扣款；支付是独立一步。续费、升配同样生成订单，走同一个支付接口。</p>
+
+<article class="endpoint" id="ep-orders-create">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/orders</span><h3>创建订单</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip w">不幂等：重复调用创建多张订单</span><span class="chip">受密钥额度约束</span></div>
+<h4>请求体</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">product_id</td><td class="t">int64</td><td class="req">必填</td><td>商品 ID，必须是上架商品，否则 <code>60723</code>。</td></tr>
+<tr><td class="f">billing_type</td><td class="t">int</td><td class="req">必填</td><td>1 包周期 / 2 按量 / 3 一次性。用于选方案，落库以方案为准。</td></tr>
+<tr><td class="f">billing_cycle</td><td class="t">int</td><td class="opt">包周期时必填</td><td>1 月 / 2 季 / 3 半年 / 4 年 / 5 小时。必须与商品的某个计价方案匹配。</td></tr>
+<tr><td class="f">specs</td><td class="t">object</td><td class="req">必填</td><td>规格键值。键必须是商品规格编码；以 <code>_limit</code> 结尾的配额键提交即拒绝；以 <code>_</code> 开头的内部键被静默丢弃。云主机在 <code>specs.os</code> 传镜像 <code>os_id</code>。</td></tr>
+<tr><td class="f">quantity</td><td class="t">int</td><td class="opt">否</td><td>周期数，默认 1。</td></tr>
+<tr><td class="f">domain_id</td><td class="t">int64</td><td class="opt">否</td><td>资源域（地域）ID，无效返回 <code>60724</code>。</td></tr>
+<tr><td class="f">coupon_code</td><td class="t">string</td><td class="opt">否</td><td>优惠券码，只抵扣商品金额，不抵扣附加项。</td></tr>
+<tr><td class="f">addon_ids</td><td class="t">int64[]</td><td class="opt">否</td><td>附加项 ID。未知或已停用的附加项直接报错；商品设为必选的附加项会自动加入。</td></tr>
+</tbody></table></div>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">order_id</td><td class="t">int64</td><td>订单 ID，后续支付、查询用它。</td></tr>
+<tr><td class="f">order_no</td><td class="t">string</td><td>订单号（对账、客服口径）。</td></tr>
+<tr><td class="f">payable_amount</td><td class="t">string</td><td>应付金额，<b>恒为人民币</b>（平台记账本位币）。</td></tr>
+<tr><td class="f">currency</td><td class="t">string</td><td>商品标价币种。</td></tr>
+<tr><td class="f">exchange_rate</td><td class="t">string</td><td>下单时锁定的汇率（1 外币 = N 元）；人民币商品为 "1"。随订单存档，后续汇率变动不影响本单。</td></tr>
+<tr><td class="f">foreign_amount</td><td class="t">string</td><td>以 <code>currency</code> 计的原币金额；人民币商品等于 <code>payable_amount</code>。</td></tr>
+<tr><td class="f">expires_at</td><td class="t">string (RFC 3339)</td><td>待支付截止时间，默认下单后 2 小时。过期后支付返回 <code>60708</code>。</td></tr>
+</tbody></table></div>
+<h4>密钥额度</h4>
+<p>下单在计价之后要过三道闸，任何一道未配置即跳过。超限返回业务码（HTTP 200）：</p>
+<div class="tbl"><table><thead><tr><th>限制</th><th>超限业务码</th><th>说明</th></tr></thead><tbody>
+<tr><td>可售商品白名单</td><td class="f">60760</td><td>该密钥只能购买白名单内商品。</td></tr>
+<tr><td>单笔上限</td><td class="f">60761</td><td>按 <code>payable_amount</code> 判断。</td></tr>
+<tr><td>单日额度</td><td class="f">60762</td><td>按<b>下单</b>统计而非支付：下了不付也占额度；已取消 / 已退款 / 已关闭的订单释放额度；只统计该密钥下的单。同一密钥的并发下单会被串行化。</td></tr>
+</tbody></table></div>
+<h4>其他错误</h4>
+<p><code>60722</code> 商品无效 · <code>60723</code> 商品不可购买 · <code>60519</code> 规格非法 · <code>60301</code>/<code>60518</code> 无匹配方案 · <code>60373</code> 币种缺少汇率 · <code>60370</code> 计价失败（不会以 0 元落单）· <code>61xxx</code> 优惠券相关 · <code>60701</code> 创建失败。</p>
+<h4>示例</h4>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/orders
+{ "product_id": 12, "billing_type": 1, "billing_cycle": 1, "quantity": 1,
+  "specs": { "cpu": "2", "memory": "4", "os": "1001" } }</pre></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60700, "success": true, "message": "操作成功",
+  "data": {
+    "order_id": 8813, "order_no": "20260903101522004217391",
+    "payable_amount": "50.15", "currency": "CNY", "exchange_rate": "1", "foreign_amount": "50.15",
+    "expires_at": "2026-09-03T12:15:22+08:00"
+  }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-orders-pay">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/orders/<i>:id</i>/pay</span><h3>支付订单</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">余额支付原子完成</span><span class="chip">支付成功自动开通</span></div>
+<h4>参数</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>位置</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td>path</td><td class="t">int64</td><td class="req">必填</td><td>订单 ID。</td></tr>
+<tr><td class="f">pay_method</td><td>body</td><td class="t">string</td><td class="req">必填</td><td>服务器对接请固定传 <code>balance</code>（租户余额）。传其他值会走网关流程，返回一个需要人机交互的 <code>pay_url</code>，不适合自动化对接。</td></tr>
+<tr><td class="f">return_url</td><td>body</td><td class="t">string</td><td class="opt">否</td><td>仅网关支付使用。</td></tr>
+</tbody></table></div>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">order_no</td><td class="t">string</td><td>订单号。</td></tr>
+<tr><td class="f">pay_status</td><td class="t">string</td><td>余额支付成功为 <code>paid</code>；网关支付为 <code>pending</code>。</td></tr>
+<tr><td class="f">amount</td><td class="t">string</td><td>实付金额（CNY）。</td></tr>
+<tr><td class="f">pay_url</td><td class="t">string</td><td>网关支付跳转地址；余额支付为空串。</td></tr>
+<tr><td class="f">payment_no</td><td class="t">string</td><td>支付流水号；余额支付为空串。</td></tr>
+<tr><td class="f">instructions / manual</td><td class="t">string / bool</td><td>线下渠道（对公转账等）的付款说明与人工确认标记；余额支付为空 / false。</td></tr>
+</tbody></table></div>
+<h4>余额支付语义</h4>
+<ul>
+<li>在一个数据库事务内：锁订单 → 复核状态与有效期 → 按优先级依次扣多个资产账户 → 写支付单与资金流水 → 订单置为已支付。任一步失败整体回滚。</li>
+<li>余额不足返回 <code>60610</code>；<b>月结授信</b>（settle_mode = credit）的代理商可以透支到授信额度，超出同样 <code>60610</code>。</li>
+<li>支付成功后立即触发开通（消息队列，队列不可用时同步兜底）。开通是异步的，实例先处于「待开通」，完成后经 <a href="#webhooks">事件回调</a> 通知，或轮询实例详情。</li>
+<li>开通失败<b>不会</b>回滚支付，平台侧会重试并告警；长时间未开通请联系平台。</li>
+</ul>
+<h4>错误</h4>
+<p><code>110005</code> 订单不存在（含不属于你的订单）· <code>110007</code> 订单已支付 · <code>60706</code> 订单状态不允许 · <code>60708</code> 订单已过期 · <code>60610</code> 余额不足 · <code>61011</code> 优惠券已被使用（并发冲突，整单回滚）。</p>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/orders/8813/pay
+{ "pay_method": "balance" }</pre></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60700, "success": true, "message": "操作成功",
+  "data": { "order_no": "20260903101522004217391", "pay_status": "paid", "amount": "50.15",
+            "pay_url": "", "payment_no": "", "instructions": "", "manual": false }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-orders-list">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/orders</span><h3>订单列表</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">分页</span><span class="chip">只含本租户</span></div>
+<h4>查询参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">page / limit</td><td class="t">int</td><td class="opt">否</td><td>默认 1 / 20，本接口 limit 上限 200。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td class="opt">否</td><td>0 待支付 / 1 已支付 / 2 已取消 / 3 已退款 / 4 已关闭。</td></tr>
+<tr><td class="f">order_type</td><td class="t">int</td><td class="opt">否</td><td>1 新购 / 2 续费 / 3 升配 / 4 降配 / 5 附加项。0 或不传 = 不过滤；其他值返回空集。</td></tr>
+<tr><td class="f">product_id</td><td class="t">int64</td><td class="opt">否</td><td>按订单明细中的商品过滤。</td></tr>
+<tr><td class="f">start_time / end_time</td><td class="t">string</td><td class="opt">否</td><td>按创建时间过滤，支持 <code>YYYY-MM-DD</code>、<code>YYYY-MM-DD HH:MM:SS</code>、RFC 3339。end_time 只给日期时取该日末尾。</td></tr>
+</tbody></table></div>
+<p>排序固定 <code>id DESC</code>。</p>
+<h4>响应 data</h4>
+<p><code>{ "list": Order[], "count": n }</code>，Order 对象如下。</p>
+<h4>Order 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>订单 ID。</td></tr>
+<tr><td class="f">order_no</td><td class="t">string</td><td>订单号。</td></tr>
+<tr><td class="f">tenant_id / tenant_name / user_id / username</td><td class="t">—</td><td>下单租户与其所有者（即你自己）。</td></tr>
+<tr><td class="f">order_type</td><td class="t">int</td><td>1 新购 / 2 续费 / 3 升配 / 4 降配 / 5 附加项。</td></tr>
+<tr><td class="f">product_id / product_name</td><td class="t">int64 / string</td><td>取自第一条订单明细；名称是下单时的快照。</td></tr>
+<tr><td class="f">service_instance_id</td><td class="t">int64</td><td>关联实例；新购订单开通前为 0。</td></tr>
+<tr><td class="f">specs</td><td class="t">object</td><td>规格快照，可能含 <code>_addons</code>（附加项明细）。不含 <code>_domain_id</code>：下单时选的资源域见 <code>domain_id</code>。</td></tr>
+<tr><td class="f">domain_id / domain_name</td><td class="t">int64 / string</td><td>下单时选的资源域及其名称；没选为 0 / 空串。</td></tr>
+<tr><td class="f">billing_type / billing_cycle</td><td class="t">int</td><td>同上文枚举。小时计费的订单 <code>billing_cycle</code> 为 0。</td></tr>
+<tr><td class="f">quantity</td><td class="t">int</td><td>周期数。</td></tr>
+<tr><td class="f">original_amount / discount_amount / payable_amount / paid_amount</td><td class="t">string</td><td>折前 / 折扣 / 应付 / 实付，均为 CNY。</td></tr>
+<tr><td class="f">currency / exchange_rate / foreign_amount</td><td class="t">string</td><td>外币信息，同创建订单。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td>0 待支付 / 1 已支付 / 2 已取消 / 3 已退款 / 4 已关闭。</td></tr>
+<tr><td class="f">coupon_id</td><td class="t">int64</td><td>使用的优惠券 ID，0 为未用。</td></tr>
+<tr><td class="f">paid_at / cancelled_at / created_at / updated_at</td><td class="t">string</td><td><code>YYYY-MM-DD HH:MM:SS</code>，未发生为空串。</td></tr>
+<tr><td class="f">remark</td><td class="t">string</td><td>备注。</td></tr>
+<tr><td class="f">extra</td><td class="t">object</td><td>含 <code>api_key_id</code>（经哪把密钥下的单）、<code>provisioned_at</code>（已触发开通的时间）等。平台管理员改价、代客下单的内部记录（原因、备注、管理员编号、管理员成交价）不对外返回。</td></tr>
+<tr><td class="f">coupon_code, completed_at</td><td class="t">—</td><td>保留字段，恒为空。</td></tr>
+<tr><td class="f">offline_payment_rejected</td><td class="t">object / null</td><td>这张订单<b>最近的一张</b>支付单是被驳回关闭的线下付款单（对公转账 / USDT）时给出 <code>{payment_id, payment_no, payment_method, reason, rejected_at}</code>，<code>payment_method</code> 是 <code>offline</code> 或 <code>usdt</code>，<code>reason</code> 是驳回原因；之后又发起了付款、订单已付、最近那张是超时 / 随订单取消关闭的都是 <code>null</code>。列表和详情都有（列表 2.6.0.0 起）。</td></tr>
+</tbody></table></div>
+<div class="callout"><span class="t">没有 expires_at</span><p>订单对象里不返回待支付截止时间，只有创建订单的响应里有。需要的话请在下单时自行记录。</p></div>
+</article>
+
+<article class="endpoint" id="ep-orders-get">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/orders/<i>:id</i></span><h3>订单详情</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span></div>
+<p>返回单个 Order 对象，字段同列表。不存在或不属于你的订单统一返回 <code>110005</code>，不区分两者。</p>
+</article>
+</section>
+<section id="instances">
+<h2>服务实例</h2>
+<p>订单支付并开通后产生实例。实例是你向下游交付的对象：接入信息、到期时间、规格都在这里。续费与升配是「先生成订单再支付」的两步式；退订立即生效。</p>
+<h4>实例状态</h4>
+<div class="tbl"><table><thead><tr><th>status</th><th>含义</th><th>可续费</th><th>可升配</th><th>可退订</th></tr></thead><tbody>
+<tr><td class="f">0</td><td>待开通（已支付，等待渠道确认）</td><td class="badge-ok">是</td><td class="badge-no">否</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">1</td><td>运行中</td><td class="badge-ok">是</td><td class="badge-ok">是</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">2</td><td>已暂停（欠费、流量超额、平台暂停等，原因见 <code>suspend_reason</code>）</td><td class="badge-ok">是</td><td class="badge-no">否</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">3</td><td>已过期</td><td class="badge-ok">是</td><td class="badge-no">否</td><td class="badge-ok">是</td></tr>
+<tr><td class="f">4</td><td>已终止</td><td class="badge-no">否</td><td class="badge-no">否</td><td class="badge-no">—</td></tr>
+</tbody></table></div>
+
+<article class="endpoint" id="ep-instances-list">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/instances</span><h3>实例列表</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">分页</span><span class="chip">不含接入密码</span></div>
+<h4>查询参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">page / limit</td><td class="t">int</td><td class="opt">否</td><td>默认 1 / 20，最大 500。</td></tr>
+<tr><td class="f">product_id</td><td class="t">int64</td><td class="opt">否</td><td>按商品过滤。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td class="opt">否</td><td>按状态过滤，0–4。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td class="opt">否</td><td>按名称模糊匹配。</td></tr>
+</tbody></table></div>
+<h4>响应 data</h4>
+<p><code>{ "list": Instance[], "count": n }</code>。列表中的 <code>extra.access</code> <b>不解密</b>凭据字段（密码等以 <code>*_enc</code> 密文形式出现或被省略），需要密码时调详情接口。</p>
+<h4>Instance 对象</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>实例 ID。</td></tr>
+<tr><td class="f">instance_no</td><td class="t">string</td><td>实例标识。开通前是平台生成的 <code>INS…</code> 编号，渠道开通后会被替换为上游资源 ID（如魔方云主机 ID）。</td></tr>
+<tr><td class="f">name</td><td class="t">string</td><td>名称，默认「商品名-订单号」。</td></tr>
+<tr><td class="f">product_id / product_name</td><td class="t">int64 / string</td><td>商品；<code>product_name</code> 仅列表填充。</td></tr>
+<tr><td class="f">tenant_id / tenant_name / user_id / username</td><td class="t">—</td><td>所属租户；名称类字段仅列表填充。</td></tr>
+<tr><td class="f">specs</td><td class="t">object</td><td>当前规格。升配时可原样回传再改值。</td></tr>
+<tr><td class="f">billing_type / billing_cycle</td><td class="t">int</td><td>1 包周期 / 2 按量 / 3 一次性；周期 1 月 / 2 季 / 3 半年 / 4 年 / 5 小时。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td>见上表。</td></tr>
+<tr><td class="f">start_at / expire_at</td><td class="t">string</td><td>开通时间 / 到期时间，<code>YYYY-MM-DD HH:MM:SS</code>；一次性商品无到期时间。</td></tr>
+<tr><td class="f">auto_renew</td><td class="t">int</td><td>0 / 1。</td></tr>
+<tr><td class="f">domain_id</td><td class="t">int64</td><td>资源域 ID。</td></tr>
+<tr><td class="f">remark</td><td class="t">string</td><td>保留字段，恒为空串（平台内部备注不对外返回）。</td></tr>
+<tr><td class="f">suspend_reason</td><td class="t">string</td><td>暂停原因，可直接展示给你的客户。只有 <code>status</code> 为 2（已暂停）时有值，其余状态为空串。例如「账单逾期未付，实例已暂停。付清欠费账单后会自动恢复」「本月流量已超出配额，实例已暂停，下月初自动恢复」，或平台管理员暂停时填写的说明（暂停期间平台可能修改）；没填说明时是「管理员已暂停这台实例，请联系客服」。</td></tr>
+<tr><td class="f">extra</td><td class="t">object</td><td>见下。</td></tr>
+<tr><td class="f">created_at / updated_at</td><td class="t">string</td><td><code>YYYY-MM-DD HH:MM:SS</code>。</td></tr>
+<tr><td class="f">order_id, domain_name</td><td class="t">—</td><td>保留字段，恒为 0 / 空。</td></tr>
+<tr><td class="f">upstream_expire_at, upstream_expire_read_at, upstream_expire_source, upstream_no_expiry, upstream_first</td><td class="t">—</td><td>保留字段（平台后台用），开放接口里恒为空串 / false。</td></tr>
+</tbody></table></div>
+<h4>extra 对象</h4>
+<div class="tbl"><table><thead><tr><th>键</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">provisioner</td><td class="t">string</td><td>开通渠道插件名。</td></tr>
+<tr><td class="f">external_id</td><td class="t">string</td><td>上游资源 ID。</td></tr>
+<tr><td class="f">access</td><td class="t">object</td><td><b>接入信息</b>，规范键：<code>main_ip</code>、<code>ips[]</code>、<code>ipv6[]</code>、<code>hostname</code>、<code>username</code>、<code>password</code>、<code>port</code>、<code>os_name</code>、<code>os_icon</code>、<code>panel_url</code>。渠道特有键原样保留。</td></tr>
+<tr><td class="f">custom_fields</td><td class="t">object</td><td>下单时携带的自定义字段。</td></tr>
+<tr><td class="f">pending_specs / pending_price / pending_since</td><td class="t">—</td><td>已提交、下周期生效的降配。</td></tr>
+<tr><td class="f">reinstalling_at, reinstall_failed, reinstall_failed_at, terminate_failed, terminate_failed_at</td><td class="t">—</td><td>重装 / 销毁的进行中与失败标记、失败时间（失败时渠道的原话只在平台后台看）。</td></tr>
+<tr><td class="f">suspension</td><td class="t">object</td><td>暂停中的实例才有：<code>code</code> 原因分类（<code>overdue</code> 欠费、<code>traffic_over</code> 流量超额、<code>admin</code> 平台暂停、<code>downstream</code> 你的对接系统请求暂停、<code>migrated</code> 迁移时已暂停）、<code>at</code> 暂停时间，平台填了说明时另有 <code>text</code>。展示请直接用 <code>suspend_reason</code>；本功能上线前就暂停的实例没有这个键。</td></tr>
+</tbody></table></div>
+<p>平台内部的键不对外返回：开通用的接入点编号、数据迁移带来的老系统原始数据和推送令牌、平台管理员手工续费的记录、渠道失败原话等。上表以外出现的键请不要依赖。</p>
+</article>
+
+<article class="endpoint" id="ep-instances-get">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/instances/<i>:id</i></span><h3>实例详情（含接入凭据）</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip d">返回明文密码，敏感</span></div>
+<p>返回单个 Instance 对象。与列表的区别：<code>extra.access</code> 中的凭据字段（<code>password</code> 等）会<b>解密为明文</b>返回；<code>product_name</code>、<code>tenant_name</code>、<code>username</code> 不填充。不存在或不属于你的实例返回 <code>60501</code>。</p>
+<div class="callout danger"><span class="t">处理凭据</span><p>该响应包含实例登录密码。请只在服务端调用，落库前加密，不要写入日志，不要经浏览器中转。平台侧没有配置加密密钥时密码<b>不会存储</b>，只在开通那一刻经回调下发一次，之后详情里不再有密码。</p></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60500, "success": true, "message": "服务实例操作成功",
+  "data": {
+    "id": 301, "instance_no": "vm-10482", "name": "上海 · 云服务器 · 基础型-20260903101522004217391",
+    "product_id": 12, "specs": { "cpu": "2", "memory": "4", "os": "1001" },
+    "billing_type": 1, "billing_cycle": 1, "status": 1,
+    "start_at": "2026-09-03 10:16:40", "expire_at": "2026-10-03 10:16:40", "auto_renew": 0,
+    "extra": {
+      "provisioner": "mofang", "external_id": "10482",
+      "access": { "main_ip": "203.0.113.24", "ips": ["203.0.113.24"], "username": "root",
+                  "password": "…", "port": 22, "os_name": "Ubuntu-22.04-x64" }
+    },
+    "created_at": "2026-09-03 10:15:30", "updated_at": "2026-09-03 10:16:40"
+  }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-instances-renew">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/instances/<i>:id</i>/renew</span><h3>续费（生成续费订单）</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">两步式：需再支付</span></div>
+<h4>请求体</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">billing_cycle</td><td class="t">int</td><td class="req">必填</td><td>需传一个大于 0 的值通过校验，但<b>续费周期始终沿用实例自身的周期</b>，不能通过这里改成别的周期（防止按月价买年）。想换周期请联系平台。</td></tr>
+<tr><td class="f">periods</td><td class="t">int</td><td class="opt">否</td><td>续费期数，默认 1。例如月付实例 <code>periods=3</code> = 续 3 个月。</td></tr>
+<tr><td class="f">coupon_code</td><td class="t">string</td><td class="opt">否</td><td>优惠券码。</td></tr>
+</tbody></table></div>
+<h4>规则</h4>
+<ul>
+<li>已终止（status 4）不可续费，返回 <code>60507</code>；按量计费与小时计费的实例不可续费，返回 <code>60514</code>。</li>
+<li>单周期价格按方案的续费价 → 实例当前价 → 方案推导的顺序取。多期一次性续费有阶梯折扣：3 期 95 折、6 期 9 折、12 期 85 折、24 期 8 折、36 期 75 折。</li>
+<li>续费订单<b>30 分钟内</b>有效（比新购的 2 小时短），币种固定人民币。</li>
+<li>续费不会自动扣款，拿到 <code>order_id</code> 后调 <a href="#ep-orders-pay">支付订单</a>；支付成功后到期时间顺延。</li>
+</ul>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">order_id</td><td class="t">int64</td><td>续费订单 ID。</td></tr>
+<tr><td class="f">order_no</td><td class="t">string</td><td>订单号。</td></tr>
+<tr><td class="f">payable_amount</td><td class="t">string</td><td>应付（CNY，已扣优惠券）。</td></tr>
+<tr><td class="f">code / msg</td><td class="t">—</td><td>保留字段，恒为 0 / 空。以响应外层 <code>success</code> 为准。</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/instances/301/renew
+{ "billing_cycle": 1, "periods": 3 }</pre></div>
+</article>
+
+<article class="endpoint" id="ep-instances-upgrade">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/instances/<i>:id</i>/upgrade</span><h3>升配</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">差价 &gt; 0 时需再支付</span><span class="chip">仅运行中实例</span></div>
+<h4>请求体</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">specs</td><td class="t">object</td><td class="req">必填</td><td><b>增量</b>规格：只传要改的键，未传的沿用现状；平台按「现有 ∪ 提交」计价落库。键必须是商品规格编码（详情接口的 <code>spec_templates[].code</code> 与计价项 spec_code 的并集）；<code>_limit</code> 结尾的配额键提交即拒绝；<code>_</code> 开头的内部键静默忽略。</td></tr>
+<tr><td class="f">coupon_code</td><td class="t">string</td><td class="opt">否</td><td>优惠券码。</td></tr>
+</tbody></table></div>
+<h4>规则</h4>
+<ul>
+<li>实例必须是运行中（status 1），否则 <code>60511</code>。商品没配置可变更规格时返回 <code>60525</code>。</li>
+<li>必须是「升」：合并后的新单周期价低于当前价返回 <code>60520</code>（降配走控制台，下周期生效、不退差）。</li>
+<li>差价 = （新周期价 − 旧周期价）× 本周期剩余比例。到期日不变，下周期起按新价续费。</li>
+<li><b>差价 &gt; 0</b>：返回订单，支付后生效。<b>差价 = 0</b>：立即生效，返回 <code>order_id = 0</code>，无需支付。</li>
+</ul>
+<h4>响应 data</h4>
+<p>同续费：<code>order_id</code>、<code>order_no</code>、<code>payable_amount</code>。<code>order_id</code> 为 0 表示已直接生效。</p>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/instances/301/upgrade
+{ "specs": { "memory": "8" } }</pre></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{
+  "code": 60500, "success": true, "message": "服务实例操作成功",
+  "data": { "code": 0, "msg": "", "order_id": 8820, "order_no": "20260903113001004218822", "payable_amount": "13.37" }
+}</pre></div>
+</article>
+
+<article class="endpoint" id="ep-instances-delete">
+<div class="endpoint-head"><span class="m m-del">DELETE</span><span class="path">/api/open/v1/instances/<i>:id</i></span><h3>退订（立即销毁）</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip d">不可撤销</span><span class="chip">幂等</span></div>
+<h4>请求体（可选）</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">reason</td><td class="t">string</td><td class="opt">否</td><td>退订原因，记录在实例上。</td></tr>
+</tbody></table></div>
+<h4>规则</h4>
+<ul>
+<li>立即生效：实例置为已终止并软删除，随后向渠道下发销毁。已产生的费用不退。</li>
+<li>除已终止外任何状态都可退订。对已退订的实例重复调用返回成功且不再重复下发销毁。</li>
+<li>渠道销毁失败时本地状态不回退，实例 <code>extra.terminate_failed</code> 置位，平台后台任务会重试。</li>
+</ul>
+<h4>响应</h4>
+<p><code>data</code> 为 <code>{ "code": 0, "msg": "" }</code> 保留结构，以外层 <code>success</code> 为准。错误：<code>60501</code> 不存在 / 不属于你，<code>60504</code> 删除失败。</p>
+<div class="code"><span class="lang">request</span><pre data-lang="json">DELETE /api/open/v1/instances/301
+{ "reason": "下游客户退订" }</pre></div>
+</article>
+</section>
+<section id="reseller">
+<h2>代理商自助接口（JWT）</h2>
+<p>这一组接口与控制台「代理商中心」用的是同一套，用于申请代理、管理密钥、配置回调、自查记录。它以<b>用户登录态</b>调用，不走 HMAC 签名，也不应该由第三方服务器代为调用——它们是给代理商本人或其自研控制面板用的。</p>
+
+<h3>登录与令牌</h3>
+<article class="endpoint" id="ep-auth-login">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/v1/auth/login</span><h3>账号密码登录</h3></div>
+<div class="endpoint-meta"><span class="chip">匿名</span><span class="chip">IP 限流约 12 次/分钟</span><span class="chip">可能要求验证码</span></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">username</td><td class="t">string</td><td class="req">必填</td><td>用户名 / 邮箱 / 手机号，3–64 字符。</td></tr>
+<tr><td class="f">password</td><td class="t">string</td><td class="req">必填</td><td>至少 6 位。</td></tr>
+</tbody></table></div>
+<p>成功返回 <code>{ code: 10000, data: { token, expire } }</code>，<code>expire</code> 为 RFC 3339 绝对时间。之后请求带 <code>Authorization: Bearer &lt;token&gt;</code>。失败返回 HTTP 401，用户名错误、密码错误、账号锁定统一为 <code>30005</code>，不区分。平台开启验证码时需先调 <code>GET /api/v1/auth/options</code> 与 <code>GET /api/v1/auth/captcha</code>，按返回的验证码类型完成人机验证后再登录。</p>
+<p>访问令牌默认 2 小时有效；过期后 7 天内可用 <code>POST /api/v1/auth/refresh</code>（把过期令牌放在 Authorization 头，空 body）换新令牌。<code>POST /api/v1/auth/logout</code> 使令牌立即失效。</p>
+</article>
+<div class="callout"><span class="t">角色要求</span><p>租户主账号（owner）与 admin 子账号可读写；readonly / finance 子账号只能调 GET，写操作返回 <code>68101 子账号权限不足</code>。未登录时不返回 401，而是业务码 <code>66490 用户身份缺失</code>。</p></div>
+<p>本组接口成功码统一为 <code>66400</code>。</p>
+
+<article class="endpoint" id="ep-reseller-apply">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/v1/reseller/apply</span><h3>申请成为代理商</h3></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">company_name</td><td class="t">string</td><td class="opt">否</td><td>公司名。</td></tr>
+<tr><td class="f">contact</td><td class="t">string</td><td class="opt">否</td><td>联系人。</td></tr>
+<tr><td class="f">phone</td><td class="t">string</td><td class="opt">否</td><td>电话。</td></tr>
+<tr><td class="f">description</td><td class="t">string</td><td class="opt">否</td><td>业务说明。</td></tr>
+</tbody></table></div>
+<p>已在审核中或已通过时返回 <code>66402</code>；被驳回后可重新提交，会覆盖原申请。<code>data</code> 为空。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-my">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/my</span><h3>我的代理状态</h3></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">status</td><td class="t">int</td><td>0 未申请 / 1 审核中 / 2 已通过 / 3 已驳回 / 4 已停用。</td></tr>
+<tr><td class="f">reseller_no</td><td class="t">string</td><td>代理编号（有申请记录时）。</td></tr>
+<tr><td class="f">reject_reason</td><td class="t">string</td><td>驳回原因。</td></tr>
+<tr><td class="f">level_name</td><td class="t">string</td><td>代理等级名（已通过且已分配等级时）。</td></tr>
+<tr><td class="f">discount</td><td class="t">string</td><td>采购折扣率，如 <code>"0.85"</code> 表示 85 折。</td></tr>
+</tbody></table></div>
+<p>结算模式（预付 / 月结授信）与授信额度由平台设置，此接口不返回，请以控制台展示为准。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-keys-create">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/v1/reseller/api-keys</span><h3>创建 API 密钥</h3></div>
+<div class="endpoint-meta"><span class="chip d">secret 仅返回一次</span><span class="chip">最多 5 把启用中</span></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">name</td><td class="t">string</td><td class="opt">否</td><td>用途备注。</td></tr>
+</tbody></table></div>
+<p>响应 <code>data</code>：<code>key_id</code>（<code>ak_</code> + 24 位十六进制）、<code>secret</code>（64 位十六进制，<b>只在此处下发</b>）。代理未通过审核返回 <code>66404</code>；启用中的密钥已有 5 把返回 <code>66407</code>。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-keys-list">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/api-keys</span><h3>密钥列表</h3></div>
+<p><code>data.list[]</code>：<code>id</code>（数字主键，后续 <code>:id</code> 用它）、<code>key_id</code>、<code>name</code>、<code>status</code>（1 启用 / 2 停用）、<code>last_used_at</code>、<code>created_at</code>。不含 secret。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-keys-delete">
+<div class="endpoint-head"><span class="m m-del">DELETE</span><span class="path">/api/v1/reseller/api-keys/<i>:id</i></span><h3>删除密钥</h3></div>
+<p>硬删除，立即生效。不存在或不属于你返回 <code>66408</code>。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-controls">
+<div class="endpoint-head"><span class="m m-put">PUT</span><span class="path">/api/v1/reseller/api-keys/<i>:id</i>/controls</span><h3>密钥风控设置</h3></div>
+<div class="endpoint-meta"><span class="chip">省略的字段不变</span></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">rate_limit</td><td class="t">int</td><td>每分钟请求上限。0 = 用平台默认（300）。只能<b>收紧</b>：不能超过平台为该密钥设定的上限（未单独设定时即 300），超过返回 <code>10003</code>。</td></tr>
+<tr><td class="f">product_scope</td><td class="t">int64[]</td><td>可售商品 ID 白名单，<code>[]</code> = 不限。</td></tr>
+<tr><td class="f">max_order_amount</td><td class="t">string</td><td>单笔订单应付上限（CNY），<code>"0"</code> = 不限。</td></tr>
+<tr><td class="f">daily_amount_limit</td><td class="t">string</td><td>单日累计下单上限（CNY），<code>"0"</code> = 不限。</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">request</span><pre data-lang="json">PUT /api/v1/reseller/api-keys/17/controls
+{ "rate_limit": 120, "product_scope": [12, 15], "max_order_amount": "2000", "daily_amount_limit": "20000" }</pre></div>
+</article>
+
+<article class="endpoint" id="ep-reseller-logs">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/api-keys/<i>:id</i>/logs</span><h3>调用记录自查</h3></div>
+<div class="endpoint-meta"><span class="chip">最近 200 条</span><span class="chip">无筛选与分页</span></div>
+<p><code>data.list[]</code>：<code>id</code>、<code>method</code>、<code>path</code>（不含查询串）、<code>status_code</code>（HTTP）、<code>biz_code</code>（业务码）、<code>duration_ms</code>、<code>client_ip</code>、<code>created_at</code>。被限流拒掉的调用（429）同样在内；签名失败的请求因为无法确认调用者身份，不记录。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-rotate">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/v1/reseller/api-keys/<i>:id</i>/rotate-secret</span><h3>重置 secret</h3></div>
+<div class="endpoint-meta"><span class="chip d">旧 secret 立即失效</span></div>
+<p>无请求体。返回 <code>key_id</code>（不变）、新 <code>secret</code>（仅此一次）、<code>username</code>、<code>supplier_url</code>（魔方对接用）。所有使用旧 secret 的对接（含魔方供应商配置）都需要同步更新。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-zjmf">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/api-keys/<i>:id</i>/zjmf</span><h3>魔方对接信息</h3></div>
+<p>如果你的下游系统是魔方财务 / 魔方云（ZJMF），不必自己实现签名——在魔方后台「供应商」里填这里返回的 <code>supplier_url</code>、<code>username</code>，密码填密钥 <code>secret</code> 即可。响应还包括 <code>has_keypair</code>、<code>public_key</code>、<code>key_created_at</code>。<code>POST …/zjmf-keypair</code> 生成回推用的 RSA-4096 密钥对，<code>private_key</code>（PKCS#8 PEM）只下发一次，填入魔方供应商记录的 secret；重新生成会使旧私钥立即失效。</p>
+</article>
+
+<h3>事件回调管理</h3>
+<article class="endpoint" id="ep-reseller-webhooks-create">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/v1/reseller/webhooks</span><h3>新增回调地址</h3></div>
+<div class="endpoint-meta"><span class="chip d">secret 仅返回一次</span><span class="chip">最多 5 个</span><span class="chip">SSRF 校验</span></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">url</td><td class="t">string</td><td class="req">必填</td><td>公网可达的 http/https 地址。解析到内网、环回、链路本地、云元数据地址会被拒绝（<code>10003</code>）。</td></tr>
+<tr><td class="f">events</td><td class="t">string</td><td class="opt">否</td><td><b>逗号分隔的字符串</b>，或 <code>*</code> 订阅全部（默认）。精确匹配，不支持 <code>instance.*</code> 这样的通配。</td></tr>
+<tr><td class="f">remark</td><td class="t">string</td><td class="opt">否</td><td>备注。</td></tr>
+</tbody></table></div>
+<p>响应 <code>data</code>：<code>id</code>、<code>secret</code>（64 位十六进制，验签用，与密钥 secret 无关）、<code>events</code>（可订阅事件的<b>完整目录</b>，数组）。超过 5 个返回 <code>66407</code>（文案沿用密钥上限的提示）。</p>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/v1/reseller/webhooks
+{ "url": "https://your-host/smart-callback", "events": "instance.activated,instance.renewed", "remark": "生产" }</pre></div>
+</article>
+
+<article class="endpoint" id="ep-reseller-webhooks-list">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/webhooks</span><h3>回调地址列表</h3></div>
+<p><code>data</code>：<code>list[]</code>（<code>id</code>、<code>url</code>、<code>events</code> 字符串、<code>enabled</code>、<code>remark</code>、<code>created_at</code>、<code>pending</code> / <code>succeeded</code> / <code>failed</code> 投递计数）、<code>count</code>、<code>available_events</code>。不含 secret。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-webhooks-delete">
+<div class="endpoint-head"><span class="m m-del">DELETE</span><span class="path">/api/v1/reseller/webhooks/<i>:id</i></span><h3>删除回调地址</h3></div>
+<p>按租户过滤删除；不存在时同样返回成功。</p>
+</article>
+
+<article class="endpoint" id="ep-reseller-deliveries">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/v1/reseller/webhooks/<i>:id</i>/deliveries</span><h3>投递记录</h3></div>
+<div class="endpoint-meta"><span class="chip">最近 100 条</span></div>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">id</td><td class="t">int64</td><td>投递 ID，等于回调头 <code>X-Smart-Delivery</code> 的值。</td></tr>
+<tr><td class="f">event</td><td class="t">string</td><td>事件名。</td></tr>
+<tr><td class="f">status</td><td class="t">int</td><td>0 待投递 / 1 已送达 / 2 已放弃（6 次失败后）。</td></tr>
+<tr><td class="f">attempts</td><td class="t">int</td><td>已尝试次数。</td></tr>
+<tr><td class="f">response_code</td><td class="t">int</td><td>你返回的 HTTP 状态；0 表示连接层失败（DNS、SSRF 拒绝、超时）。</td></tr>
+<tr><td class="f">last_error</td><td class="t">string</td><td>最后一次错误原因（最长 500 字符）。</td></tr>
+<tr><td class="f">created_at / delivered_at</td><td class="t">string</td><td>入队时间 / 送达时间。</td></tr>
+</tbody></table></div>
+<p>「我没收到回调」的争议先查这里。</p>
+</article>
+</section>
+<section id="platform">
+<h2>平台级只读接口（渠道码与渠道统计）</h2>
+<p>给<b>平台自己的外部系统</b>（获客、BI、日报）读平台级汇总数据用。和上面的供货接口是两套凭据：</p>
+<ul>
+<li><b>平台只读 Key</b> 由平台管理员在后台「平台运维 → 平台只读 API」生成，<code>pk_</code> 开头，不属于任何租户；按权限范围授权（<code>channel:read</code> 读渠道码、<code>stats:read</code> 读渠道统计），可随时吊销，每次调用记日志，默认每分钟 60 次（后台可按 Key 调整）。</li>
+<li>签名算法、四个请求头、时间戳窗口、nonce 规则与 <a href="#auth">供货接口</a> <b>完全相同</b>；签名里的 path 同样带 <code>/api</code> 前缀，例如 <code>/api/open/v1/channel-codes/DOUYIN-PL/stats</code>，query 是不含 <code>?</code> 的原始查询串。</li>
+<li>代理商的 <code>ak_</code> Key 调这两个接口回 <code>403 scope_denied</code>；平台 Key 调供货接口回 401。</li>
+<li>只读、只出汇总：不能下单、不能改数据，不返回任何客户的手机号、邮箱、实名或租户明细。</li>
+</ul>
+<h4>渠道码是什么</h4>
+<p>后台「商品与定价 → 渠道码」里建的推广渠道专用码（如抖音评论、抖音私信各一个）。客户在注册链接 <code>/console/register?ref=&lt;渠道码&gt;</code>、结算页 / 购物车的优惠券码框、或「兑换优惠券」里填写后归到该渠道；一个租户只绑一个码，先填的算，绑了不能改；仅限还没付过款的新客户，已有推广人的客户不能再绑；不产生返佣。码上可以挂一个优惠券模板，绑定时自动发一张，按现有券规则在下单支付时核销。</p>
+<h4>成功响应</h4>
+<p><code>HTTP 200</code>，<code>{ "code": 0, "success": true, "message": "ok", "data": … }</code>。</p>
+<h4>错误响应</h4>
+<p>HTTP 状态码 + 同样的包装，外加机器可读的 <code>error</code> 字段（按它分支，<code>message</code> 只给人看）：</p>
+<div class="tbl"><table><thead><tr><th>HTTP</th><th>error</th><th>情况</th></tr></thead><tbody>
+<tr><td class="f">401</td><td class="t">invalid_api_key</td><td>没带 Key、Key 不对、签名不对、时间戳过期、nonce 重复、Key 已吊销</td></tr>
+<tr><td class="f">403</td><td class="t">scope_denied</td><td>权限范围不够，或者用的是代理商的 Key</td></tr>
+<tr><td class="f">404</td><td class="t">channel_code_not_found</td><td>渠道码不存在</td></tr>
+<tr><td class="f">429</td><td class="t">rate_limited</td><td>超过该 Key 的每分钟上限</td></tr>
+<tr><td class="f">400</td><td class="t">invalid_date_range</td><td>日期不是 <code>YYYY-MM-DD</code>、from 晚于 to，或区间超过 90 天</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">error</span><pre data-lang="json">{ "code": 403, "success": false, "error": "scope_denied", "message": "scope stats:read required" }</pre></div>
+
+<article class="endpoint" id="ep-channel-codes">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/channel-codes</span><h3>渠道码列表</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">平台只读 Key</span><span class="chip">scope channel:read</span></div>
+<p>返回全部渠道码（含停用的），不分页。</p>
+<h4>响应 data</h4>
+<div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">list[].code</td><td class="t">string</td><td>渠道码（大写；客户填写时不分大小写）。</td></tr>
+<tr><td class="f">list[].name</td><td class="t">string</td><td>渠道名称。</td></tr>
+<tr><td class="f">list[].status</td><td class="t">int</td><td>1 启用 / 2 停用（停用后不能再绑新客户，已绑的照常统计）。</td></tr>
+<tr><td class="f">list[].coupon_template_id</td><td class="t">int64</td><td>绑码时自动发券的模板 ID，0 = 不发券。</td></tr>
+<tr><td class="f">list[].created_at</td><td class="t">string</td><td>RFC 3339，北京时间，如 <code>2026-11-24T10:00:00+08:00</code>。</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{ "code": 0, "success": true, "message": "ok",
+  "data": { "list": [
+    { "code": "DOUYIN-PL", "name": "抖音评论", "status": 1, "coupon_template_id": 3, "created_at": "2026-11-24T10:00:00+08:00" }
+  ] } }</pre></div>
+</article>
+
+<article class="endpoint" id="ep-channel-stats">
+<div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/channel-codes/<i>:code</i>/stats</span><h3>渠道统计</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">平台只读 Key</span><span class="chip">scope stats:read</span></div>
+<h4>查询参数</h4>
+<div class="tbl"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">from / to</td><td class="t">string</td><td class="opt">否</td><td><code>YYYY-MM-DD</code>，北京时间，含首尾，最长 90 天。都不传 = 最近 30 天（含今天）；只传一个时另一个按 30 天补齐。</td></tr>
+</tbody></table></div>
+<h4>统计口径</h4>
+<ul>
+<li><b>totals 按人群</b>：区间内（按绑定日）绑了这个码的租户。<code>bound</code> 是这批租户的数量；<code>paid_tenants</code> 是其中有计入订单的租户数；<code>orders</code> / <code>amount</code> 是这些租户的计入订单数和实付金额，<b>算到查询那一刻</b>（不限支付日）。</li>
+<li><b>daily 按事件日</b>：<code>bound</code> 按绑定日；<code>orders</code> / <code>amount</code> 按支付日，覆盖所有绑过这个码的租户（不限绑定日）。区间内每天一行，没数据补 0。</li>
+<li><b>计入的订单</b>：已支付、支付时间不早于绑定时间、实付 &gt; 0；新购、续费、升配都算。</li>
+<li><b>实付</b> = (订单已付 − 赠送余额抵扣) × (1 − 已完成退款 / 订单已付)。余额支付算，赠送余额不算；退款按比例冲减到<b>原订单的支付日</b>，所以过去某天的金额之后可能变小。全额退款的订单不计入。</li>
+<li>不统计内部 / 测试账号（后台租户详情里标记）和代理商；按查询那一刻的标记算。</li>
+<li>金额是记账本位币（<code>currency</code>），两位小数的字符串。</li>
+</ul>
+<div class="code"><span class="lang">response</span><pre data-lang="json">{ "code": 0, "success": true, "message": "ok",
+  "data": {
+    "code": "DOUYIN-PL", "name": "抖音评论",
+    "from": "2026-11-01", "to": "2026-11-24", "timezone": "Asia/Shanghai", "currency": "CNY",
+    "totals": { "bound": 12, "paid_tenants": 5, "orders": 7, "amount": "1288.50" },
+    "daily": [
+      { "date": "2026-11-01", "bound": 1, "orders": 0, "amount": "0.00" },
+      { "date": "2026-11-02", "bound": 0, "orders": 2, "amount": "258.00" }
+    ] } }</pre></div>
+</article>
+</section>
+<section id="webhooks">
+<h2>事件回调（Webhook）</h2>
+<p>开通是异步的：支付成功后实例还要经过开通渠道才真正可用。与其轮询，不如让平台推给你。回调地址在 <a href="#ep-reseller-webhooks-create">代理商自助接口</a> 或控制台配置。</p>
+
+<h3>事件</h3>
+<div class="tbl"><table><thead><tr><th>事件</th><th>触发时机</th><th>载荷字段</th></tr></thead><tbody>
+<tr><td class="f">instance.activated</td><td>实例首次开通完成，或升配 / 降配生效</td><td><code>instance_id</code> <code>identifier</code> <code>name</code> <code>product_id</code> <code>status</code> <code>change_type</code>（首次为空，变配为 <code>upgrade</code> / <code>downgrade</code>）<code>order_id</code> <code>billing_cycle</code> <code>expires_at</code> <code>occurred_at</code></td></tr>
+<tr><td class="f">instance.renewed</td><td>续费订单支付并生效</td><td>同上，<code>change_type = "renew"</code></td></tr>
+<tr><td class="f">instance.suspended</td><td>欠费宽限期结束被暂停（每日 06:00 巡检）</td><td><code>instance_id</code> <code>product_id</code> <code>reason</code>（当前恒为 <code>overdue</code>）<code>occurred_at</code></td></tr>
+<tr><td class="f">instance.expiring</td><td>到期前 7 / 3 / 1 天各一次（每日 09:00）</td><td><code>instance_id</code> <code>name</code> <code>expires_at</code> <code>days_left</code> <code>occurred_at</code></td></tr>
+</tbody></table></div>
+<p>可订阅目录里还列有 <code>order.paid</code>，当前版本<b>不会实际发送</b>；支付结果请以支付接口的同步返回为准。</p>
+
+<h3>请求格式</h3>
+<p>平台以 <code>POST</code> 发送 JSON，<b>没有外层包装</b>，事件名同时出现在头和体里：</p>
+<div class="tbl"><table><thead><tr><th>Header</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">Content-Type</td><td><code>application/json</code></td></tr>
+<tr><td class="f">X-Smart-Event</td><td>事件名</td></tr>
+<tr><td class="f">X-Smart-Timestamp</td><td>发送时的 Unix 秒，<b>每次重试都会更新</b></td></tr>
+<tr><td class="f">X-Smart-Sign</td><td><code>hex( HMAC-SHA256( webhook_secret, timestamp + body ) )</code>，timestamp 为头里的字符串，body 为原始字节</td></tr>
+<tr><td class="f">X-Smart-Delivery</td><td>投递 ID，<b>重试时不变</b>，请按它去重</td></tr>
+</tbody></table></div>
+<div class="code"><span class="lang">example body</span><pre data-lang="json">{
+  "event": "instance.activated",
+  "instance_id": 301, "identifier": "vm-10482", "name": "上海 · 云服务器 · 基础型-20260903101522004217391",
+  "product_id": 12, "status": 1, "change_type": "", "order_id": 8813,
+  "billing_cycle": "monthly",
+  "expires_at": "2026-10-03T10:16:40+08:00",
+  "occurred_at": "2026-09-03T10:16:41+08:00"
+}</pre></div>
+
+<h3>验签</h3>
+<div class="tabs" data-tabs>
+<div class="tab-bar" role="tablist"><button role="tab" aria-selected="true">Python</button><button role="tab" aria-selected="false">Node.js</button><button role="tab" aria-selected="false">PHP</button></div>
+<div class="tab-panel" role="tabpanel"><div class="code"><span class="lang">python</span><pre data-lang="py">import hmac, hashlib
+
+def verify(secret: bytes, ts: str, body: bytes, sign: str) -> bool:
+    expect = hmac.new(secret, ts.encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expect, sign)
+
+# Flask 示例
+# ok = verify(WEBHOOK_SECRET, request.headers["X-Smart-Timestamp"],
+#             request.get_data(), request.headers["X-Smart-Sign"])</pre></div></div>
+<div class="tab-panel" role="tabpanel" hidden><div class="code"><span class="lang">node.js</span><pre data-lang="js">import crypto from "node:crypto";
+
+// 注意：必须用原始请求体（Buffer），不要先 JSON.parse 再 stringify
+export function verify(secret, ts, rawBody, sign) {
+  const expect = crypto.createHmac("sha256", secret).update(ts).update(rawBody).digest("hex");
+  return expect.length === sign.length &amp;&amp;
+         crypto.timingSafeEqual(Buffer.from(expect), Buffer.from(sign));
+}</pre></div></div>
+<div class="tab-panel" role="tabpanel" hidden><div class="code"><span class="lang">php</span><pre data-lang="php">&lt;?php
+function verify(string $secret, string $ts, string $rawBody, string $sign): bool {
+    $expect = hash_hmac('sha256', $ts . $rawBody, $secret);
+    return hash_equals($expect, $sign);
+}
+// $ok = verify(WEBHOOK_SECRET, $_SERVER['HTTP_X_SMART_TIMESTAMP'],
+//              file_get_contents('php://input'), $_SERVER['HTTP_X_SMART_SIGN']);</pre></div></div>
+</div>
+<div class="callout danger"><span class="t">务必验签</span><p>回调地址是公网可达的。不验签，任何人都能向它 POST 一条「实例已开通」。同时建议校验 <code>X-Smart-Timestamp</code> 与当前时间的偏差（例如 5 分钟内）。</p></div>
+
+<h3>投递、重试与幂等</h3>
+<ul>
+<li>投递任务每分钟批量发送；单次请求超时 10 秒；<b>响应 2xx 视为成功</b>，响应体忽略。</li>
+<li>失败后按 1 / 2 / 4 / 8 / 16 / 32 分钟退避重试，共 6 次后放弃（投递记录 status = 2）。</li>
+<li>重试携带<b>同一个 <code>X-Smart-Delivery</code></b>。网络抖动可能让你收到重复投递，但业务事件只发生了一次，请按投递 ID 去重。</li>
+<li>处理耗时的逻辑请先返回 200 再异步做，避免超时触发无谓重试。</li>
+<li>回调地址被停用（<code>enabled = false</code>）时事件直接跳过，不会补发。</li>
+</ul>
 </section>
 <section id="public">
 <h2>公开接口（主题 / 官网可用）</h2>
@@ -259,7 +1228,7 @@ pre{border-radius:10px;background:#060a1c}
     { "key": "show_status", "label": "显示状态页入口", "type": "switch", "default": "1" }
   ]
 }</pre></div>
-<p>包内路径不允许 <code>..</code>、绝对路径与符号链接；扩展名限于 html / css / js / mjs / json / map / txt / md / png / jpg / gif / svg 等静态资源，并有总大小与文件数上限。主题脚本运行在站点同源下，等同于站内 JS——<b>不要在主题里放任何服务端密钥或敏感凭据</b>。</p>
+<p>包内路径不允许 <code>..</code>、绝对路径与符号链接；扩展名限于 html / css / js / mjs / json / map / txt / md / png / jpg / gif / svg 等静态资源，并有总大小与文件数上限。主题脚本运行在站点同源下，等同于站内 JS——<b>不要在主题里放任何密钥</b>，也不要调用需要 API 密钥的接口。</p>
 
 <h3>站点内容</h3>
 <div class="tbl"><table><thead><tr><th>接口</th><th>说明</th></tr></thead><tbody>
@@ -277,7 +1246,7 @@ pre{border-radius:10px;background:#060a1c}
 
 <h3>商品目录</h3>
 <div class="tbl"><table><thead><tr><th>接口</th><th>说明</th></tr></thead><tbody>
-<tr><td class="f">GET /api/v1/products</td><td>全部上架商品列表，支持查询参数 <code>page</code>、<code>limit</code>、<code>name</code>、<code>category_id</code>、<code>resource_type_id</code>，按 <code>sort_order DESC, id DESC</code> 排序，只返回上架商品的公开基础字段（不含开通参数）；所在分类被删、停用或上级分类停用的商品不返回（2.6.0.0 起）。匿名可用。</td></tr>
+<tr><td class="f">GET /api/v1/products</td><td>全部上架商品列表，参数与字段同 <a href="#ep-products-list">开放接口的商品列表</a>。匿名可用。</td></tr>
 <tr><td class="f">GET /api/v1/resource-domains</td><td>启用中的资源域（地域 / 可用区）树。</td></tr>
 <tr><td class="f">GET /api/v1/currencies</td><td>启用的币种与汇率。</td></tr>
 <tr><td class="f">GET /api/v1/payment-methods</td><td>启用的支付方式 <code>{name, title, manual, product, available, hint}</code>，不含任何配置。可带 <code>?scene=pc|mobile|wechat|alipay</code>（设备场景，不带按 User-Agent 推）：支付宝 / 微信按后台勾选的支付产品回这台设备上会用哪种（<code>product</code>）；一种能用的都没有时 <code>available=false</code>，<code>hint</code> 是给客户看的原因，主题应置灰该渠道。</td></tr>
@@ -290,7 +1259,7 @@ pre{border-radius:10px;background:#060a1c}
 </section>
 <section id="plugins">
 <h2>插件开发接口面</h2>
-<p>平台的支付、开通渠道、验证码、通知、AI（收费插件）等能力都是插件。下面介绍四种接入方式，安全边界各不相同。</p>
+<p>平台的支付、开通渠道、验证码、实名、通知、AI 能力都是插件。插件有两种接入方式，安全边界完全不同。</p>
 
 <h3>方式一：编译进二进制的 Go 插件</h3>
 <p>Go 插件是随平台一起编译的包，在 <code>init()</code> 中注册，<b>不支持运行时加载</b>。它运行在平台进程内，拥有进程的全部权限（数据库、配置、密钥），因此只能由平台方或经平台方审核的开发者提供；插件市场只做展示与授权状态，不做分发。插件类型与需实现的接口：</p>
@@ -298,6 +1267,7 @@ pre{border-radius:10px;background:#060a1c}
 <tr><td class="f">provisioner</td><td>ProvisionerPlugin</td><td><code>Provision</code> <code>Suspend</code> <code>Unsuspend</code> <code>Terminate</code> <code>ChangePlan</code> <code>QueryStatus</code>，全部必须幂等；可选实现电源、控制台、快照、备份、防火墙、监控、镜像列表等扩展接口，实现即自动出现在控制台。</td></tr>
 <tr><td class="f">payment</td><td>PaymentPlugin</td><td><code>CreatePayment</code> <code>VerifyCallback</code> <code>Refund</code> <code>Query</code>；非人民币渠道另实现 <code>VerifyAmount</code>。</td></tr>
 <tr><td class="f">captcha</td><td>CaptchaPlugin</td><td><code>ClientConfig</code> <code>NewChallenge</code> <code>Verify</code>（必须单次有效）。</td></tr>
+<tr><td class="f">realname</td><td>RealNamePlugin</td><td><code>Initialize</code> <code>CertifyURL</code> <code>Query</code>。</td></tr>
 <tr><td class="f">notification</td><td>NotificationPlugin</td><td><code>Send</code>。</td></tr>
 </tbody></table></div>
 <p>插件通过清单声明三套配置表单：渠道级配置、商品级参数、客户下单时填写的参数；标记为 <code>Secret</code> 的字段在后台永不回显，保存时以占位符表示「不变」，外链地址保存时做 SSRF 校验。开通返回的接入信息统一用规范键（<code>main_ip</code>、<code>ips</code>、<code>username</code>、<code>password</code>、<code>port</code>、<code>panel_url</code>…），密码由平台加密存储，插件<b>不要</b>自行加密或写日志。</p>
@@ -322,11 +1292,11 @@ pre{border-radius:10px;background:#060a1c}
 </tbody></table></div>
 <p>可选动作（未实现返回非零 code 即可）：<code>/snapshot-*</code>、<code>/backup-*</code>、<code>/firewall-*</code>、<code>/power</code>、<code>/console</code>（只接受 http/https）、<code>/metrics-history</code>、<code>/os-images</code>、<code>/reinstall</code>、<code>/iso-*</code>、<code>/ip-*</code>、<code>/rdns-set</code>。远端失败只记错误日志，<b>不会回滚平台侧的计费状态</b>，所以幂等是硬要求。完整字段与一致性测试见仓库 <code>docs/provisioner-http-driver.md</code> 与 <code>plugins/provisioner/conformance/</code>。</p>
 
-<h3 id="ext-plugins">方式三：进程外插件（支付 / 通知 / 验证码 / 开通驱动，推荐第三方使用）</h3>
-<p>进程外插件是<b>你自己部署的一个 HTTP 服务</b>：平台按契约签名调用它，你的代码不进平台二进制。发新版只需改清单里的 <code>version</code>，客户在后台点「刷新清单」，平台不用重新打包。签名、信封、幂等要求与上面的 HTTP 开通驱动<b>完全一致</b>；这里覆盖 <code>payment</code> / <code>notification</code> / <code>captcha</code> / <code>provisioner</code> 四类。</p>
+<h3 id="ext-plugins">方式三：进程外插件（支付 / 通知 / 验证码 / 实名，推荐第三方使用）</h3>
+<p>进程外插件是<b>你自己部署的一个 HTTP 服务</b>：平台按契约签名调用它，你的代码不进平台二进制。发新版只需改清单里的 <code>version</code>，客户在后台点「刷新清单」，平台不用重新打包。签名、信封、幂等要求与上面的 HTTP 开通驱动<b>完全一致</b>；开通类继续用开通驱动，这里覆盖 <code>payment</code> / <code>notification</code> / <code>captcha</code> / <code>realname</code> 四类。</p>
 <h4>接入步骤</h4>
 <ol>
-<li>实现 <code>GET /manifest</code>、<code>GET /health</code> 和你这一类的动词（下表）。参考实现：支付类 Go <code>docs/examples/external-plugin-go</code> / PHP <code>external-plugin-php</code> / Node.js <code>external-plugin-node</code>；通知、验证码、开通参考合集 <code>external-plugin-go-kit</code>（<code>PLUGIN_TYPE</code> 选类型）。每个都能被 <code>plugin-check --smoke</code> 全项通过。</li>
+<li>实现 <code>GET /manifest</code>、<code>GET /health</code> 和你这一类的动词（下表）。参考实现：支付类 Go <code>docs/examples/external-plugin-go</code> / PHP <code>external-plugin-php</code> / Node.js <code>external-plugin-node</code>；通知、验证码、实名、开通四类合集 <code>external-plugin-go-kit</code>（<code>PLUGIN_TYPE</code> 选类型）。每个都能被 <code>plugin-check --smoke</code> 全项通过。</li>
 <li>本地自检：<code>smart plugin-check http://127.0.0.1:9000 &lt;密钥&gt; --smoke --config k=v</code>，检查清单、健康、签名、重放拒绝，<code>--smoke</code> 会真的调一遍动词。</li>
 <li>客户在后台 <span class="ui">平台运维 › 插件管理 › 添加外部插件</span> 填地址与密钥，登记后在插件列表里启用并填参数。生产环境地址必须是 <code>https://</code>（与主程序同机的 127.0.0.1 / localhost 例外）。平台每 5 分钟探一次 <code>/health</code>，离线的支付插件会自动从客户结账页隐藏。</li>
 </ol>
@@ -340,7 +1310,7 @@ pre{border-radius:10px;background:#060a1c}
 <pre><code>{
   "contract": 1,
   "name": "stripe",              // 全局唯一：小写字母开头，只含小写字母/数字/下划线，与市场 slug 一致
-  "type": "payment",             // payment | notification | captcha | provisioner
+  "type": "payment",             // payment | notification | captcha | realname
   "title": "Stripe", "version": "1.2.0",
   "description": "…", "author": "…", "homepage": "…",
   "config_schema": [{"key":"secret_key","label":"Secret Key","type":"password","required":true,"secret":true}],
@@ -360,12 +1330,15 @@ pre{border-radius:10px;background:#060a1c}
 <tr><td class="f" rowspan="3">captcha</td><td>/captcha/client-config</td><td>—</td><td><code>mode</code>（widget / challenge）、<code>params</code>；会原样给到访客，不要放密钥</td></tr>
 <tr><td>/captcha/challenge（能力 challenge）</td><td>—</td><td><code>id, kind, image, prompt, thumb, width, height, expires_in</code></td></tr>
 <tr><td>/captcha/verify</td><td><code>id, answer, token, client_ip</code></td><td>空；必须一次性，同一 id/token 第二次核验要失败</td></tr>
+<tr><td class="f" rowspan="3">realname</td><td>/realname/init</td><td><code>outer_order_no, cert_name, cert_no, return_url</code></td><td><code>certify_id</code></td></tr>
+<tr><td>/realname/certify-url</td><td><code>certify_id</code></td><td><code>url</code></td></tr>
+<tr><td>/realname/query</td><td><code>certify_id</code></td><td><code>done, passed, fail_reason, identity_info</code></td></tr>
 <tr><td class="f">provisioner</td><td>/provision · /suspend · /unsuspend · /terminate · /change-plan · /status …</td><td colspan="2">动词与上面「方式二：HTTP 开通驱动」完全一致，只需再加 <code>/manifest</code>（<code>type: "provisioner"</code>）与 <code>/health</code>；登记后商品的资源类型直接选它的标识，不必再配 httpdriver 接入点</td></tr>
 </tbody></table></div>
 <p><code>amount</code> 是两位小数字符串；<code>currency</code> 是订单结算币种，网关只收某一币种时自己换算并回填 <code>charged_*</code>。契约版本 <code>contract</code> 目前为 1，平台不匹配时登记阶段直接拒绝。</p>
 
 <h3 id="wasm-plugins">方式四：WASM 插件（客户零部署）</h3>
-<p>同样的清单、动词、信封，但插件是一个 <code>.wasm</code> 文件：客户在后台上传或从门户插件市场一键安装，平台内嵌运行时在沙箱里跑它。插件没有网络与文件系统，只能调平台开放的几个宿主函数。适合支付网关、短信、验证码这类"对接一个外部 API"的插件；要自己存数据、有自己后台的插件请用方式三。</p>
+<p>同样的清单、动词、信封，但插件是一个 <code>.wasm</code> 文件：客户在后台上传或从门户插件市场一键安装，平台内嵌运行时在沙箱里跑它。插件没有网络与文件系统，只能调平台开放的几个宿主函数。适合支付网关、短信、验证码、实名这类"对接一个外部 API"的插件；要自己存数据、有自己后台的插件请用方式三。</p>
 <h4>用 Go SDK 写</h4>
 <p>把仓库 <code>sdk/wasm/go/smartplugin</code> 复制进你的模块（Go 1.25+），声明清单、注册动词，编译：</p>
 <pre><code>smartplugin.SetManifest(map[string]any{
@@ -406,12 +1379,12 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 
 <h3>HTTP 层与通用</h3>
 <div class="tbl"><table><thead><tr><th>code</th><th>说明</th><th>备注</th></tr></thead><tbody>
-<tr><td class="f">401</td><td>登录态 / 令牌校验失败</td><td>HTTP 401</td></tr>
+<tr><td class="f">401</td><td>密钥 / 签名 / 令牌校验失败</td><td>HTTP 401，message 见<a href="#auth">鉴权</a></td></tr>
 <tr><td class="f">429</td><td>触发频率限制</td><td>HTTP 429</td></tr>
 <tr><td class="f">400</td><td>请求体解析失败，message 附带首个出错字段</td><td>HTTP 200</td></tr>
 <tr><td class="f">403 / 404 / 500</td><td>无权限 / 资源不存在 / 服务器内部错误</td><td>HTTP 200</td></tr>
 <tr><td class="f">10000</td><td>操作成功</td><td></td></tr>
-<tr><td class="f">10003</td><td>请求参数错误</td><td>校验不通过</td></tr>
+<tr><td class="f">10003</td><td>请求参数错误</td><td>校验不通过（含风控设置越界、回调地址校验不通过、密钥支付方式非 balance）</td></tr>
 <tr><td class="f">10004 / 10012</td><td>资源不存在 / 记录不存在</td><td></td></tr>
 <tr><td class="f">10008</td><td>请求过于频繁，请稍后再试</td><td>全局 IP 限流</td></tr>
 <tr><td class="f">10014 / 10016 / 10018</td><td>创建失败 / 更新失败 / 删除失败</td><td></td></tr>
@@ -463,7 +1436,7 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <h3>资产 60600–60699</h3>
 <div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
 <tr><td class="f">60604</td><td>资产账户不存在</td></tr>
-<tr><td class="f">60610</td><td><b>账户余额不足</b></td></tr>
+<tr><td class="f">60610</td><td><b>账户余额不足</b>（含月结授信已达额度）</td></tr>
 <tr><td class="f">60611 / 60612</td><td>无效的金额 / 金额必须为正数</td></tr>
 <tr><td class="f">60620 / 60621</td><td>账户已被冻结 / 账户已关闭</td></tr>
 <tr><td class="f">60636</td><td>扣款失败</td></tr>
@@ -483,6 +1456,9 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <tr><td class="f">60724</td><td>无效的资源域 ID</td></tr>
 <tr><td class="f">60730</td><td>优惠券不可用于该订单</td></tr>
 <tr><td class="f">60750</td><td>用户身份缺失</td></tr>
+<tr><td class="f">60760</td><td>该密钥无权购买此商品</td></tr>
+<tr><td class="f">60761</td><td>订单金额超出该密钥的单笔上限</td></tr>
+<tr><td class="f">60762</td><td>已超出该密钥的当日下单额度</td></tr>
 <tr><td class="f">110005</td><td>订单不存在（含不属于你的订单）</td></tr>
 <tr><td class="f">110007</td><td>订单已支付</td></tr>
 </tbody></table></div>
@@ -496,6 +1472,17 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <tr><td class="f">61016</td><td>优惠券不适用于当前用户/租户</td></tr>
 </tbody></table></div>
 
+<h3>代理商 66400–66499</h3>
+<div class="tbl"><table><thead><tr><th>code</th><th>说明</th></tr></thead><tbody>
+<tr><td class="f">66400</td><td>代理操作成功</td></tr>
+<tr><td class="f">66401</td><td>代理不存在</td></tr>
+<tr><td class="f">66402</td><td>已提交过申请</td></tr>
+<tr><td class="f">66403</td><td>提交申请失败</td></tr>
+<tr><td class="f">66404</td><td>代理未通过审核</td></tr>
+<tr><td class="f">66407</td><td>API 密钥数量已达上限（回调地址达上限时也用此码）</td></tr>
+<tr><td class="f">66408</td><td>API 密钥不存在</td></tr>
+<tr><td class="f">66490</td><td>用户身份缺失（未登录）</td></tr>
+</tbody></table></div>
 
 <h2 id="enums">附录：枚举速查</h2>
 <div class="grid2">
@@ -504,6 +1491,7 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <div class="tier"><h4>order.status</h4><ul><li>0 待支付</li><li>1 已支付</li><li>2 已取消</li><li>3 已退款</li><li>4 已关闭</li></ul></div>
 <div class="tier"><h4>order.order_type</h4><ul><li>1 新购</li><li>2 续费</li><li>3 升配</li><li>4 降配</li><li>5 附加项</li></ul></div>
 <div class="tier"><h4>instance.status</h4><ul><li>0 待开通</li><li>1 运行中</li><li>2 已暂停</li><li>3 已过期</li><li>4 已终止</li></ul></div>
+<div class="tier"><h4>reseller.status</h4><ul><li>0 未申请</li><li>1 审核中</li><li>2 已通过</li><li>3 已驳回</li><li>4 已停用</li></ul></div>
 </div>
 </section>
 <footer>本文档由代码派生，接口行为以部署版本为准。发现与实际不符之处请反馈给平台。</footer>

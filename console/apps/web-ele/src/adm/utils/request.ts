@@ -16,7 +16,6 @@ import { useAccessStore } from '@vben/stores';
 
 import axios from 'axios';
 
-import { ElMessage } from 'element-plus';
 
 import { locale as adminLocale } from '#/admin/kit/i18n';
 import {
@@ -26,14 +25,7 @@ import {
   PERMISSION_DENIED,
   permissionDeniedText,
 } from '#/api/request';
-import { router } from '#/router';
 import { useAuthStore } from '#/store';
-
-import {
-  LICENSE_PATH,
-  LICENSE_UNLICENSED_CODE,
-  setUnlicensed,
-} from './license-state';
 
 const request = axios.create({ baseURL: apiURL, withCredentials: true });
 
@@ -47,24 +39,6 @@ async function onExpired() {
   } finally {
     leaving = false;
   }
-}
-
-/**
- * 系统还没激活：后端把授权相关以外的接口都拦了。工作台一进来会并发十几个请求，
- * 每个都弹一条提示是灾难，所以直接把人送到授权页，只提示一次。
- * 授权页的路由还没注册（没登录）或已经在授权页时只记状态，不跳。
- */
-let toLicense = false;
-function onUnlicensed() {
-  setUnlicensed(true);
-  const current = router.currentRoute.value.path;
-  if (toLicense || current === LICENSE_PATH || !useAccessStore().accessToken) return;
-  if (router.resolve(LICENSE_PATH).matched.every((r) => r.name === 'FallbackNotFound')) return;
-  toLicense = true;
-  ElMessage.warning('系统尚未激活，请先填写激活码。激活前其它功能不可用。');
-  router.replace(LICENSE_PATH).finally(() => {
-    toLicense = false;
-  });
 }
 
 request.interceptors.request.use((config) => {
@@ -88,7 +62,6 @@ request.interceptors.response.use(
       if (body.success === true) body.code = 0;
       if (isPermissionDenied(undefined, body.code)) body.message = permissionDeniedText();
       else if (body.code === 401) onExpired();
-      if (body.code === LICENSE_UNLICENSED_CODE) onUnlicensed();
     }
     return res;
   },

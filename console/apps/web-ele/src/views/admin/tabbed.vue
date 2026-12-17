@@ -5,7 +5,7 @@
  * 2.6.0.0 里并成一页的客户列表、日志中心、运行状态、公告与站内信，2.6.0.1 起拆回一项一页，不再用这个外壳。
  *
  * 页签写在菜单表（admin/menu.ts）里，每个页签带自己的权限点和功能键：
- * 管理员只看得到自己有权限、这一版也有的页签（这一版没有的页签 router/guard.ts 已经从 meta.tabs 里去掉了）。
+ * 管理员只看得到自己有权限的页签。
  * 当前页签记在地址的 ?tab= 上，老地址跳过来时带着它（router/routes/modules/admin.ts）。
  */
 import type { AdminTab } from '#/admin/menu';

@@ -39,7 +39,7 @@ vi.mock('#/admin/route-text', () => ({
 vi.mock('#/api/admin-routes', () => ({
   listRoutes: async () => ({ count: 0, list: [] }),
 }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 
 const policy = { policy: 'inherit', required: false, source: 'global' };
 const zone = (id: number, name: string, extra: any = {}) => ({

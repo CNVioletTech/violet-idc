@@ -15,7 +15,7 @@ import {
 import { syncAdminLook } from '#/admin/shell/look';
 import { withTextIcons } from '#/admin/text-icon';
 import { customerLoggedIn } from '#/api/core/user';
-import { editionHas, loadEditionFeatures } from '#/console/features';
+import { loadEditionFeatures, moduleOn } from '#/console/features';
 import {
   customerAuthEntry,
   customerReturnEntry,
@@ -56,7 +56,7 @@ import { keepAdminRoutes, pruneAdminGroups } from './admin-access';
 /**
  * 去掉被功能开关关掉的页面，和现在用不了的固定产品线（域名没装注册商插件时）。
  * 站点信息取不到时 featureOn 都算开着；固定产品线问不到当不可用。
- * 这一版没有的商业版功能（访问密钥、实例过户）也在这里去掉。
+ * 站点在配置文件里关掉的模块（访问密钥、实例过户）由 featureOn 一起去掉。
  */
 async function withoutDisabledFeatures(
   routes: RouteRecordRaw[],
@@ -67,7 +67,6 @@ async function withoutDisabledFeatures(
       .filter(
         (r) =>
           featureOn(r.meta?.feature as string | undefined) &&
-          editionHas(r.meta?.edition as string | undefined) &&
           lineOn(r.meta?.line as string | undefined),
       )
       .map((r) => (r.children ? { ...r, children: keep(r.children) } : r));
@@ -75,14 +74,14 @@ async function withoutDisabledFeatures(
 }
 
 /**
- * 管理后台：去掉这一版没有的页面、页签、整个入口（规则见 ./admin-access.ts 的 keepAdminRoutes）。
+ * 管理后台：去掉后端没有的固定业务线、站点关掉的模块的页面（规则见 ./admin-access.ts 的 keepAdminRoutes）。
  */
 async function withoutMissing(
   routes: RouteRecordRaw[],
 ): Promise<RouteRecordRaw[]> {
   // 重新取一次：这个标签页之前可能以客户身份登录过，手里那份是客户看到的
   await Promise.all([loadLinesForAdmin(true), loadEditionFeatures()]);
-  return keepAdminRoutes(routes, { edition: editionHas, line: lineInstalled });
+  return keepAdminRoutes(routes, { line: lineInstalled, module: moduleOn });
 }
 
 /**

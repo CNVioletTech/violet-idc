@@ -15,8 +15,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/common/ut"
 )
 
-// 两种构建注册的路由：商业版独有的接口在社区版里一条都不能有，社区版也有的接口两边都在；
-// /api/v1/site/version 告诉前端当前是哪个构建（docs/editions.md「前端约定」）。
+// 只有一个版本：原来「商业版才有」的接口现在都在开源核心里（带不带 paidplugins 标签都一样），
+// 经典版控制台的切换接口没了；/api/v1/site/version 报 oss、功能键全部 true（接口约定 1.4）。
 func TestEditionRoutes(t *testing.T) {
 	prev := globals.Cfg
 	t.Cleanup(func() { globals.Cfg = prev })
@@ -49,8 +49,9 @@ func TestEditionRoutes(t *testing.T) {
 		// 2.6.0.0 实名：后台手工设置实名状态与变更记录两版都有
 		"POST /api/v1/admin/tenants/:id/real-name-status", "GET /api/v1/admin/tenants/:id/real-name-status/logs",
 	}
-	commercial := []string{
-		"GET /api/v1/admin/console-ui", "GET /api/v1/domain/availability", "GET /api/v1/mail/editions",
+	// 2.6.2.0 及以前只有商业版才注册的接口
+	formerlyCommercial := []string{
+		"GET /api/v1/domain/availability", "GET /api/v1/mail/editions",
 		"GET /api/v1/access-keys", "GET /api/v1/instance-transfers/outgoing", "GET /api/v1/admin/resellers",
 		"GET /api/open/v1/products", "GET /api/v1/admin/channel-codes", "GET /api/v1/admin/membership-levels",
 		"GET /api/v1/referral/my", "GET /api/v1/admin/real-name/pending", "GET /api/v1/admin/fapiao-requests",
@@ -62,14 +63,14 @@ func TestEditionRoutes(t *testing.T) {
 		"GET /api/v1/admin/products/:id/realname-policy", "PUT /api/v1/admin/products/:id/realname-policy",
 		"GET /api/v1/admin/real-name/records",
 	}
-	for _, k := range shared {
+	for _, k := range append(shared, formerlyCommercial...) {
 		if !have[k] {
-			t.Errorf("两种构建都该有 %s", k)
+			t.Errorf("应该有 %s（全部功能都在开源核心里）", k)
 		}
 	}
-	for _, k := range commercial {
-		if have[k] == edition.IsCommunity() {
-			t.Errorf("%s：商业版该有、社区版不该有（当前构建 %s，注册了=%v）", k, edition.Name(), have[k])
+	for k := range have {
+		if strings.Contains(k, "/console-ui") {
+			t.Errorf("经典版控制台已拿掉，不该再有切换接口 %s", k)
 		}
 	}
 	zjmf := false
@@ -78,16 +79,51 @@ func TestEditionRoutes(t *testing.T) {
 			zjmf = true
 		}
 	}
-	if zjmf == edition.IsCommunity() {
-		t.Errorf("魔方 V10 兼容层（/zjmf/*）：商业版该有、社区版不该有（注册了=%v）", zjmf)
+	if !zjmf {
+		t.Error("魔方 V10 兼容层（/zjmf/*）应该有")
 	}
 
 	w := ut.PerformRequest(h.Engine, "GET", "/api/v1/site/version", nil)
 	body := string(w.Body.Bytes())
-	if !strings.Contains(body, `"edition":"`+edition.Name()+`"`) || !strings.Contains(body, `"features"`) {
-		t.Fatalf("/api/v1/site/version 没带构建信息: %s", body)
+	for _, want := range []string{`"edition":"oss"`, `"edition_label":""`, `"features"`, `"domain":true`, `"mail":true`,
+		`"realname":true`, `"upstream":true`, `"classic_console":false`, `"paid_plugins":` + map[bool]string{true: "true", false: "false"}[edition.PaidPlugins()]} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/api/v1/site/version 应包含 %s: %s", want, body)
+		}
 	}
-	if edition.IsCommunity() && !strings.Contains(body, `"domain":false`) {
-		t.Fatalf("社区版的 features.domain 应为 false: %s", body)
+	for _, bad := range []string{`"console":`, `社区版`, `商业版`, `smart-pro-`, `smart-community-`} {
+		if strings.Contains(body, bad) {
+			t.Errorf("/api/v1/site/version 不该再有 %s: %s", bad, body)
+		}
+	}
+	// 运行期关掉的模块如实报 false（和前端约好的五个键，接口约定 10.5）：前端只对这五个键「明说 false 才藏」
+	modules := []struct {
+		key string
+		sw  *config.ModuleSwitch
+	}{
+		{"domain", &cfg.Module.Domain}, {"mail", &cfg.Module.Mail}, {"access_key", &cfg.Module.AccessKey},
+		{"instance_transfer", &cfg.Module.InstanceTransfer}, {"migration", &cfg.Module.Interop},
+	}
+	for _, m := range modules {
+		m.sw.Enabled = true
+	}
+	w = ut.PerformRequest(h.Engine, "GET", "/api/v1/site/version", nil)
+	for _, m := range modules {
+		if body = string(w.Body.Bytes()); !strings.Contains(body, `"`+m.key+`":true`) {
+			t.Errorf("模块开着时 features.%s 应为 true: %s", m.key, body)
+		}
+	}
+	for _, m := range modules {
+		m.sw.Enabled = false
+		w = ut.PerformRequest(h.Engine, "GET", "/api/v1/site/version", nil)
+		body = string(w.Body.Bytes())
+		if !strings.Contains(body, `"`+m.key+`":false`) {
+			t.Errorf("APP_MODULE 关掉 %s 时 features.%s 应为 false: %s", m.key, m.key, body)
+		}
+		// 别的键不受影响（老键恒 true）
+		if !strings.Contains(body, `"realname":true`) {
+			t.Errorf("关掉 %s 不该影响别的键: %s", m.key, body)
+		}
+		m.sw.Enabled = true
 	}
 }

@@ -8,7 +8,6 @@ import type { Component } from 'vue';
 
 import {
   Activity,
-  AppWindow,
   ArrowDownUp,
   ArrowRightLeft,
   BadgeCheck,
@@ -182,5 +181,4 @@ export const PAGE_ICONS: Record<string, Component> = {
   '/sys/authorization': BadgeCheck,
   '/sys/update': CloudDownload,
   '/sys/admin-entry': DoorOpen,
-  '/sys/console-ui': AppWindow,
 };

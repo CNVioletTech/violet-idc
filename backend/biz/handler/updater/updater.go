@@ -106,13 +106,11 @@ func checker() *selfupdate.Checker {
 	return ck
 }
 
-// withEdition 带上构建与（社区版）授权信息：edition 两种构建都报；域名、机器码、授权码只在
-// 社区版构建里发出（见 selfupdate.Checker），商业版的更新检查与从前一样不要求授权码。
+// withEdition 带上版本值与授权信息（接口约定 3.2）：统一报 oss；域名、机器码、授权码有就带。
+// 2.6.3.0 起查更新必须带有效授权（免费的社区授权码就行）。没激活的站点也照常发请求（不带授权码），
+// 好让服务端回领取链接；证书过期、被吊销了也照样带授权码，由服务端说为什么不给。
 func withEdition(ck *selfupdate.Checker) {
 	ck.Edition = edition.Name()
-	if !edition.IsCommunity() {
-		return
-	}
 	ck.MachineID = license.MachineID()
 	if m := license.Global(); m != nil {
 		ck.Domain = m.Domain()
@@ -124,35 +122,56 @@ func withEdition(ck *selfupdate.Checker) {
 	}
 }
 
-// checkErrorBody 社区版里更新服务器明确拒绝时给前端的结构（按 code 分支显示；claim_url 直接用，不要写死）。
-// 商业版不走这里：错误照旧是一条 400 文案。
-func checkErrorBody(ce *selfupdate.CheckError) map[string]any {
+// rejectText 更新服务器没给说明时，各个错误码的默认说法（接口约定 3.2 错误码总表）。
+var rejectText = map[string]string{
+	selfupdate.CodeLicenseRequired: "在线更新需要授权码，免费的社区授权码就行。这不是故障：领一个授权码并激活后就能在线更新",
+	selfupdate.CodeServiceExpired:  "售后服务已到期：不能在线更新、不能新买插件，网站和已买插件照常用。续费后自动恢复",
+	selfupdate.CodeLicenseInvalid:  "授权码无效，在线更新不可用",
+	selfupdate.CodeLicenseRevoked:  "授权已被停用，在线更新不可用",
+	selfupdate.CodeLicenseExpired:  "授权已到期，在线更新不可用",
+	selfupdate.CodeDomainMismatch:  "授权绑定的域名与本站域名不符，在线更新不可用",
+	selfupdate.CodeMachineMismatch: "授权绑定的机器与当前服务器不符，在线更新不可用",
+}
+
+// notActivated 是不是「还没激活授权码」。老通道的 community_license_required 是同一个意思
+// （授权服务器没升级完时可能还回它），一并当 license_required 处理。
+func notActivated(c string) bool {
+	return c == selfupdate.CodeLicenseRequired || c == selfupdate.CodeCommunityLicenseRequired
+}
+
+// checkErrorBody 更新服务器明确拒绝时给前端的结构（按 code 分支显示；链接直接用服务端给的，不要写死）。
+//
+// 没激活、授权无效、域名不符、售后服务到期都是正常的业务状态，不是故障，所以给结构化结果而不是报错。
+// 链接只认 http / https；service 只用来显示。
+func checkErrorBody(ce *selfupdate.CheckError, lang string) map[string]any {
+	// 领取链接顺手记下，授权页的「去领授权码」按钮用同一个
+	license.RememberClaimURL(ce.ClaimURL)
+	c := ce.Code
+	if notActivated(c) {
+		c = selfupdate.CodeLicenseRequired
+	}
+	msg := strings.TrimSpace(ce.Message)
+	if msg == "" {
+		msg = rejectText[c]
+	}
 	return map[string]any{
-		"code": ce.Code, "message": ce.Message, "claim_url": ce.ClaimURL,
-		"licensed_domain": ce.LicensedDomain, "community": ce.Community,
-		// community_license_required 不是故障：只是还没激活免费社区授权码
-		"not_activated": ce.Code == selfupdate.CodeCommunityLicenseRequired,
+		"code": c, "message": msg,
+		"claim_url":       license.SafeLink(ce.ClaimURL),
+		"licensed_domain": ce.LicensedDomain,
+		"not_activated":   notActivated(ce.Code),
+		"renew_url":       license.SafeLink(ce.RenewURL),
+		// 档位名按看的人的语言挑（tier_names 里两种都有，接口约定 11.2）
+		"service": license.ParseService(ce.Service).ForLang(lang),
 	}
 }
 
-// editionFields 每个检查结果都带的构建信息，界面据此显示「x 社区版」与包名。
+// editionFields 每个检查结果都带的版本信息（edition 固定 oss，包名 smart-<版本>）。
 func editionFields(out map[string]any) map[string]any {
 	out["edition"] = edition.Name()
 	out["edition_label"] = edition.Label()
 	out["version_label"] = edition.VersionLabel(version())
 	out["package"] = edition.PackageName(version())
 	return out
-}
-
-// switchNotice 给的包与当前构建不同（社区版 → 商业版）时，界面上要明确提示的一句话。
-func switchNotice(info *selfupdate.Info) string {
-	if info == nil || !info.SwitchEdition {
-		return ""
-	}
-	if info.Edition == edition.Pro {
-		return "将切换到商业版（" + info.Package + "）：替换后运行的是商业版程序，按商业授权使用"
-	}
-	return "将切换到 " + info.Package
 }
 
 // isLocalDev 只认显式的 APP_PROJECT_ENV=local。
@@ -184,11 +203,11 @@ func Check(ctx context.Context, c *app.RequestContext) {
 	info, err := ck.Check(ctx)
 	if err != nil {
 		var ce *selfupdate.CheckError
-		if edition.IsCommunity() && errors.As(err, &ce) && ce.Code != "" {
-			// 社区版：未激活 / 授权无效 / 域名不符 都是正常的业务状态，不是故障，给结构化结果
+		if errors.As(err, &ce) && ce.Code != "" {
+			// 没激活 / 授权无效 / 域名不符 / 售后服务到期 都是正常的业务状态，不是故障，给结构化结果
 			utils.Ok(ctx, c, code.Success, editionFields(map[string]any{
 				"enabled": true, "version": version(), "channel": ck.Channel,
-				"info": nil, "latest": nil, "error": checkErrorBody(ce),
+				"info": nil, "latest": nil, "error": checkErrorBody(ce, utils.RequestLang(ctx, c)),
 				"running": isRunning(), "last": snapshotResult(),
 			}))
 			return
@@ -206,7 +225,6 @@ func Check(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.Success, editionFields(map[string]any{
 		"enabled": true, "version": version(), "channel": ck.Channel,
 		"info": info, "latest": latest, "running": isRunning(), "last": snapshotResult(),
-		"switch_notice": switchNotice(info),
 	}))
 }
 
@@ -283,8 +301,14 @@ func Badge(ctx context.Context, c *app.RequestContext) {
 	info, err := ck.Check(ctx)
 	if err != nil {
 		var ce *selfupdate.CheckError
-		if !(errors.As(err, &ce) && ce.Code == selfupdate.CodeCommunityLicenseRequired) {
-			// 社区版没激活授权码不是故障，不刷日志
+		isReject := errors.As(err, &ce)
+		if isReject {
+			// 领取链接顺手记下（同 checkErrorBody）：没激活时回连不连服务器，后台每页都拉的角标是最早问到它的地方，
+			// 不记的话授权页要等管理员去在线更新页点一次「检查更新」才有「去领授权码」，重启后又没了（复查 smart-3）
+			license.RememberClaimURL(ce.ClaimURL)
+		}
+		if !(isReject && (notActivated(ce.Code) || ce.Code == selfupdate.CodeServiceExpired)) {
+			// 没激活授权码、售后服务到期都不是故障，不刷日志
 			hlog.CtxWarnf(ctx, "[UPDATE] 角标检查失败: %v", err)
 		}
 		setBadge(nil, nil)
@@ -420,11 +444,6 @@ func Start(ctx context.Context, c *app.RequestContext) {
 			finish(info.Version, errBlocked(version(), info.MinVersion), "")
 			return
 		}
-		if info.SwitchEdition {
-			// 社区版 → 商业版：版本号可以相同，服务端说有更新就换（不要用本地的版本比较挡掉）
-			hlog.Warnf("[UPDATE] %s", switchNotice(info))
-		}
-
 		if doBackup {
 			// 备份失败就不升级：升级本身不会动数据库，但新版本启动时的迁移会，
 			// 没有备份的迁移一旦出错就没有退路。

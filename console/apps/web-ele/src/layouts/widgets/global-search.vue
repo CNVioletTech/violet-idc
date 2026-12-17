@@ -59,7 +59,7 @@ interface TypeDef {
 
 const num = (v: unknown) => Number(v) || 0;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-/** 这个地址在当前的路由表里才返回它（域名、邮箱的页面可能这一版没有） */
+/** 这个地址在当前的路由表里才返回它（域名、邮箱的模块可能被站点关掉） */
 function ifRoute(path: string) {
   const hit = router.resolve(path);
   return hit.matched.length > 0 && hit.name !== 'FallbackNotFound'

@@ -501,3 +501,148 @@ describe('插件管理：配置弹窗渲染支付产品的开关、下拉、密�
     });
   });
 });
+
+describe('插件管理：收费插件因授权不可用停了，要标「授权不可用，已停用」（接口约定 4.2 第 5 条、10.4，联调问题 #2）', () => {
+  const MSG =
+    '该插件的授权不可用，已停用。授权已被吊销：在线更新已关闭，收费插件已停用，其它功能照常使用';
+  const card = (el: Element, name: string) =>
+    [...el.querySelectorAll('.pg-card')].find((c) =>
+      (c.textContent || '').includes(`${name} · v`),
+    )!;
+  const clean = (s?: null | string) => (s ?? '').replaceAll(/\s+/g, ' ').trim();
+  /** 后端 /admin/plugins 授权停用时的出参：开关开着（switched_on）、不生效（enabled=false） */
+  const blocked = (over: Record<string, unknown> = {}) =>
+    structuredClone(PLUGINS).map((p) =>
+      p.name === 'wechat'
+        ? {
+            ...p,
+            enabled: false,
+            license_blocked: true,
+            license_message: MSG,
+            switched_on: true,
+            ...over,
+          }
+        : { ...p, license_blocked: false, switched_on: p.enabled },
+    );
+
+  beforeEach(() => {
+    api.listPlugins.mockReset();
+    document.body.innerHTML = '';
+  });
+  afterEach(() => {
+    unmount?.();
+    unmount = undefined;
+  });
+
+  it('开着的被停了：标签写「授权不可用，已停用」而不是「未启用」，开关还是开着的（能关），卡片上写后端给的原因；顶上横幅列出是哪几个', async () => {
+    api.listPlugins.mockImplementation(async () => blocked());
+    const el = await open();
+    const c = card(el, 'wechat');
+    expect(clean(c.querySelector('.pg-name .el-tag:last-child')!.textContent)).toBe(
+      '授权不可用，已停用',
+    );
+    expect(clean(c.textContent)).not.toContain('未启用');
+    const sw = c.querySelector('.el-switch')!;
+    expect(sw.classList.contains('is-checked')).toBe(true);
+    expect(sw.classList.contains('is-disabled')).toBe(false);
+    expect(clean(c.querySelector('.pg-tip-warn')!.textContent)).toBe(MSG);
+
+    const alert = el.querySelector('.ph-suspended')!;
+    expect(clean(alert.textContent)).toContain(
+      '授权不可用，这些收费插件已停用：微信支付',
+    );
+    expect(clean(alert.textContent)).toContain('授权恢复后自动恢复');
+    expect(clean(alert.textContent)).toContain('去系统授权');
+    // 没被停的照旧
+    expect(
+      clean(card(el, 'alipay').querySelector('.pg-name .el-tag:last-child')!.textContent),
+    ).toBe('已启用');
+  });
+
+  it('买过但开关没开着的（含从没启用过的）：标「授权不可用」（不说已停用），开关置灰（授权恢复前开不了，后端会拒 71003），也写原因；不进顶上横幅（第四批 5）', async () => {
+    const idle = '该插件的授权不可用，授权恢复后才能启用。授权已被吊销';
+    api.listPlugins.mockImplementation(async () =>
+      blocked({ license_message: idle, switched_on: false }),
+    );
+    const el = await open();
+    const c = card(el, 'wechat');
+    const tag = clean(c.querySelector('.pg-name .el-tag:last-child')!.textContent);
+    expect(tag).toBe('授权不可用');
+    expect(clean(c.textContent)).not.toContain('已停用');
+    const sw = c.querySelector('.el-switch')!;
+    expect(sw.classList.contains('is-checked')).toBe(false);
+    expect(sw.classList.contains('is-disabled')).toBe(true);
+    expect(clean(c.querySelector('.pg-tip-warn')!.textContent)).toBe(idle);
+    expect(el.querySelector('.ph-suspended')).toBeNull();
+  });
+
+  it('授权恢复后（后端不再标 license_blocked）：照常「已启用」，没有横幅、没有原因', async () => {
+    api.listPlugins.mockImplementation(async () =>
+      structuredClone(PLUGINS).map((p) => ({
+        ...p,
+        license_blocked: false,
+        switched_on: p.enabled,
+      })),
+    );
+    const el = await open();
+    const c = card(el, 'wechat');
+    expect(clean(c.querySelector('.pg-name .el-tag:last-child')!.textContent)).toBe(
+      '已启用',
+    );
+    expect(c.querySelector('.el-switch')!.classList.contains('is-checked')).toBe(
+      true,
+    );
+    expect(c.querySelector('.pg-tip-warn')).toBeNull();
+    expect(el.querySelector('.ph-suspended')).toBeNull();
+  });
+
+  it('开通类（provisioner）只挡新开通：标「授权不可用，已暂停新开通」，横幅里注明（主人 Q71）', async () => {
+    api.listPlugins.mockImplementation(async () =>
+      blocked({ name: 'cloudx', title: '某云', type: 'provisioner' }),
+    );
+    const el = await open();
+    const c = card(el, 'cloudx');
+    expect(clean(c.querySelector('.pg-name .el-tag:last-child')!.textContent)).toBe(
+      '授权不可用，已暂停新开通',
+    );
+    expect(clean(el.querySelector('.ph-suspended')!.textContent)).toContain(
+      '某云（只暂停新开通）',
+    );
+  });
+
+  it('注册商、邮箱服务商也只挡新单：标「已暂停新注册 / 新开通」，横幅里注明（复查 smart-2，同 Q71）', async () => {
+    api.listPlugins.mockImplementation(async () =>
+      blocked({ name: 'westcn', title: '西部数码', type: 'registrar' }),
+    );
+    let el = await open();
+    expect(
+      clean(card(el, 'westcn').querySelector('.pg-name .el-tag:last-child')!.textContent),
+    ).toBe('授权不可用，已暂停新注册');
+    expect(clean(el.querySelector('.ph-suspended')!.textContent)).toContain(
+      '西部数码（只暂停新注册）',
+    );
+    unmount?.();
+    unmount = undefined;
+
+    api.listPlugins.mockImplementation(async () =>
+      blocked({ name: 'westcn_mail', title: '西部数码企业邮局', type: 'mail_provider' }),
+    );
+    el = await open();
+    expect(
+      clean(card(el, 'westcn_mail').querySelector('.pg-name .el-tag:last-child')!.textContent),
+    ).toBe('授权不可用，已暂停新开通');
+    expect(clean(el.querySelector('.ph-suspended')!.textContent)).toContain(
+      '西部数码企业邮局（只暂停新开通）',
+    );
+  });
+
+  it('老后端不给 switched_on：开关按 enabled 显示，和原来一样', async () => {
+    api.listPlugins.mockImplementation(async () => structuredClone(PLUGINS));
+    const el = await open();
+    const c = card(el, 'wechat');
+    expect(c.querySelector('.el-switch')!.classList.contains('is-checked')).toBe(
+      true,
+    );
+    expect(el.querySelector('.ph-suspended')).toBeNull();
+  });
+});

@@ -98,8 +98,7 @@ vi.mock('element-plus', async (orig) => {
   return { ...m, ElMessageBox: { ...m.ElMessageBox, alert, confirm } };
 });
 
-// 小工具只在商业版：开源导出时 route-tools.vue 整份删掉（edition-strip.ts 的 COMMERCIAL_EXPORT_EXCLUDE）。
-// 和可售范围页签一样按 glob 取它，文件不在时这一组用例跳过，开源仓库里单测照样过
+// 和可售范围页签一样按 glob 取它
 const found = import.meta.glob('./route-tools.vue');
 const RouteTools = found['./route-tools.vue']
   ? ((await found['./route-tools.vue']()) as any).default

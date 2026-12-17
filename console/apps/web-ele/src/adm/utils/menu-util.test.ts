@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('#/admin/kit', () => ({ t: (s: string) => s }));
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 vi.mock('#/console/lines', () => ({ loadLinesForAdmin: vi.fn() }));
 vi.mock('#/console/menu-custom', () => ({
   clientMenuTree: () => [],
@@ -37,7 +37,7 @@ describe('菜单定制编辑器：后台菜单这一份', () => {
       '/catalog',
       '/finance',
     ]);
-    expect(tree.flatMap((n) => n.children ?? [])).toHaveLength(87);
+    expect(tree.flatMap((n) => n.children ?? [])).toHaveLength(86);
     expect(
       tree.flatMap((n) => n.children ?? []).some((c) => c.children?.length),
     ).toBe(false);

@@ -4,7 +4,7 @@ import { REAL_NAME_STATUS } from '#/adm/api/smart/enums.generated';
 
 /**
  * 「设置实名状态」弹窗（views/admin/customer/parts/realname-status-dialog.vue）背后的规则，拆出来好写单测。
- * 两个版本都有：租户详情用它，商业版的「实名认证 › 全部记录」也用它。
+ * 租户详情用它，「实名认证 › 全部记录」也用它。
  *
  * 状态取值（tenants.real_name_status）：0 未实名 / 1 已实名 / 2 审核中 / 3 认证失败；手工只能设成 0 或 1，
  * 必须填原因（后端记进变更记录和操作日志）。这里返回的文字都是中文原文，页面显示时过一遍 t()。
@@ -70,8 +70,8 @@ export function checkSetStatus(
 
 /**
  * 选好以后弹窗里的说明：这次设置会带来什么。
- * gated：这一版有没有实名认证功能、下单按不按实名拦（社区版没有，下单不拦，状态只是个记录）。
- * 审核中的客户有一份等着审的申请（只有商业版有待审批）：设成已实名等于手工通过，设成未实名等于把申请从待审批里拿掉。
+ * gated：下单按不按实名拦（不拦时状态只是个记录）。
+ * 审核中的客户有一份等着审的申请：设成已实名等于手工通过，设成未实名等于把申请从待审批里拿掉。
  */
 export function targetHint(
   current: unknown,

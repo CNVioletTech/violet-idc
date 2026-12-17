@@ -2,29 +2,41 @@
  * smart 计费后端 — 授权管理
  *
  * 授权服务器是独立部署的（另一个仓库），本模块只对接本系统的授权状态接口。
+ *
+ * 2.6.3.0 起授权只管两件事：在线更新和收费插件。不领授权也能用全部功能，
+ * 授权过期、被吊销也不再只读——只是在线更新关掉、收费插件停用。
  */
 import request from '@/utils/request';
+import i18n from '@/i18n';
 import type { ApiResult } from '@/api';
+import type { ServiceInfo } from './service';
 
 /**
  * 授权状态机。与后端 pkg/license/state.go 一一对应。
- * update_off 只出现在社区版构建里：授权被吊销 / 到期 / 绑定不符，只是在线更新关了，功能照常
+ * 「授权不可用」（被吊销 / 到期 / 绑定不符 / 长期连不上授权服务器）后端可能报 unavailable、update_off，
+ * 或者沿用老名字 readonly：三个是一回事，后果都只是在线更新关掉、收费插件停用，别的功能照常
  */
 export type LicenseState =
   | 'unlicensed'
   | 'active'
   | 'grace'
   | 'readonly'
+  | 'unavailable'
   | 'update_off';
+
+/** 是不是「授权不可用」那一档 */
+export const licenseUnavailable = (state?: string) =>
+  state === 'readonly' || state === 'unavailable' || state === 'update_off';
 
 export interface LicenseStatus {
   state: LicenseState;
   licensee: string;
   product: string;
-  /** 证书里的 edition：community（免费社区授权）/ pro（商业授权） */
+  /**
+   * 证书里的 edition：这份授权是哪一类的标签（community 免费社区授权，standard / enterprise / custom
+   * 服务附带的站点授权，还有历史值 free / pro / 空）。只用来显示，不拿它做任何判断
+   */
   edition: string;
-  /** 当前二进制的构建：community / pro（和 edition 是两回事） */
-  build_edition?: string;
   license_id: string;
   domain: string;
   machine_id: string;
@@ -34,9 +46,10 @@ export interface LicenseStatus {
   last_checkin: number;
   /** 宽限期截止；0 表示不在宽限期 */
   grace_until: number;
-  /** 距离只读降级还有几天 */
+  /** 宽限期还剩几天（到了以后在线更新关掉、收费插件停用） */
   days_left: number;
   limits: Record<string, number>;
+  /** 授权里解锁的收费插件 */
   features: string[];
   /** 状态不正常时给管理员看的一句话 */
   message: string;
@@ -51,16 +64,30 @@ export interface LicenseInfo {
   version: string;
   machine_id?: string;
   status?: LicenseStatus;
-  /** 状态不是 active。社区版里它不代表任何功能受限 */
+  /** 状态不是 active。它不代表网站功能受限，只关系到在线更新和收费插件 */
   degraded?: boolean;
-  /** 当前构建：community / pro */
-  edition?: string;
-  /** 社区版 / 商业版 */
-  edition_label?: string;
-  /** 界面上显示的版本号（社区版「2.5.0.0 社区版」） */
+  /** 界面上显示的版本号 */
   version_label?: string;
-  /** 是不是社区版构建：社区版不激活也能用全部功能，激活只为在线更新与已购插件 */
-  community?: boolean;
+  /**
+   * 售后服务档位（授权服务器回连时给的，激活过才有；没激活、还没回连过是 null 或不带）。
+   * 只用来显示
+   */
+  service?: null | ServiceInfo;
+  /** 领免费社区授权码的页面（后端给了才显示按钮，不写死地址） */
+  claim_url?: string;
+  /**
+   * 现在因为授权停用的收费插件（库里开着的那些，接口约定 10.2）。横幅、授权页据此写清「哪几个插件停了」；
+   * 为什么停、怎么恢复看 status.message，没启用授权时看 suspended_hint
+   */
+  suspended_plugins?: SuspendedPlugin[];
+  /** 没启用授权、又有插件被停时的一句说明 */
+  suspended_hint?: string;
+}
+
+export interface SuspendedPlugin {
+  name: string;
+  title: string;
+  type: string;
 }
 
 export const LICENSE_STATE_META: Record<
@@ -69,15 +96,20 @@ export const LICENSE_STATE_META: Record<
 > = {
   active: { text: '正常', type: 'success' },
   grace: { text: '宽限期', type: 'warning' },
-  readonly: { text: '只读模式', type: 'danger' },
+  readonly: { text: '授权不可用', type: 'warning' },
+  unavailable: { text: '授权不可用', type: 'warning' },
   unlicensed: { text: '未激活', type: 'info' },
-  update_off: { text: '在线更新已关闭', type: 'warning' }
+  update_off: { text: '授权不可用', type: 'warning' }
 };
 
-/** 证书里的 edition 怎么叫 */
+/** 证书里的 edition 怎么叫（这份授权是哪一类；不认识的值原样显示） */
 export const LICENSE_EDITION_LABELS: Record<string, string> = {
-  community: '免费社区授权',
-  pro: '商业授权'
+  community: '社区授权（免费）',
+  custom: '定制版站点授权',
+  enterprise: '企业版站点授权',
+  free: '免费授权',
+  pro: '站点授权',
+  standard: '标准版站点授权'
 };
 
 async function unwrap<T>(p: Promise<{ data: ApiResult<any> }>): Promise<T> {
@@ -119,3 +151,49 @@ export const refreshLicense = () =>
 export const LICENSE_CHANGED = 'smart:license-changed';
 export const notifyLicenseChanged = () =>
   window.dispatchEvent(new Event(LICENSE_CHANGED));
+
+const t = (key: string, params?: Record<string, unknown>) =>
+  i18n.global.t(key, params ?? {});
+
+/**
+ * 每一页底部授权横幅那句话；空串 = 不挂。
+ *
+ * 授权只管在线更新和收费插件：没激活、没启用授权本身不是要处理的事，不挂；
+ * 授权不可用 / 宽限期要挂（收费插件停了或快停了，微信支付这类停了客户就付不了款）。
+ * 不管哪种状态，只要库里开着的收费插件因为授权停了（suspended_plugins），就挂，并写出是哪几个（接口约定 4.2 第 5 条）。
+ */
+export function licenseBannerText(d: LicenseInfo): string {
+  const sus = d.suspended_plugins ?? [];
+  const names = sus.length
+    ? t('（已停用：{v1}）', {
+        v1: sus.map((p) => p.title || p.name).join(t('、'))
+      })
+    : '';
+  if (!d.enabled || !d.status) {
+    if (!sus.length) return '';
+    return (
+      (d.suspended_hint ||
+        t('本部署没有启用授权，收费插件已停用；其它功能不受影响。')) + names
+    );
+  }
+  const state = d.status.state;
+  if (state === 'unlicensed')
+    return sus.length
+      ? t(
+          '还没有激活授权，收费插件已停用：到「系统授权」激活后自动恢复，其它功能不受影响。'
+        ) + names
+      : '';
+  if (state === 'active')
+    return sus.length
+      ? t(
+          '当前授权里没有这些收费插件（没买，或者按月买的到期了），已停用：续上后到「系统授权」点「立即验证」即可恢复。'
+        ) + names
+      : '';
+  // 宽限期、授权不可用：后端给的那句话（原因 + 后果 + 怎么恢复）优先
+  const fallback = licenseUnavailable(state)
+    ? t('授权不可用：在线更新已关闭，收费插件已停用；网站的其他功能照常使用。')
+    : t(
+        '暂时连不上授权服务器，现在一切照常；宽限期满后在线更新会关闭、收费插件会停用，网站的其他功能不受影响。'
+      );
+  return (d.status.message || fallback) + names;
+}

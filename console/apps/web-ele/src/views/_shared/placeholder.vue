@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 
-/** 还没从旧控制台迁过来的页面先用它占位，保证菜单和九宫格里的每一项都点得开 */
+/** 还没迁过来的页面先用它占位，保证菜单和九宫格里的每一项都点得开 */
 const route = useRoute();
 const title = computed(() => String(route.meta.title ?? ''));
 </script>
@@ -13,7 +13,7 @@ const title = computed(() => String(route.meta.title ?? ''));
   <Page :title="title">
     <div class="placeholder">
       <p class="placeholder-title">「{{ title }}」还在迁移</p>
-      <p>这一页暂时请到旧版控制台使用，迁移完成后这里会直接可用。</p>
+      <p>这一页暂时还用不了，迁移完成后这里会直接可用。</p>
     </div>
   </Page>
 </template>

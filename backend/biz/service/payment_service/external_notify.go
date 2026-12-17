@@ -30,7 +30,7 @@ func ExternalPaymentNotify(ctx context.Context, c *app.RequestContext) {
 		c.String(http.StatusNotFound, "unknown gateway")
 		return
 	}
-	pp, ok := globals.PaymentPluginFor(method)
+	pp, ok := globals.PaymentPluginForSettle(method)
 	if !ok {
 		hlog.CtxWarnf(ctx, "ExternalPaymentNotify: 支付插件 %s 未启用", method)
 		c.String(http.StatusOK, "fail")

@@ -12,7 +12,7 @@ import enRealname from '#/adm/i18n/lang/en-realname';
 /**
  * 商品管理 2.6.0.0 新加的那几样（需求表 #13–#16）的英文词条（adm/i18n/lang/en-product-ops.ts）跟着页面走：
  *  - 商品列表、两个弹窗、算法里过词表的每一句中文，合起来的英文词表里都有；
- *  - 新写的三个文件（两个弹窗、算法）自己的句子，不靠只属于商业版的词表（开源社区版里那些词表会被删掉）；
+ *  - 新写的三个文件（两个弹窗、算法）自己的句子，不靠别的页面专用的词表；
  *  - 带占位符的（{v1}……）译文里占位符一个不少、一个不多；
  *  - 词表是合成一份用的：和别的词表都有的词条，译法必须一样；这份词表里没有页面已经不用的词条。
  */
@@ -28,8 +28,8 @@ const NEW_FILES = [
 const LIST_PAGE = 'adm/views/catalog/products/index.vue';
 const dict = enProductOps as Record<string, string>;
 /**
- * 两个版本都有的公共词表。en-realname.ts 也是两版都留的（实名认证那一路：商品编辑弹窗保存时
- * 「商品已保存，但实名要求没有保存」那一句在它里面，这一页两版都在用）
+ * 公共词表。en-realname.ts 也算（实名认证那一路：商品编辑弹窗保存时
+ * 「商品已保存，但实名要求没有保存」那一句在它里面）
  */
 const common: Record<string, string> = {
   ...enBiz,
@@ -71,7 +71,7 @@ describe('商品管理新功能的英文词条', () => {
       expect([k, fresh.has(k)]).toEqual([k, true]);
   });
 
-  it('新写的三个文件：每一句在这份词表或公共词表里都有（不靠商业版专用的词表）', () => {
+  it('新写的三个文件：每一句在这份词表或公共词表里都有（不靠别的页面专用的词表）', () => {
     const missing = [...fresh]
       .filter(([k]) => !(dict[k] ?? common[k])?.trim())
       .map(([k, f]) => `${k} ← ${f}`);

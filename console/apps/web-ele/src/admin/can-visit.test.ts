@@ -19,7 +19,7 @@ import { describe, expect, it, vi } from 'vitest';
 // 这几个模块要发请求、读外壳，这里用不到
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 /** 每条用例指定：这个管理员手里的权限点 */
 let roles: string[] = [];
 vi.mock('#/admin/kit', () => ({
@@ -34,8 +34,9 @@ const { applyAdminMenuCustom } = await import('./menu-custom');
 const { routeVisitable } = await import('./can-visit');
 const { canVisit, PageLink } = await import('./page-link');
 
-const PRO = { edition: () => true, line: () => true };
-const CE = { edition: (f?: string) => !f, line: () => true };
+/** PRO：模块都开着；OFF：站点在配置文件里把能关的模块（访问密钥、实例过户、数据迁移）都关了 */
+const PRO = { line: () => true, module: (_m?: string) => true };
+const OFF = { line: () => true, module: (m?: string) => !m };
 
 /** 和 router/routes/core.ts 的 fallbackNotFoundRoute 同名同地址 */
 const FALLBACK: RouteRecordRaw = {
@@ -44,7 +45,7 @@ const FALLBACK: RouteRecordRaw = {
   path: '/:path(.*)*',
 };
 
-/** 这个管理员登录以后的 router：守卫里的顺序是先按版本裁、套菜单定制、再按权限点裁 */
+/** 这个管理员登录以后的 router：守卫里的顺序是先按模块开关裁、套菜单定制、再按权限点裁 */
 function routerFor(who: string[], has = PRO) {
   roles = who;
   const routes = pruneAdminGroups(
@@ -70,7 +71,7 @@ const visitableOf = (router: ReturnType<typeof routerFor>, paths: string[]) =>
     paths.map((p) => [p, routeVisitable(router, p, undefined, can)]),
   );
 
-describe('routeVisitable：没权限、这一版没有的页面解析出来是 404 兜底页', () => {
+describe('routeVisitable：没权限、模块被关掉的页面解析出来是 404 兜底页', () => {
   it('core.ts 里兜底页的名字没改（can-visit.ts 按这个名字认）', () => {
     const src = fs.readFileSync(
       path.join(
@@ -137,17 +138,23 @@ describe('routeVisitable：没权限、这一版没有的页面解析出来是 4
     expect(routeVisitable(viewer, '/deliver/images', 'images', can)).toBe(true);
   });
 
-  it('这一版没有的页面（社区版没有审批流程）：超级管理员也进不去', () => {
-    const ce = routerFor(['super_admin'], CE);
+  it('站点关掉的模块的页面（数据迁移）：超级管理员也进不去；审批流程这类原来只在商业版的页面人人进得去', () => {
+    const off = routerFor(['super_admin'], OFF);
     expect(
-      routeVisitable(ce, '/finance/approval-flows', undefined, can),
-      '社区版',
+      routeVisitable(off, '/platform/data-migration', undefined, can),
+      '模块关了',
     ).toBe(false);
+    expect(routeVisitable(off, '/finance/approval-flows', undefined, can)).toBe(
+      true,
+    );
     const pro = routerFor(['super_admin'], PRO);
     expect(
-      routeVisitable(pro, '/finance/approval-flows', undefined, can),
-      '商业版',
+      routeVisitable(pro, '/platform/data-migration', undefined, can),
+      '模块开着',
     ).toBe(true);
+    expect(routeVisitable(pro, '/finance/approval-flows', undefined, can)).toBe(
+      true,
+    );
   });
 
   it('根本没有的地址、解析不了的地址：进不去', () => {

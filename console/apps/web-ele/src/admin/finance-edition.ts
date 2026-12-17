@@ -2,29 +2,19 @@ import type { AdminKind } from '#/admin/menu';
 import type { ApprovalType } from '#/api/admin-finance';
 
 import { eachAdminPage, pageAuthorities } from '#/admin/menu';
-import { editionHas } from '#/console/edition';
 
 /**
- * 财务这一批（审批中心、审批流程、对账）的版本和「谁能进」集中在这里和菜单表（admin/menu.ts）里判断。
- *
- * 哪些东西只在商业版：
- *  - 审批中心「开票」这一类：菜单表里那一类标了 edition: 'fapiao'（跟着电子发票）；
- *  - 审批流程配置（多步审核）：功能键 approval_flow（console/edition.ts 的 COMMERCIAL_FEATURES）；
- *  - 对账、审批中心的另外三类：两个版本都有。
- * 版本归属以后要调，改菜单表里的 edition 和这里的常量即可，页面里不再各自判断。
+ * 财务这一批（审批中心、审批流程、对账）「有哪几类、谁能进」集中在这里和菜单表（admin/menu.ts）里判断。
+ * 2.6.3.0 起只有一个版本：开票这一类、审批流程配置（多步审核）人人都有，不再按版本藏。
  */
-export const APPROVAL_FLOW_FEATURE = 'approval_flow';
-
-/** 这一版有没有多步审核配置 */
-export const approvalFlowEnabled = () => editionHas(APPROVAL_FLOW_FEATURE);
 
 /** 审批中心在菜单表里的定义 */
 const approvalPage = () =>
   eachAdminPage().find(({ page }) => page.path === '/finance/approvals')?.page;
 
-/** 这一版审批中心有哪几类（再和接口返回的 types 取交集） */
+/** 审批中心有哪几类（再和接口返回的 types 取交集） */
 export function approvalKinds(): AdminKind[] {
-  return (approvalPage()?.kinds ?? []).filter((k) => editionHas(k.edition));
+  return approvalPage()?.kinds ?? [];
 }
 
 export const approvalKindEnabled = (type: ApprovalType | string) =>

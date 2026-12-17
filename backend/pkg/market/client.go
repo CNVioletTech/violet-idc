@@ -1,7 +1,11 @@
 // Package market 插件市场客户端：从授权服务器拉插件列表。
 //
-// 只读、只调**公开**接口（/v1/market/*），不带任何凭据 ——
+// 只读、只调**公开**接口（/v1/market/*），不带管理令牌 ——
 // 这里拿的是商品目录，不是客户数据，没有理由把管理令牌牵扯进来。
+//
+// 2.6.3.0 起（接口约定 7.2）：本站授权有效时，请求头带上本站授权码（X-License-Id）、查询串带上本站域名，
+// 目录接口就多给本站授权归属账号的售后服务档位（顶层 service）和每个插件「我的折扣 / 折后价」（my_*）。
+// 授权码不对、没授权时授权服务器按公开目录回，页面照常打开。授权码只走请求头，不进查询串。
 package market
 
 import (
@@ -37,6 +41,18 @@ type Plugin struct {
 	// LatestVersion 市场上最新已发布的插件版本（kind=plugin 发布记录）
 	LatestVersion string `json:"latest_version"`
 	PriceCents    int64  `json:"price_cents"`
+	// MonthlyCents 月价（分）；0 = 不按月卖
+	MonthlyCents int64 `json:"monthly_cents"`
+	// 三档服务客户的折扣（折后价占原价的万分比，10000 = 不打折；接口约定 7.2）。公开字段，没激活也有；
+	// 老授权服务器不给时为 0，不往前端发（前端当没有）。
+	DiscountStandardBP   int `json:"discount_standard_bp,omitempty"`
+	DiscountEnterpriseBP int `json:"discount_enterprise_bp,omitempty"`
+	DiscountCustomBP     int `json:"discount_custom_bp,omitempty"`
+	// 带了有效授权码才有：按本站授权归属账号的档位算出来的折扣和折后价（授权服务器算，和下单同一个算价函数）。
+	// 没拿到时不出现。
+	MyDiscountBP   *int   `json:"my_discount_bp,omitempty"`
+	MyPriceCents   *int64 `json:"my_price_cents,omitempty"`
+	MyMonthlyCents *int64 `json:"my_monthly_cents,omitempty"`
 	// Paid 付费插件：启用它要求授权证书的 features 里有这个 slug。
 	// 由市场（授权服务器）说了算——免费/付费是运营决定，改一下目录即可，
 	// 不该为此重新发一版主程序。二进制里的 Manifest.RequiresLicense 只做兜底。
@@ -64,7 +80,29 @@ type Client struct {
 	cache    []Plugin
 	cachedAt time.Time
 	cacheErr string
+	// cacheKey 缓存是按哪份授权拉的（Auth.key）；换了授权码 / 域名、授权失效后缓存作废重拉
+	cacheKey string
+	// cacheService 那次目录响应里的 service（原样，交给调用方解析）；没带授权码时为空
+	cacheService json.RawMessage
 }
+
+// Auth 拉目录时带上的本站授权（接口约定 7.2）。只在本站授权有效时给；零值 = 按公开目录拉。
+type Auth struct {
+	LicenseID string // 本站授权码，走请求头 X-License-Id
+	Domain    string // 本站域名，走查询串 domain（授权服务器核对授权绑定的域名）
+}
+
+func (a Auth) ok() bool { return a.LicenseID != "" }
+
+func (a Auth) key() string {
+	if !a.ok() {
+		return ""
+	}
+	return a.LicenseID + "|" + a.Domain
+}
+
+// LicenseHeader 授权码的请求头（和查更新同一个）。
+const LicenseHeader = "X-License-Id"
 
 const cacheTTL = 5 * time.Minute
 
@@ -91,10 +129,13 @@ func (c *Client) Enabled() bool { return c != nil && c.baseURL != "" }
 
 // get 发一个 GET 并解析。响应体限长：对端返回一个巨大 body 时
 // 不该把内存吃掉，而市场目录本来就不该有那么大。
-func (c *Client) get(ctx context.Context, path string, out any) error {
+func (c *Client) get(ctx context.Context, path string, auth Auth, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
 	if err != nil {
 		return err
+	}
+	if auth.ok() {
+		req.Header.Set(LicenseHeader, auth.LicenseID)
 	}
 	resp, err := httpx.DoRetry(c.http, req, 2)
 	if err != nil {
@@ -111,28 +152,45 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-// List 拉插件目录。带缓存；拉取失败时返回上次的结果 + 错误说明。
-func (c *Client) List(ctx context.Context, force bool) ([]Plugin, string) {
+// Catalog 一次目录：插件列表 + 本站授权归属账号的售后服务信息（原样，没带授权码 / 服务端没给时为空）。
+type Catalog struct {
+	List    []Plugin
+	Service json.RawMessage
+}
+
+// List 拉插件目录（auth 见 Auth）。带缓存；拉取失败时返回上次的结果 + 错误说明。
+//
+// 缓存按授权分：换了授权码 / 域名、授权失效（auth 变成零值）后不再用旧缓存。拉取失败退回旧缓存时，
+// 旧缓存要是按别的授权拉的，只用它的插件列表，不用它的 service 和 my_*（那是别的授权的档位）。
+func (c *Client) List(ctx context.Context, force bool, auth Auth) (Catalog, string) {
 	if !c.Enabled() {
-		return nil, "未配置插件市场地址"
+		return Catalog{}, "未配置插件市场地址"
 	}
+	key := auth.key()
 	c.mu.RLock()
-	if !force && time.Since(c.cachedAt) < cacheTTL && c.cache != nil {
-		list, e := c.cache, c.cacheErr
+	if !force && c.cacheKey == key && time.Since(c.cachedAt) < cacheTTL && c.cache != nil {
+		cat, e := Catalog{List: c.cache, Service: c.cacheService}, c.cacheErr
 		c.mu.RUnlock()
-		return list, e
+		return cat, e
 	}
-	stale := c.cache
+	stale := Catalog{List: c.cache, Service: c.cacheService}
+	if c.cacheKey != key {
+		stale = Catalog{List: withoutMine(c.cache)}
+	}
 	c.mu.RUnlock()
 
 	var body struct {
-		OK      bool     `json:"ok"`
-		Message string   `json:"message"`
-		List    []Plugin `json:"list"`
+		OK      bool            `json:"ok"`
+		Message string          `json:"message"`
+		List    []Plugin        `json:"list"`
+		Service json.RawMessage `json:"service"`
 	}
 	q := url.Values{}
 	q.Set("product", c.product)
-	if err := c.get(ctx, "/v1/market/plugins?"+q.Encode(), &body); err != nil {
+	if auth.ok() && auth.Domain != "" {
+		q.Set("domain", auth.Domain)
+	}
+	if err := c.get(ctx, "/v1/market/plugins?"+q.Encode(), auth, &body); err != nil {
 		// 拉不到就用上一次的。目录是弱一致的东西，显示 5 分钟前的
 		// 比显示空白有用得多。
 		return stale, err.Error()
@@ -140,33 +198,58 @@ func (c *Client) List(ctx context.Context, force bool) ([]Plugin, string) {
 	if !body.OK {
 		return stale, body.Message
 	}
+	svc := body.Service
+	if !auth.ok() {
+		svc = nil // 没带授权码，服务端也不该给；给了也不认
+	}
 	c.mu.Lock()
-	c.cache, c.cachedAt, c.cacheErr = body.List, time.Now(), ""
+	c.cache, c.cachedAt, c.cacheErr, c.cacheKey, c.cacheService = body.List, time.Now(), "", key, svc
 	c.mu.Unlock()
-	return body.List, ""
+	return Catalog{List: body.List, Service: svc}, ""
 }
 
-// Detail 插件详情 + 文档目录。
-func (c *Client) Detail(ctx context.Context, slug string) (*Plugin, []Doc, error) {
+// withoutMine 去掉「我的折扣 / 折后价」的副本（按别的授权算的，不能拿来给这次用）。
+func withoutMine(list []Plugin) []Plugin {
+	if list == nil {
+		return nil
+	}
+	out := make([]Plugin, len(list))
+	for i, p := range list {
+		p.MyDiscountBP, p.MyPriceCents, p.MyMonthlyCents = nil, nil, nil
+		out[i] = p
+	}
+	return out
+}
+
+// Detail 插件详情 + 文档目录；带了有效授权（auth）时另有本站的 service（原样）和这个插件的 my_*。
+func (c *Client) Detail(ctx context.Context, slug string, auth Auth) (*Plugin, []Doc, json.RawMessage, error) {
 	if !c.Enabled() {
-		return nil, nil, fmt.Errorf("未配置插件市场地址")
+		return nil, nil, nil, fmt.Errorf("未配置插件市场地址")
 	}
 	var body struct {
-		OK      bool   `json:"ok"`
-		Message string `json:"message"`
-		Data    Plugin `json:"data"`
-		Docs    []Doc  `json:"docs"`
+		OK      bool            `json:"ok"`
+		Message string          `json:"message"`
+		Data    Plugin          `json:"data"`
+		Docs    []Doc           `json:"docs"`
+		Service json.RawMessage `json:"service"`
 	}
 	// slug 来自前端，必须转义：不转义的话 "../../v1/admin/..." 这类值
 	// 会把请求打到别的接口上去。
 	path := "/v1/market/plugins/" + url.PathEscape(c.product) + "/" + url.PathEscape(slug)
-	if err := c.get(ctx, path, &body); err != nil {
-		return nil, nil, err
+	if auth.ok() && auth.Domain != "" {
+		path += "?" + url.Values{"domain": {auth.Domain}}.Encode()
+	}
+	if err := c.get(ctx, path, auth, &body); err != nil {
+		return nil, nil, nil, err
 	}
 	if !body.OK {
-		return nil, nil, fmt.Errorf("%s", body.Message)
+		return nil, nil, nil, fmt.Errorf("%s", body.Message)
 	}
-	return &body.Data, body.Docs, nil
+	svc := body.Service
+	if !auth.ok() {
+		svc = nil
+	}
+	return &body.Data, body.Docs, svc, nil
 }
 
 // DocContent 读某一页文档正文。
@@ -181,7 +264,7 @@ func (c *Client) DocContent(ctx context.Context, slug, docSlug string) (*Doc, er
 	}
 	path := "/v1/market/plugins/" + url.PathEscape(c.product) + "/" +
 		url.PathEscape(slug) + "/docs/" + url.PathEscape(docSlug)
-	if err := c.get(ctx, path, &body); err != nil {
+	if err := c.get(ctx, path, Auth{}, &body); err != nil {
 		return nil, err
 	}
 	if !body.OK {

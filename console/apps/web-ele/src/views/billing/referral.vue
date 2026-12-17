@@ -21,11 +21,12 @@ import Pager from './parts/pager.vue';
 import { usePaged } from './parts/use-paged';
 
 /**
- * 推广返佣（商业版）：我的推广码和推广链接、四个数字（邀请人数、累计 / 待结算 / 已结算佣金）、佣金明细。
+ * 推广返佣：我的推广码和推广链接、四个数字（邀请人数、累计 / 待结算 / 已结算佣金）、佣金明细。
  * 2026-12 从借用的旧后台页（adm/views/market/referral）重写成用户端写法，功能一比一。
  */
 const my = ref<ReferralSummary>({
   code: '',
+  enabled: true,
   invited_count: 0,
   pending_amount: '0.00',
   settled_amount: '0.00',
@@ -84,7 +85,13 @@ onMounted(() => {
       <h1>{{ t('推广返佣') }}</h1>
     </header>
 
-    <section class="sc-card rf-top">
+    <!-- 推广返佣关着：菜单里本来就没有这一页（console/lines.ts 挂着 referral 开关），
+         从书签、旧链接进来的说一句没开放，不给推广码和链接；以前记过的佣金照样列在下面 -->
+    <section v-if="!my.enabled" class="sc-card rf-top">
+      <p class="rf-off">{{ t('本站暂未开放推广返佣') }}</p>
+    </section>
+
+    <section v-else class="sc-card rf-top">
       <div class="rf-mine">
         <div class="rf-code">
           <div class="rf-label">{{ t('专属推广码') }}</div>
@@ -230,6 +237,11 @@ onMounted(() => {
   align-items: flex-end;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--sc-split);
+}
+
+.rf-off {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
 }
 
 .rf-label {

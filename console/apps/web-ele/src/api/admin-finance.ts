@@ -1,7 +1,7 @@
 import request from '#/adm/utils/request';
 
 /**
- * 财务这一批（后台改造批次 C）：审批中心、对账。审批流程配置（商业版）的接口在 admin-approval-flows.ts。
+ * 财务这一批（后台改造批次 C）：审批中心、对账。审批流程配置的接口在 admin-approval-flows.ts。
  * 照 smart 仓库 docs/finance-frontend-api.md（0ce18ee）写，字段名与后端一致；权限点见那份说明第 6 节。
  */
 
@@ -42,7 +42,7 @@ export async function call<T>(
 
 // ==================== 审批中心 ====================
 
-/** 审批类型：退款、提现、线下入款、开票（开票只在商业版） */
+/** 审批类型：退款、提现、线下入款、开票 */
 export type ApprovalType =
   | 'fapiao'
   | 'offline_payment'

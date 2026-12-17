@@ -21,7 +21,7 @@ import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
 
 /**
- * 代理商中心（商业版）：申请成为代理商 → 审核 → 通过后看等级和折扣、管理开放供货接口的 API 密钥、
+ * 代理商中心：申请成为代理商 → 审核 → 通过后看等级和折扣、管理开放供货接口的 API 密钥、
  * 拿魔方（v10）对接要填的几样。
  * 2026-12 从借用的旧后台页（adm/views/market/reseller）重写成用户端写法，功能一比一。
  *

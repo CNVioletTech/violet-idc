@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"Printf/backend_template/biz/service/referral_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
-	"Printf/backend_template/internal/webassets"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/edition"
 
@@ -143,6 +143,16 @@ func fetchConfigs(ctx context.Context) map[string]string {
 	return out
 }
 
+// fetchSite bootstrap 里的 site：站点信息（site_configs）全部键值，再加几个不在站点信息里、客户端要看的开关。
+//
+//   - features.referral：推广返佣开没开（config 表 referral.enabled，后台「返佣配置」里改；主人 Q78 默认关）。
+//     客户中心的「推广返佣」入口按它显示 / 不显示，和发票、代理商中心这些站点开关同一个读法。
+func fetchSite(ctx context.Context) map[string]string {
+	out := fetchConfigs(ctx)
+	out["features.referral"] = strconv.FormatBool(referral_service.Enabled(ctx))
+	return out
+}
+
 // fetchBlocks 返回 block_key -> {title,subtitle,payload} 的映射
 func fetchBlocks(ctx context.Context, scope string) map[string]any {
 	out := map[string]any{}
@@ -229,26 +239,34 @@ func appVersion() string {
 // 会 404，路由切换就静默失败（进度条走到头页面不动）。前端发现版本变了
 // 就在下次切页时整页刷新。放在公开路径上是因为租户端也需要。
 //
-// 也是前端判断「这是哪个构建、哪些页面该藏」的地方（社区版 / 商业版，见 docs/editions.md「前端约定」）：
-// 已有的 version 字段原样保留，其余都是追加的。
+// 也带版本信息（接口约定 1.4）：已有的 version 字段原样保留，其余都是追加的。
 func PublicVersion(ctx context.Context, c *app.RequestContext) {
 	c.Response.Header.Set("Cache-Control", "no-store")
 	utils.Ok(ctx, c, code.Success, EditionInfo(ctx, c))
 }
 
-// EditionInfo 构建信息：版本、社区版 / 商业版、编进了哪些商业版功能、控制台版本。
-func EditionInfo(ctx context.Context, c *app.RequestContext) map[string]any {
+// EditionInfo 版本信息。2.6.3.0 起只有一个版本：
+//
+//	edition        固定 oss
+//	edition_label  空串（界面不再显示版名）
+//	version_label  就是版本号
+//	package        smart-<版本>
+//	paid_plugins   官方包 true，从开源源码自己编的 false
+//	features       老键全部 true（运行期关掉的模块如实报 false），classic_console 固定 false。
+//	               留着是给升级后没刷新的老页面看的，新页面不要再据此藏功能（收费插件除外）
+//
+// 原来的 console 一块（经典版 / 新版切换）随经典版一起去掉了。
+func EditionInfo(_ context.Context, _ *app.RequestContext) map[string]any {
 	v := appVersion()
 	features := edition.Features()
-	// 运行期关掉的模块也算没有（编进来了但 APP_MODULE_*_ENABLED=false）
+	// 运行期关掉的模块算没有（APP_MODULE_*_ENABLED=false）
 	if cfg := globals.Cfg; cfg != nil {
-		features[edition.FeatureDomain] = features[edition.FeatureDomain] && cfg.Module.Domain.Enabled
-		features[edition.FeatureMail] = features[edition.FeatureMail] && cfg.Module.Mail.Enabled
-		features[edition.FeatureAccessKey] = features[edition.FeatureAccessKey] && cfg.Module.AccessKey.Enabled
-		features[edition.FeatureInstanceTransfer] = features[edition.FeatureInstanceTransfer] && cfg.Module.InstanceTransfer.Enabled
-		features[edition.FeatureMigration] = features[edition.FeatureMigration] && cfg.Module.Interop.Enabled
+		features[edition.FeatureDomain] = cfg.Module.Domain.Enabled
+		features[edition.FeatureMail] = cfg.Module.Mail.Enabled
+		features[edition.FeatureAccessKey] = cfg.Module.AccessKey.Enabled
+		features[edition.FeatureInstanceTransfer] = cfg.Module.InstanceTransfer.Enabled
+		features[edition.FeatureMigration] = cfg.Module.Interop.Enabled
 	}
-	features[edition.FeatureClassicConsole] = webassets.ClassicAvailable()
 	return map[string]any{
 		"version":       v,
 		"edition":       edition.Name(),
@@ -257,12 +275,6 @@ func EditionInfo(ctx context.Context, c *app.RequestContext) map[string]any {
 		"package":       edition.PackageName(v),
 		"paid_plugins":  edition.PaidPlugins(),
 		"features":      features,
-		"console": map[string]any{
-			"ui":                webassets.CurrentUI(ctx, c),
-			"site_ui":           webassets.SiteUI(ctx),
-			"classic_available": webassets.ClassicAvailable(),
-			"switch_page":       webassets.SwitchPagePath,
-		},
 	}
 }
 
@@ -287,7 +299,7 @@ func buildBootstrap(ctx context.Context) map[string]any {
 	storeHomeProducts(products)
 	return map[string]any{
 		"version":   appVersion(),
-		"site":      fetchConfigs(ctx),
+		"site":      fetchSite(ctx),
 		"banners":   fetchBanners(ctx),
 		"solutions": fetchSolutions(ctx),
 		"articles":  fetchArticles(ctx, 8),

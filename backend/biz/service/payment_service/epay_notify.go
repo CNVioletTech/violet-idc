@@ -29,7 +29,7 @@ func EpayNotify(ctx context.Context, c *app.RequestContext) {
 		values.Add(string(k), string(v))
 	})
 
-	pp, ok := globals.PaymentPluginFor("epay")
+	pp, ok := globals.PaymentPluginForSettle("epay")
 	if !ok {
 		hlog.CtxWarnf(ctx, "EpayNotify: epay plugin disabled")
 		c.String(http.StatusOK, "fail")

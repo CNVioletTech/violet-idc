@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"Printf/backend_template/internal/globals"
-	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/i18n"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -41,18 +40,6 @@ func TenantResolver() app.HandlerFunc {
 					tenantID, role = 0, "owner"
 					name, _ := GetUsernameFromClaims(ctx, c)
 					tenantID = EnsureTenantForUser(ctx, userID, name)
-					// 建不出来且原因是授权名额已满时，回一个说得清的错误。
-					// 否则用户看到的是计费域各处的"身份缺失"，管理员也无从
-					// 判断是该续授权还是系统坏了。
-					if tenantID <= 0 && !LicenseAllowsNewTenant(ctx) {
-						hlog.CtxWarnf(ctx, "tenant creation refused by license limit: user=%d", userID)
-						c.AbortWithStatusJSON(200, map[string]any{
-							"code":    code.LicenseLimitReached,
-							"success": false,
-							"message": "已达到授权允许的租户数量上限，请联系服务商升级授权。",
-						})
-						return
-					}
 				}
 			}
 			if tenantID > 0 {
@@ -239,21 +226,13 @@ func EnsureTenantForUser(ctx context.Context, userID int64, name string) int64 {
 		return 0
 	}
 
-	// 先回读一次。**已有租户的用户绝不能被授权限额挡住**：这个函数不只在
-	// 中间件里"首次建租户"时被调，返佣结算等后台流程对老用户也会调它
-	// （原实现是 INSERT 撞唯一键失败后再回读）。限额判在回读之前的话，
-	// 名额一满，存量客户的日常流程会跟着一起停摆 —— 限额要挡的是"再多开
-	// 一个新客户"，不是"老客户还能不能用"。
+	// 先回读一次：这个函数不只在中间件里"首次建租户"时被调，返佣结算等后台流程
+	// 对老用户也会调它（原实现是 INSERT 撞唯一键失败后再回读）。
+	// 租户数量没有上限（2.6.3.0 起取消了授权证书里的 max_tenants 限额）。
 	var existing int64
 	if err := globals.DB.Pool.QueryRow(ctx,
 		`SELECT id FROM tenants WHERE user_id = $1 AND deleted_at IS NULL`, userID).Scan(&existing); err == nil && existing > 0 {
 		return existing
-	}
-
-	// 走到这里才是真的要新开一个租户，授权限额在此生效。
-	if !LicenseAllowsNewTenant(ctx) {
-		hlog.CtxWarnf(ctx, "EnsureTenantForUser: 已达授权租户数上限，拒绝为 user %d 创建租户", userID)
-		return 0
 	}
 
 	if name == "" {

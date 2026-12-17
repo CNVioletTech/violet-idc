@@ -100,9 +100,6 @@ version_of() {
     [ -n "$v" ] || { echo 0.0.0.0; return; }
     case "$v" in *.*.*.*) echo "$v" ;; *) echo "$v.0" ;; esac
 }
-edition_of() {
-    if "$1" --version 2>/dev/null | grep -q '社区版'; then echo community; else echo pro; fi
-}
 newer() {
     [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)" = "$1" ]
 }
@@ -128,8 +125,6 @@ else
     if newer "$img" "$cur"; then
         echo "[entrypoint] 镜像版本 $img 比卷里的 $cur 新，用镜像覆盖"
         install_from_image
-    elif [ "$img" = "$cur" ] && [ "$(edition_of "$RUN_BIN")" = pro ] && [ "$(edition_of "$IMAGE_BIN")" = community ]; then
-        echo "[entrypoint] 卷里是在线切换来的商业版 $cur（镜像是社区版），使用卷里的二进制"
     elif [ "$img" = "$cur" ] && ! cmp -s "$IMAGE_BIN" "$RUN_BIN"; then
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image

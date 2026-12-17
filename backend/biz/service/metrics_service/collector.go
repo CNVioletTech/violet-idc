@@ -50,7 +50,8 @@ func CollectMetrics(ctx context.Context) int {
 	saved := 0
 	for _, p := range plugin.ByType(plugin.TypeProvisioner) {
 		name := p.Manifest().Name
-		if globals.PluginManager == nil || !globals.PluginManager.IsEnabled(name) {
+		// 采的是已经开出来的实例：开通类收费插件授权不可用时照常采（Q71，只挡新开通）
+		if globals.PluginManager == nil || !globals.PluginManager.SwitchedOn(name) {
 			continue
 		}
 		// 采集源 = 全局配置的基座实例 + 该插件全部已启用接入点的绑定实例
@@ -59,7 +60,7 @@ func CollectMetrics(ctx context.Context) int {
 			sources = append(sources, src)
 		}
 		for _, eid := range globals.EnabledEndpointIDs(ctx, name) {
-			if ep, ok := globals.ProvisionerPluginForEndpoint(ctx, name, eid); ok {
+			if ep, ok := globals.ProvisionerPluginForExisting(ctx, name, eid); ok {
 				if src, ok2 := ep.(plugin.MetricsSource); ok2 {
 					sources = append(sources, src)
 				}

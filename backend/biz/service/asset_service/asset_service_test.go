@@ -2,6 +2,7 @@ package asset_service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/plugin"
 
 	"github.com/cloudwego/hertz/pkg/app"
 )
@@ -349,14 +351,24 @@ func TestAssetService_Recharge(t *testing.T) {
 
 	c.Set("tenant_id", tenantID)
 	// 两步式充值（阶段 6 起）：创建 pending payment + 支付链接，入账由网关回调驱动。
-	// 用未接入真实网关的 bank 通道（alipay/wechat 在测试环境未配置会拒绝下单）。
-	req := &asset.RechargeReq{Amount: "200.0000", PayMethod: "bank"}
+	// 走一个进程内的假支付插件。以前用的是没有插件的 bank 通道、靠「没插件也建单、回占位链接」那条路，
+	// 2.6.3.0 起支付方式用不了直接拒（复查 verify-01），这里顺带锁住「不建单」。
+	method := useFakeRechargePlugin(t, ctx)
+	if _, rc := s.Recharge(ctx, c, &asset.RechargeReq{Amount: "200.0000", PayMethod: "bank"}); rc != code.UnsupportedPayMethod {
+		t.Fatalf("没有 bank 这个支付插件，充值应回「不支持的支付方式」(%d)，得到 %d", code.UnsupportedPayMethod, rc)
+	}
+	var none int
+	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM payments WHERE tenant_id = $1`, tenantID).Scan(&none)
+	if none != 0 {
+		t.Fatalf("支付方式用不了时不该建待支付单，建了 %d 张", none)
+	}
+	req := &asset.RechargeReq{Amount: "200.0000", PayMethod: method}
 	resp, c0 := s.Recharge(ctx, c, req)
 	if c0 != code.RechargeSuccess {
 		t.Fatalf("expected RechargeSuccess, got %d", c0)
 	}
-	if resp.OrderNo == "" {
-		t.Fatalf("order_no empty")
+	if resp.OrderNo == "" || resp.PayUrl != "https://pay.example.com/recharge" {
+		t.Fatalf("order_no / pay_url 不对：%+v", resp)
 	}
 	defer func() {
 		_, _ = globals.DB.Pool.Exec(ctx, "DELETE FROM payments WHERE payment_no = $1", resp.OrderNo)
@@ -380,9 +392,54 @@ func TestAssetService_Recharge(t *testing.T) {
 	}
 
 	// 金额非法测试
-	req2 := &asset.RechargeReq{Amount: "0", PayMethod: "bank"}
+	req2 := &asset.RechargeReq{Amount: "0", PayMethod: method}
 	_, c1 := s.Recharge(ctx, c, req2)
 	if c1 == code.RechargeSuccess {
 		t.Fatalf("expected invalid amount to fail")
 	}
+}
+
+// fakeRechargePay 进程内的假支付插件（不是外部插件，不需要回调地址）。
+type fakeRechargePay struct{ name string }
+
+func (p *fakeRechargePay) Manifest() plugin.Manifest {
+	return plugin.Manifest{Name: p.name, Type: plugin.TypePayment, Title: "test recharge"}
+}
+func (p *fakeRechargePay) CreatePayment(context.Context, plugin.PaymentRequest) (*plugin.PaymentResult, error) {
+	return &plugin.PaymentResult{PayURL: "https://pay.example.com/recharge"}, nil
+}
+func (p *fakeRechargePay) VerifyCallback(context.Context, plugin.CallbackData) (*plugin.PaymentNotify, error) {
+	return nil, errors.New("unused")
+}
+func (p *fakeRechargePay) Refund(context.Context, plugin.RefundRequest) (string, error) {
+	return "", errors.New("unused")
+}
+func (p *fakeRechargePay) Query(context.Context, string) (*plugin.PaymentQueryResult, error) {
+	return nil, errors.New("unused")
+}
+
+type memPluginStore map[string]plugin.State
+
+func (m memPluginStore) LoadAll(context.Context) (map[string]plugin.State, error) { return m, nil }
+func (m memPluginStore) Save(_ context.Context, s plugin.State) error             { m[s.Name] = s; return nil }
+
+// useFakeRechargePlugin 注册并启用一个假支付插件，插件启停放在进程内（不写测试库的 plugins 表）。返回注册名。
+func useFakeRechargePlugin(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	const name = "t_asset_rcg"
+	prevPM := globals.PluginManager
+	pm, err := plugin.NewManager(ctx, memPluginStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	globals.PluginManager = pm
+	t.Cleanup(func() { globals.PluginManager = prevPM })
+	if !plugin.Replace(&fakeRechargePay{name: name}) {
+		t.Fatalf("register fake plugin %s failed", name)
+	}
+	t.Cleanup(func() { plugin.Unregister(name) })
+	if err := pm.SetEnabled(ctx, name, true); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }

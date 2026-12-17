@@ -7,7 +7,7 @@ import type {
 
 import { useAccessStore } from '@vben/stores';
 
-import { editionHas, loadEdition } from './edition';
+import { loadEdition, moduleOn } from './edition';
 import { mergeGuestCart } from './guest-cart';
 import {
   getLoginMode,
@@ -37,9 +37,9 @@ export const MAIL_BUY_PATH = '/mail/buy';
 export const isGuestPath = (path: string) =>
   path === '/buy' ||
   path === '/cart' ||
-  // 域名、企业邮箱只进商业版：这一版没有时它们不是访客页（访客路由里也没挂，见 guestEntry）
-  (path === DOMAIN_SEARCH_PATH && editionHas('domain')) ||
-  (path === MAIL_BUY_PATH && editionHas('mail')) ||
+  // 域名、企业邮箱模块被站点关掉时它们不是访客页（访客路由里也没挂，见 guestEntry）
+  (path === DOMAIN_SEARCH_PATH && moduleOn('domain')) ||
+  (path === MAIL_BUY_PATH && moduleOn('mail')) ||
   /^\/buy\/\d+$/.test(path);
 
 /**
@@ -68,14 +68,14 @@ export const guestRoute: RouteRecordRaw = {
     },
     {
       component: () => import('#/views/domain/register.vue'),
-      meta: { edition: 'domain', title: '注册域名' },
+      meta: { module: 'domain', title: '注册域名' },
       // 和客户端菜单里「注册域名」那一条同名（console.ts 按「产品线:路径」起名）
       name: `domain:${DOMAIN_SEARCH_PATH}`,
       path: DOMAIN_SEARCH_PATH,
     },
     {
       component: () => import('#/views/mail/buy.vue'),
-      meta: { edition: 'mail', title: '购买企业邮箱' },
+      meta: { module: 'mail', title: '购买企业邮箱' },
       // 和客户端菜单里「购买邮箱」那一条同名
       name: `mail:${MAIL_BUY_PATH}`,
       path: MAIL_BUY_PATH,
@@ -143,7 +143,7 @@ export async function guestEntry(
   to: RouteLocationNormalized,
   probe: () => Promise<boolean>,
 ): Promise<RouteLocationRaw | true | undefined> {
-  // 先知道这一版有没有域名、邮箱（只问一次），isGuestPath 和下面挂的访客路由都按它
+  // 先知道域名、邮箱模块关没关（只问一次），isGuestPath 和下面挂的访客路由都按它
   await loadEdition();
   if (!isGuestPath(to.path)) return undefined;
   const accessStore = useAccessStore();
@@ -159,11 +159,11 @@ export async function guestEntry(
     setLoginModeForTab('user');
   }
   if (to.matched[0]?.name === GUEST_SHOP) return true;
-  // 域名、企业邮箱只进商业版：这一版没有时不挂这两页
+  // 域名、企业邮箱模块被站点关掉时不挂这两页
   router.addRoute({
     ...guestRoute,
     children: (guestRoute.children ?? []).filter((r) =>
-      editionHas(r.meta?.edition as string | undefined),
+      moduleOn(r.meta?.module as string | undefined),
     ),
   });
   return { hash: to.hash, path: to.path, query: to.query, replace: true };

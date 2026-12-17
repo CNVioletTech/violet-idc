@@ -57,12 +57,12 @@ export interface OverviewData {
   zones?: ZoneRow[];
 }
 
-/** 这个管理员、这一版能看到什么 */
+/** 这个管理员能看到什么 */
 export interface OverviewCtx {
   /** 有没有这个权限点（超级管理员都有） */
   can: (authority: string) => boolean;
-  /** 这一版有没有这个功能（不传功能键 = 两个版本都有） */
-  edition: (feature?: string) => boolean;
+  /** 这个模块开着没有（站点在配置文件里关掉的模块不列；不传 = 一直有），见 console/edition.ts 的 moduleOn */
+  module: (name?: string) => boolean;
 }
 
 export type PolicyKind = 'icp' | 'ip_whitelist' | 'realname';
@@ -126,15 +126,15 @@ const READ_ZONES = 'admin:zones:get';
 const SYS_KNOWN: Record<
   string,
   {
-    edition?: string;
     label: string;
+    module?: string;
     options?: { label: string; value: string }[];
     sub?: string;
     unit?: string;
   }
 > = {
   'access_key.max_per_tenant': {
-    edition: 'access_key',
+    module: 'access_key',
     label: '客户访问密钥上限',
     sub: '每个客户最多能建几把（含代理商供货密钥），1–1000',
     unit: '个',
@@ -210,22 +210,23 @@ const SYS_ORDER = [
 ];
 
 /**
+ * 已经拿掉的功能留在库里的键（2.6.3.0 起没有经典版控制台，后端升级时会清掉 console.ui）：
+ * 万一还在，也不列出来。
+ */
+const SYS_GONE = new Set(['console.ui']);
+
+/**
  * 系统配置里有自己的页面的键：不去「系统配置」改，去它自己的页面。
  * 后台入口码的值不在这里显示。
  */
 const SYS_ELSEWHERE: Record<
   string,
-  { edition?: string; label: string; page: string; secret?: boolean }
+  { label: string; page: string; secret?: boolean }
 > = {
   'admin.entry_code': {
     label: '后台入口码',
     page: '/sys/admin-entry',
     secret: true,
-  },
-  'console.ui': {
-    edition: 'classic_console',
-    label: '控制台版本',
-    page: '/sys/console-ui',
   },
 };
 
@@ -233,8 +234,8 @@ const SYS_ELSEWHERE: Record<
 const SITE_KNOWN: Record<
   string,
   {
-    edition?: string;
     label?: string;
+    module?: string;
     options?: { label: string; value: string }[];
     policy?: PolicyKind;
     sub?: string;
@@ -260,28 +261,25 @@ const SITE_KNOWN: Record<
     sub: '这一步只存储，在选购页提示客户，下单不拦',
   },
   'compliance.realname_required': {
-    // 社区版没有实名认证功能：下单不按它拦，不显示
-    edition: 'realname',
     label: '下单必须实名（全站默认）',
     policy: 'realname',
     sub: '打开后，所有客户自助下单都要先实名（开放 API 和下游代理商也一样），不选可用区的下单、购物车结算也拦；单独设成「关」的可用区不拦。关着时，只把某个可用区单独设成「开」拦不严（客户不选那个区照样能下单），后续版本才能堵上。管理员代客下单不拦，只提示',
   },
-  'features.contract': { edition: 'contract', label: '合同管理' },
+  'features.contract': { label: '合同管理' },
   'features.icp': {
     label: '备案申请入口',
     sub: '只管客户端显示不显示备案申请入口',
   },
   'features.instance_transfer': {
-    edition: 'instance_transfer',
+    module: 'instance_transfer',
     label: '实例过户',
   },
-  'features.invoice': { edition: 'fapiao', label: '发票管理' },
+  'features.invoice': { label: '发票管理' },
   'features.realname': {
-    edition: 'realname',
     label: '实名认证入口',
     sub: '只管客户端显示不显示实名认证入口，和下单拦不拦无关',
   },
-  'features.reseller': { edition: 'reseller', label: '代理商中心' },
+  'features.reseller': { label: '代理商中心' },
 };
 
 /**
@@ -361,13 +359,13 @@ function zoneOverrides(data: OverviewData, kind: PolicyKind) {
 
 /**
  * 排出清单。没有对应读权限的那一类配置不列（和原来各页一样：没有「系统配置-查看」的看不到系统配置那几行），
- * 这一版没有的功能不列。「去修改」的链接这个管理员点不点得动，页面按路由再判断。
+ * 站点关掉的模块不列。「去修改」的链接这个管理员点不点得动，页面按路由再判断。
  */
 export function buildOverview(
   data: OverviewData,
   ctx: OverviewCtx,
 ): OverviewGroup[] {
-  const has = (edition?: string) => ctx.edition(edition);
+  const has = (name?: string) => ctx.module(name);
   const groups: OverviewGroup[] = [];
   const add = (key: string, title: string, rows: OverviewRow[]) => {
     if (rows.length > 0) groups.push({ key, rows, title });
@@ -382,7 +380,7 @@ export function buildOverview(
     '官网管理 › 内容管理（站点信息页签）',
     site
       .filter((c) => siteConfigHome(c.config_group) === 'content')
-      .filter((c) => has(SITE_KNOWN[c.config_key]?.edition))
+      .filter((c) => has(SITE_KNOWN[c.config_key]?.module))
       .toSorted(
         (a, b) =>
           siteGroupRank(a.config_group) - siteGroupRank(b.config_group) ||
@@ -434,7 +432,12 @@ export function buildOverview(
     'sys',
     '系统管理 › 系统配置',
     sys
-      .filter((c) => !SYS_ELSEWHERE[c.key] && has(SYS_KNOWN[c.key]?.edition))
+      .filter(
+        (c) =>
+          !SYS_GONE.has(c.key) &&
+          !SYS_ELSEWHERE[c.key] &&
+          has(SYS_KNOWN[c.key]?.module),
+      )
       .toSorted(
         (a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key),
       )
@@ -463,25 +466,17 @@ export function buildOverview(
           ? { kind: 'text', text: data.baseCurrency }
           : { kind: 'none' },
     },
-    ...(has('fapiao')
-      ? [
-          {
-            label: '发票申请怎么处理',
-            page: '/finance/fapiao',
-            value: { kind: 'none' },
-          } satisfies OverviewRow,
-        ]
-      : []),
-    ...(has('approval_flow')
-      ? [
-          {
-            label: '审批流程（退款、提现、线下入款、开票各审几步、谁来审）',
-            page: '/finance/approval-flows',
-            sub: '改配置只影响还没开始审的单据',
-            value: { kind: 'none' },
-          } satisfies OverviewRow,
-        ]
-      : []),
+    {
+      label: '发票申请怎么处理',
+      page: '/finance/fapiao',
+      value: { kind: 'none' },
+    } satisfies OverviewRow,
+    {
+      label: '审批流程（退款、提现、线下入款、开票各审几步、谁来审）',
+      page: '/finance/approval-flows',
+      sub: '改配置只影响还没开始审的单据',
+      value: { kind: 'none' },
+    } satisfies OverviewRow,
     {
       label: '对账',
       page: '/finance/reconcile',
@@ -523,15 +518,11 @@ export function buildOverview(
   add('platform', '平台运维', [
     plugin('支付方式（支付宝、微信、对公转账……）', 'payment'),
     plugin('发送通道（邮件、短信、钉钉、企微……）', 'notification'),
-    ...(has('realname')
-      ? [
-          plugin(
-            '实名通道与核验服务费',
-            'realname',
-            '免费次数和超出后的收费金额在实名插件的配置里',
-          ),
-        ]
-      : []),
+    plugin(
+      '实名通道与核验服务费',
+      'realname',
+      '免费次数和超出后的收费金额在实名插件的配置里',
+    ),
     plugin(
       '人机验证用哪个服务',
       'captcha',
@@ -561,15 +552,11 @@ export function buildOverview(
 
   // 八、开放接口、别的有自己页面的设置
   add('open', '客户管理 / 平台运维 / 系统管理', [
-    ...(has('reseller')
-      ? [
-          {
-            label: '代理商供货 API 的密钥和风控',
-            page: '/customer/open-api',
-            value: { kind: 'none' },
-          } satisfies OverviewRow,
-        ]
-      : []),
+    {
+      label: '代理商供货 API 的密钥和风控',
+      page: '/customer/open-api',
+      value: { kind: 'none' },
+    } satisfies OverviewRow,
     ...(has('access_key')
       ? [
           {
@@ -580,17 +567,13 @@ export function buildOverview(
           } satisfies OverviewRow,
         ]
       : []),
-    ...(has('channel')
-      ? [
-          {
-            label: '平台只读 API 的密钥',
-            page: '/platform/platform-keys',
-            value: { kind: 'none' },
-          } satisfies OverviewRow,
-        ]
-      : []),
+    {
+      label: '平台只读 API 的密钥',
+      page: '/platform/platform-keys',
+      value: { kind: 'none' },
+    } satisfies OverviewRow,
     ...Object.entries(SYS_ELSEWHERE)
-      .filter(([key, e]) => has(e.edition) && sys.some((c) => c.key === key))
+      .filter(([key]) => sys.some((c) => c.key === key))
       .map(([key, e]): OverviewRow => {
         const row = sys.find((c) => c.key === key)!;
         return {

@@ -1,0 +1,89 @@
+// idl/hertz/admin_real/admin_real.proto - 管理端实名认证管理HTTP API定义
+syntax = "proto3";
+
+package admin_real;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/admin_real";
+
+// ==================== 数据模型 ====================
+
+// UserKycInfo 用户KYC信息（管理员查询用）
+message UserKycInfo {
+  int64 user_id = 1; // 用户ID
+  string r_name = 2; // 用户姓名
+  string r_kyc = 3; // 身份证号（解密后明文）
+  bool r_status = 4; // 实名状态
+}
+
+// RealInfo 实名记录（列表用，不含身份证明文/密文）
+message RealInfo {
+  int64 r_id = 1; // 实名记录ID
+  int64 r_user_id = 2; // 用户ID
+  string username = 3; // 用户名
+  string r_name = 4; // 用户姓名
+  int32 r_times = 5; // 可用次数
+  bool r_status = 6; // 实名结果
+  string created_at = 7; // 提交时间
+  string updated_at = 8; // 更新时间
+}
+
+// ==================== 请求消息 ====================
+
+// ListRealReq 实名记录列表请求
+message ListRealReq {
+  int32 page = 1 [(api.query) = "page"]; // 页码
+  int32 limit = 2 [(api.query) = "limit"]; // 每页数量
+  optional string r_name = 3 [(api.query) = "r_name"]; // 姓名筛选（可选）
+  optional bool r_status = 4 [(api.query) = "r_status"]; // 实名结果筛选（可选）
+  optional int64 r_user_id = 5 [(api.query) = "r_user_id"]; // 用户ID筛选（可选）
+}
+
+// ListRealResp 实名记录列表响应
+message ListRealResp {
+  repeated RealInfo list = 1; // 列表
+  int64 count = 2; // 总数
+}
+
+// UpdateRealStatusReq 管理员修改用户实名状态请求
+message UpdateRealStatusReq {
+  int64 id = 1 [(api.path) = "id", (api.vd) = "$>0"]; // 实名记录ID（路径参数，必须大于0）
+  bool r_status = 2 [(api.body) = "r_status"]; // 实名状态
+}
+
+// GetUserKycReq 管理员查询用户身份证号请求
+message GetUserKycReq {
+  int64 user_id = 1 [(api.path) = "user_id", (api.vd) = "$>0"]; // 用户ID（路径参数，必须大于0）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// AdminRealService 管理端实名认证管理服务
+service AdminRealService {
+  // ListReal 实名记录列表（审核台）
+  // GET /api/v1/admin/reals
+  rpc ListReal(ListRealReq) returns (ListRealResp) {
+    option (api.get) = "/api/v1/admin/reals";
+  }
+
+  // UpdateRealStatus 管理员对接支付宝获取实名状态后修改用户的实名记录
+  // PUT /api/v1/admin/reals/:id
+  rpc UpdateRealStatus(UpdateRealStatusReq) returns (CommonResp) {
+    option (api.put) = "/api/v1/admin/reals/:id";
+  }
+
+  // GetUserKyc 管理员查询用户身份证号
+  // GET /api/v1/admin/reals/kyc/:user_id
+  rpc GetUserKyc(GetUserKycReq) returns (UserKycInfo) {
+    option (api.get) = "/api/v1/admin/reals/kyc/:user_id";
+  }
+}

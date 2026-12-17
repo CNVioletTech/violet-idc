@@ -31,14 +31,6 @@ const emit = defineEmits<{
 }>();
 
 const info = computed(() => props.data.info);
-/** 版本号下面的小字：社区版标一下；社区版换成商业版的包时标「商业版」 */
-const currentEdition = computed(() =>
-  props.data.edition === 'community' ? t('社区版') : '',
-);
-const latestEdition = computed(() => {
-  if (info.value?.switch_edition) return t('商业版');
-  return info.value?.edition === 'community' ? t('社区版') : '';
-});
 /**
  * 跨版本升级（2.5.x 直接升 2.6.0.1）时中间跳过的版本：它们的「升级注意事项」（升级后行为会变的地方）
  * 只在完整更新日志里，弹窗里点名提醒先去看
@@ -100,9 +92,6 @@ const skipped = computed(() =>
         <div class="un-bar__ver">
           <div class="un-bar__label">{{ t('当前版本') }}</div>
           <div class="un-bar__num">{{ data.version }}</div>
-          <div v-if="currentEdition" class="un-bar__ed">
-            {{ currentEdition }}
-          </div>
         </div>
         <svg aria-hidden="true" class="un-bar__arrow" viewBox="0 0 28 16">
           <path
@@ -117,7 +106,6 @@ const skipped = computed(() =>
         <div class="un-bar__ver">
           <div class="un-bar__label">{{ t('最新版本') }}</div>
           <div class="un-bar__num un-bar__num--new">{{ info?.version }}</div>
-          <div v-if="latestEdition" class="un-bar__ed">{{ latestEdition }}</div>
         </div>
         <div class="un-bar__sep"></div>
         <div class="un-bar__time">
@@ -163,10 +151,6 @@ const skipped = computed(() =>
           />
           <path d="M60 4 82 26H70v18H50V26H38z" fill="url(#un-up)" />
         </svg>
-      </div>
-
-      <div v-if="data.switch_notice" class="un-switch">
-        {{ data.switch_notice }}
       </div>
 
       <ElAlert
@@ -323,11 +307,6 @@ const skipped = computed(() =>
   color: var(--el-color-primary);
 }
 
-.un-bar__ed {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
 .un-bar__arrow {
   flex: none;
   width: 22px;
@@ -367,16 +346,6 @@ const skipped = computed(() =>
   width: 84px;
   height: 78px;
   transform: translateY(-50%);
-}
-
-.un-switch {
-  padding: 8px 12px;
-  margin-top: 10px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--el-color-warning-dark-2);
-  background: var(--el-color-warning-light-9);
-  border-radius: 4px;
 }
 
 /* 「更新内容」：左边一道蓝竖条 */

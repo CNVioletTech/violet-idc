@@ -1,14 +1,17 @@
 package code
 
 // License 授权错误码 71001-71099
+//
+// 71001（全站只读）、71002（租户数量上限）、71007（没激活就拦）在 2.6.3.0 随「授权只管在线更新和收费插件」
+// 一起去掉了，这三个码值不要再拿来用（老页面还认得它们的老含义）。
 const (
-	LicenseReadOnly     = 71001 // 系统处于只读模式（授权异常），该操作不可用
-	LicenseLimitReached = 71002 // 已达授权数量上限
-	LicenseNoFeature    = 71003 // 当前授权版本不包含该功能
+	LicenseNoFeature    = 71003 // 收费插件没有可用的授权（授权不可用，或授权里没有它），不能启用
 	LicenseInvalid      = 71004 // 授权码无效
 	LicenseActivateFail = 71005 // 激活失败
 	DemoReadOnlyAdmin   = 71006 // 演示站不允许修改管理员账号与密码
-	LicenseUnlicensed   = 71007 // 系统尚未激活，除激活本身外的功能全部停用
+	// LicenseCheckRejected 立即验证时授权服务器明确拒绝了这份授权（吊销、到期、域名不符……），
+	// 不是请求参数错误（第四批 6）。message = 「授权验证没通过：」+ 服务器原话。
+	LicenseCheckRejected = 71008
 )
 
 // Update 在线更新错误码 71101-71199

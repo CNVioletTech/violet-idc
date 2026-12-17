@@ -94,7 +94,6 @@ vi.mock('#/admin/menu-badges', () => ({
 vi.mock('#/admin/finance-edition', () => ({
   APPROVAL_ACTION_AUTHORITIES: { approve: ['x'], reject: ['x'] },
   approvalDetailAuthorities: () => ['x'],
-  approvalFlowEnabled: () => false,
   approvalKindEnabled: () => true,
   FINAL_ACTION: { refund: '退款' },
 }));

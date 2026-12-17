@@ -7,11 +7,10 @@ import { useAccessStore } from '@vben/stores';
 
 import { customerLoggedIn } from '#/api/core/user';
 import { getSiteShell } from '#/api/storefront';
-import { editionHas } from '#/console/edition';
 import { loginLocation } from '#/console/guest';
 import { guestCartCount, recountGuestCart } from '#/console/guest-cart';
 import { CLIENT_LANGS, locale, switchClientLang, t } from '#/console/i18n';
-import { lineOn, loadFixedLines } from '#/console/lines';
+import { lineSellable, loadFixedLines } from '#/console/lines';
 import { loadSite, site, siteInitial } from '#/console/site';
 
 /**
@@ -183,13 +182,17 @@ onBeforeUnmount(() => {
       <div class="gs-in">
         <RouterLink active-class="on" to="/buy">{{ t('全部商品') }}</RouterLink>
         <RouterLink
-          v-if="lineOn('domain')"
+          v-if="lineSellable('domain')"
           active-class="on"
           to="/domain/register"
         >
           {{ t('注册域名') }}
         </RouterLink>
-        <RouterLink v-if="lineOn('mail')" active-class="on" to="/mail/buy">
+        <RouterLink
+          v-if="lineSellable('mail')"
+          active-class="on"
+          to="/mail/buy"
+        >
           {{ t('企业邮箱') }}
         </RouterLink>
         <RouterLink active-class="on" to="/cart">
@@ -198,11 +201,7 @@ onBeforeUnmount(() => {
         <span class="gs-tip">
           {{ t('现在显示的是访客价，')
           }}<RouterLink :to="loginLocation(here)">{{ t('登录') }}</RouterLink
-          >{{
-            editionHas('membership')
-              ? t('后按你的会员等级计价')
-              : t('后按你的账号计价')
-          }}
+          >{{ t('后按你的会员等级计价') }}
         </span>
         <button
           class="gs-lang"

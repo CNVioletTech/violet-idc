@@ -1888,7 +1888,7 @@ watch(id, (v, old) => {
           <p>{{ t('这个页签还在迁移') }}</p>
           <p class="sc-small sc-muted">
             {{
-              t('{what}，暂时请到旧版控制台操作。', {
+              t('{what}，暂时还不能在这里操作。', {
                 what: t(PENDING[tab] ?? ''),
               })
             }}

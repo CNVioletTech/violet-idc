@@ -3,7 +3,7 @@ import { createApp, h, nextTick, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 「设置实名状态」弹窗（2.6.0.0 需求表 #12 第 1 条，两个版本都有）。弹窗和接口封装用真的，
+ * 「设置实名状态」弹窗（2.6.0.0 需求表 #12 第 1 条）。弹窗和接口封装用真的，
  * 请求客户端换成假的：信封照后端——成功是 HTTP 200 + {code: 60010, success: true, data}，
  * 业务失败是 HTTP 200 + {code, success: false, message}；管理后台的请求客户端把成功的包统一成 code 0。
  *  - 只能设成已实名 / 未实名，默认选和当前相反的，当前已经是的那个不能选；
@@ -21,11 +21,6 @@ vi.mock('#/admin/kit', () => ({
   KitMessage: kit,
   t: (s: string, p?: Record<string, any>) =>
     s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
-}));
-/** 这一版有没有实名功能（社区版没有） */
-const edition = vi.hoisted(() => ({ realname: true }));
-vi.mock('#/console/edition', () => ({
-  editionHas: (f?: string) => f !== 'realname' || edition.realname,
 }));
 
 const sent: Array<{ data?: any; method: string; params?: any; url: string }> =
@@ -131,7 +126,6 @@ beforeEach(() => {
   for (const off of mounted.splice(0)) off();
   document.body.innerHTML = '';
   sent.length = 0;
-  edition.realname = true;
   for (const f of Object.values(kit)) f.mockClear();
   reply = () => ok({ from_status: 0, log_id: 34, tenant_id: 12, to_status: 1 });
 });
@@ -279,14 +273,6 @@ describe('设置实名状态弹窗', () => {
     expect(sent).toHaveLength(2);
     expect(done).toHaveBeenCalledTimes(1);
     expect(state.open).toBe(false);
-  });
-
-  it('社区版：说明这个状态只作为记录，不提待审批和在线核验', async () => {
-    edition.realname = false;
-    await open({ id: 12, real_name_status: 2 });
-    expect(text()).toContain('这一版下单不按实名拦，这个状态只作为记录。');
-    expect(text()).not.toContain('待审批');
-    expect(text()).not.toContain('在线核验');
   });
 
   it('关掉再打开：上次填的原因清空，默认项按现在的状态重新选', async () => {

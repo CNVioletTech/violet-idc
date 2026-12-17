@@ -36,7 +36,7 @@ import {
   listSiteConfigs,
   listSysConfigs,
 } from '#/api/admin-settings';
-import { editionHas } from '#/console/edition';
+import { moduleOn } from '#/console/edition';
 
 defineOptions({ name: 'AdminSettingsOverview' });
 
@@ -65,7 +65,7 @@ watch(
 );
 
 const groups = computed(() =>
-  buildOverview(data.value, { can, edition: (f) => editionHas(f) }),
+  buildOverview(data.value, { can, module: (m) => moduleOn(m) }),
 );
 
 /** 一页在菜单上的位置：「系统管理 › 系统配置」（审批流程这类不占菜单的页面，写它从哪一页进） */
@@ -107,7 +107,7 @@ const total = computed(() =>
   shown.value.reduce((n, g) => n + g.rows.length, 0),
 );
 
-/** 「去修改」的地址；进不去那一页（没有权限、这一版没有）返回空 */
+/** 「去修改」的地址；进不去那一页（没有权限、模块被站点关掉）返回空 */
 function editTo(row: OverviewRow) {
   if (!row.page || !canVisit(router, row.page)) return '';
   return router.resolve({ path: row.page, query: row.query }).fullPath;

@@ -22,6 +22,28 @@ import (
 	"Printf/backend_template/pkg/licensecore"
 )
 
+// ErrNotActivated 还没激活（本地没有证书，回连时也没给授权码）：没什么可回连的，不是「连不上」，也不是被拒。
+var ErrNotActivated = errors.New("尚未激活，请先填写授权码")
+
+// RejectedError 授权服务器连上了、明确拒绝了这份授权（吊销、到期、域名 / 机器不符、授权码无效……）。
+//
+// 和「连不上」（网络不通、对端 5xx、返回的不是 JSON、证书验签不过）是两回事：
+// 前者是授权本身出了问题，要告诉管理员去处理授权；后者只是这次没刷新上，本地证书照用（宽限期）。
+// 调用方用 IsRejected 区分，别拿错误文字去猜。Error() 是服务器给的原话，原来直接透出 err.Error() 的地方不受影响。
+type RejectedError struct {
+	Message string
+	// Revoked 服务器说吊销或到期（立即不可用，不享受宽限）
+	Revoked bool
+}
+
+func (e *RejectedError) Error() string { return e.Message }
+
+// IsRejected err 是不是「授权服务器明确拒绝」。
+func IsRejected(err error) bool {
+	var r *RejectedError
+	return errors.As(err, &r)
+}
+
 // Manager 授权管理器。整个进程一个实例。
 type Manager struct {
 	mu sync.RWMutex
@@ -33,11 +55,11 @@ type Manager struct {
 	machineID string
 	version   string
 	statePath string // 证书与回连时间的持久化位置
-	// edition 当前构建（community / pro），激活时上报；决定社区证书与吊销的处理口径（见 edition.go）
-	edition string
 
-	token       string
-	payload     *licensecore.Payload
+	token   string
+	payload *licensecore.Payload
+	// service 最近一次回连时服务端附带的售后服务信息，只用来显示（见 service.go）
+	service     *Service
 	lastCheckin int64
 	lastError   string
 	revoked     bool
@@ -62,8 +84,6 @@ type Options struct {
 	Domain    string
 	Version   string
 	StatePath string
-	// Edition 当前构建：community / pro。留空 = 本二进制的构建（edition.Name()），测试里可以换。
-	Edition string
 }
 
 // persisted 落盘内容。
@@ -73,10 +93,10 @@ type persisted struct {
 	LastError   string `json:"last_error"`
 	// Revoked 服务器明确答复过「已吊销 / 已到期」。
 	//
-	// 必须单独记而不是把证书一删了事：删掉证书状态会退化成
-	// 「从没激活过」，而未激活是**不拦截**的——那样吊销就完全不生效，
-	// 被吊销的客户照样能下单。
+	// 必须单独记而不是把证书一删了事：留着证书，管理员才看得出是哪份授权被停了、为什么停。
 	Revoked bool `json:"revoked"`
+	// Service 最近一次回连拿到的售后服务信息（只用来显示）。
+	Service *Service `json:"service,omitempty"`
 }
 
 // New 构造管理器并从磁盘恢复上次的状态。
@@ -88,15 +108,11 @@ func New(o Options) (*Manager, error) {
 	if o.StatePath == "" {
 		o.StatePath = "storage/license.json"
 	}
-	if o.Edition == "" {
-		o.Edition = edition.Name()
-	}
 	m := &Manager{
 		product: o.Product, pubKey: ed25519.PublicKey(raw),
 		serverURL: strings.TrimRight(o.ServerURL, "/"),
 		domain:    licensecore.NormalizeHost(o.Domain),
 		machineID: MachineID(), version: o.Version, statePath: o.StatePath,
-		edition: o.Edition,
 		// 超时必须给：回连是在后台协程里跑的，卡住不会有人发现，
 		// 但连接会一直占着，久了就是句柄泄漏。
 		// 不跟随重定向：回连请求带着机器码与授权码，
@@ -226,6 +242,7 @@ func (m *Manager) load() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.lastCheckin, m.lastError, m.revoked = p.LastCheckin, p.LastError, p.Revoked
+	m.service = p.Service
 	if p.Token == "" {
 		return
 	}
@@ -243,7 +260,7 @@ func (m *Manager) load() {
 func (m *Manager) save() error {
 	m.mu.RLock()
 	p := persisted{Token: m.token, LastCheckin: m.lastCheckin,
-		LastError: m.lastError, Revoked: m.revoked}
+		LastError: m.lastError, Revoked: m.revoked, Service: m.service}
 	path := m.statePath
 	m.mu.RUnlock()
 
@@ -264,36 +281,26 @@ func (m *Manager) save() error {
 }
 
 // Status 当前授权状态。
+//
+// 2.6.3.0 起授权只管在线更新和收费插件：这里推导出的任何状态都不会让别的功能受限。
+// 证书里的 edition（社区授权 / 标准版站点授权…）只是标签，哪一类授权都一样收、一样用。
 func (m *Manager) Status() Status {
-	st := m.rawStatus()
-	st.BuildEdition = m.edition
-	if m.community() {
-		return communityStatus(st)
-	}
-	return st
-}
-
-// rawStatus 按商业版口径推导的状态（社区版构建在 Status 里再换口径，见 edition.go）。
-func (m *Manager) rawStatus() Status {
 	m.mu.RLock()
-	pl, last, lastErr, revoked := m.payload, m.lastCheckin, m.lastError, m.revoked
+	pl, last, lastErr, revoked, svc := m.payload, m.lastCheckin, m.lastError, m.revoked, m.service
 	m.mu.RUnlock()
 
-	// 商业版构建遇到社区证书：一律按未授权处理，不解锁任何商业功能（含离线导入、旧版本留下的证书）。
-	// 服务端只拦得住报了 edition 的新客户端，这一条只能由客户端守住。
-	if pl != nil && !m.community() && isCommunityCert(pl) {
-		return Status{State: StateUnlicensed, LastError: lastErr, Edition: pl.Edition,
-			LicenseID: pl.Jti, Message: msgCommunityCertInPro}
-	}
-
 	st := evaluate(pl, last, time.Now(), lastErr)
-	// 服务器明确停用优先于其它一切判断：这不是故障，是商业决定，
+	st.BuildEdition = edition.Name()
+	// 售后服务只跟着一份验过签的证书给（第四批 4）：本地证书验签失败、从没激活时，
+	// license.json 里留着的 service 是旧证书那次回连存的，拿它说「在线更新可用 / 购买插件可以」是假话。
+	// 授权不可用（吊销、域名不符、证书过期——证书本身验过签）照旧给最后一次记录，界面写明是最后一次的。
+	if pl != nil {
+		st.Service = svc
+	}
+	// 服务器明确停用优先于其它一切判断：这不是故障，是服务端的决定，
 	// 不该享受宽限期。
 	if revoked {
-		st.State = StateReadOnly
-		st.Message = lastErr + "，系统已进入只读模式。已开通的服务不受影响，" +
-			"但无法下单和开通新服务。请联系服务商。"
-		return st
+		return off(st, orDefault(lastErr, "授权已被停用")+msgOffTail+"如有疑问请联系服务商。")
 	}
 	if pl == nil {
 		return st
@@ -301,34 +308,58 @@ func (m *Manager) rawStatus() Status {
 	// 证书本身在吊销黑名单里：即便 license.json 被删掉、revoked 标志丢了，
 	// 这张证书也不该再生效。
 	if m.isJTIRevoked(pl.Jti) {
-		st.State = StateReadOnly
-		st.Message = "该授权证书已被服务商吊销，系统已进入只读模式。" +
-			"已开通的服务不受影响，但无法下单和开通新服务。请联系服务商。"
-		return st
+		return off(st, "该授权证书已被服务商吊销"+msgOffTail+"如有疑问请联系服务商。")
 	}
 	// 证书签名有效，但绑定的域名/机器码跟本机对不上：
-	// 说明证书被复制到了别的机器上。这比过期更严重，直接降级。
+	// 说明证书被复制到了别的机器上，不认。
 	if err := pl.Check(licensecore.CheckContext{
 		Product: m.product, Domain: m.domain, MachineID: m.machineID,
 		Now: time.Now(),
 	}); err != nil {
 		switch {
 		case errors.Is(err, licensecore.ErrDomain):
-			st.State, st.Message = StateReadOnly,
-				"授权绑定的域名（"+pl.Domain+"）与当前访问域名不符，系统已进入只读模式。"
+			return off(st, "授权绑定的域名（"+pl.Domain+"）与本站域名不符"+msgOffTail+
+				"换了域名请到官网用户中心换绑，或把 APP_LICENSE_DOMAIN 改回授权绑定的域名。")
 		case errors.Is(err, licensecore.ErrMachine):
-			st.State, st.Message = StateReadOnly,
-				"授权绑定的机器与当前服务器不符，系统已进入只读模式。如已更换服务器请联系服务商解绑。"
+			return off(st, "授权绑定的机器与当前服务器不符"+msgOffTail+"如已更换服务器请联系服务商解绑。")
 		case errors.Is(err, licensecore.ErrProduct):
-			st.State, st.Message = StateReadOnly, "授权证书不属于本产品。"
+			return off(st, "授权证书不属于本产品"+msgOffTail)
 		case errors.Is(err, licensecore.ErrExpired):
 			// 过期已由 evaluate 处理，这里不覆盖它的文案
 		default:
-			st.State, st.Message = StateReadOnly, "授权校验失败: "+err.Error()
+			return off(st, "授权校验失败（"+err.Error()+"）"+msgOffTail)
 		}
 	}
 	return st
 }
+
+// off 把状态改成「授权不可用」。宽限期的数字只在宽限中有意义，一并清掉。
+func off(st Status, msg string) Status {
+	st.State, st.Message = StateUnavailable, msg
+	st.GraceUntil, st.DaysLeft = 0, 0
+	return st
+}
+
+func orDefault(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
+}
+
+// UpdateLicenseID 更新检查带的授权码（X-License-Id）。证书过期、被吊销也照样带上：
+// 更新检查用的是授权码本身，由服务端告诉我们为什么不给（license_revoked 之类），不需要证书有效。
+func (m *Manager) UpdateLicenseID() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.payload == nil {
+		return ""
+	}
+	return m.payload.Jti
+}
+
+// Domain 本站域名（规范化后），更新检查与激活上报的就是它。
+func (m *Manager) Domain() string { return m.domain }
 
 // MachineIDValue 本机机器码。签发授权时要报给服务商。
 func (m *Manager) MachineIDValue() string { return m.machineID }
@@ -351,13 +382,10 @@ func (m *Manager) ImportToken(token string) error {
 	}); err != nil {
 		return err
 	}
-	if !m.community() && isCommunityCert(pl) {
-		return errors.New(msgCommunityCertInPro)
-	}
 	// 导入不能把 revoked 洗掉。
 	//
 	// 原先无条件 `m.revoked = false`：客户被停用之后，把手上那张（签名依然有效的）
-	// 证书原样再导入一次，只读模式就解除了——离线导入变成了吊销的万能解药。
+	// 证书原样再导入一次，停用就解除了——离线导入变成了吊销的万能解药。
 	// 只有当导入的确实是**另一张**证书（jti 不同，即服务商重新签发过）时，
 	// 才有理由认为停用已经解除。
 	if m.isJTIRevoked(pl.Jti) {
@@ -373,6 +401,8 @@ func (m *Manager) ImportToken(token string) error {
 	// 离线导入不算一次"成功回连"：把 lastCheckin 置零，
 	// 让状态机走"从未联网"分支，不给它开宽限期倒计时。
 	m.lastCheckin = 0
+	// 服务信息是上一次回连、上一张证书的，换了证书就不作数了
+	m.service = nil
 	m.mu.Unlock()
 	return m.save()
 }
@@ -391,6 +421,10 @@ type checkinResp struct {
 	ExpiresAt int64  `json:"expires_at"`
 	Revoked   bool   `json:"revoked"`
 	Expired   bool   `json:"expired"`
+	// Service 售后服务信息（2.6.3.0 起授权服务器新加的并列字段，只用来显示）
+	Service json.RawMessage `json:"service"`
+	// ClaimURL 领取免费授权码的页面（服务端给了就记下，成功、被拒都可能带）
+	ClaimURL string `json:"claim_url"`
 }
 
 // checkin 向授权服务器回连一次。licenseID 为空时用当前证书里的。
@@ -403,22 +437,22 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 	m.mu.RUnlock()
 
 	if licenseID == "" {
-		return errors.New("尚未激活，请先填写授权码")
+		return ErrNotActivated
 	}
 	if url == "" {
 		return errors.New("未配置授权服务器地址")
 	}
-	// 社区授权绑域名、不锁机器：不报域名服务端直接拒绝，这里先说清楚该改哪儿
-	if m.community() && m.domain == "" {
-		m.noteError(msgCommunityNeedDomain)
-		return errors.New(msgCommunityNeedDomain)
+	// 回连一律要带域名（社区授权绑域名、不锁机器，不报域名服务端直接拒绝）：这里先说清楚该改哪儿
+	if m.domain == "" {
+		m.noteError(MsgNeedDomain)
+		return errors.New(MsgNeedDomain)
 	}
 
 	body, _ := json.Marshal(map[string]string{
 		"license_id": licenseID, "product": m.product,
 		"domain": m.domain, "machine_id": m.machineID, "version": m.version,
-		// 当前构建。商业版报 pro：拿社区授权码来激活时服务端直接拒绝
-		"edition": m.edition,
+		// 2.6.3.0 起统一报 oss：哪一类授权（社区码 / 服务附带的站点授权 / 老商业授权）都能激活
+		"edition": edition.Name(),
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		url+"/v1/license/activate", bytes.NewReader(body))
@@ -441,12 +475,13 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 		m.noteError(fmt.Sprintf("授权服务器返回异常（HTTP %d）", resp.StatusCode))
 		return fmt.Errorf("授权服务器返回异常: HTTP %d", resp.StatusCode)
 	}
+	RememberClaimURL(r.ClaimURL)
 	if !r.OK {
 		// 明确的拒绝（吊销/到期/绑定不符）与"连不上"是两回事：
 		// 前者应当立刻生效，不该享受宽限期。
 		if r.Revoked || r.Expired {
-			// **保留证书**：删掉的话状态会退化成「未激活」，而未激活不拦截，
-			// 吊销就形同虚设。留着还能让管理员看出是谁的授权被停了。
+			// **保留证书**：留着才能让管理员看出是谁的授权被停了；
+			// 状态变成「授权不可用」，收费插件立刻停用，不享受宽限。
 			m.mu.Lock()
 			m.revoked = true
 			m.lastError = r.Message
@@ -459,10 +494,10 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 			// revoked 抹掉（重启即恢复），吊销等于可以被客户自己撤销。
 			m.rememberRevokedJTI(revokedJTI)
 			_ = m.save()
-			return errors.New(r.Message)
+			return &RejectedError{Message: r.Message, Revoked: true}
 		}
 		m.noteError(r.Message)
-		return errors.New(r.Message)
+		return &RejectedError{Message: r.Message}
 	}
 
 	pl, err := licensecore.Parse(r.Token, m.pubKey)
@@ -472,17 +507,14 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 		m.noteError("服务器下发的证书验签失败: " + err.Error())
 		return err
 	}
-	// 老授权服务器不认 edition 字段，可能照样给商业版构建签一张社区证书：不收，旧证书不动
-	if !m.community() && isCommunityCert(pl) {
-		m.noteError(msgCommunityCertInPro)
-		return errors.New(msgCommunityCertInPro)
-	}
 	m.mu.Lock()
 	m.token, m.payload = r.Token, pl
+	// 服务信息跟着这次回连走：老授权服务器不给就清空，不留着上一次的旧值误导人
+	m.service = ParseService(r.Service)
 	m.lastCheckin, m.lastError, m.revoked = time.Now().Unix(), "", false
 	m.mu.Unlock()
 	// 服务商在线确认有效：之前被吊销过的话，把黑名单里的记录清掉，
-	// 否则恢复授权后仍会因为 jti 相同而一直只读。
+	// 否则恢复授权后仍会因为 jti 相同而一直判成已吊销。
 	m.forgetRevokedJTI(pl.Jti)
 	return m.save()
 }

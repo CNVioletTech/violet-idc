@@ -79,7 +79,7 @@ func probeWith(ctx context.Context, pluginName string, cfg map[string]string) Pr
 	return probeBound(ctx, pluginName, bound, cfg)
 }
 
-// probeSaved 探测一个已保存的接入点：用开通链路缓存的那个插件实例（globals.ProvisionerForEndpoint，
+// probeSaved 探测一个已保存的接入点：用开通链路缓存的那个插件实例（globals.ProvisionerForExisting，
 // 带着登录令牌，配置一改就自动换新实例），探测走现有会话，不会每次新登录。
 //
 // 以前每次都造一个新副本：魔方云、V10、老财务每次探测都登录一次（定时探测 5 分钟一次，一天 288 次）；
@@ -87,7 +87,7 @@ func probeWith(ctx context.Context, pluginName string, cfg map[string]string) Pr
 // 接入点停用、插件没启用时缓存里没有实例（只有手动测试会走到这里），才退回新副本——那时开通链路
 // 本来就不用这个接入点，新副本登录不会和它抢令牌。
 func probeSaved(ctx context.Context, e *endpointRow) ProbeResult {
-	if inst, err := globals.ProvisionerForEndpoint(ctx, e.PluginName, e.ID); err == nil {
+	if inst, err := globals.ProvisionerForExisting(ctx, e.PluginName, e.ID); err == nil {
 		return probeBound(ctx, e.PluginName, inst, e.Config)
 	}
 	return probeWith(ctx, e.PluginName, e.Config)
@@ -527,6 +527,8 @@ func loginProbeSkipped(ctx context.Context) []string {
 	return out
 }
 
+// pluginEnabled 插件开关开着。不看授权：开通类收费插件授权不可用时只停新开通，已开通的实例还在用这些接入点（Q71），
+// 照样要探；和开通链路共用同一个缓存实例（ProvisionerForExisting），不会新登录抢令牌。
 func pluginEnabled(name string) bool {
-	return globals.PluginManager != nil && globals.PluginManager.IsEnabled(name)
+	return globals.PluginManager != nil && globals.PluginManager.SwitchedOn(name)
 }

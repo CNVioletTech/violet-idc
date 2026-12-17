@@ -3,8 +3,7 @@
  * 按上游来源筛选）用到的英文词条：商品列表 adm/views/catalog/products/index.vue 新加的那些句子、
  * 两个弹窗 views/admin/catalog/parts/product-*.vue、算法 admin/product-ops.ts。
  *
- * 这些功能两个版本都有：这个文件不是商业版专用的，开源社区版导出时要留着（别登记进
- * edition-strip.ts 的 COMMERCIAL_EXPORT_EXCLUDE）。单独放一个文件只是为了不和别的改动挤在 en-console.ts 里；
+ * 单独放一个文件只是为了不和别的改动挤在 en-console.ts 里；
  * 词表按 glob 加载（admin/kit/i18n.ts），和别的词表合成一份用。
  * views/admin/catalog/product-ops-i18n.test.ts 看着：用到的每一句都有译文、占位符对得上、和别的词表不打架。
  * 后端返回的原因、提醒（「还有 2 台在用」等）不过词表，后端按界面语言给。

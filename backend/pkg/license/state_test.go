@@ -78,17 +78,17 @@ func TestGraceBoundary(t *testing.T) {
 		t.Fatalf("差 1 分钟满 14 天应仍在宽限，实际 %s", st.State)
 	}
 	justOutside := now.Add(-GraceDuration - time.Minute).Unix()
-	if st := evaluate(pl, justOutside, now, ""); st.State != StateReadOnly {
+	if st := evaluate(pl, justOutside, now, ""); st.State != StateUnavailable {
 		t.Fatalf("超过 14 天应降级，实际 %s", st.State)
 	}
 }
 
 // 证书本身过期：不管回连状态如何都降级。
 // 证书有 14 天有效期，它过期意味着续签已经失败了至少 14 天。
-func TestExpiredTokenAlwaysReadOnly(t *testing.T) {
+func TestExpiredTokenAlwaysOff(t *testing.T) {
 	now := time.Now()
 	st := evaluate(payloadExpiring(-time.Hour), now.Add(-time.Minute).Unix(), now, "")
-	if st.State != StateReadOnly {
+	if st.State != StateUnavailable {
 		t.Fatalf("证书过期应降级，实际 %s", st.State)
 	}
 	// 过期了也要能读出是谁的授权，否则管理员不知道该找谁续费
@@ -103,13 +103,13 @@ func TestGraceCountsFromLastCheckinNotExpiry(t *testing.T) {
 	now := time.Now()
 	// 证书还有 5 天才过期，但已经 20 天没回连了
 	st := evaluate(payloadExpiring(5*24*time.Hour), now.Add(-20*24*time.Hour).Unix(), now, "")
-	if st.State != StateReadOnly {
+	if st.State != StateUnavailable {
 		t.Fatalf("20 天没回连即使证书未过期也应降级，实际 %s", st.State)
 	}
 }
 
 func TestDegraded(t *testing.T) {
-	for _, s := range []State{StateUnlicensed, StateGrace, StateReadOnly} {
+	for _, s := range []State{StateUnlicensed, StateGrace, StateUnavailable} {
 		if !(&Status{State: s}).Degraded() {
 			t.Errorf("%s 应视为降级", s)
 		}

@@ -3,8 +3,7 @@
  * 路由（router/routes/modules/admin.ts）和合并页（views/admin/tabbed.vue）都从这里取。
  *
  * 搬来的页面放在 src/adm/views 下，目录和旧版一致，页面文件是目录里的 index.vue；
- * 新写的页面放在 src/views/admin 下。社区版构建里商业版的页面文件会被换成空组件（edition-strip.ts），
- * 这里的 glob 展开的也一样。
+ * 新写的页面放在 src/views/admin 下。
  */
 const files = import.meta.glob('../adm/views/**/index.vue');
 const views = import.meta.glob('../views/admin/**/*.vue');

@@ -33,8 +33,11 @@ type Line struct {
 	Icon      Icon   `json:"icon"`
 	SortOrder int    `json:"sort_order"`
 	Visible   bool   `json:"visible"`
-	// Available 内置 / 自建线：至少一个渠道是启用状态；固定线：对应模块报告可用
+	// Available 内置 / 自建线：至少一个渠道是启用状态；固定线：对应模块报告能卖
 	Available bool `json:"available"`
+	// Entry 仅固定线：不能卖、但客户中心入口要留着（收费注册商 / 邮箱服务商授权停了，已有的照常管理，主人 Q84）。
+	// 前端按 available || entry 决定菜单和「我的域名 / 邮箱」页面显不显示，新购入口只看 available
+	Entry bool `json:"entry,omitempty"`
 	// Reason / Detail 仅固定线：不可用的原因（给管理员看）、业务自己的细节（如域名的在售后缀数、能力开关）
 	Reason string `json:"reason,omitempty"`
 	Detail any    `json:"detail,omitempty"`
@@ -320,7 +323,7 @@ func fixedLinesView(ctx context.Context, tenantID int64, admin bool, settings ma
 		l.Icon = parseIcon(icon, kind)
 		l.IconCustomized = customIcon
 		st := f.Status(ctx)
-		l.Available, l.Reason, l.Detail = st.Available, st.Reason, st.Detail
+		l.Available, l.Entry, l.Reason, l.Detail = st.Available, st.Entry, st.Reason, st.Detail
 		switch {
 		case tenantID > 0 && f.Count != nil:
 			l.InstanceCount = f.Count(ctx, tenantID)

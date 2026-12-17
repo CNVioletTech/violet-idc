@@ -201,7 +201,8 @@ func DispatchProvisioner(ctx context.Context, si *entity.ServiceInstance, verb, 
 	if !ok {
 		return nil
 	}
-	pp, perr := globals.ProvisionerForEndpoint(ctx, name, endpointID)
+	// 已经开出来的实例：暂停 / 解除暂停 / 退订 / 变配 / 续费同步不看授权（Q71，只挡新开通）
+	pp, perr := globals.ProvisionerForExisting(ctx, name, endpointID)
 	if perr != nil {
 		if why := verbNotNeeded(ctx, name, endpointID, verb); why != "" {
 			hlog.CtxInfof(ctx, "provisioner dispatch: %q (endpoint=%d) 用不了，但 %s 本来就不用发上游（%s），instance %d",
@@ -436,7 +437,7 @@ func PowerInstance(ctx context.Context, si *entity.ServiceInstance, action strin
 	if !ok {
 		return code.VMNotProvisioned
 	}
-	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, name, endpointID)
+	pp, enabled := globals.ProvisionerPluginForExisting(ctx, name, endpointID)
 	if !enabled {
 		return code.VMNotProvisioned
 	}
@@ -467,7 +468,7 @@ func RemoteStatusOf(ctx context.Context, si *entity.ServiceInstance) (*plugin.Re
 	if !ok {
 		return nil, code.VMNotProvisioned
 	}
-	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, name, endpointID)
+	pp, enabled := globals.ProvisionerPluginForExisting(ctx, name, endpointID)
 	if !enabled {
 		return nil, code.VMNotProvisioned
 	}

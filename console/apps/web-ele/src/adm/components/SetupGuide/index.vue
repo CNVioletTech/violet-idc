@@ -4,14 +4,18 @@
   空系统部署完，管理员面对的是一个什么都没有的后台。这个条子回答
   「我现在该做什么」，并且**配完就自己消失** —— 常驻的提示会被当成装饰忽略掉。
 
-  只提醒不拦截：管理员可能就是想先去别处看看。唯一的例外是授权（required），
-  没激活时后面的配置做了也开不了张，所以那一步会显著标出来。
+  只提醒不拦截：管理员可能就是想先去别处看看。后端标了 required 的步骤会显著标出来
+  （2.6.3.0 起授权不在其中：不领授权也能用全部功能，授权那一步只是可选项）。
 
   部署自检（deploy_issues）是另一类东西：不是「还没配」，而是「反代少了一行、
   某个功能已经在安静地坏着」。它们由后端从真实流量里认出来（少 X-Forwarded-Proto、
   少 WebSocket 升级头），所以**即使配置引导全部完成也要继续显示**，
   改好之后 24 小时内自然消失。这类问题客户自己是发现不了的 ——
   症状是「偶尔掉登录」「控制台有点卡」，没人会联想到 nginx 少了一行。
+
+  后端标了 level=error 的用红色（目前只有「数据库缺表：请先运行 smart migrate」，2.6.3.0 主人 Q72：
+  关了自动迁移、升级时没跑 smart migrate 的站，启动时查出缺表，后端就给这一条，建完表自己消失）。
+  有就显示，没有就不显示。
 -->
 <template>
   <kit-card
@@ -24,10 +28,11 @@
       <el-alert
         v-for="it in issues"
         :key="it.key"
-        type="warning"
+        :type="it.level === 'error' ? 'error' : 'warning'"
         :closable="false"
         show-icon
         class="sg-issue"
+        :class="{ 'is-error': it.level === 'error' }"
       >
         <template #title>
           <span class="sg-issue-title">{{ $t(it.title) }}</span>
@@ -45,7 +50,7 @@
     <div v-if="!status.completed" class="sg-head">
       <div>
         <span class="sg-title">
-          {{ blocked ? $t('系统尚未激活') : $t('初始配置') }}
+          {{ $t('初始配置') }}
         </span>
         <kit-text type="placeholder" size="sm" style="margin-left: 10px">
           {{ t('{v1}/{v2} 已完成', { v1: status.done, v2: status.total }) }}
@@ -193,6 +198,11 @@
     font-weight: 600;
   }
 
+  // 红色那类（数据库缺表）比反代少一行严重得多，标题再大一号
+  .sg-issue.is-error .sg-issue-title {
+    font-size: 15px;
+  }
+
   .sg-issue-detail {
     font-size: 12px;
     line-height: 1.7;
@@ -258,7 +268,7 @@
       }
     }
 
-    // 阻断性步骤（授权）要一眼看见，它没做完后面全是白做
+    // 后端标了 required 的步骤要一眼看见
     &.is-blocking .sg-step-title {
       color: var(--el-color-danger);
       font-weight: 600;

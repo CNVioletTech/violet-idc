@@ -160,7 +160,6 @@
 
 「新购」「状态」「可见范围」对**没归线路的老实例**也管一件事：这类实例经变配把由线路决定的规格改到这条线路的值上，等于换到这条线路，按新购的口径判定（见 5.2）。
 
-社区版没有会员、代理商功能，可见范围只有「不限」（存 1 / 2 回 73108）。
 
 ## 2. 商品的可售范围（商品编辑 › 可售范围）
 
@@ -416,6 +415,71 @@
 - `scope_products`：可售范围和这个接入点有关的商品（商品开通参数选了它，或勾的线路所在可用区绑了它），
   `scope_ok=false` 的标红并列出 `problems`——这些商品的那几条线路客户下单会被拒。
 
+## 8. 两个迁移小工具（商业版）
+
+给已经在用魔方 V10 线路的站点用。**都是先预览（只读）、确认后才写入**：预览回一个 `token`，写入时原样带上；
+预览之后有人改了数据（多了实例、线路变了），写入回 73151，重新预览即可。
+
+### 8.1 从规格生成线路（商品编辑 › 可售范围里的按钮）
+
+只对魔方 V10 转售、带「线路（`line_id`）」规格、`spec_map` 映射了 `line_id` 的商品可用（否则 73150，原因里说明）。
+
+预览 `POST /api/v1/admin/products/:id/routes/from-specs/preview`：
+
+```json
+{ "zone_id": 47, "values": ["58", "59"], "data_center_id": "3" }
+```
+
+- `zone_id` 必填：生成的线路挂在哪个可用区；`values` 只生成这几个 `line_id` 选项，空 = 全部；
+- `data_center_id` 可选：一并写进每条线路（要在商品「区域」规格的选项里，且 `spec_map` 映射了它）。
+
+```json
+{ "product_id": 15, "product_name": "香港 V10", "zone_id": 47, "zone_name": "香港一区",
+  "items": [ { "line_id": "58", "label": "CN2", "action": "create", "route_id": 0, "name": "CN2",
+               "code": "v10-p15-z47-l58-d3", "upstream_params": { "line_id": "58", "data_center_id": "3" },
+               "already_selected": false },
+             { "line_id": "59", "label": "BGP", "action": "reuse", "route_id": 20, "name": "BGP", "...": "…",
+               "already_selected": true } ],
+  "scope_ok": true, "problems": [], "token": "ae15f358fae838d80e86d263" }
+```
+
+`action=reuse`：同一可用区里已经有同样上游参数的线路，直接复用不重复建。`scope_ok=false` 时写入会被拒（73121），`problems` 说明原因。
+
+写入 `POST /api/v1/admin/products/:id/routes/from-specs`：请求体同预览 + `token`。新建线路（适用业务线 = 商品的业务线），
+并勾进商品的可售范围（排在已勾的后面），返回 `{created, reused, route_ids, scope}`，`scope` 同 2.2。
+
+### 8.2 把已有实例归到线路（可售范围页签里的按钮）
+
+预览 `POST /api/v1/admin/route-assignments/preview`：
+
+```json
+{ "product_id": 15, "route_id": 0 }
+```
+
+- `route_id=0`（自动）：按实例规格里的上游线路（`line_id` 等）对应商品勾的线路，实例规格里有的键都要对上；
+- `route_id>0`：都归到这一条（要在商品的可售范围里）；实例规格里的上游线路和它对不上的不归。
+
+```json
+{ "product_id": 15,
+  "items": [ { "instance_id": 301, "instance_no": "INS…", "name": "…", "tenant_id": 9, "status": 1,
+               "route_id": 12, "route_name": "CN2", "zone_id": 47, "zone_name": "香港一区",
+               "set_domain": true, "match": "line_id=58",
+               "will_terminate": true, "retain_days": 1, "terminate_reason": "已过期 3 天，超过线路「CN2」的保留天数 1 天" } ],
+  "skipped": [ { "instance_id": 305, "name": "…", "reason": "规格里的上游线路对应不到商品勾的任何线路" } ],
+  "will_terminate_count": 1,
+  "notices": ["有 1 台已过期或欠费暂停的实例，归到线路后超过了线路的保留天数：写入后下一轮出账会把它们终止并删除上游机器，不可恢复。请先处理这些实例（续费、或调大线路的保留天数）再写入。"],
+  "token": "…" }
+```
+
+**`will_terminate`**：实例归到线路以后，保留天数按线路的算（`retain_days` 是目标线路实际用的天数，线路没设 = 全站的）。
+已经过期 / 欠费暂停的实例如果超过了这个天数，**写入后下一轮出账就会被终止并删除上游机器**。预览里逐台标出并给原因，
+`will_terminate_count > 0` 时 `notices` 有一句汇总，请在确认写入前醒目地显示（建议要求管理员二次确认）。后端只提示、不拦；
+预览之后有实例跨过了保留期，写入会回 73151 要求重新预览。写入结果里 `will_terminate` 是这次写入的实例里会被终止的台数。
+
+只处理这个商品下还没归线路、没终止的实例（一次最多 5000 台）。实例原来记在别的可用区的跳过（`skipped` 里写明）。
+
+写入 `POST /api/v1/admin/route-assignments`：请求体同预览 + `token`。**只改标签，不碰远端**：写 `service_instance_routes`，
+实例原来没有可用区的顺带补上（`set_domain`）。返回 `{assigned, domain_filled}`。打上之后这些实例开始受线路的续费 / 升级开关和保留天数约束。
 
 ## 9. 权限点
 
@@ -429,6 +493,12 @@
 | `admin:products::routes:get` / `admin:products::routes:put` | 商品可售范围 查看 / 保存 |
 | `admin:orders:route-options:get` | 代客下单取线路（替代点：有 `admin:orders:post` 或 `admin:products::routes:get` 任意一个也放行，一般不用单独勾） |
 
+商业版另有两个迁移小工具的权限点：
+
+| 权限点 | 接口 |
+|---|---|
+| `admin:products::routes:from-specs:preview:post` / `admin:products::routes:from-specs:post` | 从规格生成线路 预览 / 写入 |
+| `admin:route-assignments:preview:post` / `admin:route-assignments:post` | 实例归线路 预览 / 写入 |
 
 选购页 `GET /api/v1/products/:id/placements` 不需要权限点。代客下单、实例列表等沿用原来的权限点。
 代客下单弹窗除了 `admin:orders:post` 还要「租户-查看」`admin:tenants:get`（搜客户）、「商品-查看」`admin:products:get`（搜商品）、
@@ -468,6 +538,13 @@
 | 73141 | 该实例所在的线路已停止升级 | 客户升级、升级试算（没归线路的实例经升级换线路时，指目标线路） |
 | 73142 | 线路决定的配置不能在升级里修改 | 升级、降级、升级试算：已归线路的实例改了由线路决定的规格；没归线路的实例改了以后对应不到唯一一条线路 |
 
+商业版两个迁移小工具的错误码：
+
+| code | 文案 | 出现在 |
+|---|---|---|
+| 73150 | 这个商品没有能生成线路的上游线路规格 | 从规格生成线路 |
+| 73151 | 预览之后数据变了，请重新预览 | 两个迁移小工具的写入 |
+| 73152 | 没有要写入的内容 | 两个迁移小工具 |
 
 ## 11. 版本归属
 

@@ -3,7 +3,7 @@ import request from '#/adm/utils/request';
 /**
  * 交付模块（后台「交付」入口下的接入点、地域与可用区、镜像、开通任务）的接口。
  * 照 smart 仓库 docs/delivery-frontend-api.md（后台改造批次 B，c70780b）写，字段名与后端一致。
- * 权限点见那份说明第 5 节；两个版本都有这些接口（社区版只是下单不按「强制实名」拦）。
+ * 权限点见那份说明第 5 节。
  */
 
 /** 接口失败：message 已是可以直接展示的中文；code 是业务码（72900–72979 见对接说明第 6 节） */
@@ -227,7 +227,7 @@ export interface ComplianceItem {
   source: 'global' | 'zone';
 }
 
-/** 三个全站开关的当前值；realname_gate_enabled 为 false 时（社区版）强制实名不拦下单 */
+/** 三个全站开关的当前值；realname_gate_enabled 为 false 时强制实名不拦下单 */
 export interface ComplianceGlobal {
   icp_required: boolean;
   ip_whitelist: boolean;

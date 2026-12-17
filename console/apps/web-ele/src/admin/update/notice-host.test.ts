@@ -63,16 +63,14 @@ const badge = (over = {}) => ({
   ...over,
 });
 const check = (info = {}, over = {}) => ({
-  edition: 'pro',
   enabled: true,
   info: {
     blocked: false,
     channel: 'stable',
-    edition: 'pro',
     has_update: true,
     min_version: '',
     notes: PRO,
-    package: 'smart-pro-2.5.0.3',
+    package: 'smart-2.5.0.3',
     published_at: '2026-12-04 10:03:42',
     security: false,
     sha256: 'a'.repeat(64),
@@ -81,7 +79,6 @@ const check = (info = {}, over = {}) => ({
     ...info,
   },
   running: false,
-  switch_notice: '',
   version: '2.5.0.2',
   version_label: '2.5.0.2',
   ...over,
@@ -308,23 +305,12 @@ describe('「新版本发布」弹窗', () => {
     expect(api.badge).not.toHaveBeenCalled();
   });
 
-  it('社区版：当前版本下面写「社区版」；换成商业版的包时最新版本下面写「商业版」，并说明会切换', async () => {
-    api.check.mockImplementation(async () =>
-      check(
-        { edition: 'pro', switch_edition: true },
-        {
-          edition: 'community',
-          switch_notice:
-            '将切换到商业版（smart-pro-2.5.0.3）：替换后运行的是商业版程序，按商业授权使用',
-        },
-      ),
-    );
+  it('2.6.3.0 起只有一个版本：版本号下面不再写版名，也没有「会切换到商业版」的提示', async () => {
     const dlg = (await enter())()!;
-    const eds = [...dlg.querySelectorAll('.un-bar__ver')].map(
-      (v) => v.querySelector('.un-bar__ed')?.textContent?.trim() ?? '',
-    );
-    expect(eds).toEqual(['社区版', '商业版']);
-    expect(text(dlg, '.un-switch')).toContain('将切换到商业版');
+    expect(dlg.querySelectorAll('.un-bar__ver')).toHaveLength(2);
+    expect(dlg.querySelector('.un-bar__ed')).toBeNull();
+    expect(dlg.querySelector('.un-switch')).toBeNull();
+    expect(dlg.textContent).not.toMatch(/社区版|商业版/);
   });
 
   it('更新说明是老格式：整段原文显示，不空白', async () => {

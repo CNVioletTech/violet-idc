@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 // menu-custom.ts 引的这几个模块要发请求、读外壳，这里用不到
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 
 const { adminGroups, groupPath } = await import('./menu');
 const {
@@ -218,7 +218,7 @@ describe('菜单定制编辑器的树', () => {
     expect(tree.flatMap((t) => t.children!).some((c) => c.children)).toBe(
       false,
     );
-    expect(tree.flatMap((t) => t.children!)).toHaveLength(87);
+    expect(tree.flatMap((t) => t.children!)).toHaveLength(86);
     expect(JSON.stringify(tree)).not.toContain(':id');
   });
 });
@@ -325,8 +325,8 @@ describe('菜单定制换算：没在 2.6.0.0 里保存过，只有经典版那�
     const out = fromClassic(admin);
     expect(out).toEqual(admin);
     const routes = keepAdminRoutes(adminRoutes, {
-      edition: () => true,
       line: () => true,
+      module: () => true,
     });
     expect(() => applyAdminMenuCustom(routes, out, ['admin'])).not.toThrow();
     expect(fromClassic(null)).toEqual({ links: [], overrides: {} });
@@ -679,8 +679,8 @@ describe('菜单定制换算：在 2.6.0.0 里保存过的那一份（adminNav�
   });
 });
 
-describe('菜单定制换算以后套到真实的菜单上（版本 × 角色）', () => {
-  const PRO = { edition: () => true, line: () => true };
+describe('菜单定制换算以后套到真实的菜单上（角色）', () => {
+  const PRO = { line: () => true, module: () => true };
   const menu = (custom: any, roles: string[]) => {
     const routes = pruneAdminGroups(
       applyAdminMenuCustom(

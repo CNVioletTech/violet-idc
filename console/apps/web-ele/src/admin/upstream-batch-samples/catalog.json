@@ -1,0 +1,191 @@
+{
+  "code": 60100,
+  "success": true,
+  "message": "操作成功",
+  "data": {
+    "source": {
+      "endpoint_id": 0,
+      "plugin": "bitest1796436893156974000",
+      "plugin_title": "BI 上游",
+      "title": "全局配置"
+    },
+    "currency": "CNY",
+    "fetched_at": "2026-12-05T10:14:53+08:00",
+    "groups": [
+      {
+        "id": "101796436893156974000",
+        "name": "香港CN21796436893156974000",
+        "parent_id": "1",
+        "parent_name": "云服务器BI1796436893156974000",
+        "count": 3,
+        "imported": 0,
+        "unsupported": 1,
+        "category": {
+          "action": "create",
+          "name": "香港CN21796436893156974000",
+          "parent_id": 354,
+          "reason": "新建同名分类"
+        }
+      },
+      {
+        "id": "201796436893156974000",
+        "name": "十堰物理1796436893156974000",
+        "count": 1,
+        "imported": 0,
+        "unsupported": 0,
+        "category": {
+          "action": "create",
+          "name": "十堰物理1796436893156974000",
+          "reason": "新建同名分类"
+        }
+      },
+      {
+        "id": "301796436893156974000",
+        "name": "要失败的组1796436893156974000",
+        "count": 1,
+        "imported": 0,
+        "unsupported": 0,
+        "category": {
+          "action": "create",
+          "name": "要失败的组1796436893156974000",
+          "reason": "新建同名分类"
+        }
+      },
+      {
+        "id": "0",
+        "name": "上游商品",
+        "count": 1,
+        "imported": 1,
+        "unsupported": 0,
+        "category": {
+          "action": "create",
+          "name": "上游商品",
+          "reason": "新建同名分类"
+        }
+      }
+    ],
+    "items": [
+      {
+        "id": "u1-1796436893156974000",
+        "name": "香港 A",
+        "group_id": "101796436893156974000",
+        "type": "mf_cloud",
+        "type_name": "",
+        "kind": "vm",
+        "params": {
+          "upstream_product_id": "u1-1796436893156974000"
+        },
+        "kind_name": "云服务器",
+        "imported": []
+      },
+      {
+        "id": "u2-1796436893156974000",
+        "name": "香港 B（报价不全）",
+        "group_id": "101796436893156974000",
+        "type": "mf_cloud",
+        "type_name": "",
+        "kind": "vm",
+        "params": {
+          "upstream_product_id": "u2-1796436893156974000"
+        },
+        "kind_name": "云服务器",
+        "imported": []
+      },
+      {
+        "id": "u3-1796436893156974000",
+        "name": "十堰物理机",
+        "group_id": "201796436893156974000",
+        "type": "mf_dcim",
+        "type_name": "",
+        "kind": "dedicated",
+        "params": {
+          "upstream_product_id": "u3-1796436893156974000"
+        },
+        "kind_name": "物理服务器",
+        "imported": []
+      },
+      {
+        "id": "u4-1796436893156974000",
+        "name": "通用产品",
+        "group_id": "101796436893156974000",
+        "type": "idcsmart_common",
+        "type_name": "",
+        "kind": "generic",
+        "params": {
+          "upstream_product_id": "u4-1796436893156974000"
+        },
+        "unsupported": "通用产品不支持",
+        "kind_name": "其他",
+        "imported": []
+      },
+      {
+        "id": "u5-1796436893156974000",
+        "name": "早就导过的",
+        "group_id": "0",
+        "type": "mf_cloud",
+        "type_name": "",
+        "kind": "vm",
+        "params": {
+          "upstream_product_id": "u5-1796436893156974000"
+        },
+        "kind_name": "云服务器",
+        "imported": [
+          {
+            "id": 228,
+            "name": "老商品",
+            "status": 1,
+            "mode": "custom",
+            "category_id": 354,
+            "endpoint_id": 0
+          }
+        ]
+      },
+      {
+        "id": "u6-1796436893156974000",
+        "name": "导入时失败",
+        "group_id": "301796436893156974000",
+        "type": "mf_cloud",
+        "type_name": "",
+        "kind": "vm",
+        "params": {
+          "upstream_product_id": "u6-1796436893156974000"
+        },
+        "kind_name": "云服务器",
+        "imported": []
+      }
+    ],
+    "kinds": [
+      {
+        "kind": "vm",
+        "kind_name": "云服务器",
+        "action": "existing",
+        "resource_type_id": 213,
+        "name": "BI 云服务器",
+        "line_name": "云服务器",
+        "mismatch": false
+      },
+      {
+        "kind": "dedicated",
+        "kind_name": "物理服务器",
+        "action": "existing",
+        "resource_type_id": 213,
+        "name": "BI 云服务器",
+        "line_name": "云服务器",
+        "mismatch": true,
+        "hint": "这个渠道没有归到「物理服务器」的资源类型，先放进「BI 云服务器」（在「云服务器」业务线）；要单独进「物理服务器」，改成新建资源类型"
+      }
+    ],
+    "resource_types": [
+      {
+        "id": 213,
+        "name": "BI 云服务器",
+        "code": "bi-rt-1796436893156974000",
+        "status": 1,
+        "line_key": "vm",
+        "line_name": "云服务器",
+        "line_kind": "vm"
+      }
+    ],
+    "warnings": []
+  }
+}

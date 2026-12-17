@@ -41,7 +41,7 @@ vi.mock('#/admin/kit', () => ({
       s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? ''))
   })
 }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 for (const modal of [
   'AdminAdjustOrderModal',
   'AdminCreateOrderModal',

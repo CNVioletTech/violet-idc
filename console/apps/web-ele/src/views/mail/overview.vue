@@ -10,7 +10,7 @@ import {
   listMailTasks,
 } from '#/api/mail';
 import { t } from '#/console/i18n';
-import { iconUrl, lineOn } from '#/console/lines';
+import { iconUrl, lineOn, lineSellable } from '#/console/lines';
 import { useTabPage } from '#/console/tab-cache';
 import { fmtDay, fmtTime, taskStatus } from '#/views/domain/parts/shared';
 
@@ -178,7 +178,7 @@ onDeactivated(() => {
                 {{ t('购买邮箱') }}
               </RouterLink>
               <RouterLink
-                v-if="lineOn('domain')"
+                v-if="lineSellable('domain')"
                 class="sc-btn"
                 to="/domain/register"
               >

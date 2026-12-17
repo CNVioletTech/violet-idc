@@ -31,7 +31,7 @@
               <el-tag size="small" effect="plain">
                 {{ tenantTypeText(tenant.tenant_type) }}
               </el-tag>
-              <!-- 实名状态两个版本都显示：后台能手工设（需求表 #12），社区版没有实名认证功能也可以记 -->
+              <!-- 实名状态：后台能手工设（需求表 #12） -->
               <el-tag
                 size="small"
                 effect="plain"
@@ -81,7 +81,7 @@
               {{ $t('以该客户登录') }}
             </el-button>
             <el-button plain @click="tab = 'profile'">{{ $t('编辑资料') }}</el-button>
-            <!-- 手工设实名状态（需求表 #12，两个版本都有）：必须填原因，记操作日志 -->
+            <!-- 手工设实名状态（需求表 #12）：必须填原因，记操作日志 -->
             <el-button
               v-permission="PERM_SET_REALNAME_STATUS"
               plain
@@ -244,9 +244,7 @@
                       >{{ $t('内部/测试账号') }}</el-tag
                     >
                   </el-descriptions-item>
-                  <el-descriptions-item
-                    v-if="editionHas('membership')"
-                    :label="$t('会员等级')"
+                  <el-descriptions-item :label="$t('会员等级')"
                     >{{
                     summary?.account?.level
                       ? `L${summary.account.level}`
@@ -1239,11 +1237,10 @@
             </el-tab-pane>
 
             <!-- ==================== 实名核验 / 调证 ==================== -->
-            <!-- 这个页签两个版本都有：实名状态、手工设置的变更记录（需求表 #12）；
-                 核验记录和调证只进商业版（社区版没有实名认证功能）。推广、迁移两个页签只进商业版 -->
+            <!-- 实名状态、手工设置的变更记录（需求表 #12），核验记录和调证 -->
             <!-- lazy：点开这个页签才取变更记录，不是每打开一次租户详情就取一次 -->
             <el-tab-pane
-              :label="realnameShown ? $t('实名核验') : $t('实名状态')"
+              :label="$t('实名核验')"
               name="realname"
               lazy
             >
@@ -1264,7 +1261,6 @@
                   {{ $t('设置实名状态') }}
                 </el-button>
               </div>
-              <template v-if="realnameShown">
               <el-alert
                 type="info"
                 :closable="false"
@@ -1344,7 +1340,6 @@
                   </template>
                 </el-table-column>
               </el-table>
-              </template>
               <!-- 手工设置的变更记录：谁、什么时候、从什么改成什么、原因 -->
               <div class="rn-logs-title">{{ $t('实名状态变更记录') }}</div>
               <RealnameStatusLogs :tenant-id="tenantId" :seq="rnStatusSeq" />
@@ -1457,9 +1452,7 @@
             </el-tab-pane>
 
             <!-- ==================== 推广关系 ==================== -->
-            <el-tab-pane
-              v-if="editionHas('referral')"
-              :label="$t('推广关系')"
+            <el-tab-pane :label="$t('推广关系')"
               name="referral"
             >
               <div v-loading="tabLoading" v-if="referral">
@@ -1536,7 +1529,7 @@
             </el-tab-pane>
             <!-- 迁移来的旧系统历史（账单 / 余额流水 / 支付流水），只读；只有迁移客户才有内容 -->
             <el-tab-pane
-              v-if="editionHas('migration')"
+              v-if="moduleOn('migration')"
               :label="$t('历史记录')"
               name="history"
             >
@@ -1802,7 +1795,7 @@
   loadCurrencies();
   import { ref, reactive, computed, watch, onMounted } from 'vue';
   import { art, useI18n } from '#/admin/kit';
-  import { editionHas } from '#/console/edition';
+  import { moduleOn } from '#/console/edition';
   import { PERM_SET_REALNAME_STATUS } from '#/api/admin-realname';
   import RealnameStatusDialog from '#/views/admin/customer/parts/realname-status-dialog.vue';
   import RealnameStatusLogs from '#/views/admin/customer/parts/realname-status-logs.vue';
@@ -1950,17 +1943,12 @@
   const loading = ref(false);
   const tenant = ref<any>(null);
   /**
-   * 只进商业版的页签 → 功能键。地址里带的页签这一版没有时回到客户摘要。
-   * 「实名」页签两个版本都有（实名状态和手工设置的变更记录），其中的核验记录、调证只进商业版
+   * 跟着模块开关的页签 → 模块名（站点在配置文件里关掉数据迁移时没有「历史记录」）。
+   * 地址里带的页签没有时回到客户摘要
    */
-  const EDITION_TABS: Record<string, string> = {
-    history: 'migration',
-    referral: 'referral'
-  };
-  /** 这一版有没有实名认证功能（核验记录、调证）；社区版没有，只有手工设的实名状态 */
-  const realnameShown = editionHas('realname');
+  const MODULE_TABS: Record<string, string> = { history: 'migration' };
   const tabOf = (name?: string) =>
-    name && editionHas(EDITION_TABS[name]) ? name : 'overview';
+    name && moduleOn(MODULE_TABS[name]) ? name : 'overview';
   const tab = ref(tabOf(route.query.tab as string));
 
   const load = async () => {
@@ -2387,8 +2375,8 @@
       } else if (name === 'notify') {
         await loadNotify(1);
       } else if (name === 'realname') {
-        // 核验记录只进商业版；变更记录由 RealnameStatusLogs 自己取
-        if (realnameShown) await loadVerifications();
+        // 变更记录由 RealnameStatusLogs 自己取
+        await loadVerifications();
       } else if (name === 'notes') {
         await loadNotes(1);
       } else if (name === 'referral') {
@@ -2632,7 +2620,7 @@
       rnLoading.value = false;
     }
   };
-  // 手工设置实名状态（需求表 #12，两个版本都有）
+  // 手工设置实名状态（需求表 #12）
   const rnStatusVisible = ref(false);
   /** 每设一次加一：变更记录跟着重新取 */
   const rnStatusSeq = ref(0);

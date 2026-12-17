@@ -13,7 +13,6 @@ import type {
  *  - 「上游来源」筛选：选项怎么标识、怎么叫、选中后列表多带哪几个参数；
  *  - 「选中筛选出的全部」：一页一页把筛选出的商品取全；
  *  - 批量删除 / 批量上下架做完以后怎么跟管理员说。
- * 两个版本都有，不引商业版的源码。
  */
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;

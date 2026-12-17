@@ -719,7 +719,7 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 		gatewayRefundID := "INTERNAL_" + refundNo
 		// 网关退款走支付插件（余额/内部支付无 payMethod 匹配，保持 INTERNAL_ 标记）
 		if !toBalance {
-			pp, ok := globals.PaymentPluginFor(payMethod)
+			pp, ok := globals.PaymentPluginForSettle(payMethod)
 			if !ok {
 				// 原支付走的是网关，但对应插件现在停用或没配 —— 这时若静默跳过，
 				// 退款单会被标成"已完成"，可实际上一分钱都没退出去，

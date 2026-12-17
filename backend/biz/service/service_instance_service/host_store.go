@@ -240,7 +240,7 @@ func isAdminPanelURL(ctx context.Context, si *entity.ServiceInstance, v *HostVie
 	if _, linker := base.(plugin.PanelLinker); !linker {
 		return false
 	}
-	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, v.Provisioner, v.EndpointId)
+	pp, enabled := globals.ProvisionerPluginForExisting(ctx, v.Provisioner, v.EndpointId)
 	if !enabled {
 		return true
 	}

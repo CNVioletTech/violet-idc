@@ -15,7 +15,7 @@ async function paged<T>(
   return { count: Number(d?.count ?? 0), list: d?.list ?? [] };
 }
 
-/* ---------- 我的合同（商业版） ---------- */
+/* ---------- 我的合同 ---------- */
 
 export interface Contract {
   content?: string;

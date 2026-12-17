@@ -1,9 +1,9 @@
 /**
- * 后台手工设置实名状态（2.6.0.0 需求表 #12 第 1 条，两个版本都有）的英文词条：「设置实名状态」弹窗、
+ * 后台手工设置实名状态（2.6.0.0 需求表 #12 第 1 条）的英文词条：「设置实名状态」弹窗、
  * 实名状态变更记录（views/admin/customer/parts/、admin/realname-status.ts），租户详情上的入口，
- * 以及菜单表里「实名认证」页签的名字、商品编辑弹窗保存时的那一句提示（那两处的文件两个版本都在）。
- * 词表按 glob 加载（admin/kit/i18n.ts），default 导出。两个版本都留着这个文件；
- * 只在商业版的「全部记录」页签、商品「实名要求」的词条在 en-realname-pro.ts（开源导出时删掉）。
+ * 以及菜单表里「实名认证」页签的名字、商品编辑弹窗保存时的那一句提示。
+ * 词表按 glob 加载（admin/kit/i18n.ts），default 导出。
+ * 「全部记录」页签、商品「实名要求」的词条在 en-realname-pro.ts。
  * 别的词表里已有、译法也合适的（原因、取消、确定……）不在这里重复。
  */
 export default {
@@ -30,8 +30,8 @@ export default {
   "实名状态变更记录": "Verification status history",
   "还没有手工设置过实名状态": "The verification status has never been set manually",
   "变更": "Change",
-  // ---- 菜单表里「实名认证」的第二个页签（页签本身只在商业版，菜单表两个版本都在） ----
+  // ---- 菜单表里「实名认证」的第二个页签 ----
   "全部记录": "All records",
-  // ---- 商品编辑弹窗：商品存好了、实名要求（只在商业版）没存上时的提示 ----
+  // ---- 商品编辑弹窗：商品存好了、实名要求没存上时的提示 ----
   "商品已保存，但实名要求没有保存：{v1}": "The product was saved, but the verification requirement was not: {v1}",
 };

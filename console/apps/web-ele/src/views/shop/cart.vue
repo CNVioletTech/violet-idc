@@ -24,7 +24,6 @@ import {
   setDomainYears,
   updateCartLine,
 } from '#/api/shop';
-import { editionHas } from '#/console/edition';
 import { isGuest, loginLocation, mergeCartAfterLogin } from '#/console/guest';
 import {
   cartEndpointOf,
@@ -32,7 +31,7 @@ import {
   guestLineCount,
 } from '#/console/guest-cart';
 import { t } from '#/console/i18n';
-import { iconUrl, lineOn, loadFixedLines } from '#/console/lines';
+import { iconUrl, lineSellable, loadFixedLines } from '#/console/lines';
 import {
   canSwitchRoute,
   CART_ZONE_GONE,
@@ -993,13 +992,13 @@ onMounted(() => {
               t('选购产品')
             }}</RouterLink>
             <RouterLink
-              v-if="lineOn('domain')"
+              v-if="lineSellable('domain')"
               class="sc-btn ca-empty-2"
               to="/domain/register"
               >{{ t('注册域名') }}</RouterLink
             >
             <RouterLink
-              v-if="lineOn('mail')"
+              v-if="lineSellable('mail')"
               class="sc-btn ca-empty-2"
               to="/mail/buy"
               >{{ t('购买企业邮箱') }}</RouterLink
@@ -1171,13 +1170,9 @@ onMounted(() => {
           <template v-if="guest">
             <p class="ca-hint">
               {{
-                editionHas('membership')
-                  ? t(
-                      '现在是访客价。登录后按你的会员等级重新计价，有优惠券也在登录后填。',
-                    )
-                  : t(
-                      '现在是访客价。登录后按你的账号重新计价，有优惠券也在登录后填。',
-                    )
+                t(
+                  '现在是访客价。登录后按你的会员等级重新计价，有优惠券也在登录后填。',
+                )
               }}
             </p>
             <p v-if="hasDomain" class="ca-hint">

@@ -263,6 +263,7 @@
   在原字段旁边多一个 `offline_payment_rejected`，和详情里的同名字段同含义、同类型（对象或 `null`），整页一条 SQL 取。
   `data` 仍是 `{list, count}`，原有字段不变。客户订单页直接读列表里的这个字段，**不用再对每张待支付订单单独查详情**；
   老后端的列表没有这个字段（`undefined`），想兼容老后端的话 `undefined` 时再退回查详情。
+  代理商的开放接口 `GET /api/open/v1/orders/:id`、`GET /api/open/v1/orders` 复用客户端 handler，同样带这个字段（列表 2.6.0.0 起）。
 
 **线下充值单自动关闭**（2.6.0.0）：对公转账 / USDT 的**充值**待支付单，创建超过 N 天、客户没上传付款凭证、审批中心也没开始审的，
 由「订单超时」定时任务（`order_timeout`）自动关闭（状态 3，和超时关闭同一句；`remark` 追加「[N 天内没有上传付款凭证，自动关闭]」，
@@ -289,9 +290,45 @@
 `final=true` 表示这一条执行了原动作（最后一步通过、或驳回）。审批记录只追加，不能改不能删。
 原接口（第 4 节）成功时也会写一条，`source=legacy`。
 
-## 3. 审批流程配置
+## 3. 审批流程配置（商业版）
 
-社区版没有多步审核配置：每类固定 1 步，谁能审跟原来一样（持有该类原审批权限点的角色）。
+### 3.1 查看 `GET /api/v1/admin/approval-flows`
+
+`data.list` 是本版本里每一类的配置；`data.can_edit` 表示当前这个人能不能改流程——**只有超级管理员是 `true`**（见 3.2），
+为 `false` 时配置页只读，隐藏「保存」按钮：
+
+```json
+{"type": "refund", "title": "退款",
+ "steps": [{"step": 1, "name": "审核", "role_ids": [], "roles": [], "anyone_with_permission": true}],
+ "allow_same_approver": true, "is_default": true, "reject_supported": true,
+ "approve_authority": "admin:refunds::approve:post", "reject_authority": "admin:refunds::reject:post",
+ "in_progress": 0, "updated_by": 0, "updated_at": ""}
+```
+
+- `is_default=true`：没配过，用的是出厂配置（1 步、不限角色、可以连审）。
+- `reject_supported`：这一类能不能驳回（按类型）。线下入款这一类是 true，但其中网关渠道的单子不能驳回（见第 1 节），
+  具体某张单据看审批中心列表 / 详情里的 `reject_supported`。
+- `in_progress`：已经开始审、还没走完的单据数。改配置前提示「这 N 张单据仍按原配置走完」。
+- `approve_authority` / `reject_authority`：步骤不指定角色时按这两个权限点判断，页面可以提示「不指定角色 = 有『退款-通过』权限的人」。
+- 角色已被删除的，`roles[].deleted=true`，名称后标「已删除」；这一步除超级管理员外没人能审，提示管理员改掉。
+
+### 3.2 修改 `PUT /api/v1/admin/approval-flows/:type`
+
+**只有超级管理员能改**（主人 2026-12-03 定，安全检查第 8 条）：不是超级管理员的，就算角色勾了「审批流程-修改」也回 **73016**
+「只有超级管理员能修改审批流程」，配置不变。理由：流程决定谁来审、几步、能否连审，能改流程的人可以把自己的角色配进每一步、
+再打开连审，多步审核就形同虚设。查看照旧按「审批流程-查看」权限点。每次修改都记进管理端操作日志（谁、什么时候、请求内容），
+配置上也记着最后修改的人（`updated_by`）。
+
+```json
+{"steps": [{"name": "财务初审", "role_ids": [3]}, {"name": "财务主管复核", "role_ids": [4]}], "allow_same_approver": false}
+```
+
+- `steps` 1 到 3 项（73010）；`name` 最多 32 字（73012），留空自动叫「第 N 步」（只有 1 步时叫「审核」）；
+  `role_ids` 可以为空（= 按原权限点），角色必须存在且没删（73011），重复的自动去掉。
+- `allow_same_approver` 不传时（安全检查第 6 条）：**1 步 = `true`**（和出厂一样）；**多步 = `false`**（同一个人不能连审两步）；
+  这一类已经保存过多步配置的，不传就保留原来存的值。前端新建多步配置时，「允许同一个人审多步」开关默认不勾，建议每次都把开关的值传上来。
+- 改回出厂配置：传 1 步、不指定角色、`allow_same_approver: true`。
+- 角色候选用现有的角色列表接口。返回值同 3.1 的一项。
 
 ## 4. 原有审批接口（保留可用）
 
@@ -303,6 +340,7 @@
 | 提现 | `POST /api/v1/admin/withdrawals/:id/approve` | `POST /api/v1/admin/withdrawals/:id/reject` |
 | 线下入款 | `POST /api/v1/admin/payments/:id/confirm`（确认收款） | 无原接口，只能在审批中心驳回 |
 
+开票（商业版）：通过 `POST /api/v1/admin/fapiao-requests/:id/issue`，驳回 `POST /api/v1/admin/fapiao-requests/:id/reject`。
 
 它们的含义仍是「执行动作」：
 
@@ -417,6 +455,8 @@
 | `admin:reconcile:runs::get` 对账-详情 | `GET /reconcile/runs/:id` | 两版 |
 | `admin:reconcile:runs::diffs:get` 对账-差异明细 | `GET /reconcile/runs/:id/diffs` | 两版 |
 
+商业版另有：`admin:approval-flows:get` 审批流程-查看（`GET /approval-flows`）、`admin:approval-flows::put` 审批流程-修改（`PUT /approval-flows/:type`）。
+修改接口另外要求是超级管理员（3.2），只勾了这个权限点的非超管调用会回 73016；配置页按 `can_edit` 出保存按钮。
 
 审批中心的权限点第一次补进库时，**只有查看类三项**（列表、详情、审批记录）会自动授给原来有任一类查看权限的角色，
 原审批页跳到审批中心后财务人员不会突然看不到。**「通过」「驳回」两项不自动授**（安全检查第 2 条）：老角色照旧能审，
@@ -428,6 +468,7 @@
 菜单建议：审批中心在角色有 `admin:approvals:get` **或**有 `admin:refunds:get`、`admin:withdrawals:get`、`admin:payments:get`、
 `admin:fapiao-requests:get` 任意一个时显示（与后端放行条件一致；`/admin/info` 返回的是角色实际勾选的权限点，前端要自己做这个「或」）；对账页要 `admin:reconcile:runs:get`，「发起对账」按钮要 `admin:reconcile:runs:post`。
 审批中心的「通过 / 驳回」按钮不用前端判断权限点，按列表返回的 `can_approve` / `can_reject` 显示。
+「审批流程」入口要 `admin:approval-flows:get`。
 
 ## 7. 错误码
 

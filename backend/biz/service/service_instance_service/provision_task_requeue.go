@@ -110,10 +110,18 @@ func RequeueRecoveredChannelTasks(ctx context.Context) int {
 			if name == "" {
 				continue
 			}
-			key := name + "#" + strconv.FormatInt(endpointID, 10)
+			// 还没发出去的新开通要看授权（开通类收费插件授权不可用时只挡新开通，Q71）；
+			// 轮询中的开通和已开通实例的生命周期动作只看开关，和 pollProvision / DispatchProvisioner 一致
+			fresh := c.verb == entity.TaskVerbProvision && !c.polling
+			key := name + "#" + strconv.FormatInt(endpointID, 10) + "#" + strconv.FormatBool(fresh)
 			ok, seen := usable[key]
 			if !seen {
-				_, err := globals.ProvisionerForEndpoint(ctx, name, endpointID)
+				var err error
+				if fresh {
+					_, err = globals.ProvisionerForEndpoint(ctx, name, endpointID)
+				} else {
+					_, err = globals.ProvisionerForExisting(ctx, name, endpointID)
+				}
 				ok = err == nil
 				usable[key] = ok
 			}

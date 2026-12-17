@@ -48,57 +48,52 @@ type Info struct {
 	// 空值在非 local 构建上直接导致拒绝升级（fail-closed）。
 	Signature string `json:"signature"`
 
-	// 以下是社区版契约新增的字段（docs/smart-community-update.md 第 3 节）。
-	// 全部只用于显示与流程提示，**不参与任何校验**：安全边界仍是 sha256 + 签名。
+	// 以下字段全部只用于显示与流程提示，**不参与任何校验**：安全边界仍是 sha256 + 签名。
 
-	// Edition 给出的包是哪个构建：community / pro。老服务器不带。
+	// Edition 给出的包登记在哪条发布记录下：2.6.3.0 起是 oss。老服务器不带。
 	Edition string `json:"edition,omitempty"`
-	// LicenseEdition 授权里的 edition（社区版构建带授权查时才有）。
+	// LicenseEdition 这次查询用的授权是哪一类（证书里的 edition），只用来显示。
 	LicenseEdition string `json:"license_edition,omitempty"`
-	// SwitchEdition 给的包与当前构建不同（社区版 → 商业版）。版本号相同也算有更新。
-	SwitchEdition bool `json:"switch_edition,omitempty"`
-	// Package 包名 smart-<edition>-<version>，只用于显示。
+	// Package 包名 smart-<version>，只用于显示。
 	Package string `json:"package,omitempty"`
-	// Security 安全补发：界面醒目提示、默认推荐立即升级。
+	// Security 建议尽快升级：界面醒目提示。
 	Security bool `json:"security,omitempty"`
 	// Kind / Slug product（主程序）/ plugin。
 	Kind string `json:"kind,omitempty"`
 	Slug string `json:"slug,omitempty"`
-	// Community 社区通道的判定依据，供界面显示「社区版落后商业版两个功能版」。
-	Community *CommunityInfo `json:"community,omitempty"`
-}
-
-// CommunityInfo 社区通道的判定依据。
-type CommunityInfo struct {
-	ProLatest    string `json:"pro_latest"`    // 商业版最新版本
-	MaxFeature   string `json:"max_feature"`   // 社区可得的最高功能线（算不出时为空）
-	FirstRelease string `json:"first_release"` // 社区首发版本
 }
 
 // CheckError 更新服务器明确的拒绝（HTTP 200 + ok:false）。Code 为空表示老服务器没给错误码。
 //
-// 社区版构建按 Code 分支：community_license_required 不是故障，只是还没激活社区授权码。
-// ClaimURL 由服务端拼好（领取 / 换绑授权码的页面），客户端不要写死。
+// 调用方按 Code 分支：license_required 不是故障，只是还没激活授权码；service_expired 是售后服务到期。
+// ClaimURL / RenewURL 由服务端拼好（领取 / 换绑授权码、续费的页面），客户端不要写死。
 type CheckError struct {
 	Code           string `json:"code"`
 	Message        string `json:"message"`
 	ClaimURL       string `json:"claim_url,omitempty"`
 	LicensedDomain string `json:"licensed_domain,omitempty"`
-	// Community 社区通道的判定依据（has_update=false 也可能带）
-	Community *CommunityInfo `json:"community,omitempty"`
+	// RenewURL 续费页（service_expired 时带）。
+	RenewURL string `json:"renew_url,omitempty"`
+	// Service 售后服务信息原文（service_expired 时带，形状见 pkg/license 的 Service），只用来显示。
+	Service json.RawMessage `json:"service,omitempty"`
 }
 
 func (e *CheckError) Error() string { return e.Message }
 
 // 契约里的错误码（只加不改）。
 const (
+	// CodeLicenseRequired 2.6.3.0 起查更新必须带授权码（免费的社区授权码就行），没带就是它。
+	CodeLicenseRequired = "license_required"
+	// CodeCommunityLicenseRequired 老社区版通道的同一个意思。授权服务器没升级完时可能还回它，当 license_required 处理。
 	CodeCommunityLicenseRequired = "community_license_required"
 	CodeLicenseInvalid           = "license_invalid"
 	CodeLicenseRevoked           = "license_revoked"
 	CodeLicenseExpired           = "license_expired"
 	CodeDomainMismatch           = "domain_mismatch"
 	CodeMachineMismatch          = "machine_mismatch"
-	CodeEditionInvalid           = "edition_invalid"
+	// CodeServiceExpired 这份授权挂的售后服务到期了：不能在线更新、不能新买插件，网站和已买插件照常用。
+	CodeServiceExpired = "service_expired"
+	CodeEditionInvalid = "edition_invalid"
 )
 
 // Checker 版本检查器。
@@ -112,15 +107,16 @@ type Checker struct {
 	// 默认 false —— 默认必须是严格的那一边，忘了设的后果是"升不了级"而不是"不验签"。
 	LocalDev bool
 
-	// Edition 当前构建：community / pro。空 = 不带（老行为，服务端按 pro 处理）。
+	// Edition 上报的版本值：主程序查更新固定报 oss。空 = 不带（查插件包时不带）。
 	Edition string
-	// 以下三项只在社区版构建（Edition=community）里随请求发出：商业版的更新检查不要求授权码，
-	// 请求与从前一样只多一个 edition=pro。
-	// Domain 本站域名，与激活时上报的一致。社区授权绑了域名，这里必须对得上。
+	// 以下三项有值就随请求发出。2.6.3.0 起主程序查更新必须带有效授权（免费的社区授权码就行）；
+	// 没激活的站点也照常发请求（不带授权码），好让服务端回领取链接。
+	// Domain 本站域名，与激活时上报的一致。授权绑了域名，这里必须对得上。
 	Domain string
 	// MachineID 机器码，可选。
 	MachineID string
 	// LicenseID 授权码，走 X-License-Id 请求头（不放 query：查询串会落进反代和 CDN 的访问日志）。
+	// 证书过期、被吊销了也照样带，由服务端说为什么不给。
 	LicenseID string
 
 	client *http.Client
@@ -171,24 +167,21 @@ func (c *Checker) Check(ctx context.Context) (*Info, error) {
 	q.Set("product", c.Product)
 	q.Set("version", c.Version)
 	q.Set("channel", c.Channel)
-	community := c.Edition == "community"
 	if c.Edition != "" {
 		q.Set("edition", c.Edition)
 	}
-	if community {
-		if c.Domain != "" {
-			q.Set("domain", c.Domain)
-		}
-		if c.MachineID != "" {
-			q.Set("machine_id", c.MachineID)
-		}
+	if c.Domain != "" {
+		q.Set("domain", c.Domain)
+	}
+	if c.MachineID != "" {
+		q.Set("machine_id", c.MachineID)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.ServerURL+"/v1/update/check?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	if community && c.LicenseID != "" {
+	if c.LicenseID != "" {
 		req.Header.Set("X-License-Id", c.LicenseID)
 	}
 	resp, err := httpx.DoRetry(c.client, req, 2)
@@ -204,11 +197,13 @@ func (c *Checker) Check(ctx context.Context) (*Info, error) {
 	defer resp.Body.Close()
 
 	var body struct {
-		OK             bool   `json:"ok"`
-		Message        string `json:"message"`
-		Code           string `json:"code"`
-		ClaimURL       string `json:"claim_url"`
-		LicensedDomain string `json:"licensed_domain"`
+		OK             bool            `json:"ok"`
+		Message        string          `json:"message"`
+		Code           string          `json:"code"`
+		ClaimURL       string          `json:"claim_url"`
+		LicensedDomain string          `json:"licensed_domain"`
+		RenewURL       string          `json:"renew_url"`
+		Service        json.RawMessage `json:"service"`
 		Info
 	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -219,7 +214,7 @@ func (c *Checker) Check(ctx context.Context) (*Info, error) {
 		// Error() 只是 message 本身，与从前 fmt.Errorf("%s", message) 一字不差；
 		// 需要按错误码分支的调用方用 errors.As 取 *CheckError
 		return nil, &CheckError{Code: body.Code, Message: body.Message, ClaimURL: body.ClaimURL,
-			LicensedDomain: body.LicensedDomain, Community: body.Info.Community}
+			LicensedDomain: body.LicensedDomain, RenewURL: body.RenewURL, Service: body.Service}
 	}
 	// 只在真有更新时校验：没有更新时服务端通常不带 version。
 	if body.Info.HasUpdate {

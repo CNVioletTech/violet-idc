@@ -31,7 +31,7 @@ func AlipayNotify(ctx context.Context, c *app.RequestContext) {
 		values.Add(string(k), string(v))
 	})
 
-	pp, ok := globals.PaymentPluginFor("alipay")
+	pp, ok := globals.PaymentPluginForSettle("alipay")
 	if !ok {
 		hlog.CtxWarnf(ctx, "AlipayNotify: alipay plugin disabled")
 		c.String(http.StatusOK, "fail")

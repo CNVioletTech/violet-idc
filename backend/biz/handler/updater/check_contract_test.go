@@ -47,12 +47,12 @@ func fakeAuthServer(rel fakeRelease, seen *[]string) http.Handler {
 		} else {
 			for k, v := range map[string]any{
 				"has_update": true, "version": rel.version,
-				"url":    "https://auth.test/dl/smart-pro-" + rel.version + ".tar.gz",
+				"url":    "https://auth.test/dl/smart-" + rel.version + ".tar.gz",
 				"sha256": strings.Repeat("ab", 32), "signature": "",
 				"notes": rel.notes, "min_version": rel.minVersion,
 				"blocked":      rel.minVersion != "" && selfupdate.Compare(cur, rel.minVersion) < 0,
 				"published_at": rel.publishedAt,
-				"package":      "smart-pro-" + rel.version, "security": rel.security, "switch_edition": false,
+				"package":      "smart-" + rel.version, "security": rel.security, "switch_edition": false,
 			} {
 				body[k] = v
 			}
@@ -258,3 +258,12 @@ func TestBadgeBlockedIsNotProductUpdate(t *testing.T) {
 		t.Fatalf("版本过低时 product_update 应为 false: %v", b)
 	}
 }
+
+// performCheck 调一次检查更新接口，返回原始响应体（不要求成功）。
+func performCheck() []byte {
+	r := route.NewEngine(hconfig.NewOptions(nil))
+	r.GET("/api/v1/admin/update/check", Check)
+	return ut.PerformRequest(r, http.MethodGet, "/api/v1/admin/update/check", nil).Result().Body()
+}
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }

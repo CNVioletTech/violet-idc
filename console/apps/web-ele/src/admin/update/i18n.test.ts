@@ -13,7 +13,7 @@ import { NOTE_KINDS } from './release-notes';
  * 「新版本发布」弹窗和更新说明四块的英文词条（管理后台可以切英文）：
  *  - 这几个文件里过词表的每一句中文、四块的块名（按变量取的），英文词表里都有；
  *  - 带占位符的译文里占位符一个不少、一个不多；
- *  - 两个版本都有这个弹窗，词条放在公共词表 en-console.ts 里（只属于商业版页面的词表开源导出时会删掉）。
+ *  - 词条放在公共词表 en-console.ts 里。
  * 更新说明的正文是发布记录里的中文，不翻。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));

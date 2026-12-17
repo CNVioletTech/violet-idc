@@ -26,9 +26,14 @@ import (
 
 // Status 一条产品线的状态。
 type Status struct {
-	Available bool   `json:"available"`
-	Reason    string `json:"reason,omitempty"` // 不可用的原因（给管理员看的，前端可不显示）
-	Detail    any    `json:"detail,omitempty"` // 业务自己的细节（如域名：在售后缀数、能力开关）
+	// Available 能不能卖（新购入口：访客页头、购物车里的「注册域名 / 购买邮箱」）
+	Available bool `json:"available"`
+	// Entry 客户中心的入口在不在（菜单、「我的域名 / 邮箱」页面）：能卖时一定在；不能卖但已有的还能管时
+	// 也在——收费的注册商 / 邮箱服务商授权停了，只暂停新单，已有域名、邮箱照常续费、改解析（主人 Q84）。
+	// 老前端只认 available，照旧把整条线藏掉。
+	Entry  bool   `json:"entry"`
+	Reason string `json:"reason,omitempty"` // 不可用的原因（给管理员看的，前端可不显示）
+	Detail any    `json:"detail,omitempty"` // 业务自己的细节（如域名：在售后缀数、能力开关）
 }
 
 // Line 一条产品线。

@@ -32,7 +32,6 @@ import {
   quote,
   removeCartLine,
 } from '#/api/shop';
-import { editionHas } from '#/console/edition';
 import { isGuest, loginLocation } from '#/console/guest';
 import { t } from '#/console/i18n';
 import { isRouteBlock } from '#/console/route-text';
@@ -333,12 +332,11 @@ export function useConfigure() {
     pickRegion(r?.id ?? 0);
   }
   /**
-   * 在选中的可用区买这个商品要先实名、而客户还没实名（社区版没有实名功能，不提示）。
+   * 在选中的可用区买这个商品要先实名、而客户还没实名。
    * requirements.realname 后端已经按「商品 → 可用区 → 全站」算好（2.6.0.0 起商品可以单独设实名要求）
    */
   const needRealname = computed(
     () =>
-      editionHas('realname') &&
       !!placeZone.value?.requirements?.realname &&
       !placeZone.value.realname_satisfied,
   );

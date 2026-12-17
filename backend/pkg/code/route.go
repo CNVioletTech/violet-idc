@@ -12,7 +12,7 @@ const (
 	RouteSaveFailed            = 73105 // 保存失败
 	RouteBusinessLineInvalid   = 73106 // 适用业务线里有不存在的业务线
 	RouteVisibilityInvalid     = 73107 // 可见范围只能是不限、仅会员、仅代理商
-	RouteVisibilityUnsupported = 73108 // 本版本的可见范围只有「不限」
+	RouteVisibilityUnsupported = 73108 // 这个可见范围不可用（2.6.3.0 起全部可用，留着码值不复用）
 	RouteRetainDaysInvalid     = 73109 // 保留天数要在 1 到 365 天之间
 	RouteUpstreamInvalid       = 73110 // 上游参数不对（原因接在文案后）
 	RouteInUse                 = 73111 // 线路还有未终止的实例或被商品勾选，不能删除

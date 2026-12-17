@@ -47,7 +47,7 @@ func confirmByPaymentNo(ctx context.Context, gateway, paymentNo, gatewayTradeNo,
 		return false
 	}
 	if notifiedAmount != "" {
-		if pp, ok := globals.PaymentPluginFor(method); ok {
+		if pp, ok := globals.PaymentPluginForSettle(method); ok {
 			if av, ok := pp.(plugin.AmountVerifier); ok {
 				if err := av.VerifyAmount(ctx, paymentNo, amount, notifiedAmount); err != nil {
 					hlog.CtxErrorf(ctx, "confirmByPaymentNo: amount check failed payment_no=%s: %v", paymentNo, err)
@@ -69,7 +69,7 @@ func confirmByPaymentNo(ctx context.Context, gateway, paymentNo, gatewayTradeNo,
 // UsdtNotify USDT 链上监听服务回调：插件按共享密钥验签 → 以本地金额确认到账。
 // 路由：POST /api/v1/payments/usdt/notify（不挂 JWT，靠密钥鉴权）。
 func UsdtNotify(ctx context.Context, c *app.RequestContext) {
-	pp, ok := globals.PaymentPluginFor("usdt")
+	pp, ok := globals.PaymentPluginForSettle("usdt")
 	if !ok {
 		c.JSON(consts.StatusInternalServerError, map[string]string{"code": "FAIL", "message": "disabled"})
 		return

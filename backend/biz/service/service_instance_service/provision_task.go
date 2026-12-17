@@ -539,7 +539,7 @@ func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity
 		"access":      protectAccessInfo(ctx, plugin.NormalizeAccess(res.AccessInfo)),
 	}
 	RecordUpstreamExpiry(ctx, si.Id, res.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
-	pp, _ := globals.ProvisionerPluginForEndpoint(ctx, ptype, endpointID)
+	pp, _ := globals.ProvisionerPluginForExisting(ctx, ptype, endpointID) // 已经发到上游了，后面是收尾
 	_, canPoll := pp.(plugin.ProvisionPoller)
 	if res.Status == "provisioning" && canPoll {
 		writeHostFromProvision(ctx, si, ptype, endpointID, res, entity.ProvisionStatusProvisioning)
@@ -567,7 +567,8 @@ func pollProvision(ctx context.Context, si *entity.ServiceInstance, t *entity.Pr
 	}
 	// 渠道用不了时返回带「开通渠道不可用：」前缀的原因（与开通、生命周期同步同一句式）：
 	// 以前这里是 "poll: provisioner disabled"，渠道恢复后自动重排认不出它，只能手动重试（复查「以后再说」第 3 条）
-	pp, perr := globals.ProvisionerForEndpoint(ctx, name, endpointID)
+	// 开通已经发到上游、正在等它开好：这是收尾，不看授权（Q71，只挡新开通）
+	pp, perr := globals.ProvisionerForExisting(ctx, name, endpointID)
 	if perr != nil {
 		return nil, false, perr
 	}
@@ -628,7 +629,7 @@ func SyncHost(ctx context.Context, si *entity.ServiceInstance) error {
 	if !ok {
 		return errors.New("实例没有远端资源")
 	}
-	pp, enabled := globals.ProvisionerPluginForEndpoint(ctx, name, endpointID)
+	pp, enabled := globals.ProvisionerPluginForExisting(ctx, name, endpointID)
 	if !enabled {
 		return errors.New("开通渠道未启用")
 	}

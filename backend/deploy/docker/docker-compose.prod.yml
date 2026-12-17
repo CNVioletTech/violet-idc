@@ -79,8 +79,10 @@ services:
         # 由 .env 提供，发版时改这一处。
         APP_VERSION: ${APP_VERSION:-0.0.0}
         GIT_COMMIT: ${GIT_COMMIT:-}
-        # 商业版把签发方公钥编进二进制；自建/开源部署留空即可
+        # 官方构建把签发方公钥编进二进制；从源码自建的部署留空即可
         LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:-}
+        # 编译标签：留空 = 开源核心（不含收费插件）；要带官方收费插件给 paidplugins（需要有收费插件的源码）
+        BUILD_TAGS: ${BUILD_TAGS:-}
         # 升级包发布签名公钥（与授权公钥是两把不同的钥匙）。
         # 留空 = 在线更新在本构建上被禁用（拒绝升级），其余功能不受影响。
         # 生成方式见 tools/signrelease（go run ./tools/signrelease -genkey release-key.pem）。

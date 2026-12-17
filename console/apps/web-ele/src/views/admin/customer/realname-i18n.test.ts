@@ -16,16 +16,16 @@ import {
 } from '#/admin/realname-status';
 
 /**
- * 「设置实名状态」（两个版本都有）的英文词条（adm/i18n/lang/en-realname.ts）跟着功能走：
+ * 「设置实名状态」的英文词条（adm/i18n/lang/en-realname.ts）跟着功能走：
  *  - 弹窗、变更记录、规则里过词表的每一句中文都有译文（规则里的句子是按变量取的，这里把规则跑一遍收集）；
- *    只算两个版本都在的词表，商业版页面的词表开源导出时会删掉，不能指望；
+ *    只算两份公共的词表加这一份，不指望别的页面专用的词表；
  *  - 租户详情上的入口、菜单表里「实名认证」和它两个页签的名字、商品编辑弹窗保存时的那句提示也都有；
  *  - 这份词表里没有已经不用的词条；带占位符的译文里占位符一个不少、一个不多；
  *  - 词表是合成一份用的：和别的词表都有的词条译法必须一样，不然切到英文时别的页面上那一句会被悄悄改掉。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, '../../..');
-/** 两个版本都有的页面文件：里面 t('…') 的每一句都要有译文 */
+/** 页面文件：里面 t('…') 的每一句都要有译文 */
 const FILES = [
   'views/admin/customer/parts/realname-status-dialog.vue',
   'views/admin/customer/parts/realname-status-logs.vue',
@@ -94,7 +94,7 @@ function usedKeys(): Map<string, string> {
   return used;
 }
 
-/** 别的词表：两份公共的，加上各页面专用的（和 admin/kit/i18n.ts 一样按 glob 取；商业版的开源导出时不在） */
+/** 别的词表：两份公共的，加上各页面专用的（和 admin/kit/i18n.ts 一样按 glob 取） */
 async function otherDicts(): Promise<Record<string, string>> {
   const pages = import.meta.glob<{ default?: Record<string, string> }>(
     '../../../adm/i18n/lang/en-*.ts',
@@ -126,7 +126,7 @@ describe('设置实名状态的英文词条', () => {
       expect([k, used.has(k)]).toEqual([k, true]);
   });
 
-  it('用到的每一句都有译文：只算两个版本都在的词表（两份公共的 + 这一份），不指望商业版页面的词表', () => {
+  it('用到的每一句都有译文：只算两份公共的词表 + 这一份，不指望别的页面专用的词表', () => {
     const all: Record<string, string> = { ...enBiz, ...enConsole, ...dict };
     const missing = [...used]
       .filter(([k]) => !all[k]?.trim())

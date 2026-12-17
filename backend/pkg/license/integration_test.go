@@ -40,8 +40,7 @@ func TestIntegrationAgainstRealServer(t *testing.T) {
 	if st.State != StateActive {
 		t.Fatalf("激活后应为 active，实际 %s (%s)", st.State, st.Message)
 	}
-	t.Logf("激活后: %s | %s | %s版 | 限额 %v",
-		st.State, st.Licensee, st.Edition, st.Limits)
+	t.Logf("激活后: %s | %s | %s", st.State, st.Licensee, st.Edition)
 
 	// 证书落盘了没有——重启后必须还认得出授权
 	if _, err := os.Stat(dir + "/license.json"); err != nil {
@@ -57,27 +56,13 @@ func TestIntegrationAgainstRealServer(t *testing.T) {
 	}
 	t.Log("重启后从磁盘恢复: active ✓")
 
-	// 限额
-	if !Allowed("max_instances", 49) {
-		t.Error("49 < 50 应放行")
-	}
-	SetGlobal(m)
-	defer SetGlobal(nil)
-	if Allowed("max_instances", 50) {
-		t.Error("到达上限 50 应拦截")
-	}
-	if !Allowed("no_such_limit", 999999) {
-		t.Error("未定义的限额应视为不限")
-	}
-	t.Log("限额判定正确 ✓")
-
 	// 机器码不符：把证书塞给另一台"机器"
 	m3, _ := New(Options{Product: "smart", PublicKey: pub, StatePath: dir + "/license.json"})
 	m3.machineID = "MC-someone-elses-machine"
-	if st := m3.Status(); st.State != StateReadOnly {
-		t.Fatalf("机器码不符应降级，实际 %s", st.State)
+	if st := m3.Status(); st.State != StateUnavailable {
+		t.Fatalf("机器码不符应判成授权不可用，实际 %s", st.State)
 	} else {
-		t.Logf("换机器后: readonly ✓ — %s", st.Message)
+		t.Logf("换机器后: unavailable ✓ — %s", st.Message)
 	}
 
 	// 服务器连不上：不该动本地证书，应进入宽限而不是立刻失效
@@ -92,10 +77,9 @@ func TestIntegrationAgainstRealServer(t *testing.T) {
 
 // 吊销必须真的生效。
 //
-// 这条是浏览器实测抓出来的：原先收到「已吊销」答复就把证书整个删掉，
-// 状态于是退化成「未激活」，而未激活是**不拦截**的——被吊销的客户
-// 照样能下单，吊销完全形同虚设。
-func TestRevocationCausesReadOnly(t *testing.T) {
+// 收到「已吊销」答复后证书要留着（管理员得看得出是哪份授权被停了），
+// 状态变成「授权不可用」：在线更新关闭、收费插件立刻停用。
+func TestRevocationTurnsOff(t *testing.T) {
 	lid := os.Getenv("LIC_ID_REVOKE")
 	pub := os.Getenv("LIC_PUB")
 	if lid == "" || pub == "" {
@@ -126,8 +110,8 @@ func TestRevocationCausesReadOnly(t *testing.T) {
 	_ = m.Refresh(context.Background())
 
 	st := m.Status()
-	if st.State != StateReadOnly {
-		t.Fatalf("吊销后必须进入只读，实际 %s（%s）", st.State, st.Message)
+	if st.State != StateUnavailable {
+		t.Fatalf("吊销后必须是授权不可用，实际 %s（%s）", st.State, st.Message)
 	}
 	// 证书要留着：管理员得看得出是谁的授权被停了
 	if st.Licensee == "" {
@@ -135,14 +119,14 @@ func TestRevocationCausesReadOnly(t *testing.T) {
 	}
 	t.Logf("吊销后: %s | %s | %s", st.State, st.Licensee, st.Message)
 
-	// 重启后仍然是只读——标记必须落盘，否则重启一下就"解封"了
-	if st2 := mk().Status(); st2.State != StateReadOnly {
-		t.Fatalf("重启后仍应只读，实际 %s", st2.State)
+	// 重启后仍然不可用——标记必须落盘，否则重启一下就"解封"了
+	if st2 := mk().Status(); st2.State != StateUnavailable {
+		t.Fatalf("重启后仍应不可用，实际 %s", st2.State)
 	}
-	t.Log("重启后仍为只读 ✓（标记已落盘）")
+	t.Log("重启后仍不可用 ✓（标记已落盘）")
 
 	// 服务商恢复授权（误吊销）后，回连一次必须回到 active。
-	// 恢复后签发的证书 jti 与原来相同，黑名单不清就会永远只读——线上踩过。
+	// 恢复后签发的证书 jti 与原来相同，黑名单不清就会永远不可用——线上踩过。
 	unrevokeVia(t, lid)
 	m3 := mk()
 	if err := m3.Refresh(context.Background()); err != nil {

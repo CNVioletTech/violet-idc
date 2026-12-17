@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 // 路由表引的这几个模块要发请求、读外壳，这里用不到
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 
 const { default: adminRoutes } = await import('#/router/routes/modules/admin');
 const { keepAdminRoutes, pruneAdminGroups } =
@@ -20,8 +20,9 @@ const { ADDRESSES_260 } = await import('./nav-260.fixture');
  * 2.6.0.0 已经带着「顶栏 9 个入口」发出去了：那一版的后台地址（入口、小组、合并页的页签参数）
  * 现在都要自动跳到新位置，收藏和外部链接不失效。
  */
-const PRO = { edition: () => true, line: () => true };
-const CE = { edition: (f?: string) => !f, line: () => true };
+/** PRO：模块都开着；OFF：站点在配置文件里把能关的模块（访问密钥、实例过户、数据迁移）都关了 */
+const PRO = { line: () => true, module: (_m?: string) => true };
+const OFF = { line: () => true, module: (m?: string) => !m };
 /** 登录后放进 roles 的：管理员身份标记 + 角色编码 + 权限点（api/core/user.ts） */
 const SUPER = ['admin', 'super_admin'];
 const admin = (...authorities: string[]) => ['admin', ...authorities];
@@ -70,7 +71,7 @@ function opener(has: typeof PRO, roles: string[]) {
   };
 }
 
-/** 2.6.0.0 的地址 → 现在该落在哪（超级管理员、商业版）。没写的就是地址不变 */
+/** 2.6.0.0 的地址 → 现在该落在哪（超级管理员、模块都开着）。没写的就是地址不变 */
 const EXPECTED: Record<string, string> = {
   // 顶栏入口：进那一版这个入口下的第一页
   '/cust': '/customer/tenants',
@@ -143,13 +144,16 @@ const EXPECTED: Record<string, string> = {
   '/sys': '/sys/admins',
 };
 
+/** 2.6.3.0 拿掉的页面（经典版控制台没有了，「控制台版本」那一页跟着拿掉）：老地址落到 404 页，不再有去处 */
+const GONE = new Set(['/sys/console-ui']);
+
 /** 详情页地址里的参数（:id、:productId）换成一个编号 */
 const concrete = (address: string) => address.replaceAll(/:\w+/g, '1');
 
 describe('2.6.0.0 的后台地址自动跳到新位置', () => {
   const open = opener(PRO, SUPER);
 
-  it('那一版的 161 个地址（入口、小组、页面、页签参数、详情页、更老的地址）每一个都有去处，落点和对照表一致', () => {
+  it('那一版的 161 个地址（入口、小组、页面、页签参数、详情页、更老的地址）除了已经拿掉的「控制台版本」，每一个都有去处，落点和对照表一致', () => {
     expect(ADDRESSES_260).toHaveLength(161);
     const got = ADDRESSES_260.map(([address]) => [
       address,
@@ -157,7 +161,9 @@ describe('2.6.0.0 的后台地址自动跳到新位置', () => {
     ]);
     const want = ADDRESSES_260.map(([address]) => [
       address,
-      EXPECTED[address] ?? concrete(address),
+      GONE.has(address)
+        ? `404 ${address}`
+        : (EXPECTED[address] ?? concrete(address)),
     ]);
     expect(got).toEqual(want);
     // 表里写的每一个旧地址，那一版确实有
@@ -265,13 +271,13 @@ describe('旧地址跳转按这个管理员进得去的页面来（和 2.6.0.0 �
     expect(open('/svc')).toBe('/ops/announcements');
   });
 
-  it('社区版没有 API 日志：/logs?tab=api 落在日志中心的第一页；商业版才有的入口落在这一版有的第一页', () => {
-    const open = opener(CE, SUPER);
-    expect(open('/logs?tab=api')).toBe('/logs/email');
-    // 「分析」小组三页都只在商业版：一页都进不去，和直接打开那一页一样落到 404（那一版社区版也没有这个小组）
-    expect(open('/fin/_analysis')).toMatch(/^404 /);
-    expect(open('/cust/_review')).toBe('/customer/icp');
+  it('站点关掉了能关的模块：原来只在商业版的地址照样有去处（2.6.3.0 起不再分版本），关掉的那一页落到 404', () => {
+    const open = opener(OFF, SUPER);
+    expect(open('/logs?tab=api')).toBe('/logs/api');
+    expect(open('/fin/_analysis')).toBe('/analytics/reports');
+    expect(open('/cust/_review')).toBe('/customer/realname');
     expect(open('/fin')).toBe('/finance/orders');
+    expect(open('/customer/access-keys')).toMatch(/^404 /);
   });
 
   it('一页都进不去的入口：落在候选的第一页上，结果和直接打开那一页一样（没有权限）', () => {

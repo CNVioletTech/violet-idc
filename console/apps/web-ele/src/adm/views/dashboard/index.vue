@@ -232,7 +232,7 @@
   import { art, hasPermission, useI18n } from '#/admin/kit';
   import { approvalCenterViewAuthorities } from '#/admin/finance-edition';
   import heroImg from '#/assets/hero-cloud.webp';
-  import { edition, editionHas, loadEdition } from '#/console/edition';
+  import { edition, loadEdition } from '#/console/edition';
   import { site } from '#/console/site';
   import SetupGuide from '@/components/SetupGuide/index.vue';
   import BusinessMap from './maps/BusinessMap.vue';
@@ -291,9 +291,7 @@
   const canCoupons = hasPermission('admin:coupon-templates:get');
   const canUsage = hasPermission('admin:usage-records:get');
   const canTickets = hasPermission('admin:tickets:get');
-  // 实名只进商业版：社区版没有实名审批，也不去问待审数
-  const canRealName =
-    editionHas('realname') && hasPermission('admin:real-name:pending:get');
+  const canRealName = hasPermission('admin:real-name:pending:get');
 
   /** 平台统计：各列表接口的总数，加最近 200 笔成功支付按日汇总 */
   const biz = reactive<AdminDashboard>({

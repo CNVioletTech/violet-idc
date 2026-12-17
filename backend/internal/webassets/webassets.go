@@ -7,20 +7,17 @@
 //
 // 目录由 `make web-assets` 填充（仓库里只有占位 .keep）：
 //
-//	console/   ← 新控制台 code_console/apps/web-ele 的 dist/（VITE_BASE=/console/，html5 路由）
-//	classic/   ← 经典版控制台 code_eleadmim 的 dist/（vite build --base /classic/），只有商业版带
+//	console/   ← 控制台 code_console/apps/web-ele 的 dist/（VITE_BASE=/console/，html5 路由）
 //
 // 没填充时 Available() 为 false，启动只打一条 Warn，/console/ 回 404——
 // 本地开发走 vite dev server，不该被这个挡住。
 //
-// 两套控制台都用普通路径路由（不带 #）：/console/ 下不存在的路径一律回 index.html，交给前端路由。
+// 控制台用普通路径路由（不带 #）：/console/ 下不存在的路径一律回 index.html，交给前端路由。
 // 旧链接 /console/e/<入口码>、/console/register?ref=、/console/status、/console/impersonate、
-// /console/oauth/authorize 由新控制台的路由接住。
+// /console/oauth/authorize 由控制台的路由接住。
 //
-// 商业版可以全站切到经典版（classic.go）：切了以后 /console/ 下的页面一律跳到 /classic/ 同一路径，
-// 静态资源照常给；某个浏览器想临时用另一套，地址后面带 ?ui=new / ?ui=classic（?ui=auto 恢复跟随全站）。
-// 切换开关在新控制台的 /console/sys/console-ui，经典版页面右下角有个后端注入的「切换到新版控制台」入口，
-// 带着 ?ui=new 过去，所以切到经典版以后照样能切回来，经典版的代码一行没改。
+// 经典版控制台（/classic/，基于买来的 EleAdmin 模板）2.6.3.0 起整个拿掉：旧地址 /classic/… 一律跳到
+// /console/ 下的同一路径（见 legacy.go），原来全站切到经典版的站点升级后自动回到这一套控制台。
 //
 // 官网不在这里：2.5.0.0 起官网由 internal/storefront 用 Go 模板服务端渲染
 // （页面路由见 biz/handler/sitecms/storefront_pages.go），不再是内嵌的静态站。
@@ -83,13 +80,6 @@ func Available() bool {
 func LogStartup() {
 	if Available() {
 		hlog.Infof("[web] 控制台已内嵌，/console/ 由本进程提供；官网页面由服务端渲染（internal/storefront）")
-		if classicSPA != nil {
-			if classicSPA.available() {
-				hlog.Infof("[web] 经典版控制台已内嵌，/classic/ 由本进程提供（后台「控制台版本」可全站切换）")
-			} else {
-				hlog.Warnf("[web] 未内嵌经典版控制台：全站切到经典版不可用（打包时 make web-assets 会带上）")
-			}
-		}
 		return
 	}
 	hlog.Warnf("[web] 未内嵌控制台产物：/console/ 回 404。生产构建请先 make web-assets；本地开发用 vite dev server")
@@ -127,7 +117,7 @@ var (
 // load 按 embed 内路径读新控制台的文件并缓存；目录或不存在返回 nil。
 func load(name string) *entry { return loadFrom(embedded, name) }
 
-// loadFrom 从给定的内嵌目录读文件并缓存（缓存键是 embed 内路径：console/… 与 classic/… 不会撞）。
+// loadFrom 从给定的内嵌目录读文件并缓存（缓存键是 embed 内路径）。
 func loadFrom(fsys embed.FS, name string) *entry {
 	cacheMu.RLock()
 	e, ok := cache[name]
@@ -181,7 +171,7 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
-// Handler 作为 Hertz 的 NoRoute 处理器：/console/*、/classic/* 是 SPA，其余是「页面不存在」。
+// Handler 作为 Hertz 的 NoRoute 处理器：/console/* 是 SPA，旧的 /classic/* 跳到 /console/*，其余是「页面不存在」。
 func Handler() app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		p := string(c.Path())
@@ -201,25 +191,14 @@ func Handler() app.HandlerFunc {
 		}
 		if strings.HasPrefix(p, ConsolePrefix) {
 			rel := strings.TrimPrefix(p, ConsolePrefix)
-			if classicSPA != nil && routeConsoleUI(ctx, c, UINew, rel) {
+			if redirectSwitchPage(c, rel) {
 				return
 			}
 			serveConsole(ctx, c, rel)
 			return
 		}
-		if classicSPA != nil {
-			if p == strings.TrimSuffix(ClassicPrefix, "/") {
-				c.Redirect(consts.StatusMovedPermanently, []byte(ClassicPrefix))
-				return
-			}
-			if strings.HasPrefix(p, ClassicPrefix) {
-				rel := strings.TrimPrefix(p, ClassicPrefix)
-				if routeConsoleUI(ctx, c, UIClassic, rel) {
-					return
-				}
-				classicSPA.serve(c, rel)
-				return
-			}
+		if redirectClassic(c, p) {
+			return
 		}
 		if rootFile != nil {
 			if name := strings.TrimPrefix(p, "/"); name != "" && !strings.Contains(name, "/") {
@@ -259,7 +238,7 @@ func serveConsole(_ context.Context, c *app.RequestContext, rel string) {
 }
 
 // hashedDirs vite / Vben 产物里文件名带内容哈希的目录：可以永久缓存，找不到就是真没有。
-// 经典版只有 assets/；新控制台（Vben）按扩展名分目录（js/ css/ svg/ webp/ …，名字是 <名>-<哈希>.<扩展名>）。
+// 控制台（Vben）按扩展名分目录（js/ css/ svg/ webp/ …，名字是 <名>-<哈希>.<扩展名>）。
 // tinymce/ novnc/ 这类原样拷进去的目录不在此列。
 var hashedDirs = []string{"assets/", "js/", "jse/", "css/", "svg/", "webp/", "png/", "jpg/", "jpeg/", "gif/",
 	"woff/", "woff2/", "ttf/", "otf/", "eot/"}
@@ -273,8 +252,8 @@ func isHashed(rel string) bool {
 	return false
 }
 
-// serveSPA 一个 SPA 目录：真实文件直接给，其余一律回 index.html。page 不为 nil 时改写 index.html
-// （经典版在这里注入切回新版的入口），改写结果不进缓存，ETag 按改写后的内容算。
+// serveSPA 一个 SPA 目录：真实文件直接给，其余一律回 index.html。page 不为 nil 时改写 index.html，
+// 改写结果不进缓存，ETag 按改写后的内容算。
 func serveSPA(c *app.RequestContext, dir, rel string, ld func(string) *entry, page func(*app.RequestContext, *entry) *entry) {
 	if rel = cleanRel(rel); rel != "" {
 		if e := ld(dir + "/" + rel); e != nil {

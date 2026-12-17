@@ -181,8 +181,7 @@ const en: Record<string, string> = {
   网络与防火墙: 'Network & firewall',
   费用: 'Billing',
   这个页签还在迁移: 'This tab is being migrated',
-  '{what}，暂时请到旧版控制台操作。':
-    '{what}. Please use the old console for now.',
+  '{what}，暂时还不能在这里操作。': '{what}. This is not available here yet.',
 
   // ---- 详情页：概览 ----
   登录信息: 'Login',

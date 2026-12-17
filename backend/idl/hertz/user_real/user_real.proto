@@ -1,0 +1,70 @@
+// idl/hertz/user_real/user_real.proto - 用户端实名认证HTTP API定义
+syntax = "proto3";
+
+package user_real;
+
+import "idl/base/api.proto";
+
+option go_package = "hertz/user_real";
+
+// ==================== 数据模型 ====================
+
+// RealStatusInfo 用户实名状态信息
+message RealStatusInfo {
+  int64 r_id = 1; // 实名记录ID
+  int64 user_id = 2; // 用户ID
+  string r_name = 3; // 用户姓名
+  bool r_status = 4; // 实名状态
+  int32 r_times = 5; // 可用次数
+  string updated_at = 6; // 更新时间
+}
+
+// ==================== 请求消息 ====================
+
+// GetMyRealStatusReq 用户获取自己的实名状态请求
+message GetMyRealStatusReq {
+  int64 user_id = 1 [(api.query) = "user_id", (api.vd) = "$>0"]; // 用户ID（必填，必须大于0）
+}
+
+// SubmitRealApplyReq 用户提交实名申请请求
+message SubmitRealApplyReq {
+  int64 user_id = 1 [(api.body) = "user_id", (api.vd) = "$>0"]; // 用户ID（必填，必须大于0）
+  string r_name = 2 [(api.body) = "r_name", (api.vd) = "len($)>=2 && len($)<=30"]; // 真实姓名（必填；len 按字节计，中文名最多 10 字 30 字节）
+  string r_kyc = 3 [(api.body) = "r_kyc", (api.vd) = "len($)>=15 && len($)<=18"]; // 身份证号（必填，15-18位）
+}
+
+// CreateDefaultRealReq 注册用户时创建默认实名记录请求
+message CreateDefaultRealReq {
+  int64 user_id = 1 [(api.body) = "user_id", (api.vd) = "$>0"]; // 用户ID（必填，必须大于0）
+}
+
+// ==================== 响应消息 ====================
+
+// CommonResp 通用响应
+message CommonResp {
+  int32 code = 1; // 响应码（0表示成功）
+  string msg = 2; // 响应消息
+}
+
+// ==================== 服务定义 ====================
+
+// UserRealService 用户端实名认证服务
+service UserRealService {
+  // GetMyRealStatus 用户获取自己的实名状态
+  // GET /api/v1/user/real/status?user_id=xxx
+  rpc GetMyRealStatus(GetMyRealStatusReq) returns (RealStatusInfo) {
+    option (api.get) = "/api/v1/user/real/status";
+  }
+
+  // SubmitRealApply 用户提交实名申请
+  // POST /api/v1/user/real/apply
+  rpc SubmitRealApply(SubmitRealApplyReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/user/real/apply";
+  }
+
+  // CreateDefaultReal 注册用户时创建默认实名记录
+  // POST /api/v1/user/real/default
+  rpc CreateDefaultReal(CreateDefaultRealReq) returns (CommonResp) {
+    option (api.post) = "/api/v1/user/real/default";
+  }
+}

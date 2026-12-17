@@ -74,8 +74,8 @@ function loadEnglish(): Promise<void> {
       EN_FILES[`../../adm/i18n/lang/${name}.ts`]?.() as
         | Promise<Record<string, Record<string, string>>>
         | undefined;
-    // 其余 en-*.ts 是跟着某一块功能走的词条（default 导出），按 glob 有几个合几个：只属于商业版页面的
-    // （如 en-approval-flows.ts）开源社区版导出时会和页面一起删掉；两个版本都有的功能也可以单放一个（en-realname.ts）
+    // 其余 en-*.ts 是跟着某一块功能走的词条（default 导出），按 glob 有几个合几个
+    // （如 en-approval-flows.ts、en-realname.ts）
     const pages = Object.keys(EN_FILES).filter(
       (k) => !/\/en-(?:biz|console)\.ts$/.test(k),
     );
@@ -100,7 +100,7 @@ function loadEnglish(): Promise<void> {
 /**
  * 状态、类型这类常量表（adm/api/smart 下各文件里全大写的导出，如 ORDER_STATUS）页面是直接取文字用的，不过词表；
  * 切成英文时把表里的文字换成译文，切回中文时换回去（admin/enum-i18n.ts）。
- * 用 glob 取：只属于商业版的接口文件在社区版里不存在，有几个换几个。
+ * 用 glob 取，有几个换几个。
  */
 const ENUM_FILES = import.meta.glob([
   '../../adm/api/smart/*.ts',

@@ -36,6 +36,15 @@ type pluginView struct {
 	Config  map[string]string `json:"config"`
 	// External 进程外插件（后台登记的第三方 HTTP 服务），版本随远端清单走
 	External bool `json:"external"`
+	// SwitchedOn 库里的启用开关（管理员点的那个）。Enabled 是「现在生效吗」：
+	// 收费插件授权不可用时 SwitchedOn=true、Enabled=false——开关没动，授权恢复后自动恢复。
+	SwitchedOn bool `json:"switched_on"`
+	// LicenseBlocked 收费插件、现在没有可用的授权。列表里要标「授权不可用，已停用」，
+	// 启用按钮点不了（关闭永远可以点）。开着的按运行时实际（Enabled 是 false 才算），
+	// 关着的按能不能开。
+	LicenseBlocked bool `json:"license_blocked"`
+	// LicenseMessage LicenseBlocked 时给管理员看的一句话。
+	LicenseMessage string `json:"license_message,omitempty"`
 }
 
 // ListPlugins GET /v1/admin/plugins?type=payment
@@ -51,15 +60,36 @@ func ListPlugins(ctx context.Context, c *app.RequestContext) {
 	list := make([]pluginView, 0, len(plugins))
 	for _, p := range plugins {
 		mf := p.Manifest()
-		// 付费插件没买就不列出来：列了客户会以为是自己配不对，
-		// 其实是没有使用权。买了（证书 features 里有它）才出现；内置免费的一直在。
-		// 未启用授权的部署 Entitled 恒为 true，全部可见。
-		if plugin.NeedsLicense(mf) && !license.Entitled(mf.Name) {
+		// 收费插件、现在没有可用的授权：
+		//   - 没买的（证书里没有，库里也没开过、没存过配置）不列：列了客户会以为是自己配不对，其实是没买；
+		//   - 买过的要列出来并标授权不可用，不能让它从列表里凭空消失：用过的（库里有启用记录或配置），
+		//     以及最后一份验过签的证书里有、但从没启用过的（第四批 5：吊销后授权页列着它，插件管理里却没有）。
+		// 内置免费的一直在。
+		// 「买没买」按插件市场的口径（plugin.NeedsLicense，和启用开关 allowToggle 一致）。
+		unowned := plugin.NeedsLicense(mf) && !license.Entitled(mf.Name)
+		if unowned && !inCert(mf.Name) && (globals.PluginManager == nil || !globals.PluginManager.HasRecord(mf.Name)) {
 			continue
 		}
 		v := pluginView{Manifest: mf, Config: map[string]string{}, External: plugin.IsExternal(mf.Name)}
 		if globals.PluginManager != nil {
 			v.Enabled = globals.PluginManager.IsEnabled(mf.Name)
+			v.SwitchedOn = globals.PluginManager.SwitchedOn(mf.Name)
+			// 「已停用」按实际：开着的看运行时闸门（只信清单的 RequiresLicense，plugin.RuntimePaid）——
+			// 市场标收费、清单没标的第三方插件授权不可用时照常在跑，不能标「授权不可用，已停用」（复查 smart-4）；
+			// 关着的看能不能开（没买开不了，开关置灰）。
+			blocked := !plugin.Licensed(mf)
+			if !v.SwitchedOn {
+				blocked = unowned
+			}
+			if blocked {
+				v.LicenseBlocked = true
+				reason := plugin.SuspendedReasonOf(mf)
+				if !v.SwitchedOn {
+					// 开关关着的（包括买了从没启用过的）谈不上「已停用」：只是授权恢复前开不了（第四批 5）
+					reason = reasonEnableLocked
+				}
+				v.LicenseMessage = reason + "。" + licenseHint()
+			}
 			cfg := globals.PluginManager.Config(mf.Name)
 			// 密钥类不回显明文，只用占位标记"已配置"
 			secret := map[string]bool{}
@@ -133,6 +163,36 @@ func ListPaymentMethods(ctx context.Context, c *app.RequestContext) {
 		"list":                list,
 		"recharge_min_amount": money.Format(asset_service.RechargeMinAmount(ctx)),
 	})
+}
+
+// licenseHint 收费插件为什么用不了、怎么恢复（接在「该插件的授权不可用，已停用」后面）。
+// reasonEnableLocked 收费插件开关关着、现在没有可用的授权时的说法（后台插件列表用）：不说「已停用」，它本来就没开。
+const reasonEnableLocked = "该插件的授权不可用，授权恢复后才能启用"
+
+// inCert 最后一份验过签的证书 features 里有没有这个插件（买过）。授权不可用（吊销、域名不符、证书过期）时
+// 证书还在、features 照样能说明买过什么；没激活、本地证书验签失败时没有 features。
+// 只用来决定列不列、怎么说，能不能用一律问 license.Entitled。
+func inCert(name string) bool {
+	for _, f := range license.CurrentStatus().Features {
+		if f == name {
+			return true
+		}
+	}
+	return false
+}
+
+func licenseHint() string {
+	if license.Global() == nil {
+		return "本部署没有启用授权：启用授权并激活后自动恢复"
+	}
+	st := license.CurrentStatus()
+	switch st.State {
+	case license.StateUnlicensed:
+		return "还没有激活授权：到「系统管理 → 系统授权」激活后自动恢复"
+	case license.StateUnavailable:
+		return st.Message
+	}
+	return "当前授权里没有这个插件（没买，或者按月买的到期了）：续上后点「立即验证」即可恢复"
 }
 
 // SetEnabled POST /v1/admin/plugins/:name/enable | /disable
@@ -407,7 +467,7 @@ func allowToggle(mf plugin.Manifest, enabling bool, entitled func(string) bool) 
 	if !plugin.NeedsLicense(mf) {
 		return true
 	}
-	// 只在**启用**时拦。授权到期后还得让人能把插件关掉，
+	// 只在**启用**时拦。授权没了以后还得让人能把插件关掉，
 	// 否则会卡在一个改不了的状态里 —— 想关关不掉，想开也开不了。
 	if !enabling {
 		return true

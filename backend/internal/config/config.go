@@ -393,15 +393,15 @@ type ModuleConfig struct {
 	// Interop 与外部业务系统互通：数据迁移向导（魔方财务 / 魔方业务系统备份导入）等。
 	// 进货侧插件（zjmf / mofang_finance）不受此开关影响——它们是 provisioner 插件，各有各的启用位。
 	Interop ModuleSwitch `envPrefix:"INTEROP_"`
-	// Domain 域名业务（商业版，internal/app/domain_module.go）
+	// Domain 域名业务（internal/app/domain_module.go）
 	Domain ModuleSwitch `envPrefix:"DOMAIN_"`
 	// Console 新控制台配套接口：全局搜索、产品线、跨实例操作记录、工单附件
 	Console ModuleSwitch `envPrefix:"CONSOLE_"`
-	// AccessKey 客户访问密钥（商业版）：所有客户可自助创建开放 API 密钥
+	// AccessKey 客户访问密钥：所有客户可自助创建开放 API 密钥
 	AccessKey ModuleSwitch `envPrefix:"ACCESS_KEY_"`
-	// InstanceTransfer 客户自助实例过户（商业版）。站点开关 features.instance_transfer 可在后台临时关掉
+	// InstanceTransfer 客户自助实例过户。站点开关 features.instance_transfer 可在后台临时关掉
 	InstanceTransfer ModuleSwitch `envPrefix:"INSTANCE_TRANSFER_"`
-	// Mail 企业邮箱（商业版，internal/app/mail_module.go）
+	// Mail 企业邮箱（internal/app/mail_module.go）
 	Mail ModuleSwitch `envPrefix:"MAIL_"`
 	// Delivery 交付：接入点测试与定时探测、地域与可用区、镜像、开通任务（internal/app/delivery_module.go）
 	Delivery ModuleSwitch `envPrefix:"DELIVERY_"`

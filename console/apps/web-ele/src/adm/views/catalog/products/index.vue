@@ -2,7 +2,7 @@
 <template>
   <kit-page :flex-table="true">
     <template #actions>
-      <!-- 需求表 #3：从上游批量导入（魔方 V10、老财务），只在商业版，按权限点显示 -->
+      <!-- 需求表 #3：从上游批量导入（魔方 V10、老财务），按权限点显示 -->
       <el-button v-if="canBatchImport" @click="openBatchImport">{{
         $t('从上游批量导入')
       }}</el-button>
@@ -92,7 +92,7 @@
         :flex-table="true"
       >
         <!-- 渠道插件升级后要重新同步的商品（老财务数量型配置项）：提示 + 一键同步 -->
-        <UpstreamResyncBanner v-if="hasUpstream" @synced="reload" />
+        <UpstreamResyncBanner @synced="reload" />
         <kit-pro-table
           ref="tableRef"
           row-key="id"
@@ -342,10 +342,10 @@
         <el-form-item :label="$t('描述')"
           ><el-input v-model="form.description" type="textarea" :rows="2"
         /></el-form-item>
-        <!-- 实名要求（需求表 #12，只在商业版）：跟随全站 / 必须实名 / 不需要。不走商品保存接口，商品存好后单独存（见 submit） -->
+        <!-- 实名要求（需求表 #12）：跟随全站 / 必须实名 / 不需要。不走商品保存接口，商品存好后单独存（见 submit） -->
         <component
           :is="ProductRealname"
-          v-if="ProductRealname && hasRealname"
+          v-if="ProductRealname"
           ref="realnameRef"
           :product-id="form.id"
           :open-seq="editOpenSeq"
@@ -648,7 +648,6 @@
     type BatchResult,
     type UpstreamSource
   } from '#/api/admin-products';
-  import { editionHas } from '#/console/edition';
   // 这两个符号一直被用但从来没 import 过（TS 之前没检查到这个文件）
   import { KitMessage } from '#/admin/kit';
   import { ElMessageBox } from 'element-plus';
@@ -712,8 +711,8 @@
   const canScope = hasPermission('admin:products::routes:get');
   const scopeTabShown = computed(() => !!form.id && canScope);
   /**
-   * 商品的「实名要求」（需求表 #12，只在商业版）：一项单独的设置，放在 views/admin/catalog/parts/product-realname.vue。
-   * 开源导出时那个文件整份删掉，这里按 glob 取，文件不在、或这一版没有实名功能就不出这一项。
+   * 商品的「实名要求」（需求表 #12）：一项单独的设置，放在 views/admin/catalog/parts/product-realname.vue。
+   * 这里按 glob 取，文件不在就不出这一项。
    */
   const realnameFiles = import.meta.glob(
     '../../../../views/admin/catalog/parts/product-realname.vue'
@@ -722,7 +721,6 @@
   const ProductRealname: Component | null = realnameFile
     ? defineAsyncComponent(realnameFile as any)
     : null;
-  const hasRealname = editionHas('realname');
   const realnameRef = ref<any>(null);
   const categories = ref<AdminCategoryNode[]>([]); // 分类树（一级带 children，最多两级）
 
@@ -949,7 +947,7 @@
   // ---------- 上游来源筛选（需求表 #16） ----------
   const canSources = hasPermission(PRODUCT_PERMS.sources);
   const sources = ref<UpstreamSource[]>([]);
-  /** 选中的来源下批量导入过的批次（只有商业版会有） */
+  /** 选中的来源下批量导入过的批次 */
   const sourceBatches = computed(
     () =>
       sources.value.find((s) => sourceKey(s) === where.source)?.batches ?? []
@@ -1168,18 +1166,12 @@
     reloadOptions();
     reload();
   };
-  /**
-   * 上游对接（转售、跟随定价、同步上游）只进商业版：社区版里这些按钮、标签和提示都不出现
-   * （isUpstreamProduct / isFollowProduct 在社区版里恒为假）
-   */
-  const hasUpstream = editionHas('upstream');
-  /** 「从上游批量导入」的入口：商业版，且有「商品-批量导入上游目录」的权限点 */
-  const canBatchImport = upstreamBatchEntryShown(editionHas, hasPermission);
+  /** 「从上游批量导入」的入口：有「商品-批量导入上游目录」的权限点 */
+  const canBatchImport = upstreamBatchEntryShown(hasPermission);
   const router = useRouter();
   const openBatchImport = () => router.push(UPSTREAM_BATCH_PATH);
   /** 转售商品才有「同步上游规格」：本地商品的配置是自己配的，没有上游可拉 */
   const isUpstreamProduct = (row: any) => {
-    if (!hasUpstream) return false;
     const p = row?.provision_params || {};
     return !!(p.upstream_product_id || p.upstream_pid);
   };
@@ -1226,7 +1218,7 @@
   // ---------- 跟随上游 ----------
   const followStateOf = (row: any) => row?.extra?.upstream_follow;
   const isFollowProduct = (row: any) =>
-    hasUpstream && followStateOf(row)?.mode === 'follow';
+    followStateOf(row)?.mode === 'follow';
 
   const describeChange = (c: any) => {
     const where =
@@ -1504,7 +1496,7 @@
         ? adminUpdateProduct(form.id, body)
         : adminCreateProduct(body);
       p.then(async (d: any) => {
-        // 实名要求（只在商业版）不走商品保存接口：商品存好了再单独存，新建的用刚拿到的编号；没改过不发请求
+        // 实名要求不走商品保存接口：商品存好了再单独存，新建的用刚拿到的编号；没改过不发请求
         const id = Number(form.id || d?.id) || 0;
         const failed: string = (await realnameRef.value?.save?.(id)) || '';
         if (failed) {

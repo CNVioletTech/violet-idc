@@ -195,7 +195,7 @@
     }
   });
 
-  // 「实名」一列两个版本都显示：后台能手工设实名状态（需求表 #12），社区版里也有意义了
+  // 「实名」一列：后台能手工设实名状态（需求表 #12）
   const columns = computed<Columns>(() => [
     { prop: 'id', label: 'ID', width: 70, align: 'center' },
     { columnKey: 'name', label: t('租户名称'), minWidth: 140, slot: 'name' },

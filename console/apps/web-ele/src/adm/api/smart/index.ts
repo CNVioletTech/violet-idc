@@ -5,7 +5,6 @@
 import request from '@/utils/request';
 import { getLoginMode } from '@/utils/login-mode';
 import type { ApiResult } from '@/api';
-import { editionHas } from '#/console/edition';
 
 /** 查询列表 count（page=1&limit=1 仅取总数） */
 async function fetchCount(url: string, params?: Record<string, unknown>) {
@@ -77,14 +76,14 @@ export async function getAdminDashboard(
     return [] as any[];
   };
   /**
-   * 经营报表接口（只在商业版）：有这个接口的查看权限点才问；没权限、社区版、失败都返回 null，
+   * 经营报表接口：有这个接口的查看权限点才问；没权限、失败都返回 null，
    * 那一半退回下面「最近 200 笔支付里算」的老算法
    */
   const reportOf = async <T>(
     url: string,
     params?: Record<string, unknown>
   ): Promise<T | null> => {
-    if (!editionHas('analytics') || !allowed(url)) return null;
+    if (!allowed(url)) return null;
     try {
       const res = await request.get<ApiResult<T>>(url, { params });
       if (res.data.code === 0 && res.data.data) return res.data.data;
@@ -97,8 +96,7 @@ export async function getAdminDashboard(
   const SUMMARY = '/v1/admin/reports/summary';
   const PAYMENTS = '/v1/admin/payments';
   // 两个报表都问得到时不用拉 200 笔支付；问了没取到再补拉
-  const reportsAskable =
-    editionHas('analytics') && allowed(DAILY) && allowed(SUMMARY);
+  const reportsAskable = allowed(DAILY) && allowed(SUMMARY);
   const paymentsAsked = reportsAskable
     ? null
     : listOf(PAYMENTS, { status: 1 });

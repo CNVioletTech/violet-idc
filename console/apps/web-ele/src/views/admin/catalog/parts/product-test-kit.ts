@@ -4,7 +4,7 @@ import { createApp, h, nextTick } from 'vue';
 
 /**
  * 商品管理两个弹窗（已删除商品、批量操作结果）的单测共用的小工具：把组件挂到页面上、等它画完、按文字找按钮。
- * 两个版本都有（批量导入那几个单测用的 batch-test-kit.ts 只属于商业版，这里不引它）。
+ * 批量导入那几个单测用的是 batch-test-kit.ts，这里不引它。
  */
 
 /** 全局注册的 RouterLink 在单测里没有：换成一个普通链接，data-to 里是要去的地址 */

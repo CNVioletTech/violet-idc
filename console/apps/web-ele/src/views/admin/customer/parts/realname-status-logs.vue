@@ -10,7 +10,7 @@ import { realNameStatusTag, realNameStatusText } from '#/admin/realname-status';
 import { listRealNameStatusLogs } from '#/api/admin-realname';
 
 /**
- * 某个租户的实名状态变更记录（2.6.0.0 需求表 #12 第 1 条，两个版本都有）：后台每手工设置一次记一条——
+ * 某个租户的实名状态变更记录（2.6.0.0 需求表 #12 第 1 条）：后台每手工设置一次记一条——
  * 谁、什么时候、从什么改成什么、原因。租户详情的「实名」页签里用。能看租户详情就能看，不另设权限点。
  */
 defineOptions({ name: 'RealnameStatusLogs' });

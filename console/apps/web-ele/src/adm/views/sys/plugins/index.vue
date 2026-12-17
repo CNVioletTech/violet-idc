@@ -13,6 +13,34 @@
     <!-- 概览：先回答"有多少、开了几个、哪些还没配好" -->
     <smart-stat-grid :items="statCards" :loading="loading" min-width="240px" />
 
+    <!-- 收费插件因为授权不可用停了（接口约定 4.2 第 5 条、10.4）：写清是哪几个、开关没动、恢复授权后自动恢复。
+         不说的话和从没开过的插件一模一样，管理员会以为是谁把它关了（联调问题 #2） -->
+    <el-alert
+      v-if="suspended.length"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="ph-suspended"
+    >
+      <template #title>
+        {{
+          t('授权不可用，这些收费插件已停用：{v1}', {
+            v1: suspended.map(suspendedName).join(t('、'))
+          })
+        }}
+      </template>
+      <div>
+        {{
+          t(
+            '开关和配置都没动，授权恢复后自动恢复，不用重新启用；停用期间只能关闭，不能启用。'
+          )
+        }}
+        <el-link type="primary" :underline="false" @click="goLicense">{{
+          t('去系统授权')
+        }}</el-link>
+      </div>
+    </el-alert>
+
     <kit-card :body-style="{ padding: 0 }">
       <!-- 按类型筛；下面一行是搜索和一句说明 -->
       <kit-status-tabs
@@ -108,15 +136,21 @@
                   </el-tag>
                   <el-tag
                     size="small"
-                    :type="p.enabled ? 'success' : 'info'"
+                    :type="stateTag(p).type"
                     :effect="p.enabled ? 'light' : 'plain'"
                   >
-                    {{ p.enabled ? t('已启用') : t('未启用') }}
+                    {{ stateTag(p).text }}
                   </el-tag>
                 </div>
+                <!-- 开关显示的是库里的开关（管理员点的那个），不是「现在生效吗」：
+                     授权停用的插件开关还是开着的，可以关；没开着的授权恢复前开不了（后端会拒 71003） -->
                 <el-switch
-                  :model-value="p.enabled"
+                  :model-value="switchedOn(p)"
                   :loading="toggling === p.name"
+                  :disabled="enableLocked(p)"
+                  :title="
+                    enableLocked(p) ? t('授权不可用，恢复授权后才能启用') : ''
+                  "
                   @change="(v: any) => toggle(p, v)"
                 />
               </div>
@@ -124,6 +158,15 @@
               <kit-text type="placeholder" size="sm" class="pg-desc">
                 {{ p.description || '暂无描述' }}
               </kit-text>
+
+              <!-- 授权不可用：后端给的原因和怎么恢复 -->
+              <div
+                v-if="p.license_blocked && p.license_message"
+                class="pg-tip pg-tip-warn"
+              >
+                <el-icon><WarningFilled /></el-icon>
+                <span>{{ p.license_message }}</span>
+              </div>
 
               <!-- 必填项没填就把话说清楚，避免"开了却不生效"的哑巴故障 -->
               <div
@@ -133,9 +176,8 @@
               >
                 <el-icon><WarningFilled /></el-icon>
                 <span>
-                  {{ p.enabled ? t('已启用但缺少') : t('启用前需填写') }}：{{
-                    missingOf(p).join('、')
-                  }}
+                  {{ p.enabled ? t('已启用但缺少') : t('启用前需填写')
+                  }}{{ t('：') }}{{ missingOf(p).join(t('、')) }}
                 </span>
               </div>
 
@@ -799,10 +841,10 @@
         }}</el-tag>
         <el-tag
           size="small"
-          :type="current.enabled ? 'success' : 'info'"
+          :type="stateTag(current).type"
           :effect="current.enabled ? 'light' : 'plain'"
         >
-          {{ current.enabled ? t('已启用') : t('未启用') }}
+          {{ stateTag(current).text }}
         </el-tag>
         <span class="pg-meta">{{ current.name }} · v{{ current.version }}</span>
       </div>
@@ -1089,6 +1131,7 @@
     type StatItem
   } from '@/components/smart/StatGrid.vue';
   import { setPluginEnabledWithConsent } from '#/admin/registrar-consent';
+  import { LICENSE_PATH } from '@/utils/license-state';
   import {
     listPlugins,
     savePluginConfig,
@@ -1412,13 +1455,59 @@
     }
   };
 
+  /** 授权不可用时只挡新单的插件类型（后端 plugin.NewOnlyGate）：状态标签、横幅里的说法 */
+  const NEW_ONLY_TAG: Record<string, string> = {
+    mail_provider: '授权不可用，已暂停新开通',
+    provisioner: '授权不可用，已暂停新开通',
+    registrar: '授权不可用，已暂停新注册'
+  };
+  const NEW_ONLY_NOTE: Record<string, string> = {
+    mail_provider: '（只暂停新开通）',
+    provisioner: '（只暂停新开通）',
+    registrar: '（只暂停新注册）'
+  };
+  /** 库里的开关（管理员点的那个）。老后端不给 switched_on，就是 enabled */
+  const switchedOn = (p: PluginItem) => p.switched_on ?? p.enabled;
+  /** 授权不可用、开关又没开着：开不了（后端拒 71003），开关置灰。开着的照样能关 */
+  const enableLocked = (p: PluginItem) =>
+    !!p.license_blocked && !switchedOn(p);
+  /** 卡片、配置弹窗上的状态标签：授权停用的要和「从没开过」分得开（接口约定 4.2 第 5 条） */
+  const stateTag = (
+    p: PluginItem
+  ): { text: string; type: 'info' | 'success' | 'warning' } => {
+    if (p.license_blocked && switchedOn(p))
+      return {
+        // 开通类、注册商、邮箱服务商只挡新单，已有的实例 / 域名 / 邮箱照常管理
+        // （主人 Q71、复查 smart-2，后端 license_message 也是这么说的）
+        text: NEW_ONLY_TAG[p.type]
+          ? t(NEW_ONLY_TAG[p.type]!)
+          : t('授权不可用，已停用'),
+        type: 'warning'
+      };
+    // 开关关着、授权不可用（含买了从没启用过的）：开不了，标「授权不可用」，不说「已停用」——它本来就没开（第四批 5）
+    if (p.license_blocked) return { text: t('授权不可用'), type: 'info' };
+    return p.enabled
+      ? { text: t('已启用'), type: 'success' }
+      : { text: t('未启用'), type: 'info' };
+  };
+  /** 开关开着、因为授权不可用停了的收费插件（页面顶上那条横幅列它们） */
+  const suspended = computed(() =>
+    plugins.value.filter((p) => p.license_blocked && switchedOn(p))
+  );
+  /** 横幅里的插件名；只挡新单的注明只暂停了什么 */
+  const suspendedName = (p: PluginItem) =>
+    NEW_ONLY_NOTE[p.type] ? p.title + t(NEW_ONLY_NOTE[p.type]!) : p.title;
+  const goLicense = () => router.push(LICENSE_PATH);
+
   const toggle = (p: PluginItem, enabled: boolean) => {
     toggling.value = p.name;
     // 外部注册商插件启用前要确认「证件会发到该插件服务器」，见 admin/registrar-consent.ts
     setPluginEnabledWithConsent(p.name, enabled)
       .then((done) => {
         if (!done) return;
-        p.enabled = enabled;
+        p.switched_on = enabled;
+        // 授权停用的关掉以后照旧列着（买过），只是开关关了；它本来就不生效
+        p.enabled = enabled && !p.license_blocked;
         KitMessage.success(enabled ? t('已启用') : t('已停用'));
       })
       .catch((e: Error) => KitMessage.error(e.message || t('操作失败')))
@@ -2103,6 +2192,11 @@
   .pg-tip-warn {
     color: var(--el-color-warning);
     background: var(--el-color-warning-light-9);
+  }
+
+  // 横幅后面紧跟的是卡片（kit-page 给卡片留了上边距），这里只管和上面统计卡的间距
+  .ph-suspended {
+    margin-top: 12px;
   }
 
   .pg-tip-mute {

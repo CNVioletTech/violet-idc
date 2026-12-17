@@ -3,7 +3,7 @@ import type { Paged } from '#/api/billing';
 import { requestClient } from '#/api/request';
 
 /**
- * 推广返佣、代理商中心两页的接口（都是商业版功能）。
+ * 推广返佣、代理商中心两页的接口。
  * 原来这两页借用的是旧后台页面（adm/views/market/referral、reseller），走旧的请求封装；
  * 重写成用户端页面后改走用户端的请求层，接口地址、入参、出参和原来一样。
  */
@@ -11,8 +11,10 @@ import { requestClient } from '#/api/request';
 /* ---------- 推广返佣 ---------- */
 
 export interface ReferralSummary {
-  /** 专属推广码 */
+  /** 专属推广码（推广返佣关着时后端不给，是空串） */
   code: string;
+  /** 推广返佣开着没有（后台「返佣配置」里的开关；主人 Q78 起从没用过返佣的站默认关） */
+  enabled: boolean;
   invited_count: number;
   pending_amount: string;
   settled_amount: string;
@@ -63,6 +65,8 @@ export async function getReferralSummary(): Promise<ReferralSummary> {
     await requestClient.get<Partial<ReferralSummary>>('/v1/referral/my');
   return {
     code: d?.code ?? '',
+    // 只有后端明说关着才算关（2.6.3.0 起的后端都报；老后端不报，那时返佣一直开着）
+    enabled: d?.enabled !== false,
     invited_count: Number(d?.invited_count ?? 0),
     pending_amount: d?.pending_amount ?? '0.00',
     settled_amount: d?.settled_amount ?? '0.00',

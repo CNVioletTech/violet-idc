@@ -1,0 +1,73 @@
+{
+  "code": 60100,
+  "success": true,
+  "message": "操作成功",
+  "data": {
+    "id": "bptpjvkt39ea8334",
+    "type": "preview",
+    "status": "done",
+    "total": 1,
+    "done": 1,
+    "created_at": "2026-12-05T10:14:53+08:00",
+    "finished_at": "2026-12-05T10:14:53+08:00",
+    "valid_until": "2026-12-05T10:44:53+08:00",
+    "source": {
+      "endpoint_id": 0,
+      "plugin": "bitest1796436893156974000",
+      "plugin_title": "BI 上游",
+      "title": "全局配置"
+    },
+    "settings": {
+      "markup": {
+        "basis": "cost",
+        "rounding": "cent",
+        "type": "fixed",
+        "value": "10"
+      },
+      "status": 2,
+      "on_existing": "update",
+      "update_markup": true
+    },
+    "categories": [],
+    "kinds": [],
+    "items": [
+      {
+        "upstream_id": "u1-1796436893156974000",
+        "name": "香港 A",
+        "group_id": "101796436893156974000",
+        "group_name": "香港CN21796436893156974000",
+        "type": "mf_cloud",
+        "type_name": "",
+        "kind": "vm",
+        "kind_name": "云服务器",
+        "action": "update",
+        "existing": [
+          {
+            "id": 229,
+            "name": "香港 A",
+            "status": 2,
+            "mode": "follow",
+            "category_id": 355,
+            "endpoint_id": 0
+          }
+        ],
+        "convert_rate": "1",
+        "updates": [
+          {
+            "product_id": 229,
+            "name": "香港 A",
+            "mode": "follow",
+            "endpoint_id": 0,
+            "changes": 8,
+            "note": "跟随上游：按上游重建规格和价格，加价规则换成这次的"
+          }
+        ],
+        "needs_manual_price": false,
+        "warnings": []
+      }
+    ],
+    "summary": {
+      "update": 1
+    }
+  }
+}

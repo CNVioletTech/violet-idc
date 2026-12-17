@@ -18,7 +18,7 @@ import {
 } from './realname-status';
 
 /**
- * 「设置实名状态」弹窗背后的规则（2.6.0.0 需求表 #12 第 1 条，两个版本都有）。
+ * 「设置实名状态」弹窗背后的规则（2.6.0.0 需求表 #12 第 1 条）。
  * 状态：0 未实名 / 1 已实名 / 2 审核中 / 3 认证失败；手工只能设成 0 或 1，必须填原因（最多 200 字）。
  */
 describe('设置实名状态的规则', () => {
@@ -71,12 +71,12 @@ describe('设置实名状态的规则', () => {
     expect(checkSetStatus(0, 1, '😀'.repeat(200))).toBe('');
   });
 
-  it('说明：商业版审核中的客户，设成已实名等于手工通过，设成未实名是从待审批里拿掉', () => {
+  it('说明：下单按实名拦时，审核中的客户设成已实名等于手工通过，设成未实名是从待审批里拿掉', () => {
     expect(targetHint(2, 1, true)).toContain('等于手工通过');
     expect(targetHint(2, 0, true)).toContain('从待审批里拿掉');
   });
 
-  it('说明：商业版其余情况讲下单拦不拦；设成未实名时讲明已经买的不受影响', () => {
+  it('说明：下单按实名拦时，其余情况讲下单拦不拦；设成未实名时讲明已经买的不受影响', () => {
     expect(targetHint(0, 1, true)).toContain('不再因为没实名被拦');
     expect(targetHint(3, 1, true)).toContain('不再因为没实名被拦');
     const off = targetHint(1, 0, true);
@@ -84,7 +84,7 @@ describe('设置实名状态的规则', () => {
     expect(off).toContain('已经买的不受影响');
   });
 
-  it('说明：社区版下单不按实名拦，一律只说这个状态只作为记录（没有待审批，不提它）', () => {
+  it('说明：下单不按实名拦时，一律只说这个状态只作为记录（不提待审批）', () => {
     for (const current of [0, 1, 2, 3]) {
       for (const target of [0, 1]) {
         const hint = targetHint(current, target, false);

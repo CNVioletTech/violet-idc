@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 // lines.ts 引的这几个模块要发请求、读路由，这里用不到
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/api/product-line', () => ({ listProductLines: async () => [] }));
-vi.mock('./edition', () => ({ editionHas: () => true }));
+vi.mock('./edition', () => ({ moduleOn: () => true }));
 vi.mock('./mode', () => ({ isAdminMode: () => false }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/' }) }));
 

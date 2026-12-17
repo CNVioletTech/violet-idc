@@ -3,14 +3,10 @@ package edition
 import "testing"
 
 func TestDeliveryHas(t *testing.T) {
-	for _, k := range []string{DeliveryEndpointTest, DeliveryEndpointProbe, DeliveryEndpointImpact, DeliveryZones, DeliveryImages, DeliveryTasks} {
+	for _, k := range []string{DeliveryEndpointTest, DeliveryEndpointProbe, DeliveryEndpointImpact, DeliveryZones, DeliveryImages, DeliveryTasks, DeliveryRealNameGate} {
 		if !DeliveryHas(k) {
-			t.Errorf("%s 两个版本都该有", k)
+			t.Errorf("%s 应该有（只有一个版本，登记了的全部都有）", k)
 		}
-	}
-	// 下单实名检查跟着实名功能走：商业版有、社区版没有
-	if DeliveryHas(DeliveryRealNameGate) != !IsCommunity() {
-		t.Errorf("下单实名检查：社区版=%v 时 DeliveryHas=%v", IsCommunity(), DeliveryHas(DeliveryRealNameGate))
 	}
 	if DeliveryHas("delivery.no_such_thing") {
 		t.Error("没登记的键应一律 false")

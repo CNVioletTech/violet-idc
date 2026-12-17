@@ -6,7 +6,6 @@ import { useTabbarStore } from '@vben/stores';
 
 import { money } from '#/api/shop';
 import { parseDesc } from '#/api/storefront';
-import { editionHas } from '#/console/edition';
 import { t } from '#/console/i18n';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 
@@ -189,13 +188,9 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="resumed" class="cf-resumed">
           {{
-            editionHas('membership')
-              ? t(
-                  '登录前选好的配置已经带回来了，价格按你的会员等级重新算过。密码这类内容没有保存，要重新填。',
-                )
-              : t(
-                  '登录前选好的配置已经带回来了，价格按你的账号重新算过。密码这类内容没有保存，要重新填。',
-                )
+            t(
+              '登录前选好的配置已经带回来了，价格按你的会员等级重新算过。密码这类内容没有保存，要重新填。',
+            )
           }}
           <b v-if="routeChanged">{{
             t('线路和登录前选的不一样了，见下面的说明。')

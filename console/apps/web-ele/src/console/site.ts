@@ -6,7 +6,7 @@ import { adminLookActive, setSiteIdentity } from '#/admin/shell/look';
 import { requestClient } from '#/api/request';
 import { overridesPreferences } from '#/preferences';
 
-import { editionHas } from './edition';
+import { moduleOn } from './edition';
 
 /**
  * 站点信息：站名、logo、标语、品牌主色、登录页的背景图 / 卖点 / 公告。
@@ -26,7 +26,7 @@ export const site = reactive({
    * 没配或取不到一律当作开着——别因为一次请求失败把客户的发票入口藏起来。
    */
   features: {
-    // 访问密钥、实例过户是商业版功能，这一版可能没有：默认当没有，确认有了才显示。
+    // 访问密钥、实例过户可能被站点关掉：默认当没有，确认有了才显示。
     // 实例过户看站点信息里有没有 features.instance_transfer 这一项（没有这个功能的版本不会有这个键）；
     // 访问密钥没有站点开关，登录后探一次接口，见 console/features.ts
     access_key: false,
@@ -35,6 +35,9 @@ export const site = reactive({
     instance_transfer: false,
     invoice: true,
     realname: true,
+    // 推广返佣：开关在后台「返佣结算 › 返佣配置」（config 表 referral.enabled），后端在 bootstrap 里
+    // 报成 features.referral。从没用过返佣的站默认关（主人 Q78）；后端没报就当关着，不给客户看推广链接
+    referral: false,
     reseller: true,
   } as Record<string, boolean>,
   /**
@@ -70,7 +73,7 @@ export const site = reactive({
  */
 export const siteBlocks = shallowRef<Record<string, { payload?: unknown }>>({});
 
-/** 站点信息里有哪些键。有的功能这一版没有，就看对应的键在不在（见 console/features.ts） */
+/** 站点信息里有哪些键。功能在不在，看对应的键在不在（见 console/features.ts） */
 export const siteKeys = shallowRef<Set<string>>(new Set());
 
 /** 菜单定制的原始配置（JSON 字符串）。客户端菜单怎么套用见 console/menu-custom.ts */
@@ -161,6 +164,9 @@ export function loadSite(force = false): Promise<void> {
         const v = s[`features.${k}`];
         if (v !== undefined && v !== null && v !== '') {
           site.features[k] = String(v).trim() !== 'false';
+        } else if (k === 'referral') {
+          // 推广返佣没报就当关着（见上面 features 的注释）：别沿用上一次取到的「开着」
+          site.features[k] = false;
         }
       }
       // 品牌主色：后台配了就让整个控制台（客户端和管理后台）跟着走；没配用默认蓝。
@@ -189,18 +195,11 @@ export function loadSite(force = false): Promise<void> {
 }
 
 /**
- * 站点开关对应的版本功能键（docs/editions.md）：名字不一样的写在这里，其余同名
- * （contract、realname、reseller、access_key、instance_transfer）。
- */
-const EDITION_OF: Record<string, string> = { invoice: 'fapiao' };
-
-/**
- * 这个功能有没有开：这一版得有（社区版没有商业版功能，见 console/edition.ts），后台也没关掉。
- * 不认识的名字、没有名字都算开着
+ * 这个功能有没有开：模块没在配置文件里关掉（访问密钥、实例过户，见 console/edition.ts 的 moduleOn），
+ * 后台的站点开关也没关掉。不认识的名字、没有名字都算开着
  */
 export const featureOn = (name?: string) =>
-  !name || (featureInEdition(name) && site.features[name] !== false);
+  !name || (featureModuleOn(name) && site.features[name] !== false);
 
-/** 这个站点开关对应的功能这一版有没有（不管后台开没开）。菜单定制页的客户端菜单树用 */
-export const featureInEdition = (name?: string) =>
-  !name || editionHas(EDITION_OF[name] ?? name);
+/** 这个站点开关对应的模块开着没有（不管后台的站点开关开没开）。菜单定制页的客户端菜单树用 */
+export const featureModuleOn = (name?: string) => moduleOn(name);

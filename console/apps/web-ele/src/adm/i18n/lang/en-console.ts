@@ -894,83 +894,142 @@ export const enConsole: Record<string, string> = {
   '原因，如 上游确认未开通': 'Reason, e.g. upstream confirmed it was not opened',
   '多半是平台在邮箱服务商那边的余额不够。客户的钱已经收了、没有退，给服务商充值后点「重试」；确认办不了就「取消并退款」。':
     "Usually the platform's balance with the mail provider ran out. The customer has paid and has not been refunded: top up the provider account and Retry, or Cancel & refund if it cannot be done.",
-  // ---- 社区版 / 商业版：系统授权、在线更新、控制台版本 ----
-  社区版: 'Community Edition',
-  社区版不激活也能使用全部功能: 'Community Edition works fully without activation',
-  '激活免费社区授权码只是为了在线更新，以及解锁买过的收费插件':
-    'Activating a free community license only enables online updates and unlocks paid plugins you bought',
-  '社区版照常使用全部功能，只是在线更新和收费插件用不了。':
-    'Community Edition works as usual; only online updates and paid plugins are unavailable.',
+  // ---- 系统授权、在线更新、插件市场（2.6.3.0：只有一个版本，授权只管在线更新和收费插件；售后服务分档） ----
+  不领授权也能使用全部功能: 'Everything works without a license',
+  '授权只管两件事：在线更新和收费插件':
+    'A license covers two things only: online updates and paid plugins',
+  '全部功能照常使用，只是在线更新和收费插件用不了。':
+    'Everything works as usual; only online updates and paid plugins are unavailable.',
+  '全部功能照常使用。领一份免费的社区授权码并在这里激活后，就能在线更新、购买和使用收费插件。':
+    'Everything works as usual. Get a free community license and activate it here to update online and to buy and use paid plugins.',
+  '在线更新已关闭，收费插件已停用；网站的其他功能照常使用。授权恢复后收费插件自动恢复，不用重新配置。':
+    'Online updates are off and paid plugins are paused; the rest of the site works as usual. Paid plugins resume on their own once the license is valid again, with no reconfiguration.',
+  '暂时连不上授权服务器，现在一切照常；宽限期满后在线更新会关闭、收费插件会停用，网站的其他功能不受影响。':
+    'The license server cannot be reached right now and everything still works; when the grace period ends, online updates turn off and paid plugins pause. The rest of the site is not affected.',
+  激活授权码: 'Activate license',
+  去领免费授权码: 'Get a free license',
+  '{d} 天后在线更新关闭、收费插件停用':
+    'Online updates turn off and paid plugins pause in {d} days',
+  授权不可用: 'License unavailable',
+  已解锁的收费插件: 'Unlocked paid plugins',
+  // 授权不可用时授权页「售后服务」卡片和收费插件列表（联调问题 #3）
+  '授权不可用时在线更新已关闭、收费插件已停用；档位和到期日是最后一次验证成功时的记录，授权恢复后照常。':
+    'While the license is unavailable, online updates are off and paid plugins are paused. The plan and expiry date shown are from the last successful check and apply again once the license is valid.',
+  '收费插件（授权不可用，已停用）': 'Paid plugins (paused: license unavailable)',
+  // 买了从没启用过的：授权不可用时不说「已停用」（第四批 5）
+  '收费插件（已购，授权恢复后可启用）':
+    'Paid plugins (purchased; can be enabled once the license is valid again)',
+  '授权恢复后自动恢复，不用重新启用、重新配置。':
+    'They resume on their own once the license is valid again; no need to re-enable or reconfigure them.',
+  // 中文标点单独过词表（模板里 {{ $t('：') }} 这样写）：英文界面换成半角，不出现「Support plan：Standard」（联调问题 #6）
+  '：': ': ',
+  '，': ', ',
+  '、': ', ',
+  '（': '(',
+  '）': ')',
+  // 收费插件因授权停用：插件管理、授权页、底部横幅写清是哪几个（接口约定 4.2 第 5 条，联调问题 #2）
+  '授权不可用，已停用': 'Paused: license unavailable',
+  '授权不可用，已暂停新开通': 'License unavailable: new provisioning paused',
+  '（只暂停新开通）': ' (new provisioning only)',
+  '授权不可用，已暂停新注册': 'License unavailable: new registrations paused',
+  '（只暂停新注册）': ' (new registrations only)',
+  '授权不可用，恢复授权后才能启用':
+    'License unavailable. It can be enabled once the license is valid again',
+  '授权不可用，这些收费插件已停用：{v1}':
+    'License unavailable, so these paid plugins are paused: {v1}',
+  '开关和配置都没动，授权恢复后自动恢复，不用重新启用；停用期间只能关闭，不能启用。':
+    'Their switches and settings are unchanged and they resume on their own once the license is valid again, with no need to re-enable them. While paused they can be switched off but not on.',
+  '已停用的收费插件：{v1}': 'Paused paid plugins: {v1}',
+  去插件管理: 'Go to Plugins',
+  '（已停用：{v1}）': ' (paused: {v1})',
+  '本部署没有启用授权，收费插件已停用；其它功能不受影响。':
+    'License checks are disabled for this deployment, so paid plugins are paused; nothing else is affected.',
+  '还没有激活授权，收费插件已停用：到「系统授权」激活后自动恢复，其它功能不受影响。':
+    'No license is activated yet, so paid plugins are paused. They resume on their own after you activate one under License; nothing else is affected.',
+  '当前授权里没有这些收费插件（没买，或者按月买的到期了），已停用：续上后到「系统授权」点「立即验证」即可恢复。':
+    'These paid plugins are not in the current license (not bought, or the monthly plan ran out) and are paused. Renew them, then click Verify now under License to resume.',
+  '一串 32 位字符': 'A 32-character key',
+  '免费的社区授权码就能在线更新，实名后每人可以领一份。授权按站点域名绑定：配置文件里要填好 APP_LICENSE_DOMAIN（本站对外访问的域名）。':
+    'A free community license is enough for online updates; each verified person can get one. Licenses are bound to your site domain: set APP_LICENSE_DOMAIN (the public domain of this site) in the config file.',
+  '社区授权（免费）': 'Community license (free)',
+  免费授权: 'Free license',
+  站点授权: 'Site license',
+  标准版站点授权: 'Standard site license',
+  企业版站点授权: 'Enterprise site license',
+  定制版站点授权: 'Custom site license',
+  售后服务: 'Support plan',
+  当前服务档位: 'Current support plan',
+  服务到期: 'Plan expires',
+  服务站点数: 'Sites on this plan',
+  购买插件: 'Buying plugins',
+  可以: 'Allowed',
+  不可以: 'Not allowed',
+  官方插件: 'Official plugins',
+  '{n} 折': '{off}% off',
+  去续费: 'Renew',
+  '授权不可用：在线更新已关闭，收费插件已停用；网站的其他功能照常使用。':
+    'License unavailable: online updates are off and paid plugins are paused; the rest of the site works as usual.',
+  永久有效: 'Never expires',
+  '{d}（已到期）': '{d} (expired)',
+  了解售后服务: 'About support plans',
+  标准版: 'Standard',
+  企业版: 'Enterprise',
+  定制版: 'Custom',
+  售后服务已到期: 'Support plan expired',
+  '售后服务已于 {d} 到期：不能在线更新、不能新买插件；网站和已买插件照常使用。':
+    'Your support plan expired on {d}: online updates and new plugin purchases are unavailable; the site and the plugins you already bought keep working.',
+  '售后服务已到期：不能在线更新、不能新买插件；网站和已买插件照常使用。':
+    'Your support plan has expired: online updates and new plugin purchases are unavailable; the site and the plugins you already bought keep working.',
+  // 到期后停了什么看 can_update / can_buy_plugin（Q69 甲：挂在原有授权上的只停售后和折扣）
+  这份授权挂的售后服务已到期: 'The support plan on this license has expired',
+  '这份授权挂的售后服务已于 {d} 到期，账号名下还有有效的{tier}：售后、在线更新、购买插件和官方插件折扣都照常。':
+    'The support plan attached to this license expired on {d}, but the account still has an active {tier} plan: support, online updates, plugin purchases and the official plugin discount all continue.',
+  '这份授权挂的售后服务已到期，账号名下还有有效的{tier}：售后、在线更新、购买插件和官方插件折扣都照常。':
+    'The support plan attached to this license has expired, but the account still has an active {tier} plan: support, online updates, plugin purchases and the official plugin discount all continue.',
+  '售后服务已于 {d} 到期：售后支持和官方插件折扣已停止；在线更新、购买插件（按原价）照常，网站和已买插件照常使用。':
+    'Your support plan expired on {d}: support and the official plugin discount have ended. Online updates and plugin purchases (at full price) still work, and so do the site and the plugins you already bought.',
+  '售后服务已到期：售后支持和官方插件折扣已停止；在线更新、购买插件（按原价）照常，网站和已买插件照常使用。':
+    'Your support plan has expired: support and the official plugin discount have ended. Online updates and plugin purchases (at full price) still work, and so do the site and the plugins you already bought.',
+  '售后服务已于 {d} 到期：不能新买插件，在线更新照常；网站和已买插件照常使用。':
+    'Your support plan expired on {d}: new plugin purchases are unavailable, online updates still work; the site and the plugins you already bought keep working.',
+  '售后服务已到期：不能新买插件，在线更新照常；网站和已买插件照常使用。':
+    'Your support plan has expired: new plugin purchases are unavailable, online updates still work; the site and the plugins you already bought keep working.',
+  '售后服务已于 {d} 到期：不能在线更新，购买插件按原价；网站和已买插件照常使用。':
+    'Your support plan expired on {d}: online updates are unavailable and plugins are sold at full price; the site and the plugins you already bought keep working.',
+  '售后服务已到期：不能在线更新，购买插件按原价；网站和已买插件照常使用。':
+    'Your support plan has expired: online updates are unavailable and plugins are sold at full price; the site and the plugins you already bought keep working.',
+  '续费后自动恢复，不用重新激活。':
+    ' Everything resumes after you renew, with no need to activate again.',
+  '售后服务已到期，续费后才能购买插件':
+    'Your support plan has expired. Renew it to buy plugins',
+  '已经买的插件照常使用。': 'Plugins you already bought keep working.',
+  '在线更新需要授权码，免费的社区授权码就行':
+    'Online updates need a license; a free community license is enough',
+  '未激活不是故障：不领授权也能使用全部功能。领一份免费的社区授权码，在「系统授权」里激活后，就能在这里在线更新。':
+    'Not being activated is not an error: everything works without a license. Get a free community license and activate it under License to update online here.',
+  '网站功能照常使用，只是暂时不能在线更新。到「系统授权」里看授权状态，或者换一个授权码。':
+    'The site keeps working; only online updates are paused. Check the status under License, or use another license key.',
+  '下面的折后价按本站授权所属账号的档位估算，实际价格以官网下单页为准。':
+    'Discounted prices below are estimated from the plan of the account that owns this site’s license. The price on the official order page is final.',
+  '收费插件在官网购买，按站点授权解锁；这里的价格仅供参考，实际价格以官网下单页为准。':
+    'Paid plugins are bought on the official site and unlocked per site license. Prices here are for reference; the price on the official order page is final.',
+  '/ 月': '/ month',
+  本站授权没有刷新成功: 'This site’s license could not be refreshed',
   '未激活（不是故障）': 'Not activated (this is not an error)',
-  激活社区授权码: 'Activate community license',
-  '{d} 天后在线更新关闭': 'Online updates turn off in {d} days',
   授权类型: 'License type',
-  社区授权码: 'Community license key',
-  '社区授权码免费领取，按站点域名绑定：配置文件里要填好 APP_LICENSE_DOMAIN（本站对外访问的域名）。':
-    'Community license keys are free and bound to your site domain: set APP_LICENSE_DOMAIN (the public domain of this site) in the config file.',
-  免费社区授权: 'Free community license',
-  商业授权: 'Commercial license',
-  在线更新已关闭: 'Online updates off',
   不是故障: 'Not an error',
   更新服务器的说明: 'Update server says',
   去换绑授权: 'Rebind license',
-  领取社区授权码: 'Get a community license',
   去系统授权: 'Go to License',
-  这次更新会切换到商业版: 'This update switches to the Commercial Edition',
   安全补发: 'Security release',
   '这是一次安全补发，修复了安全问题，建议立即升级。':
     'This is a security release that fixes security issues. Upgrade now.',
-  升级并切换到商业版: 'Upgrade and switch to Commercial',
-  社区版在线更新需要免费社区授权码:
-    'Online updates for Community Edition need a free community license',
   '授权绑定的是 {d}': 'The license is bound to {d}',
   '授权不可用，在线更新已关闭': 'License unavailable; online updates are off',
-  '未激活不是故障：社区版不激活也能使用全部功能。领取免费社区授权码，在「系统授权」里激活后，就能在这里在线更新。':
-    'Not being activated is not an error: Community Edition works fully without it. Get a free community license and activate it under License to update online here.',
   '本站的域名和授权绑定的不一致。到授权领取页换绑成本站域名，或者把配置文件里的 APP_LICENSE_DOMAIN 改成授权绑定的域名。':
     'This site’s domain does not match the license. Rebind the license to this domain on the license page, or set APP_LICENSE_DOMAIN in the config file to the bound domain.',
-  '社区版功能照常使用，只是暂时不能在线更新。到「系统授权」里看授权状态，或者换一个授权码。':
-    'Community features keep working; only online updates are paused. Check the status under License, or use another license key.',
-  '商业版最新 {v1}，社区版目前可升级到 {v2} 这一线':
-    'Commercial latest is {v1}; Community can currently update up to the {v2} line',
-  '商业版最新 {v1}': 'Commercial latest is {v1}',
-  控制台版本: 'Console version',
-  新版控制台: 'New console',
-  经典版控制台: 'Classic console',
-  '现在这一套：窄侧栏加九宫格，客户端和管理后台都在这里，新功能只加在这一套。':
-    'The current console: slim sidebar plus app grid, for both clients and admins. New features only land here.',
-  '原来那一套，已经冻结，不再加新功能。新版里新加的页面在经典版里没有入口。':
-    'The previous console, now frozen with no new features. Pages added in the new console have no entry there.',
-  '全站切到经典版以后，所有管理员和客户打开控制台都会进经典版。经典版页面右下角有「切换到新版控制台」，可以随时切回来。':
-    'After switching, every admin and client opening the console gets the classic one. Use “Switch to the new console” at the bottom right of classic pages to switch back any time.',
-  '全站切回新版控制台，所有管理员和客户打开控制台都会进新版。':
-    'Switch back to the new console for everyone opening the console.',
-  '全站切到经典版？': 'Switch the whole site to classic?',
-  '全站切回新版？': 'Switch the whole site back to new?',
-  切换: 'Switch',
-  '已切换，正在打开{v1}…': 'Switched. Opening the {v1}…',
-  全站在用: 'Site-wide',
-  管理员和客户打开控制台时进的那一套: 'What admins and clients get when they open the console',
-  这个浏览器: 'This browser',
   跟随全站: 'Follows site',
-  '地址里带过 ?ui=，只影响这个浏览器': 'Picked with ?ui= in the address; only this browser',
-  没有单独选过: 'No separate choice',
-  经典版: 'Classic',
-  已内嵌: 'Built in',
   没有: 'None',
-  '程序里带着经典版控制台，挂在 {v1}': 'This build includes the classic console at {v1}',
-  '这个程序里没有经典版，只能用新版': 'This build has no classic console; only the new one',
-  '这个浏览器临时用的是{v1}，全站用的是{v2}':
-    'This browser is temporarily on the {v1}; the site uses the {v2}',
-  恢复跟随全站: 'Follow site again',
-  这个浏览器在用: 'This browser',
-  全站切换到这一套: 'Use site-wide',
-  '全站切到经典版以后，经典版页面右下角有「切换到新版控制台」，点它回到这一页再切回来。':
-    'After switching to classic, use “Switch to the new console” at the bottom right of classic pages to come back here and switch again.',
-  '只想自己先看看：在控制台地址后面加 ?ui=classic 或 ?ui=new，只影响这个浏览器；加 ?ui=auto 恢复跟随全站。':
-    'Just trying it yourself: add ?ui=classic or ?ui=new to any console address to affect only this browser; ?ui=auto follows the site again.',
-  '切换只换页面，不动数据：两套控制台用的是同一套后端和数据。':
-    'Switching only changes the pages, not the data: both consoles use the same backend and data.',
 
   // ---- 工作台（2.5.0.0 重做）----
   业务概况: 'Business overview',
@@ -1032,6 +1091,8 @@ export const enConsole: Record<string, string> = {
     'Reverse proxy does not pass the WebSocket upgrade headers',
   '前置 CDN / 负载均衡未配可信网段':
     'Trusted ranges are not set for the CDN / load balancer in front',
+  '数据库缺表：请先运行 smart migrate':
+    'Database tables are missing: run smart migrate first',
 
   // ---- 状态字典里的词（标签、状态页签按 $t 翻）----
   低: 'Low',
@@ -1043,7 +1104,6 @@ export const enConsole: Record<string, string> = {
   部分完成: 'Partly done',
   待人工处理: 'Needs manual handling',
   任务执行中: 'Task running',
-  只读模式: 'Read-only',
   告警: 'Warning',
   满载: 'Full',
   宽限期: 'Grace period',
@@ -2000,7 +2060,7 @@ export const enConsole: Record<string, string> = {
   "这台实例已经不在暂停中": "This instance is no longer suspended",
   "修改失败": "Failed to update",
   // ---- 需求表 #3：从上游批量导入（商品管理列表顶上的入口按钮、那一页在菜单表里的名字） ----
-  // 页面自己的词条在 en-upstream-batch.ts（只在商业版），这一句两边都有、译法一样
+  // 页面自己的词条在 en-upstream-batch.ts，这一句两边都有、译法一样
   "从上游批量导入": "Batch import from upstream",
   // ---- 「新版本发布」升级提醒弹窗、更新说明四块（admin/update，两个版本都有） ----
   "新版本发布": "New version released",
@@ -2008,7 +2068,6 @@ export const enConsole: Record<string, string> = {
   "这是一次安全更新，修复了安全问题，建议尽快升级。": "This is a security update that fixes security issues. Please update as soon as possible.",
   "安全更新": "Security update",
   "新版本发布时间": "Released at",
-  "商业版": "Commercial Edition",
   "更新内容": "What's new",
   "稍后处理": "Later",
   "查看完整更新日志": "View full changelog",

@@ -7,7 +7,6 @@
  *
  * 这一步的边界照对接说明写在页面上：绑定接入点和上游位置只做记录，实际开在哪仍按商品的开通参数；
  * 前台状态、最长购买年限只存储；合规三项里只有强制实名拦客户自助下单。
- * 社区版没有实名认证功能，社区版构建里不显示强制实名这一项。
  */
 import type {
   ComplianceGlobal,
@@ -56,7 +55,6 @@ import {
   updateZone,
 } from '#/api/admin-delivery';
 import { listRoutes } from '#/api/admin-routes';
-import { editionHas } from '#/console/edition';
 
 defineOptions({ name: 'AdminDeliveryZones' });
 
@@ -76,8 +74,6 @@ const can = {
   updateRegion: hasPermission('admin:regions::put'),
   updateZone: hasPermission('admin:zones::put'),
 };
-/** 社区版没有实名认证功能：不显示强制实名 */
-const realnameShown = editionHas('realname');
 
 const loading = ref(false);
 const regions = ref<Region[]>([]);
@@ -394,7 +390,7 @@ const POLICY_ROWS = computed(() =>
         : t('这个版本不拦截下单，只记录设置。'),
       key: 'realname_policy' as const,
       label: t('强制实名'),
-      shown: realnameShown,
+      shown: true,
     },
     {
       global: global.value.icp_required,
@@ -465,8 +461,6 @@ async function saveZone() {
       upstream_labels: labels,
       upstream_params: params,
     };
-    // 社区版构建不显示强制实名：不改它
-    if (!realnameShown) delete (body as Partial<typeof body>).realname_policy;
     let id = selected.value?.id ?? 0;
     if (id) {
       await updateZone(id, body);

@@ -22,7 +22,6 @@ import { listDeletedProducts, restoreProduct } from '#/api/admin-products';
  * 「已删除商品」（需求表 #13）：列出后台删掉的商品——叫什么、什么时候删的、还有几台在用，能一键恢复。
  * 2.6 以前删除时不看有没有人在用，老数据里会有删了但还有客户在用的商品，「在用」大于 0 的标出来。
  * 恢复后规格、价格、开通参数原样回来；原来上架的恢复成下架，免得一恢复就直接对外卖。
- * 两个版本都有，不引商业版的源码。
  */
 defineOptions({ name: 'ProductDeleted' });
 defineProps<{

@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // lines.ts 引的这几个模块要发请求、读路由，这里用不到
 vi.mock('#/api/request', () => ({ requestClient: {} }));
 vi.mock('#/api/product-line', () => ({ listProductLines: async () => [] }));
-vi.mock('./edition', () => ({ editionHas: () => true }));
+vi.mock('./edition', () => ({ moduleOn: () => true }));
 vi.mock('./mode', () => ({ isAdminMode: () => false }));
 vi.mock('./site', () => ({
-  featureInEdition: () => true,
+  featureModuleOn: () => true,
   featureOn: () => true,
   loadSite: async () => {},
   menuCustomRaw: { value: '' },
@@ -22,6 +22,8 @@ const {
   legacyLinePath,
   lineByKey,
   lineGroups,
+  lineOn,
+  lineSellable,
   lineTitleOf,
   productLines,
 } = await import('./lines');
@@ -240,5 +242,43 @@ describe('菜单定制里按 2.5 的线配过的项', () => {
     });
     expect(scope.overrides).toEqual({});
     expect(dropped).toEqual(['菜单项 /rt-99']);
+  });
+});
+
+describe('固定线（域名、企业邮箱）：入口在不在 和 能不能卖 分开（主人 Q84）', () => {
+  const fixed = (p: Partial<ProductLine>) =>
+    line({ key: 'domain', kind: 'domain', name: '域名', type: 'fixed', ...p });
+
+  it('收费注册商授权停了（available=false、entry=true）：菜单和「我的域名」照常，新购入口不出', () => {
+    productLines.value = [fixed({ available: false, entry: true })];
+    expect(lineOn('domain')).toBe(true);
+    expect(lineSellable('domain')).toBe(false);
+    expect(lineGroups.value.map((g) => g.key)).toContain('domain');
+  });
+
+  it('能卖：入口、新购都在', () => {
+    productLines.value = [fixed({ available: true, entry: true })];
+    expect(lineOn('domain')).toBe(true);
+    expect(lineSellable('domain')).toBe(true);
+  });
+
+  it('没开（老后端不给 entry，或 entry=false）：整条线不出', () => {
+    for (const p of [
+      { available: false },
+      { available: false, entry: false },
+    ]) {
+      productLines.value = [fixed(p)];
+      expect(lineOn('domain')).toBe(false);
+      expect(lineSellable('domain')).toBe(false);
+      expect(lineGroups.value.map((g) => g.key)).not.toContain('domain');
+    }
+  });
+
+  it('管理员设为不显示：入口和新购都不出', () => {
+    productLines.value = [
+      fixed({ available: true, entry: true, visible: false }),
+    ];
+    expect(lineOn('domain')).toBe(false);
+    expect(lineSellable('domain')).toBe(false);
   });
 });

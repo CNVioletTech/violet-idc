@@ -83,10 +83,9 @@ function listPathOf(path: string) {
   return i > 0 ? path.slice(0, i) : path;
 }
 
-/** 路由 meta 里记的页签（不含组件）：外壳按权限点、功能键挑出这个管理员能看的 */
+/** 路由 meta 里记的页签（不含组件）：外壳按权限点挑出这个管理员能看的 */
 export interface TabMeta {
   authority: string;
-  edition?: string;
   key: string;
   title: string;
 }
@@ -99,8 +98,8 @@ function pageRoute(page: AdminPage): RouteRecordRaw {
       ...page.meta,
       authority:
         authorities.length > 0 ? [...authorities, SUPER_ADMIN] : [ROLE_ADMIN],
-      // 商业版才有的功能：这一版没有时 router/guard.ts 会去掉这一页
-      ...(page.edition ? { edition: page.edition } : {}),
+      // 站点在配置文件里关掉的模块：router/guard.ts 会去掉这一页
+      ...(page.module ? { module: page.module } : {}),
       // 侧栏里页面这一项的图标（详情页这类不进菜单的不用）
       ...(!page.hide && PAGE_ICONS[page.path]
         ? { icon: PAGE_ICONS[page.path] }
@@ -114,7 +113,6 @@ function pageRoute(page: AdminPage): RouteRecordRaw {
             tabs: page.tabs.map(
               (t): TabMeta => ({
                 authority: t.authority,
-                edition: t.edition,
                 key: t.key,
                 title: t.title,
               }),

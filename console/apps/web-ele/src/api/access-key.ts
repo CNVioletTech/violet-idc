@@ -3,7 +3,7 @@ import type { Paged } from '#/api/billing';
 import { apiURL, requestClient } from '#/api/request';
 
 /**
- * 访问密钥（商业版）：客户自助管理开放 API 的密钥。
+ * 访问密钥：客户自助管理开放 API 的密钥。
  * 接口文档：smart/docs/console-api-2026-12.md 第 1 节。
  */
 
@@ -122,8 +122,8 @@ export async function listAccessKeyLogs(
 }
 
 /**
- * 这一版有没有访问密钥这个功能。
- * 功能模块没编进来（社区版）或被关掉时路由不注册，请求得到的不是接口的 JSON 包。
+ * 访问密钥这个功能在不在。
+ * 模块被站点关掉时路由不注册，请求得到的不是接口的 JSON 包。
  * 用原生 fetch 探一次：走请求封装的话 404 会弹一条报错。
  * admin：探管理端的那个接口（管理后台登录时用）。
  */

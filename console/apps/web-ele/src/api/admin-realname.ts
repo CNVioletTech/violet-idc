@@ -1,7 +1,7 @@
 import { call } from '#/api/admin-delivery';
 
 /**
- * 后台手工设置租户的实名状态（2.6.0.0 需求表 #12 第 1 条，两个版本都有）。
+ * 后台手工设置租户的实名状态（2.6.0.0 需求表 #12 第 1 条）。
  * 照 smart 仓库 reports/v2.6.0.0/v26-realname/接口约定.md 的 A、B 两节写，字段名与后端一致。
  *
  * 状态取值（tenants.real_name_status）：0 未实名 / 1 已实名 / 2 审核中 / 3 认证失败；手工只能设成 0 或 1。
@@ -9,8 +9,8 @@ import { call } from '#/api/admin-delivery';
  * 提交成功后通知客户新的状态（站内信一定发，邮件 / 短信按通知模板和发送设置），通知里不带原因。
  * 老的 PUT /v1/admin/tenants/:id 不再能改实名状态（值和当前不一样会整份拒绝，回 60056），页面上一律走这里。
  *
- * 商业版才有的「实名认证 › 全部记录」和商品「实名要求」的接口另放在 api/admin-realname-records.ts、
- * api/admin-product-realname.ts（开源社区版导出时删掉），这个文件两版都留着。
+ * 「实名认证 › 全部记录」和商品「实名要求」的接口另放在 api/admin-realname-records.ts、
+ * api/admin-product-realname.ts。
  */
 
 /** 权限点「租户-设置实名状态」：新加的，升级后不会自动授给已有的非超管角色 */

@@ -28,7 +28,7 @@ vi.mock('#/api/request', () => ({
   requestClient: { get: async () => ({ list: [] }) },
 }));
 vi.mock('#/layouts', () => ({ IFrameView: {} }));
-vi.mock('#/console/edition', () => ({ editionHas: () => true }));
+vi.mock('#/console/edition', () => ({ moduleOn: () => true }));
 vi.mock('#/console/lines', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   loadLinesForAdmin: async () => {},

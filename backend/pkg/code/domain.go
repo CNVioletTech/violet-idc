@@ -49,7 +49,7 @@ const (
 	DomainSuffixNotFound    = 72110 // 后缀不存在
 	DomainPriceInvalid      = 72111 // 价格或加价规则不合法
 	DomainSyncFailed        = 72112 // 同步失败（data.error 是上游原话）
-	DomainRegistrarNotFound = 72113 // 注册商插件不存在或未启用
+	DomainRegistrarNotFound = 72113 // 注册商插件不存在、未启用，或授权不可用
 	DomainConsentRequired   = 72114 // 外部注册商插件启用前须确认「证件会发到该插件服务器」
 	DomainSaveFailed        = 72115 // 保存失败
 )

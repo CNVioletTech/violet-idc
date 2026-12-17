@@ -120,7 +120,6 @@ const TREE: [string, string, string[]][] = [
       '系统授权',
       '在线更新',
       '后台入口',
-      '控制台版本',
     ],
   ],
 ];
@@ -137,14 +136,15 @@ describe('后台菜单表：经典版排法，左侧一列', () => {
     );
   });
 
-  it('每组里的页面和先后，一共 87 项', () => {
+  it('每组里的页面和先后，一共 86 项（2.6.3.0 拿掉了「控制台版本」：没有经典版控制台了）', () => {
     expect(
       adminGroups.map((g) => [
         g.title,
         g.pages.filter((p) => !p.hide).map((p) => p.title),
       ]),
     ).toEqual(TREE.map(([title, , items]) => [title, items]));
-    expect(shown).toHaveLength(87);
+    expect(shown).toHaveLength(86);
+    expect(pages.some((p) => p.path === '/sys/console-ui')).toBe(false);
   });
 
   it('交付的 5 个新页面在「资源与实例」里，用量记录后面、资源池前面', () => {
@@ -189,10 +189,9 @@ describe('后台菜单表：经典版排法，左侧一列', () => {
         },
       ]),
     );
-    // 审批流程（商业版）从审批中心里进，不占菜单
+    // 审批流程从审批中心里进，不占菜单
     expect(byPath('/finance/approval-flows')).toMatchObject({
       active: '/finance/approvals',
-      edition: 'approval_flow',
       hide: true,
     });
   });
@@ -298,13 +297,7 @@ describe('后台菜单表：经典版排法，左侧一列', () => {
       ['/logs/sms', '短信日志', '/logs/sms', 'admin:logs:notifications:get'],
       ['/logs/inbox', '站内信日志', '/logs/inbox', 'admin:logs:inbox:get'],
       ['/logs/push', '推送日志', '/logs/push', 'admin:logs:notifications:get'],
-      [
-        '/logs/api',
-        'API 日志',
-        '/logs/api',
-        'admin:logs:api-calls:get',
-        'reseller',
-      ],
+      ['/logs/api', 'API 日志', '/logs/api', 'admin:logs:api-calls:get'],
       ['/logs/jobs', '定时任务日志', '/logs/jobs', 'admin:logs:jobs:get'],
       [
         '/logs/instance-actions',
@@ -321,15 +314,14 @@ describe('后台菜单表：经典版排法，左侧一列', () => {
       ['/logs/logins', '登录日志', '/logs/logins', 'admin:login-records:get'],
       ['/logs/system', '系统日志', '/logs/system', 'admin:logs:system:get'],
     ];
-    for (const [path, title, legacy, authority, edition] of split) {
+    for (const [path, title, legacy, authority] of split) {
       const page = byPath(path);
       expect([path, !!page]).toEqual([path, true]);
       expect([path, page.tabs]).toEqual([path, undefined]);
-      expect([page.title, page.legacy, page.authority, page.edition]).toEqual([
+      expect([page.title, page.legacy, page.authority]).toEqual([
         title,
         legacy,
         authority,
-        edition,
       ]);
     }
     // 还分页签的只有实名认证（待审批 / 全部记录）和镜像（镜像版本 / 系统类别）
@@ -382,7 +374,20 @@ describe('后台菜单表：经典版排法，左侧一列', () => {
 });
 
 describe('权限照旧：只动菜单排法，不新增、不放宽权限点', () => {
-  /** 现在菜单表上的每一项功能，写法和 menu-260.fixture.ts 一样 */
+  /**
+   * 现在菜单表上的每一项功能，写法和 menu-260.fixture.ts 一样。
+   * 第三栏（功能键）2.6.3.0 起不比：只有一个版本，页面不再按「社区版 / 商业版」藏，菜单表上也没有这一栏了
+   */
+  const noFeature = (line: string) => {
+    const cols = line.split(' | ');
+    cols[2] = '';
+    // 审批中心各类后面跟的功能键也去掉（kinds:key:authority:feature）
+    cols[5] = (cols[5] ?? '').replaceAll(
+      /(:[^:,]+:[^:,]*(?::[^:,]*)*?):[a-z_]*(?=,|$)/g,
+      '$1:',
+    );
+    return cols.join(' | ');
+  };
   const now = adminGroups
     .flatMap((g) =>
       g.pages.flatMap((p) => {
@@ -391,20 +396,18 @@ describe('权限照旧：只动菜单排法，不新增、不放宽权限点', (
         const line = g.line ?? '';
         if (p.tabs) {
           return p.tabs.map((t) =>
-            [file(t), t.authority, t.edition ?? '', line, 'menu', ''].join(
-              ' | ',
-            ),
+            [file(t), t.authority, '', line, 'menu', ''].join(' | '),
           );
         }
         return [
           [
             file(p),
             p.anyOf ? `anyOf:${p.anyOf.join(',')}` : (p.authority ?? ''),
-            p.edition ?? '',
+            '',
             line,
             p.hide ? 'hide' : 'menu',
             p.kinds
-              ? `kinds:${p.kinds.map((k) => `${k.key}:${k.authority}:${k.edition ?? ''}`).join(',')}`
+              ? `kinds:${p.kinds.map((k) => `${k.key}:${k.authority}:`).join(',')}`
               : '',
           ].join(' | '),
         ];
@@ -412,35 +415,28 @@ describe('权限照旧：只动菜单排法，不新增、不放宽权限点', (
     )
     .toSorted();
 
-  it('2.6.0.0 的每一项功能（页面文件 + 权限点 + 功能键 + 固定业务线）现在都有一模一样的一项，也没有多出来的', () => {
-    expect(now).toEqual(FUNCS_260.toSorted());
-    expect(now).toHaveLength(97);
+  it('2.6.0.0 的每一项功能（页面文件 + 权限点 + 固定业务线）现在都有一模一样的一项，也没有多出来的', () => {
+    // 2.6.3.0 起没有经典版控制台，「控制台版本」那一页整个拿掉了
+    const kept = FUNCS_260.filter(
+      (f) => !f.startsWith('views/admin/sys/console-ui |'),
+    ).map((f) => noFeature(f));
+    expect(now).toEqual(kept.toSorted());
+    expect(now).toHaveLength(96);
   });
 
-  it('商业版才有的页面还是那些（社区版里照旧不出现）', () => {
-    const commercial = shown
-      .filter((p) => p.edition || p.tabs?.every((t) => t.edition))
-      .map((p) => p.title);
-    expect(commercial).toEqual([
-      '实名认证',
-      '会员等级',
-      '代理商管理',
-      '开放供货 API',
-      '访问密钥',
-      '客户健康',
-      '渠道码',
-      '开票管理',
-      '电子合同',
-      '经营报表',
-      '资源洞察',
-      '返佣结算',
-      '过户记录',
-      '数据迁移',
-      '风控管理',
-      '平台只读 API',
-      'API 日志',
-      '控制台版本',
+  it('2.6.3.0 起只有一个版本：菜单表上不再有「只在商业版」的标记，只剩站点能关的三个模块', () => {
+    const gated = pages.filter((p) => p.module).map((p) => [p.title, p.module]);
+    expect(gated).toEqual([
+      ['访问密钥', 'access_key'],
+      ['过户记录', 'instance_transfer'],
+      ['数据迁移', 'migration'],
     ]);
+    for (const p of pages) {
+      expect([p.path, 'edition' in p]).toEqual([p.path, false]);
+      for (const t of [...(p.tabs ?? []), ...(p.kinds ?? [])]) {
+        expect([p.path, t.key, 'edition' in t]).toEqual([p.path, t.key, false]);
+      }
+    }
     // 固定业务线的两组：后端没有这个模块时整组不显示
     expect(
       adminGroups.filter((g) => g.line).map((g) => [g.key, g.line]),

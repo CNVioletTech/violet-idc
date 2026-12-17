@@ -59,8 +59,8 @@ COPY web/homepage ./internal/webassets/homepage/
 # （开发机上的程序不该被自动替换掉，且 "dev" 跟任何语义化版本比较都没意义）——
 # 于是整个升级功能在生产上是哑的，而且没有任何报错。
 #
-# 授权公钥同理：商业版把签发方的公钥编进二进制，客户改不了。
-# 留空则退回读 APP_LICENSE_PUBLIC_KEY，适合自建/开源部署。
+# 授权公钥同理：官方构建把签发方的公钥编进二进制，客户改不了。
+# 留空则退回读 APP_LICENSE_PUBLIC_KEY，适合从源码自建的部署。
 #
 # RELEASE_PUBLIC_KEY 是**另一把钥匙**：升级包的发布签名公钥（pkg/selfupdate）。
 # 不注入的话，非 local 构建会直接拒绝执行任何在线升级（fail-closed）——
@@ -70,14 +70,18 @@ ARG APP_VERSION=0.0.0
 ARG GIT_COMMIT=""
 ARG LICENSE_PUBLIC_KEY=""
 ARG RELEASE_PUBLIC_KEY=""
+# 编译标签。留空 = 开源核心（全部功能，不含收费插件）；官方自己的源码部署要带收费插件时给 paidplugins
+#（.env 里 BUILD_TAGS=paidplugins）。2.6.3.0 起不带标签编出来的程序里没有微信支付等收费插件，
+# 以前不带标签就是「什么都带」的商业版，别按老习惯留空。开源仓库里没有收费插件的源码，给了这个标签也编不出它们。
+ARG BUILD_TAGS=""
 RUN LD="-s -w \
   -X Printf/backend_template/internal/buildinfo.Version=${APP_VERSION} \
   -X Printf/backend_template/internal/buildinfo.Commit=${GIT_COMMIT} \
   -X Printf/backend_template/pkg/license.BuiltinPublicKey=${LICENSE_PUBLIC_KEY} \
   -X Printf/backend_template/pkg/selfupdate.ReleasePublicKey=${RELEASE_PUBLIC_KEY}" \
- && go build -ldflags "$LD" -o /out/server . \
- && go build -ldflags "-s -w" -o /out/migrate ./tools/migrate \
- && go build -ldflags "-s -w" -o /out/seed ./tools/seed \
+ && go build -tags "${BUILD_TAGS}" -ldflags "$LD" -o /out/server . \
+ && go build -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /out/migrate ./tools/migrate \
+ && go build -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /out/seed ./tools/seed \
  && /out/server --version
 
 FROM alpine:3.20

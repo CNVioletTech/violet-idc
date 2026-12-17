@@ -13,7 +13,7 @@ import type { Region } from '#/api/admin-delivery';
  * 改保留天数、关续费会动到已有实例（后端 971cc1aa，对接说明 1.3 / 1.4 / 第 6 节）：后端在保存之后算出影响面
  * 随响应返回（只提示、不拦），页面把它弹给管理员看，有实例会被终止时用醒目的样式；编辑弹窗里取消勾选
  * 「续费」、把保留天数改短，保存前先二次确认（那时还不知道台数，用通用的提醒）。
- * 版本：「仅会员」「仅代理商」只在商业版（admin/route-edition.ts）。
+ * 「仅会员」「仅代理商」有没有看后端回的 capabilities（admin/route-edition.ts）。
  */
 import type { AdminLine } from '#/api/admin-platform';
 import type {
@@ -458,7 +458,7 @@ const form = reactive({
   zone_id: 0 as number | undefined,
 });
 
-/** 编辑时能选的可见范围：这一版有的，加上这条线路现在存的（社区版库里留着的 1 / 2 也要显示出来） */
+/** 编辑时能选的可见范围：后端说有的，加上这条线路现在存的（后端说没有、库里留着的 1 / 2 也要显示出来） */
 const visOptions = computed(() => {
   const list = visibilityOptions(caps.value);
   if (editing.value && !list.includes(editing.value.visibility))

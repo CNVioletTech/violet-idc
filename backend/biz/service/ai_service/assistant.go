@@ -161,6 +161,10 @@ func Suggest(ctx context.Context, title, content string) *Suggestion {
 	client, provider := activeClient(ctx)
 	if client == nil {
 		s.Unavailable = "未启用任何 AI 模型或未配置 API Key"
+		if aiSuspended() {
+			// AI 是收费插件：开着但授权不可用时说清原因，别让人以为是 Key 配错了
+			s.Unavailable = "AI 插件的授权不可用，已停用（授权恢复后自动恢复，见「系统管理 → 系统授权」）"
+		}
 		return s
 	}
 	s.Provider = provider
@@ -275,4 +279,17 @@ func parseSuggestion(text string) (category string, priority int, reply string) 
 		reply = strings.TrimSpace(text)
 	}
 	return category, priority, reply
+}
+
+// aiSuspended 有没有开着、但因为授权不可用而停用的 AI 插件（AI 插件名都以 ai_ 开头）。
+func aiSuspended() bool {
+	if globals.PluginManager == nil {
+		return false
+	}
+	for _, p := range globals.PluginManager.SuspendedPlugins() {
+		if strings.HasPrefix(p.Name, "ai_") {
+			return true
+		}
+	}
+	return false
 }
