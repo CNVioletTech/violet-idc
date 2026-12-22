@@ -46,7 +46,7 @@ import { iconUrl } from '#/console/lines';
  *  - 自建线：管理员新建（如「高防」「托管」），选一种页面样式（云主机 / 物理机 / 通用），可以删；
  *  - 系统自带的固定线：域名、企业邮箱（不能删，可以隐藏）。
  * 每个开通渠道归到一条线：不指定就按对接模块自动归，指定了就按指定的。
- * 每条线能改名称、图标、排序、是否显示。接口约定见 reports/ndy-upstream-2026-12-01/API.md 第 2 节。
+ * 每条线能改名称、图标、排序、是否显示。接口见 api/admin-platform.ts。
  */
 defineOptions({ name: 'AdminProductLines' });
 

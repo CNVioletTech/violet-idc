@@ -235,6 +235,17 @@ describe('2.6.0.0 的后台地址自动跳到新位置', () => {
     expect(open('/customer/list?tab=zzz')).toBe('/customer/tenants');
   });
 
+  it('页签参数碰巧是对象自带的名字（constructor、__proto__、toString）：当成不认识，不会跳不过去、主区空白（新增-2）', () => {
+    expect(open('/logs?tab=constructor')).toBe('/logs/email');
+    expect(open('/logs?tab=__proto__')).toBe('/logs/email');
+    expect(open('/customer/list?tab=toString&group_id=3')).toBe(
+      '/customer/tenants?group_id=3',
+    );
+    expect(open('/platform/runtime?tab=hasOwnProperty')).toBe(
+      '/platform/status',
+    );
+  });
+
   it('设置中心的地址没变，现在是设置总览（那一版页内的分组只在页面上滚动，地址上没有锚点、参数）', () => {
     expect(open('/sys/settings')).toBe('/sys/settings');
     const route = adminRoutes
@@ -328,5 +339,24 @@ describe('跳转规则本身（admin/nav-260.ts 的 movedRedirect）', () => {
       path: '/y/1',
       query: { tab: 'b' },
     });
+  });
+
+  it('只认页签对照表自己的键：constructor、__proto__ 这类对象自带的名字一律去第一个候选（新增-2）', () => {
+    const merged = movedRedirect({
+      tabs: { a: '/x/a', b: '/x/b' },
+      to: ['/x/a', '/x/b'],
+    });
+    for (const tab of [
+      'constructor',
+      '__proto__',
+      'toString',
+      'hasOwnProperty',
+      'valueOf',
+    ]) {
+      expect([tab, merged({ query: { k: '1', tab } })]).toEqual([
+        tab,
+        { hash: '', path: '/x/a', query: { k: '1' } },
+      ]);
+    }
   });
 });

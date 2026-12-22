@@ -90,6 +90,10 @@ var impliedAuthorities = map[string]string{
 // 由各功能的文件在 init 里登记（如 authority_points_finance.go）。
 var impliedAnyOf = map[string][]string{}
 
+// impliedAlsoNeeds 补授时除了上面的来源，角色还得**同时**有这里列的每一个老权限点（都要勾着），
+// 用来把可见范围卡在原来就有的范围内（如「实名记录-查看」还要「租户-查看」，见 authority_points_realname.go）。
+var impliedAlsoNeeds = map[string][]string{}
+
 func impliedSources(auth string) []string {
 	var out []string
 	if from, ok := impliedAuthorities[auth]; ok {
@@ -104,6 +108,11 @@ func grantImpliedAuthorities(ctx context.Context, db *pgxpool.Pool, added []stri
 		if len(from) == 0 {
 			continue
 		}
+		// 老权限点只认勾着的：角色快照里留着、但取消了勾选（checked=false）的不算有（鉴权也不认它，见 middleware.authoritiesOf）
+		needs := impliedAlsoNeeds[auth]
+		if needs == nil {
+			needs = []string{}
+		}
 		tag, err := db.Exec(ctx, `
 			UPDATE roles r SET menu = COALESCE(r.menu, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
 				'menuId', m.id, 'parentId', m.parent_id, 'title', m.title,
@@ -116,8 +125,12 @@ func grantImpliedAuthorities(ctx context.Context, db *pgxpool.Pool, added []stri
 			 WHERE m.authority = $1 AND m.deleted = false
 			   AND r.deleted = false AND r.code IS DISTINCT FROM 'super_admin'
 			   AND jsonb_typeof(r.menu) = 'array'
-			   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = ANY($2))
-			   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = $1)`, auth, from)
+			   AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e
+			                WHERE e->>'authority' = ANY($2) AND COALESCE(e->>'checked', 'true') <> 'false')
+			   AND NOT EXISTS (SELECT 1 FROM unnest($3::text[]) need
+			                    WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e
+			                                       WHERE e->>'authority' = need AND COALESCE(e->>'checked', 'true') <> 'false'))
+			   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.menu) e WHERE e->>'authority' = $1)`, auth, from, needs)
 		if err != nil {
 			hlog.Warnf("[RBAC] 把新权限点 %s 授给有 %s 的角色失败: %v", auth, from, err)
 			continue

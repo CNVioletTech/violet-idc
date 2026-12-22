@@ -254,7 +254,7 @@ func provisionNew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *ent
 
 // provisionInline 任务落库失败时的兜底：同步开通一次。成功即激活，失败保持待开通并告警。
 func provisionInline(ctx context.Context, si *entity.ServiceInstance, orderID int64) {
-	res, ptype, endpointID, skipped, err := provisionRemote(ctx, si, orderID)
+	res, ptype, endpointID, skipped, err := provisionRemote(ctx, si, orderID, nil)
 	switch {
 	case err != nil:
 		setHostProvision(ctx, si.Id, entity.ProvisionStatusFailed, err.Error())
@@ -279,30 +279,26 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 	if periods <= 0 {
 		periods = 1
 	}
-	// 续费前的状态决定要不要解封远端：到期(status=3)的实例已被
+	// 续费前后的状态决定要不要解封远端：到期(status=3)的实例已被
 	// billing_cycle_check 停机，只把 status 改回 1 而不通知远端，
-	// 用户付了续费的钱机器还停着。
-	wasExpired := false
-	var prevExpires time.Time
-	if before := siRepo.FindByID(ctx, siID); before != nil {
-		wasExpired = before.Status == repo.ServiceInstanceStatusExpired
-		prevExpires = time.Time(before.ExpiresAt)
-	}
-	if !siRepo.RenewServiceInstance(ctx, siID, string(item.BillingCycle), periods) {
-		return fmt.Errorf("renew service_instance %d failed", siID)
+	// 用户付了续费的钱机器还停着。按续费实际写进去的那一次判断（E3）：以前另读一次，
+	// 读完、续费写库之前到期处理刚好把它置成已过期并停机的，这里当成没过期、不解封。
+	out, err := siRepo.RenewServiceInstanceOutcome(ctx, siID, string(item.BillingCycle), periods)
+	if err != nil {
+		return fmt.Errorf("renew service_instance %d failed: %w", siID, err)
 	}
 	// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）。
 	// 注意先应用再取实例，让快照/事件带上生效后的规格。
 	ApplyPendingSpecs(ctx, siID)
 	if existing := siRepo.FindByID(ctx, siID); existing != nil {
 		// 上游同步一律走 SyncRemote：当场试一次，失败（含渠道用不了）落任务重试、告警
-		if wasExpired && existing.Status == repo.ServiceInstanceStatusActive {
+		if out.Resumed() {
 			SyncRemote(ctx, existing, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerRenew, OrderID: ord.Id})
 		}
 		// 转售上游（实现了 plugin.Renewer 的渠道）要把上游那一份也续上，
 		// 否则客户在这边续了费，上游到期照样停机；不需要续费同步的渠道直接算做完。
 		SyncRemote(ctx, existing, SyncRequest{Verb: VerbRenew, Trigger: TriggerRenew, OrderID: ord.Id,
-			BillingCycle: string(item.BillingCycle), Periods: int(periods), PrevExpires: prevExpires})
+			BillingCycle: string(item.BillingCycle), Periods: int(periods), PrevExpires: out.PrevExpires})
 		snapshotChange(ctx, existing, "renew", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
 		publishServiceEvent(ctx, existing, ord.Id, "renew")
 	}

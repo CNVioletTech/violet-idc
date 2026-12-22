@@ -51,6 +51,11 @@ func (s *OrderService) CancelOrder(ctx context.Context, c *app.RequestContext, r
 		return resp, code.OrderInvalidStatus
 	}
 
+	// 关掉名下待支付单之前先问网关（2.6.3.1 复核 P1-4）：客户其实付了的当场入账、不取消；暂时查不清的不让取消（60712）
+	if rc, stop := s.guardBeforeClose(ctx, c, current.Id, "取消"); stop {
+		return resp, rc
+	}
+
 	// 备注 (可选)
 	if reason := req.GetReason(); reason != "" {
 		_ = s.orderRepo.UpdateRemarks(ctx, current.Id, &reason, nil, nil)
@@ -103,7 +108,8 @@ func cancelOrderWithPayments(ctx context.Context, orderID int64) bool {
 		`UPDATE orders SET status = 2, cancelled_at = NOW(), updated_at = NOW()
 		 WHERE id = $1 AND status = 0
 		   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.related_type = 'order' AND p.related_id = orders.id
-		                     AND p.status = 1 AND COALESCE(p.payment_gateway, '') <> 'internal')`, orderID)
+		                     AND p.status = 1 AND COALESCE(p.payment_gateway, '') <> 'internal'
+		                     AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of'))`, orderID)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "cancelOrderWithPayments: cancel order %d failed: %v", orderID, err)
 		return false

@@ -36,13 +36,22 @@ func PayOrderByBalanceSystem(ctx context.Context, orderID int64, remark string) 
 	if !money.IsPositive(amountStr) {
 		return code.OrderAlreadyPaid
 	}
+	// 付成以后会关掉本单别的渠道的待支付单：先问它们的网关（2.6.3.1 A1，同 AdminPayOrderByBalance）
+	if rc, blocked := s.otherChannelBlocks(ctx, current.Id); blocked {
+		hlog.CtxWarnf(ctx, "PayOrderByBalanceSystem: order_no=%s 别的渠道的待支付单没问清 / 已付，不扣款 code=%d", current.OrderNo, rc)
+		return rc
+	}
 	paymentNo := fmt.Sprintf("PAY%d", time.Now().UnixNano())
-	if rc := s.payByBalance(ctx, balancePayment{
+	// 锁内还差的和这里读到的不一样（第二轮复核 P1-3）时不扣、回支付失败，下一次任务按新金额再来
+	if rc, changed := s.payByBalance(ctx, balancePayment{
 		orderID: current.Id, tenantID: current.TenantId, amount: amountStr,
 		paymentNo: paymentNo, payMethod: "balance",
 		couponID: int64(current.CouponId), discount: string(current.DiscountAmount),
 		remark: remark,
 	}); rc != code.OrderSuccess {
+		if changed {
+			hlog.CtxWarnf(ctx, "PayOrderByBalanceSystem: order_no=%s 锁内还差的和 %s 不一样，不扣", current.OrderNo, amountStr)
+		}
 		return rc
 	}
 	s.closeOtherPendingPayments(ctx, current.Id, paymentNo)

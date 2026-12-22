@@ -107,7 +107,8 @@ export default {
   "拿不到标准价的上游商品会在预览里标「失败」并写原因。": "Upstream products without a standard price are marked Failed in the preview with the reason.",
   "导入后状态": "Status after import",
   "建议先下架，看过价格再上架：预览只给默认配置的整机价，档位差价要到商品里才看得全；上游不标价的规格要到计价页手填；描述是上游原样的内容。下架和草稿客户都看不到。": "Unlisted is recommended; list products after reviewing the prices. The preview only shows the full-machine price of the default configuration, tier deltas can only be seen in full on the product; specs the upstream does not price must be filled in on the pricing page; the description is the upstream's original content. Customers cannot see unlisted or draft products.",
-  "选了直接上架：导完客户马上就能买。要手填价格的规格这时还没有价（等于白送），新建的分类也会马上出现在购买页。": "Listing directly: customers can buy as soon as the import finishes. Specs that need manual prices have no price yet (effectively free), and newly created categories appear on the shop page immediately.",
+  // 2.6.3.1 product-3：要手填价格的新商品先建为下架（文案定稿第五批 N5）
+  "选了直接上架：导入后客户马上就能买。有规格要手填价格的商品会先建为「下架」，填好价格再上架；新建的分类也会马上出现在购买页。": "Importing directly as \"On sale\": customers can buy as soon as the import finishes. Products with specs that need manual pricing are created as \"Unlisted\" first; enter their prices, then set them to \"On sale\". Newly created categories also appear on the shop page immediately.",
   "已导入的商品": "Already imported products",
   "这次勾的商品都没导入过。": "None of the selected products has been imported before.",
   "勾的商品里有 {v1} 个已经导入过（同一个上游站点的同一个上游商品不会再建第二个）：": "{v1} of the selected products are already imported (the same upstream product of the same upstream site is never created twice):",
@@ -124,6 +125,8 @@ export default {
   "按这次预览的结果导入：新建 {v1} 个商品，更新 {v2} 个。": "Import according to this preview: create {v1} products, update {v2}. ",
   "会新建 {v1} 个分类、{v2} 个资源类型。": "{v1} categories and {v2} resource types will be created. ",
   "新建的商品导入后是「{v1}」。": "Created products will be \"{v1}\" after import. ",
+  // 2.6.3.1 product-3（文案定稿第五批 N6；句末空格是拼接用的，和上下几句一样）
+  "新建的商品导入后是「上架」，但其中 {v1} 个需先填价格才能上架，会先建为「下架」。": "Newly created products will be \"On sale\" after import, but {v1} must be priced first and will be created as \"Unlisted\". ",
   "跳过 {v1} 个、不支持 {v2} 个、失败 {v3} 个，这些不会导。": "{v1} skipped, {v2} unsupported and {v3} failed products will not be imported. ",
   "写进去的价格就是这里看到的价格。": "The prices written are exactly the prices shown here.",
   "再看看": "Review again",
@@ -186,6 +189,10 @@ export default {
   "其中 {v1} 个商品有规格要导入后到计价页手填价格。": "{v1} of these products have specs whose prices must be set manually on the pricing page after import.",
   "其中 {v1} 个商品有规格要导入后到计价页手填价格（下面标红的），不填就等于白送。": "{v1} of these products have specs whose prices must be set manually on the pricing page after import (marked in red below); otherwise those options are effectively free.",
   "{v1} 个商品有规格要到计价页手填价格（下面标红的），不填就等于白送。": "{v1} products have specs whose prices must be set manually on the pricing page (marked in red below); otherwise those options are effectively free.",
+  // 2.6.3.1 product-3：设置是上架、但要先填价格的，后端先按下架建（held_offline）
+  "先下架（待填价）": "Unlisted until priced",
+  "{v1} 个商品需先填价格才能上架，已先建为「下架」。": "{v1} products need prices before they can be listed, so they were created unlisted.",
+  "新建的商品里有 {v1} 个已「上架」，客户现在就能买。": "{v1} of the new products are already listed; customers can buy them now.",
   // ---- 别的词表里也有的：照抄现在生效的译法，改要两边一起改 ----
   "月付": "Monthly",
   "季付": "Quarterly",

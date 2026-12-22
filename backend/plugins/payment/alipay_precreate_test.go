@@ -2,6 +2,7 @@ package payment
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -218,5 +219,24 @@ func TestAlipayPrecreate_ProductCode(t *testing.T) {
 		if got := bizOf(t, calls[len(calls)-1])["product_code"]; got != c.want {
 			t.Errorf("配置 %q：product_code=%v，应为 %s", c.cfg, got, c.want)
 		}
+	}
+}
+
+// 查单时支付宝回「交易不存在」（客户没打开过付款页 / 没扫码）：要能和别的查单失败分开——
+// 换渠道时它可以放心关，别的失败（网络、配置坏了）不让换（2.6.3.1 A1）。
+func TestAlipayQuery_TradeNotExist(t *testing.T) {
+	gw := newFakeAlipay(t)
+	usePluginConfig(t, "alipay", gw.pluginConfig(nil))
+	gw.on("alipay.trade.query", func(map[string]any, url.Values) map[string]any {
+		return map[string]any{"code": "40004", "msg": "Business Failed", "sub_code": "ACQ.TRADE_NOT_EXIST", "sub_msg": "交易不存在"}
+	})
+	if _, err := (alipayPlugin{}).Query(context.Background(), "PAY-NX-1"); !errors.Is(err, plugin.ErrTradeNotExist) {
+		t.Fatalf("交易不存在应认得出来（plugin.ErrTradeNotExist），得到 %v", err)
+	}
+	gw.on("alipay.trade.query", func(map[string]any, url.Values) map[string]any {
+		return map[string]any{"code": "40004", "msg": "Business Failed", "sub_code": "ACQ.SYSTEM_ERROR", "sub_msg": "系统错误"}
+	})
+	if _, err := (alipayPlugin{}).Query(context.Background(), "PAY-NX-2"); err == nil || errors.Is(err, plugin.ErrTradeNotExist) {
+		t.Fatalf("别的查单失败不能当成交易不存在，得到 %v", err)
 	}
 }

@@ -165,7 +165,7 @@
 
 | type | 字段 |
 |---|---|
-| `refund` | `refund_no` `payment_id` `order_id` `amount` `reason` `status` `remark` `gateway_refund_id` `approved_by` `approved_at` `completed_at` `created_at`；原支付单 `payment_no` `payment_method` `payment_type` `payment_amount` `payment_related_type` `payment_related_id`；`refund_method`（2.6.0.0 起，见下） |
+| `refund` | `refund_no` `payment_id` `order_id` `amount` `reason` `status` `remark` `gateway_refund_id` `approved_by` `approved_at` `completed_at` `created_at`；原支付单 `payment_no` `payment_method` `payment_type` `payment_amount` `payment_related_type` `payment_related_id`；`refund_method`（2.6.0.0 起，见下）；`initiated_by_admin` `initiated_by_admin_name` `initiated_by_me`（2.6.3.1 起，见下） |
 | `withdrawal` | `withdraw_no` `asset_account_id` `account_type` `account_name` `amount` `method` `account_holder` `account_no` `status` `remark` `approved_by` `approved_at` `review_note` `payout_ref` `created_at` |
 | `offline_payment` | `payment_no` `type`（`pay` 订单 / `recharge` 充值） `payment_method`（`offline` / `usdt`） `amount` `currency` `foreign_amount` `related_type` `related_id` `order_no` `status` `remark` `gateway_transaction_id` `voucher_url` `voucher_note`（客户上传的水单） `paid_at` `created_at` |
 | `fapiao` | `request_no` `invoice_id` `invoice_no` `fapiao_type`（1 电子普票，其余纸质） `amount` `title_snapshot`（抬头快照对象） `status` `reject_reason` `file_url` `express_company` `express_no` `remark` `issued_at` `created_at` |
@@ -176,6 +176,11 @@
 口径和退款列表的 `refund_method` 完全一样（第 4 节末尾）：申请时另存的那份，审批、驳回都不动它；这个字段上线前的老单，
 还没处理时从 `remark` 取，已经审批或驳回过的查不到、为空串，页面显示「—」。有了它，详情页不用再另外调原退款接口取退款方式。
 充值单的退款不管选了什么都原路退回（再往余额里加就是凭空生钱），`refund_method` 仍如实给客户当初选的。
+
+退款的 `initiated_by_admin` / `initiated_by_admin_name`（2.6.3.1 起）：管理员在后台「支付记录」里对多收的钱点「退回多收的钱」
+（`POST /api/v1/admin/payments/:id/duplicate-refund`）代客户发起的退款单，是发起的管理员 ID 和用户名；客户自己申请的是 `0` / `""`。
+`initiated_by_me`：发起人就是当前看详情的管理员时为 `true`（其余 `false`）。允许发起人自己审批（只有一个管理员的站也能退），
+前端可以据此在通过按钮旁提示「这张是你自己发起的」；发起和审批在操作日志里各有一条。
 
 ### 2.3 通过 `POST /api/v1/admin/approvals/:type/:id/approve`
 

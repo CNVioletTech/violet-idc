@@ -133,6 +133,20 @@ func manualPricesOf(fp *FollowPlan) []BatchManualPrice {
 	return out
 }
 
+// heldOfflineNote 选了导入后上架、但有规格要手填价格的商品，结果里给运营的那句话（预览和导入结果同一句）。
+func heldOfflineNote(mp []BatchManualPrice) string {
+	names := make([]string, 0, len(mp))
+	for _, m := range mp {
+		n := strings.TrimSpace(m.SpecName)
+		if n == "" {
+			n = m.SpecCode
+		}
+		names = append(names, n)
+	}
+	return fmt.Sprintf("已选「导入后上架」，但「%s」需先在计价页填价格（不填会按 0 元或低一档卖），这个商品先建为「下架」，请填好价格后再上架",
+		strings.Join(uniqueStrings(names), "、"))
+}
+
 // BatchUpdate 「更新价格和规格」时一个已导入的本地商品。
 type BatchUpdate struct {
 	ProductID  int64  `json:"product_id"`
@@ -171,7 +185,10 @@ type BatchPlanItem struct {
 	// 明细在 ManualPrices。和 Warnings 里「……需手填」那几句是同一件事，这里是给程序认的。
 	NeedsManualPrice bool               `json:"needs_manual_price"`
 	ManualPrices     []BatchManualPrice `json:"manual_prices,omitempty"`
-	Warnings         []string           `json:"warnings"`
+	// HeldOffline 设置是「导入后上架」，但这个商品要手填价格：导入时按下架建（预览里是「会按下架建」，导入结果里是「已按下架建」），
+	// 填好价格再上架（product-3）。原因在 Warnings 里有一句。
+	HeldOffline bool     `json:"held_offline,omitempty"`
+	Warnings    []string `json:"warnings"`
 	// 导入结果
 	ProductID      int64 `json:"product_id,omitempty"`
 	CategoryID     int64 `json:"category_id,omitempty"`
@@ -524,6 +541,9 @@ func (j *batchJob) snapshot() *BatchJob {
 	v.Summary = map[string]int{}
 	for _, it := range v.Items {
 		v.Summary[it.Action]++
+		if it.HeldOffline {
+			v.Summary["held_offline"]++
+		}
 	}
 	if v.Type == "preview" {
 		for _, g := range v.Categories {
@@ -732,6 +752,11 @@ func previewBatchItem(ctx context.Context, plan *batchPlan, s batchSel) (BatchPl
 	it.Warnings = append(it.Warnings, fp.Warnings...)
 	it.ManualPrices = manualPricesOf(fp)
 	it.NeedsManualPrice = len(it.ManualPrices) > 0
+	if plan.status == 1 && it.NeedsManualPrice {
+		// 导入时会按下架建（见 batchImportRun.create）：预览里就说清楚，别等导完才发现没上架
+		it.HeldOffline = true
+		it.Warnings = append(it.Warnings, heldOfflineNote(it.ManualPrices))
+	}
 	if kp := plan.kinds[s.kind]; kp != nil && kp.Mismatch {
 		it.Warnings = append(it.Warnings, fmt.Sprintf("会进「%s」业务线（这个渠道没有归到「%s」的资源类型）", kp.LineName, kp.KindName))
 	}
@@ -969,7 +994,13 @@ func (r *batchImportRun) create(ctx context.Context, out BatchPlanItem, up *plug
 		}
 	}
 	params := r.plan.params(sel)
-	req := &ImportUpstreamReq{Name: out.Name, CategoryID: catID, ResourceTypeID: rtID, Status: r.plan.status,
+	// 选了「导入后上架」、但有规格要手填价格的（预览里 needs_manual_price）：这几项导入后没有计价项，
+	// 上架就是按 0 元或低一档在卖。先按下架建，填好价格再上架（product-3）。
+	status, held := r.plan.status, false
+	if status == 1 && out.NeedsManualPrice {
+		status, held = 2, true
+	}
+	req := &ImportUpstreamReq{Name: out.Name, CategoryID: catID, ResourceTypeID: rtID, Status: status,
 		ProvisionParams: params, Markup: r.plan.markup.Map()}
 	res, err := Get().importFollow(ctx, req, r.plan.markup, r.plan.src.src, mapToAny(params), up)
 	if err != nil {
@@ -978,6 +1009,10 @@ func (r *batchImportRun) create(ctx context.Context, out BatchPlanItem, up *plug
 	out.Action, out.Reason = "created", ""
 	out.ProductID, out.CategoryID, out.ResourceTypeID, out.Rules = res.ID, catID, rtID, res.Rules
 	out.Specs = res.Specs
+	out.HeldOffline = held
+	if held {
+		out.Warnings = append(out.Warnings, heldOfflineNote(out.ManualPrices))
+	}
 	out.Warnings = uniqueStrings(append(out.Warnings, res.Warnings...))
 	info := map[string]any{"plugin": r.plan.src.Plugin, "endpoint_id": r.plan.src.EndpointID, "upstream_id": out.UpstreamID,
 		"group_id": out.GroupID, "group_name": out.GroupName, "type": out.Type, "batch": r.job.v.ID,

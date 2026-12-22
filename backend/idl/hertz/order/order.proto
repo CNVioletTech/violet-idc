@@ -206,6 +206,7 @@ message PayOrderResp {
   string qr_content = 9; // 二维码内容（pay_mode=qrcode 时必有；manual 渠道如 USDT 为收款地址）
   string pay_product = 10; // 实际用的支付产品：支付宝 page 电脑网站 / wap 手机网站 / precreate 当面付 / jsapi 支付宝内；微信 native / h5 / jsapi；其它渠道为空
   map<string, string> jsapi_params = 11; // pay_mode=jsapi 时调起收银台的参数（微信交给 getBrandWCPayRequest；支付宝是 tradeNO，交给 tradePay）
+  string pay_method = 12; // pay_status=paid 时真正付清这单的支付方式（换付款方式时查到上一笔已付，就是上一笔的渠道；余额付清为 balance）；其余情况为空
 }
 
 // ==================== 响应消息 ====================

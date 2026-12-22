@@ -8,6 +8,7 @@ import (
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/alert"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/suspendreason"
 
@@ -147,40 +148,97 @@ func restoreTenant(ctx context.Context, tenantID int64, queued bool) {
 	unsuspendResumed(ctx, resumed)
 }
 
-// restoreOverdueInstances 把命中条件的欠费实例恢复成 normal（欠费暂停的改回运行中），
+// restoreOverdueInstances 付清账单（租户名下没有待付 / 逾期账单）、按量扣上以后，把命中条件的欠费实例恢复成 normal，
 // 返回这次从「已暂停」改回「运行中」的实例。cond 里用别名 si、参数 $1。
-// 改回运行中的，给客户看的暂停原因（#100，extra.suspension）同一句清掉。
+//
+// 清欠费要和起因对上（R2c，见 repo/overdue_cause.go）：起因里有 renew（这台到期没续上）的不清，起因只留 renew，
+// 要续上才清；升级前标的欠费没记起因、预付费、到期日已经过了的，也按到期没续上处理（不清，起因记 renew）。
+// 以前一律清：到期没续上的机器客户付清别的账单就恢复运行了，到期日还在过去。
+//
+// 只解欠费暂停（R2a、R2j）：暂停标记是 overdue 的改回运行中、同一句清掉暂停标记（#100）；管理员（违规 / 风控）、
+// 流量、下游暂停照旧暂停（欠费照样清）；没有标记的老暂停（2.6.0.0 以前停的，可能是流量超额或管理员停的）不解封、
+// 发提醒人工核对。以前只要是已暂停就改回运行中，管理员暂停的机器同时欠了费，客户付清账单就把它解封了。
+//
+// 先按 id 排好序再锁（第四轮复核 P2①）：以前一句锁好几台、顺序不固定，同一租户几路恢复同时跑（客户连着付几张账单、
+// 计费任务自动扣账单）、或者撞上 06:00 欠费检查，会互相死锁，排在同一台后面等锁的续费单被数据库挑中回滚，就成了
+// 「付了钱没续上」。现在所有一句改好几台的（这里、欠费检查第 1～3 步、过期回收）都按 id 从小到大锁；万一还是撞上
+// 死锁 / 串行化失败，整句重做（retryTxConflict）。
 func restoreOverdueInstances(ctx context.Context, cond string, arg any) ([]int64, error) {
-	rows, err := globals.DB.Pool.Query(ctx, `
-		WITH prev AS (
-		    SELECT si.id, si.status FROM service_instances si
-		     WHERE `+cond+` AND si.deleted_at IS NULL
-		       AND si.billing_status IN ('overdue', 'grace_period')
-		     FOR UPDATE)
-		UPDATE service_instances s
-		SET billing_status = 'normal',
-		    status = CASE WHEN s.status = 2 THEN 1 ELSE s.status END,
-		    suspended_at = NULL,
-		    extra = COALESCE(s.extra, '{}'::jsonb) - CASE WHEN s.status = 2 THEN ARRAY['overdue_since', $2::text]
-		                                                  ELSE ARRAY['overdue_since'] END,
-		    updated_at = NOW()
-		FROM prev WHERE s.id = prev.id
-		RETURNING s.id, prev.status`, arg, suspendreason.ExtraKey)
+	var resumed, legacy []int64
+	err := retryTxConflict(ctx, "恢复欠费实例", func() error {
+		var err error
+		resumed, legacy, err = restoreOverdueOnce(ctx, cond, arg)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
+	for _, id := range legacy {
+		alert.Moneyf(ctx, alert.ScenarioRenewOverdueKept,
+			"实例 %d 账单已结清，欠费已清除，但因没有暂停原因记录（2.6.0.0 以前暂停的，可能是流量超额或管理员暂停的），"+
+				"没有自动恢复运行。请人工核对，确认可以恢复的，在后台点击「恢复」", id)
+	}
+	return resumed, nil
+}
+
+// restoreOverdueOnce restoreOverdueInstances 的那一句（单句自动提交，出错整句回滚，可以原样重做）。
+func restoreOverdueOnce(ctx context.Context, cond string, arg any) (resumed, legacy []int64, err error) {
+	rows, err := globals.DB.Pool.Query(ctx, `
+		WITH prev AS MATERIALIZED (
+		    SELECT si.id, si.status,
+		           (COALESCE((si.extra->'`+repo.OverdueCausesKey+`') ? '`+repo.OverdueCauseRenew+`', false)
+		            OR (si.extra->'`+repo.OverdueCausesKey+`' IS NULL AND si.billing_type = 'prepaid'
+		                AND si.expires_at IS NOT NULL AND si.expires_at <= NOW())) AS keep,
+		           COALESCE(si.extra->$2::text->>'code', '') AS code
+		      FROM service_instances si
+		     WHERE `+cond+` AND si.deleted_at IS NULL
+		       AND si.billing_status IN ('overdue', 'grace_period')
+		     ORDER BY si.id
+		     FOR UPDATE),
+		act AS (
+		    SELECT id, status, keep, code, (NOT keep AND status = 2 AND code = $3::text) AS resume FROM prev)
+		UPDATE service_instances s
+		SET billing_status = CASE WHEN act.keep THEN s.billing_status ELSE 'normal' END,
+		    status = CASE WHEN act.resume THEN 1 ELSE s.status END,
+		    suspended_at = CASE WHEN act.resume THEN NULL ELSE s.suspended_at END,
+		    extra = CASE WHEN act.keep
+		                 THEN jsonb_set(COALESCE(s.extra, '{}'::jsonb), '{`+repo.OverdueCausesKey+`}', '{"`+repo.OverdueCauseRenew+`": true}'::jsonb)
+		                 WHEN act.resume
+		                 THEN COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+repo.OverdueCausesKey+`', '`+repo.OverdueRetainFromKey+`', $2::text]
+		                 ELSE COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+repo.OverdueCausesKey+`', '`+repo.OverdueRetainFromKey+`'] END,
+		    updated_at = NOW()
+		FROM act WHERE s.id = act.id
+		RETURNING s.id, act.status, act.keep, act.resume, act.code`, arg, suspendreason.ExtraKey, suspendreason.CodeOverdue)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer rows.Close()
-	var resumed []int64
 	for rows.Next() {
 		var (
-			id   int64
-			prev int16
+			id           int64
+			prev         int16
+			keep, resume bool
+			code         string
 		)
-		if rows.Scan(&id, &prev) == nil && prev == 2 {
+		if rows.Scan(&id, &prev, &keep, &resume, &code) != nil {
+			continue
+		}
+		switch {
+		case keep:
+			hlog.CtxInfof(ctx, "billing engine: si=%d 账单已结清，但欠费是该实例到期未续费引起的，续费后才恢复，这次不清", id)
+		case resume:
 			resumed = append(resumed, id)
+		case prev == 2 && code == "":
+			legacy = append(legacy, id)
+		case prev == 2:
+			hlog.CtxInfof(ctx, "billing engine: si=%d 欠费已清，暂停原因是「%s」不是欠费，照旧暂停", id, code)
 		}
 	}
-	return resumed, rows.Err()
+	if err := rows.Err(); err != nil {
+		// 读到一半出错（死锁也可能这时才报）：整句已回滚，前面读到的都不算
+		return nil, nil, err
+	}
+	return resumed, legacy, nil
 }
 
 // enqueueUnsuspendResumed 同 unsuspendResumed，但只排队（任务马上在后台执行一次，失败照样重试、告警）。

@@ -175,20 +175,21 @@ func splitRef(ref plugin.ResourceRef) (node, vmid string, err error) {
 	return parts[0], parts[1], nil
 }
 
-// findByName 按 VM 名在集群资源里反查（幂等去重）。
-func (p *proxmoxPlugin) findByName(ctx context.Context, name string) (node, vmid string, found bool) {
+// findByName 按 VM 名在集群资源里反查（幂等去重），连同运行状态（running / stopped，集群资源里没给是空串）。
+// 读列表出错返回 err（2.6.3.1 R2h）：不能当成「没有」——上一次可能已经克隆出来了，调用方接着克隆就是第二台。
+func (p *proxmoxPlugin) findByName(ctx context.Context, name string) (node, vmid, status string, found bool, err error) {
 	data, err := p.pveDo(ctx, http.MethodGet, "cluster/resources?type=vm", nil)
 	if err != nil {
-		return "", "", false
+		return "", "", "", false, err
 	}
 	var list []map[string]any
 	_ = sonic.Unmarshal(data, &list)
 	for _, it := range list {
 		if anyToStr(it["name"]) == name && anyToStr(it["template"]) != "1" {
-			return anyToStr(it["node"]), anyToStr(it["vmid"]), true
+			return anyToStr(it["node"]), anyToStr(it["vmid"]), anyToStr(it["status"]), true, nil
 		}
 	}
-	return "", "", false
+	return "", "", "", false, nil
 }
 
 // pveVM 集群资源里的一台虚拟机。
@@ -273,15 +274,14 @@ func (p *proxmoxPlugin) Provision(ctx context.Context, req plugin.ProvisionReque
 		return nil, fmt.Errorf("proxmox provision: 规格缺 CPU/内存 (cpu=%d mem=%d)", cpu, memGB)
 	}
 
-	// 幂等：同名 VM 已存在（上次开到一半 / 事件重放）直接复用。
-	// 复用时也确保开机——上次可能停在 clone 完成但未 start，直接返回会让实例显示运行中却是关机的。
-	if n, id, ok := p.findByName(ctx, req.InstanceNo); ok {
-		_, _ = p.pveDo(ctx, http.MethodPost, "nodes/"+url.PathEscape(n)+"/qemu/"+id+"/status/start", url.Values{})
-		return &plugin.ProvisionResult{
-			ExternalID: n + "/" + id,
-			AccessInfo: map[string]any{"node": n, "vmid": id, "reused": true},
-			Status:     "provisioning",
-		}, nil
+	// 幂等：同名 VM 已存在（上一次克隆出来了、后面没做完或结果没写回）接着用，不再克隆一台，见 resumeProvision。
+	// 查不了（列表读失败）就先报错，等下一次重试再查，不接着克隆（平台按「能安全重试」自动重试 PVE 的开通，R2h）。
+	n, id, status, ok, err := p.findByName(ctx, req.InstanceNo)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox provision: 按实例编号查重失败，暂不开通: %w", err)
+	}
+	if ok {
+		return p.resumeProvision(ctx, n, id, status, req)
 	}
 
 	// 1. 取集群空闲 vmid
@@ -342,8 +342,80 @@ func (p *proxmoxPlugin) Provision(ctx context.Context, req plugin.ProvisionReque
 	}, nil
 }
 
+// resumeProvision 开通重试找到了上一次克隆出来的同名虚拟机（2.6.3.1 R3-2）：接着把开通做完，不再克隆一台。
+//
+// 上一次可能克隆成功、后面按规格改配置或扩盘失败（网络抖动、PVE 忙），也可能克隆超过 waitTask 的 120 秒报了超时
+// （克隆还在 PVE 上跑，虚拟机锁着）。以前找到就只开机、返回成功：客户拿到模板规格、没有初始密码的机器；锁着的开机
+// 失败也被忽略。现在：
+//   - 还锁着（克隆、配置还没做完）：报错，不开机，等下次重试；
+//   - 关着机：按订单规格改配置、扩盘、设 cloud-init 初始密码（同 applySpecs，核数内存是绝对值、磁盘只扩不缩，
+//     重做一遍没有副作用），读回来核对对上了再开机，返回这次设的初始密码；改不成、核对不上都报错，不开机；
+//   - 已经开机：上一次开通多半已经做完、只是结果没拿回来（开机在改配置之后），初始密码拿不回来。不自动关机重做
+//     ——分不清它是不是已经交给客户在用了，转待人工。
+func (p *proxmoxPlugin) resumeProvision(ctx context.Context, node, vmid, status string, req plugin.ProvisionRequest) (*plugin.ProvisionResult, error) {
+	where := node + "/" + vmid
+	if !pveVMIDRe.MatchString(vmid) {
+		return nil, fmt.Errorf("proxmox provision: 集群资源里同名虚拟机的 vmid %q 不合法，暂不开通", vmid)
+	}
+	pn := url.PathEscape(node)
+	if status == "" {
+		// 集群资源里没给状态：单独查一次
+		data, err := p.pveDo(ctx, http.MethodGet, "nodes/"+pn+"/qemu/"+vmid+"/status/current", nil)
+		if err != nil {
+			return nil, fmt.Errorf("proxmox provision: 查上一次克隆的虚拟机 %s 的状态失败，暂不开机: %w", where, err)
+		}
+		var st struct {
+			Status string `json:"status"`
+		}
+		_ = sonic.Unmarshal(data, &st)
+		status = st.Status
+	}
+	if status != "stopped" {
+		return nil, fmt.Errorf("%w：PVE 上同名虚拟机 %s 已经是「%s」状态，上一次开通可能已经做完、只是结果没拿回来，"+
+			"平台拿不到它的初始密码，不自动重做。请到 PVE 核对规格，重置密码后在本地手动激活", plugin.ErrNeedsManual, where, status)
+	}
+	conf, err := p.vmConfig(ctx, pn, vmid)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox provision: 读上一次克隆的虚拟机 %s 的配置失败，暂不开机: %w", where, err)
+	}
+	if lock := anyToStr(conf["lock"]); lock != "" {
+		return nil, fmt.Errorf("proxmox provision: 上一次克隆的虚拟机 %s 还锁着（%s），克隆或配置还没做完，暂不开机，等下次重试", where, lock)
+	}
+	cipass, err := p.applySpecs(ctx, pn, vmid, req)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox provision: 上一次克隆的虚拟机 %s 按规格改配置失败，暂不开机: %w", where, err)
+	}
+	if err := p.checkSpecs(ctx, pn, vmid, req); err != nil {
+		return nil, fmt.Errorf("proxmox provision: 上一次克隆的虚拟机 %s 改完配置核对不上，暂不开机: %w", where, err)
+	}
+	if _, err := p.pveDo(ctx, http.MethodPost, "nodes/"+pn+"/qemu/"+vmid+"/status/start", url.Values{}); err != nil {
+		return nil, fmt.Errorf("proxmox start: %w", err)
+	}
+	return &plugin.ProvisionResult{
+		ExternalID: where,
+		AccessInfo: map[string]any{"node": node, "vmid": vmid, "ci_password": cipass, "reused": true},
+		Status:     "provisioning",
+	}, nil
+}
+
 // diskSizeRe 从 PVE 磁盘配置串里抽 size（如 "local-lvm:vm-105-disk-0,size=40G"）
 var diskSizeRe = regexp.MustCompile(`(?:^|,)size=(\d+)([MGT])`)
+
+// diskGBOf 磁盘配置串里的大小（GB）；读不出来是 0。
+func diskGBOf(conf string) int {
+	m := diskSizeRe.FindStringSubmatch(conf)
+	if len(m) != 3 {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	switch m[2] {
+	case "M":
+		return n / 1024
+	case "T":
+		return n * 1024
+	}
+	return n
+}
 
 // resizeDiskIfLarger 查当前系统盘大小，目标更大才扩容（PVE 不支持缩盘）。
 func (p *proxmoxPlugin) resizeDiskIfLarger(ctx context.Context, node, vmid string, targetGB int) error {
@@ -354,24 +426,17 @@ func (p *proxmoxPlugin) resizeDiskIfLarger(ctx context.Context, node, vmid strin
 	}
 	var confMap map[string]any
 	_ = sonic.Unmarshal(data, &confMap)
-	currentGB := 0
-	if m := diskSizeRe.FindStringSubmatch(anyToStr(confMap[device])); len(m) == 3 {
-		n, _ := strconv.Atoi(m[1])
-		switch m[2] {
-		case "M":
-			currentGB = n / 1024
-		case "G":
-			currentGB = n
-		case "T":
-			currentGB = n * 1024
-		}
-	}
+	currentGB := diskGBOf(anyToStr(confMap[device]))
 	if currentGB > 0 && targetGB <= currentGB {
 		return nil // 不缩容
 	}
-	_, err = p.pveDo(ctx, http.MethodPut, "nodes/"+node+"/qemu/"+vmid+"/resize",
+	data, err = p.pveDo(ctx, http.MethodPut, "nodes/"+node+"/qemu/"+vmid+"/resize",
 		url.Values{"disk": {device}, "size": {strconv.Itoa(targetGB) + "G"}})
 	if err != nil {
+		return fmt.Errorf("proxmox resize disk: %w", err)
+	}
+	// 新版 PVE 扩盘是异步任务（回 UPID）：等它做完，后面核对、开机才看得到新大小
+	if err := p.waitTaskFromData(ctx, node, data); err != nil {
 		return fmt.Errorf("proxmox resize disk: %w", err)
 	}
 	return nil
@@ -668,6 +733,14 @@ func (*proxmoxPlugin) WithConfig(cfg map[string]string) plugin.Plugin {
 }
 
 func init() { plugin.Register(&proxmoxPlugin{}) }
+
+// ProvisionRetrySafe 实现 plugin.RetrySafety（2.6.3.1 R2h）：开通先按实例编号找同名虚拟机，找不到才取新 vmid 克隆；
+// 找的那一步出错直接报错（不当成「没有」接着克隆）。上一次克隆到一半、结果没写回的，重试认得出来，接着按规格改配置、
+// 核对、开机（R3-2，见 resumeProvision），不会多建一台，也不会把模板规格、没有初始密码的机器当成开通成功。
+func (*proxmoxPlugin) ProvisionRetrySafe() bool { return true }
+
+// ChangePlanRetrySafe 实现 plugin.RetrySafety：变配把核数、内存、网卡限速设成绝对值，磁盘只在比现在大时才扩，再做一遍结果一样。
+func (*proxmoxPlugin) ChangePlanRetrySafe() bool { return true }
 
 // Power 实现 plugin.PowerOperator：终端用户电源自助操作。
 // stop 用 shutdown（ACPI 软关机，给系统落盘机会）；欠费停机走 Suspend（强制 stop）。

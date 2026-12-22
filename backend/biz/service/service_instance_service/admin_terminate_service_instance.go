@@ -34,8 +34,9 @@ func (s *ServiceInstanceService) AdminTerminateServiceInstance(ctx context.Conte
 	}
 
 	// 上游释放资源：成功复位主机行；失败（含渠道用不了）落退订任务重试约 24 小时，主机行标 terminate_failed，
-	// 用尽转待人工并告警；响应带 notice（见 SyncRemote）
-	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerAdmin, Reason: reason, Actor: adminTaskActor(c)})
+	// 用尽转待人工并告警；响应带 notice（见 SyncRemote）。
+	// 发给上游的原因是固定文案，管理员填的原因只留在本地（C8，见 upstreamTerminateReason）
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerAdmin, Reason: upstreamTerminateReason, Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
 }

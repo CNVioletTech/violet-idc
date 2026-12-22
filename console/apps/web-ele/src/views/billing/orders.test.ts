@@ -40,10 +40,26 @@ const get = vi.fn(async (url: string, config?: any) => {
   }
   return {};
 });
+const post = vi.fn(async (..._a: any[]): Promise<any> => ({}));
 vi.mock('#/api/request', () => ({
   apiURL: (p: string) => p,
-  requestClient: { get, post: vi.fn() },
+  requestClient: { get, post },
 }));
+/** 弹框、轻提示：看页面让它弹了什么 */
+const ui = vi.hoisted(() => ({
+  alert: vi.fn(async (..._a: any[]): Promise<any> => 'confirm'),
+  confirm: vi.fn(async (..._a: any[]): Promise<any> => 'confirm'),
+  info: vi.fn(),
+  success: vi.fn(),
+}));
+vi.mock('element-plus', async (orig) => {
+  const m: any = await orig();
+  return {
+    ...m,
+    ElMessage: { ...m.ElMessage, info: ui.info, success: ui.success },
+    ElMessageBox: { ...m.ElMessageBox, alert: ui.alert, confirm: ui.confirm },
+  };
+});
 
 const { default: OrdersPage } = await import('./orders.vue');
 
@@ -206,6 +222,90 @@ describe('订单管理：线下付款被驳回的订单写明原因', () => {
     await tick();
     expect(notes()).toHaveLength(1);
     expect(asked()).toEqual([]);
+    unmount();
+  });
+});
+
+describe('订单管理：取消订单时后端先去查付款（2.6.3.1 路 1 付款约定 1.5）', () => {
+  const PENDING = '上一笔付款还在确认中，请稍后再试，或继续用原来的方式付款';
+  const fail = (code: number, message: string, data?: unknown) =>
+    Object.assign(new Error(message), { code, data });
+  const cancelButton = () =>
+    [...document.body.querySelectorAll('button.sc-link')].find(
+      (b) => text(b) === '取消',
+    ) as HTMLButtonElement;
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    query = {};
+    list = [order(1, 0)];
+    details = {};
+    get.mockClear();
+    post.mockReset();
+    post.mockResolvedValue({});
+    for (const f of Object.values(ui)) f.mockClear();
+  });
+
+  it('请求带上 silentCodes：60712、110007 由页面自己提示，请求层不另弹红字', async () => {
+    const unmount = await mount();
+    cancelButton().click();
+    await tick();
+    expect(post).toHaveBeenCalledWith(
+      '/v1/orders/1/cancel',
+      {},
+      {
+        silentCodes: [60_712, 110_007],
+      },
+    );
+    expect(ui.success).toHaveBeenCalledWith('订单已取消');
+    unmount();
+  });
+
+  it('上一笔付款还在确认中（60712）：弹框用页面自己的话（定稿 W1，不用后端那句「…或继续用原来的方式付款」），只给「稍后再试」，订单不动、不刷新列表', async () => {
+    post.mockRejectedValue(
+      fail(60_712, PENDING, {
+        prev_pay_method: 'alipay',
+        prev_payment_no: 'PAY1',
+      }),
+    );
+    const unmount = await mount();
+    const before = get.mock.calls.length;
+    cancelButton().click();
+    await tick();
+    expect(ui.alert).toHaveBeenCalledTimes(1);
+    const [msg, , opts] = ui.alert.mock.calls[0]!;
+    expect(msg).toBe('这张订单的付款还在确认中，暂时不能取消，请稍后再试');
+    expect(msg).not.toContain('继续用原来的方式');
+    expect(opts).toMatchObject({
+      confirmButtonText: '稍后再试',
+      type: 'warning',
+    });
+    expect(ui.success).not.toHaveBeenCalled();
+    expect(get.mock.calls.length).toBe(before);
+    unmount();
+  });
+
+  it('其实已经付了（110007）：提示页面自己的话（定稿 W2，不用后端的「订单已支付」），刷新列表看到最新状态', async () => {
+    post.mockRejectedValue(fail(110_007, '订单已支付'));
+    const unmount = await mount();
+    const before = get.mock.calls.length;
+    list = [order(1, 1)];
+    cancelButton().click();
+    await tick();
+    expect(ui.info).toHaveBeenCalledWith('这张订单已经付过了，没有取消');
+    expect(ui.success).not.toHaveBeenCalled();
+    expect(get.mock.calls.length).toBe(before + 1);
+    expect(cancelButton()).toBeUndefined();
+    unmount();
+  });
+
+  it('别的失败：请求层已经提示了，页面不再弹', async () => {
+    post.mockRejectedValue(fail(60_799, '取消失败'));
+    const unmount = await mount();
+    cancelButton().click();
+    await tick();
+    expect(ui.alert).not.toHaveBeenCalled();
+    expect(ui.info).not.toHaveBeenCalled();
     unmount();
   });
 });

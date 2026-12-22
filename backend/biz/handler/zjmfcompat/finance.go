@@ -68,6 +68,7 @@ func finOK(c *app.RequestContext, extra map[string]any) {
 	for k, v := range extra {
 		body[k] = v
 	}
+	dropServiceBody(c)
 	c.JSON(200, body)
 }
 
@@ -76,6 +77,7 @@ func finStatus(c *app.RequestContext, status int, msg string, extra map[string]a
 	for k, v := range extra {
 		body[k] = v
 	}
+	dropServiceBody(c)
 	c.JSON(200, body)
 }
 

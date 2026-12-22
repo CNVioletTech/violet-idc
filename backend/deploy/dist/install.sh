@@ -210,7 +210,7 @@ HTTP_PORT_V="$(grep -E '^HTTP_PORT=' .env | tail -1 | cut -d= -f2- | tr -d '"\r 
 if [ -n "$DOMAIN_V" ] && [ -n "$EMAIL_V" ]; then
   LIVE="$SMART_ROOT/data/letsencrypt/live/$DOMAIN_V"
   if [ -s "$LIVE/fullchain.pem" ]; then
-    say "证书已存在（$DOMAIN_V），续期由 certbot 容器负责"
+    say "证书已存在（${DOMAIN_V}），续期由 certbot 容器负责"
   else
     say "首次签发证书 $DOMAIN_V"
     if docker run --rm \

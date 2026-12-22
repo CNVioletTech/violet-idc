@@ -85,9 +85,12 @@ assert not seen(nonce); remember(nonce, ttl=600)
   ```
 
   `external_id` 回写本地实例,后续所有动词都会带上;`access_info` 存入实例
-  extra 供客户查看。
+  extra,客户只看得到规范键(`main_ip`、`password` 等)和它们的别名(`ip`、`panel` 等),
+  其它键只在平台后台看。
 
-- `/status` 的 `data`:`{"status": "running", "metrics": {...}}`
+- `/status` 的 `data`:`{"status": "running", "metrics": {...}}`。`metrics` 给客户看的只有
+  用量和状态类的键(`cpu_usage`、`memory_usage`、`memory_total`、`uptime`、`mem_used`、`mem_total`、
+  `disk_read`、`disk_write`、`net_in`、`net_out`、`power_status` 等),其它键只在平台后台看。
 - 其余动词 `data` 可为空。
 
 ### 传输层约束
@@ -105,6 +108,12 @@ assert not seen(nonce); remember(nonce, ttl=600)
 所有动词都可能重试。`/provision` 必须用 `instance_no` 判重——重复调用返回
 已有资源而不是再建一台;`/suspend`、`/terminate` 等对已处于目标状态的资源
 应直接返回成功。
+
+**开通必须按 `instance_no` 判重,否则重试会重复建机。** 从 2.6.3.1 起,平台按这条契约把
+HTTP 驱动(含开通类外部插件)的开通、变配当成「能安全重试」:请求发出去以后没拿到结果
+(超时、回包出错、平台中途重启),会自动重试,不先转人工核对。没做判重的实现(比如转售型
+实现收到请求就去自己的上游再下一单),每重试一次就多建一台、多扣一次钱。`/change-plan`
+同理:按 `specs` 设成绝对值,重复调用结果一样,不能每次叠加、每次都去上游下升配单。
 
 ## 失败语义
 

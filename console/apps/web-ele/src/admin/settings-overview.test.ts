@@ -6,6 +6,10 @@ import type {
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  DEDICATED_CONFIG_PAGES,
+  dedicatedConfigPage,
+} from './config-dedicated';
 import { adminGroups } from './menu';
 import {
   buildOverview,
@@ -60,6 +64,21 @@ const SYS_260 = [
   'notify.retention_days',
   'operation_audit.retention_days',
 ];
+
+/**
+ * 系统配置表里有专门页面的键（新增-4）：去专门页面改，不去「系统配置」的原始值编辑框。
+ * 记账本位币在系统配置里直接改不折算（动钱）；别的几项专门页面会校验取值。
+ * 后端通用的系统配置接口也拒改这些键（回 10023），清单照后端的接口约定抄。
+ */
+const DEDICATED: Record<string, string> = {
+  'admin.entry_code': '/sys/admin-entry',
+  'currency.base': '/finance/currency',
+  'exchange_rate.auto_daily': '/finance/currency',
+  'referral.enabled': '/analytics/referral',
+  'referral.rate': '/analytics/referral',
+  'referral.settle_delay_days': '/analytics/referral',
+  'update.channel': '/sys/update',
+};
 
 /** 2.6.0.0 设置中心里只给链接的那些页面（插件、发送设置、模板、税率……） */
 const LINKS_260 = [
@@ -165,6 +184,34 @@ const data: OverviewData = {
     },
     { key: 'x.brand_new', value: 'v' },
     { key: 'admin.entry_code', title: '后台入口码', value: 's3cret-entry' },
+    // 有专门页面的键（这几行是各自的页面写进系统配置表的）
+    {
+      config_group: 'finance',
+      description: '所有余额、账单按它计',
+      key: 'currency.base',
+      title: '记账本位币',
+      value: 'CNY',
+    },
+    { key: 'exchange_rate.auto_daily', title: '汇率自动同步', value: '1' },
+    {
+      config_group: 'referral',
+      key: 'referral.enabled',
+      title: '推广返佣',
+      value: 'false',
+    },
+    {
+      config_group: 'referral',
+      key: 'referral.rate',
+      title: '推广返佣',
+      value: '0.0525',
+    },
+    {
+      config_group: 'referral',
+      key: 'referral.settle_delay_days',
+      title: '推广返佣',
+      value: '7',
+    },
+    { key: 'update.channel', title: '更新通道', value: 'beta' },
     { key: 'console.ui', title: '控制台版本', value: 'new' },
   ],
   zones: [
@@ -515,6 +562,7 @@ describe('设置总览：按模块开关、按权限', () => {
       'auth',
       'sys',
       'finance',
+      'analytics',
       'notify',
       'platform',
       'delivery',
@@ -554,5 +602,116 @@ describe('设置总览：搜索', () => {
     expect(searchOverview(groups, '   ', textOf)).toBe(groups);
     const only = searchOverview(groups, '税率', textOf);
     expect(only.map((g) => g.key)).toEqual(['finance']);
+  });
+});
+
+describe('有专门页面的系统配置键：去专门页面改，不指到「系统配置」的原始值编辑框（新增-4）', () => {
+  const groupOf = (key: string) =>
+    buildOverview(data, ALL).find((g) => g.rows.some((r) => r.key === key))!
+      .key;
+
+  it('每一个都去它自己的页面，不带 ?key=（那几页没有按键定位），也不在「系统配置」那一组里', () => {
+    for (const [key, page] of Object.entries(DEDICATED)) {
+      const rows = byKey(key);
+      expect([key, rows.length]).toEqual([key, 1]);
+      expect([key, rows[0]!.page, rows[0]!.query]).toEqual([
+        key,
+        page,
+        undefined,
+      ]);
+      expect([key, groupOf(key) === 'sys']).toEqual([key, false]);
+    }
+    const sys = buildOverview(data, ALL).find((g) => g.key === 'sys')!;
+    expect(
+      sys.rows.filter((r) => r.key && DEDICATED[r.key]).map((r) => r.key),
+    ).toEqual([]);
+  });
+
+  it('记账本位币：在「交易与账务」里，去「币种与汇率」，说清在系统配置里直接改值不折算；汇率自动同步显示开关', () => {
+    const base = byKey('currency.base')[0]!;
+    expect(groupOf('currency.base')).toBe('finance');
+    expect(base).toMatchObject({
+      label: '记账本位币',
+      value: { kind: 'text', text: 'CNY' },
+    });
+    expect(base.sub).toContain('更换本位币');
+    expect(base.sub).toContain('不会折算');
+    expect(byKey('exchange_rate.auto_daily')[0]).toMatchObject({
+      label: '汇率每日自动同步',
+      value: { kind: 'switch', on: true },
+    });
+  });
+
+  it('返佣三项：在「经营分析」里，去「返佣结算」；开关、比例按百分比、天数照页面上的样子显示', () => {
+    expect(groupOf('referral.rate')).toBe('analytics');
+    expect(byKey('referral.enabled')[0]!.value).toEqual({
+      kind: 'switch',
+      on: false,
+    });
+    expect(byKey('referral.rate')[0]!.value).toEqual({
+      kind: 'text',
+      text: '5.25',
+      unit: '%',
+    });
+    expect(byKey('referral.settle_delay_days')[0]!.value).toEqual({
+      kind: 'text',
+      text: '7',
+      unit: '天',
+    });
+    for (const key of [
+      'referral.enabled',
+      'referral.rate',
+      'referral.settle_delay_days',
+    ]) {
+      expect([key, byKey(key)[0]!.sub]).toEqual([
+        key,
+        '请在「返佣结算」页点「返佣配置」修改',
+      ]);
+    }
+  });
+
+  it('更新通道去「在线更新」，显示选项名；访问密钥上限后端没拦，照旧去「系统配置」', () => {
+    expect(byKey('update.channel')[0]!.value).toEqual({
+      kind: 'text',
+      text: '开发版',
+      translate: true,
+    });
+    expect(byKey('access_key.max_per_tenant')[0]).toMatchObject({
+      label: '客户访问密钥上限',
+      page: '/sys/configs',
+      query: { key: 'access_key.max_per_tenant' },
+    });
+  });
+
+  it('清单和 admin/config-dedicated.ts（照后端拒改的键抄的）一致：一个不多、一个不少', () => {
+    expect(DEDICATED_CONFIG_PAGES).toEqual(DEDICATED);
+    for (const key of Object.keys(DEDICATED)) {
+      expect([key, dedicatedConfigPage(key)]).toEqual([key, DEDICATED[key]]);
+    }
+    expect(dedicatedConfigPage(' currency.base ')).toBe('/finance/currency');
+    for (const key of ['billing.grace_days', 'constructor', '', undefined]) {
+      expect([key, dedicatedConfigPage(key)]).toEqual([key, undefined]);
+    }
+  });
+
+  it('没有「系统配置-查看」的：这几行也不列（值是从系统配置表里取的），专门页面的入口照旧在', () => {
+    const noSys = rowsOf({
+      can: (a) => a !== 'admin:config:list:get',
+      module: () => true,
+    });
+    for (const key of Object.keys(DEDICATED)) {
+      expect([key, noSys.some((r) => r.key === key)]).toEqual([key, false]);
+    }
+    expect(noSys.some((r) => r.page === '/finance/currency')).toBe(true);
+  });
+
+  it('库里的键名碰巧是对象自带的名字（constructor）：当普通的系统配置行，不当成有专门页面', () => {
+    const rows = rowsOf(ALL, {
+      sys: [{ key: 'constructor', title: '怪名字', value: 'x' }],
+    });
+    expect(rows.find((r) => r.key === 'constructor')).toMatchObject({
+      page: '/sys/configs',
+      query: { key: 'constructor' },
+    });
   });
 });

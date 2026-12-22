@@ -42,6 +42,7 @@ const DONE: Record<string, string[]> = {
     'views/shop/guest-configure.vue',
     'layouts/guest.vue',
     'console/pay-action.ts',
+    'console/pay-pending.ts',
     'console/offline-rejected.ts',
     'console/route-text.ts',
   ],

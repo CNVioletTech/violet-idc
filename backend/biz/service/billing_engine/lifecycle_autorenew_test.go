@@ -118,10 +118,15 @@ func TestAutoRenewSyncsUpstreamExactlyOnce(t *testing.T) {
 	inst := func(name string, status int16, billingStatus string) string {
 		t.Helper()
 		ext := "ext-" + name + "-" + sfx
+		// 欠费停机的：自动续费扣不上进的欠费（起因 renew），宽限期满被欠费暂停（带欠费暂停标记）
+		extra := `{}`
+		if status == 2 {
+			extra = `{"overdue_causes": {"renew": true}, "suspension": {"code": "overdue"}}`
+		}
 		id := one(`INSERT INTO service_instances (tenant_id, product_id, name, specs, status, billing_type, billing_cycle,
 		                   billing_status, current_price, auto_renew, expires_at, extra)
-			VALUES ($1, $2, $3, '{}'::jsonb, $4, 'prepaid', 'monthly', $5, 0, true, NOW() - INTERVAL '1 hour', '{}'::jsonb)
-			RETURNING id`, tenant, pid, name, status, billingStatus)
+			VALUES ($1, $2, $3, '{}'::jsonb, $4, 'prepaid', 'monthly', $5, 0, true, NOW() - INTERVAL '1 hour', $6::jsonb)
+			RETURNING id`, tenant, pid, name, status, billingStatus, extra)
 		if _, err := globals.DB.Pool.Exec(ctx, `INSERT INTO service_instance_hosts (service_instance_id, provisioner, endpoint_id, external_id, provision_status)
 			VALUES ($1, $2, 0, $3, 'active')`, id, renewFakeName, ext); err != nil {
 			t.Fatal(err)

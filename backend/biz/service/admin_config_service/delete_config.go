@@ -12,6 +12,9 @@ import (
 func (s *AdminConfigService) DeleteConfig(ctx context.Context, c *app.RequestContext, req *admin_config.DeleteConfigReq) (*admin_config.CommonResp, int) {
 	var resp admin_config.CommonResp
 
+	if rejectManagedKey(ctx, req.Key) {
+		return &resp, code.ConfigManagedElsewhere
+	}
 	ok := s.configRepo.Delete(ctx, req.Key)
 	if !ok {
 		hlog.CtxErrorf(ctx, "delete Config failed, key=%v", req.Key)

@@ -23,7 +23,7 @@ func TestMoneyfIncrementsCounter(t *testing.T) {
 func TestScenariosDistinct(t *testing.T) {
 	all := []string{ScenarioProvisionFailed, ScenarioGatewayOrderFailed, ScenarioCouponRedeemFailed,
 		ScenarioCommissionSettle, ScenarioRechargeCreditFail, ScenarioWithdrawPayoutFail,
-		ScenarioReferralIndexMissing, ScenarioCommissionReverseShort, ScenarioMQConnectionLost, ScenarioRemoteSyncFailed}
+		ScenarioReferralIndexMissing, ScenarioCommissionReverseShort, ScenarioMQConnectionLost, ScenarioRemoteSyncFailed, ScenarioDuplicatePayment}
 	seen := map[string]bool{}
 	for _, s := range all {
 		if strings.TrimSpace(s) == "" {

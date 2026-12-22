@@ -13,7 +13,7 @@ import { OFF_SALE_TEXT, useConfigure } from './use-configure';
 
 /**
  * 配置并购买一个商品（登录后控制台里的版式）。
- * 对应原型 reports/console-2026-11.prototype.html 的「选购页」：
+ * 对应 2026-11 控制台原型的「选购页」：
  * 左边分段选配，右边吸顶的配置概要，底部固定应付金额和两个按钮。
  *
  * 选配、组合规则联动、试算、加车和下单的逻辑都在 use-configure.ts，

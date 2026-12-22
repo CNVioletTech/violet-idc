@@ -45,6 +45,12 @@ const (
 // 跳过（没抢到锁）同样记一条：那是排查「为什么这次没跑」的关键证据。
 // 不记的话现象是日志里什么都没有，跟任务压根没触发分辨不出来。
 func runExclusiveTracked(ctx context.Context, name, trigger string, operatorID int64, fn func()) bool {
+	return runExclusiveTrackedSkippable(ctx, name, trigger, operatorID, func() string { fn(); return "" })
+}
+
+// runExclusiveTrackedSkippable 同 runExclusiveTracked；fn 回非空表示任务自己判断这次跳过了（回的是原因），
+// 执行记录记成跳过、写上原因（例如 order_timeout 碰上上一轮还没跑完）。
+func runExclusiveTrackedSkippable(ctx context.Context, name, trigger string, operatorID int64, fn func() string) bool {
 	started := time.Now()
 
 	if globals.DB == nil || globals.DB.Pool == nil {
@@ -93,7 +99,9 @@ func runExclusiveTracked(ctx context.Context, name, trigger string, operatorID i
 		recordJobRun(ctx, name, trigger, status, started, operatorID, msg)
 	}()
 
-	fn()
+	if reason := fn(); reason != "" {
+		status, msg = JobStatusSkipped, reason
+	}
 	return true
 }
 

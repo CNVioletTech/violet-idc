@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -191,6 +192,8 @@ func TestProxmoxProvision(t *testing.T) {
 	}
 }
 
+// 同名 VM 已存在且已开机（上一次开通多半已经做完、只是结果没拿回来）：不再克隆，也不关机重做，初始密码拿不回来，转待人工
+// （2.6.3.1 R3-2；关着机、克隆到一半的接着改配置再开机，见 provision_resume_test.go）。
 func TestProxmoxProvisionIdempotent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api2/json/cluster/resources" {
@@ -200,29 +203,18 @@ func TestProxmoxProvisionIdempotent(t *testing.T) {
 			_, _ = w.Write(raw)
 			return
 		}
-		if strings.HasSuffix(r.URL.Path, "/status/start") { // 复用时确保开机
-			_, _ = w.Write([]byte(`{"data":"UPID:pve2:start:1"}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "/tasks/") {
-			_, _ = w.Write([]byte(`{"data":{"status":"stopped","exitstatus":"OK"}}`))
-			return
-		}
-		t.Errorf("幂等分支不应再调 %s", r.URL.Path)
+		t.Errorf("已开机的同名 VM 不应再调 %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 	p := newTestProxmox(srv.URL)
-	res, err := p.Provision(context.Background(), plugin.ProvisionRequest{
+	_, err := p.Provision(context.Background(), plugin.ProvisionRequest{
 		InstanceNo: "SI-DUP-1",
 		Specs:      map[string]any{"cpu": 1, "memory_gb": 1},
 		Extra:      map[string]any{"node": "pve2", "template": "100"},
 	})
-	if err != nil {
-		t.Fatalf("Provision: %v", err)
-	}
-	if res.ExternalID != "pve2/205" || res.AccessInfo["reused"] != true {
-		t.Fatalf("应复用已有 VM: %+v", res)
+	if !errors.Is(err, plugin.ErrNeedsManual) || !strings.Contains(err.Error(), "pve2/205") {
+		t.Fatalf("已开机的同名 VM 应转待人工并写明是哪台，得到 %v", err)
 	}
 }
 

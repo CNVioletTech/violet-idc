@@ -26,5 +26,6 @@ func (s *PaymentService) AdminGetPayment(ctx context.Context, c *app.RequestCont
 	enrichPaymentInfo(info, p)
 	enrichPaymentIdentities(ctx, []*payment.PaymentInfo{info})
 	enrichPaymentOrderNos(ctx, []*payment.PaymentInfo{info})
+	enrichDuplicateRefundable(ctx, []*payment.PaymentInfo{info})
 	return info, code.PaymentModSuccess
 }

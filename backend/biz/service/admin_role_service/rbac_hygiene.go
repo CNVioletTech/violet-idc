@@ -98,11 +98,33 @@ func EnsureRBACHygiene(ctx context.Context, db *pgxpool.Pool) {
 		WHERE deleted = false AND COALESCE(authority, '') <> ''`); err != nil {
 		hlog.CtxWarnf(ctx, "[RBAC] 建权限点唯一索引失败: %v", err)
 	}
+}
 
-	// super_admin 按定义拥有全部权限（鉴权侧还会按 code 整体放行）。
-	// 上面刚软删过菜单，它的快照会残留已删行，顺手重建一次。
-	if _, err := db.Exec(ctx, `
-		UPDATE roles SET menu = (
+// EnsureRBACAtStartup 启动时 RBAC 的三步，顺序写死在这里（application.go 只调它一个）：
+// 先清理历史脏数据，再补新版本的权限点，最后重建超管快照（这时新点已经进库，一次启动就是全的）。
+//
+// 以前超管快照在清理里顺手重建、补点在后，升级后第一次启动快照少了新补的点，要重启第二次才全（2.6.3.1 120-3）。
+// 也不能简单把清理和补点对调：补点判「已有」时会把还没清理的老行算进去，清理再把那行删掉，同样要等下次启动。
+func EnsureRBACAtStartup(ctx context.Context, db *pgxpool.Pool) {
+	if db == nil {
+		return
+	}
+	EnsureRBACHygiene(ctx, db)
+	EnsureAuthorityPoints(ctx, db)
+	SyncSuperAdminSnapshot(ctx, db)
+}
+
+// SyncSuperAdminSnapshot 把 super_admin 角色的权限点快照（roles.menu）重建成库里全部存活的权限点。
+//
+// super_admin 按定义拥有全部权限（鉴权侧还会按 code 整体放行），快照只给「当前管理员信息」和角色管理页显示用。
+// 和现有快照逐项比（按 id 排好），有任何不同才写：删一个点又加一个点、改了标题，条数相等也会重建；
+// 已经一致时不写，每次启动零改动。
+func SyncSuperAdminSnapshot(ctx context.Context, db *pgxpool.Pool) {
+	if db == nil {
+		return
+	}
+	tag, err := db.Exec(ctx, `
+		WITH snap AS (
 			SELECT COALESCE(jsonb_agg(jsonb_build_object(
 				'menuId', m.id, 'parentId', m.parent_id, 'title', m.title,
 				'path', COALESCE(m.path, ''), 'component', COALESCE(m.component, ''),
@@ -110,12 +132,18 @@ func EnsureRBACHygiene(ctx context.Context, db *pgxpool.Pool) {
 				'authority', COALESCE(m.authority, ''), 'icon', COALESCE(m.icon, ''),
 				'hide', m.hide, 'deleted', m.deleted, 'tenantId', m.tenant_id,
 				'checked', true
-			)), '[]'::jsonb)
+			) ORDER BY m.id), '[]'::jsonb) AS menu
 			FROM menus m WHERE m.deleted = false
-		), updated_at = NOW()
-		WHERE code = 'super_admin' AND deleted = false
-		  AND jsonb_array_length(COALESCE(menu, '[]'::jsonb))
-		      <> (SELECT COUNT(*) FROM menus WHERE deleted = false)`); err != nil {
+		)
+		UPDATE roles r SET menu = snap.menu, updated_at = NOW()
+		  FROM snap
+		 WHERE r.code = 'super_admin' AND r.deleted = false
+		   AND r.menu IS DISTINCT FROM snap.menu`)
+	if err != nil {
 		hlog.CtxWarnf(ctx, "[RBAC] 重建 super_admin 权限快照失败: %v", err)
+		return
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		hlog.CtxInfof(ctx, "[RBAC] super_admin 权限快照已和存活权限点对齐（%d 个角色）", n)
 	}
 }

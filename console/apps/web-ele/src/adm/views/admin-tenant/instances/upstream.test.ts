@@ -4,7 +4,7 @@ import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 后台实例列表在 2.6.0.0 加的三样（第 3 路，接口约定 reports/v2.6.0.0/v26-instances/接口约定.md）：
+ * 后台实例列表在 2.6.0.0 加的三样（接口见后端 docs/delivery-frontend-api.md 第 4.9、4.10 节）：
  *  1. 「上游到期」列（需求 #10）：上游到期时间 + 小字「读取于 …」；后端说上游先到期（upstream_first）的时间标红，
  *     左边「到期时间」那一格下面出「上游先到期」标签并有提示（标签不放在「上游到期」列里：1920 宽的屏上那一列要横向滚动才看得全）；
  *     上游不限期的写「上游不限期」；没有上游的空着；工具栏能勾「只看上游先到期」（带 upstream_first=true 去查）。

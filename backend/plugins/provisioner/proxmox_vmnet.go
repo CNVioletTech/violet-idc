@@ -196,48 +196,108 @@ func (p *proxmoxPlugin) Reinstall(ctx context.Context, ref plugin.ResourceRef, i
 	}, nil
 }
 
-// applySpecs 把规格写到 VM 上（CPU/内存/网桥/cloud-init 密码 + 扩盘），返回新的初始密码。
-// Provision 与 Reinstall 共用，避免两边规格处理逐渐走偏。
-func (p *proxmoxPlugin) applySpecs(ctx context.Context, node, vmid string, req plugin.ProvisionRequest) (string, error) {
+// pveSpecs 开通 / 重装要写到 VM 上的规格。
+type pveSpecs struct {
+	cpu, memGB, diskGB int
+	bridge             string
+}
+
+// specsOf 规格优先取 req.Specs（规格模板），缺失时退回 req.Extra（商品开通参数）——
+// 与 Provision 一致：把配置写死在商品开通参数、不建规格模板的商品，重装也要能取到。
+func (p *proxmoxPlugin) specsOf(req plugin.ProvisionRequest) (pveSpecs, error) {
 	cfg := p.cfg()
-	// 规格优先取 req.Specs（规格模板），缺失时退回 req.Extra（商品开通参数）——
-	// 与 Provision 一致：把配置写死在商品开通参数、不建规格模板的商品，重装也要能取到。
-	cpu := specInt(req.Specs, orDefault(cfg["spec_cpu_key"], "cpu"))
-	if cpu <= 0 {
-		cpu = extraInt(req.Extra, orDefault(cfg["spec_cpu_key"], "cpu"))
+	s := pveSpecs{bridge: anyToStr(req.Extra["bridge"])}
+	s.cpu = specInt(req.Specs, orDefault(cfg["spec_cpu_key"], "cpu"))
+	if s.cpu <= 0 {
+		s.cpu = extraInt(req.Extra, orDefault(cfg["spec_cpu_key"], "cpu"))
 	}
-	memGB := specInt(req.Specs, orDefault(cfg["spec_mem_key"], "memory_gb"))
-	if memGB <= 0 {
-		memGB = extraInt(req.Extra, orDefault(cfg["spec_mem_key"], "memory_gb"))
+	s.memGB = specInt(req.Specs, orDefault(cfg["spec_mem_key"], "memory_gb"))
+	if s.memGB <= 0 {
+		s.memGB = extraInt(req.Extra, orDefault(cfg["spec_mem_key"], "memory_gb"))
 	}
-	diskGB := specInt(req.Specs, orDefault(cfg["spec_disk_key"], "disk_gb"))
-	if diskGB <= 0 {
-		diskGB = extraInt(req.Extra, orDefault(cfg["spec_disk_key"], "disk_gb"))
+	s.diskGB = specInt(req.Specs, orDefault(cfg["spec_disk_key"], "disk_gb"))
+	if s.diskGB <= 0 {
+		s.diskGB = extraInt(req.Extra, orDefault(cfg["spec_disk_key"], "disk_gb"))
 	}
-	if cpu <= 0 || memGB <= 0 {
-		return "", fmt.Errorf("proxmox: 规格缺 CPU/内存 (cpu=%d mem=%d)", cpu, memGB)
+	if s.cpu <= 0 || s.memGB <= 0 {
+		return s, fmt.Errorf("proxmox: 规格缺 CPU/内存 (cpu=%d mem=%d)", s.cpu, s.memGB)
+	}
+	return s, nil
+}
+
+// applySpecs 把规格写到 VM 上（CPU/内存/网桥/cloud-init 密码 + 扩盘），返回新的初始密码。
+// Provision 与 Reinstall 共用，避免两边规格处理逐渐走偏。改配置、扩盘回的是异步任务（UPID）的，等任务做完再返回。
+func (p *proxmoxPlugin) applySpecs(ctx context.Context, node, vmid string, req plugin.ProvisionRequest) (string, error) {
+	s, err := p.specsOf(req)
+	if err != nil {
+		return "", err
 	}
 	cipass, err := randPassword()
 	if err != nil {
 		return "", err
 	}
 	conf := url.Values{
-		"cores":      {strconv.Itoa(cpu)},
-		"memory":     {strconv.Itoa(memGB * 1024)},
+		"cores":      {strconv.Itoa(s.cpu)},
+		"memory":     {strconv.Itoa(s.memGB * 1024)},
 		"cipassword": {cipass},
 	}
-	if b := anyToStr(req.Extra["bridge"]); b != "" {
-		conf.Set("net0", "virtio,bridge="+b)
+	if s.bridge != "" {
+		conf.Set("net0", "virtio,bridge="+s.bridge)
 	}
-	if _, err := p.pveDo(ctx, http.MethodPost, "nodes/"+node+"/qemu/"+vmid+"/config", conf); err != nil {
+	data, err := p.pveDo(ctx, http.MethodPost, "nodes/"+node+"/qemu/"+vmid+"/config", conf)
+	if err != nil {
 		return "", fmt.Errorf("proxmox set config: %w", err)
 	}
-	if diskGB > 0 {
-		if err := p.resizeDiskIfLarger(ctx, node, vmid, diskGB); err != nil {
+	if err := p.waitTaskFromData(ctx, node, data); err != nil {
+		return "", fmt.Errorf("proxmox set config: %w", err)
+	}
+	if s.diskGB > 0 {
+		if err := p.resizeDiskIfLarger(ctx, node, vmid, s.diskGB); err != nil {
 			return "", err
 		}
 	}
 	return cipass, nil
+}
+
+// checkSpecs 改完配置以后读回来核对（2.6.3.1 R3-2）：没锁着、核数 / 内存是规格的值、系统盘不小于规格、网桥对、
+// 设了 cloud-init 初始密码。对不上的返回错误，写明哪几项。
+func (p *proxmoxPlugin) checkSpecs(ctx context.Context, node, vmid string, req plugin.ProvisionRequest) error {
+	s, err := p.specsOf(req)
+	if err != nil {
+		return err
+	}
+	conf, err := p.vmConfig(ctx, node, vmid)
+	if err != nil {
+		return err
+	}
+	var bad []string
+	if lock := anyToStr(conf["lock"]); lock != "" {
+		bad = append(bad, "还锁着（"+lock+"）")
+	}
+	if got := anyToStr(conf["cores"]); got != strconv.Itoa(s.cpu) {
+		bad = append(bad, fmt.Sprintf("核数是 %q，应为 %d", got, s.cpu))
+	}
+	// 新版 PVE 的内存可能写成 current=<MB>[,...]
+	mem, _, _ := strings.Cut(strings.TrimPrefix(anyToStr(conf["memory"]), "current="), ",")
+	if mem != strconv.Itoa(s.memGB*1024) {
+		bad = append(bad, fmt.Sprintf("内存是 %q MB，应为 %d MB", mem, s.memGB*1024))
+	}
+	if s.diskGB > 0 {
+		device := orDefault(p.cfg()["disk_device"], "scsi0")
+		if got := diskGBOf(anyToStr(conf[device])); got < s.diskGB {
+			bad = append(bad, fmt.Sprintf("系统盘 %d G，应不小于 %d G", got, s.diskGB))
+		}
+	}
+	if s.bridge != "" && !strings.Contains(","+anyToStr(conf["net0"])+",", ",bridge="+s.bridge+",") {
+		bad = append(bad, fmt.Sprintf("网卡 %q 不在网桥 %s 上", anyToStr(conf["net0"]), s.bridge))
+	}
+	if anyToStr(conf["cipassword"]) == "" {
+		bad = append(bad, "没有 cloud-init 初始密码")
+	}
+	if len(bad) > 0 {
+		return errors.New(strings.Join(bad, "；"))
+	}
+	return nil
 }
 
 // ==================== 光驱（plugin.ISOOperator） ====================

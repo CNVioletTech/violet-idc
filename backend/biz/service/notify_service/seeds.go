@@ -81,6 +81,9 @@ var seeds = []seedTpl{
 	{"insight.traffic", "优化建议：{title}", `<p>{detail}</p>`, ""},
 	{"health.high_risk", "客户流失预警：{count} 个高风险客户待跟进",
 		`<p>以下客户处于高流失风险，建议尽快跟进：</p><p>{detail}</p>`, ""},
+	{EventPayDuplicate, "收款待核对：支付单 {payment_no}（{amount}）",
+		`<p>支付单 <b>{payment_no}</b>（{pay_method}）的收款需要人工核对。</p>` +
+			`<p>{detail}</p><p>请到后台「支付记录」里按支付单号查这笔，核对支付渠道后台的到账后按提醒处理（一般是给客户退款）。</p>`, ""},
 }
 
 // EnsureDefaults 启动时补齐系统内置模板：只补缺失的行，已有的（含运营改过的）一律不动。

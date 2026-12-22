@@ -542,6 +542,25 @@ export function jobCounts(job: BatchJob) {
 
 /* ---------- 要手填价格 ---------- */
 
+/**
+ * 导入设置选了「上架」，但这个商品要先填价格：后端先按下架建（2.6.3.1 product-3，不填价就上架等于白送）。
+ * 只认 held_offline === true；老后端没有这个键，当 false。
+ */
+export const heldOffline = (item: Pick<BatchPlanItem, 'held_offline'>) =>
+  item.held_offline === true;
+
+/**
+ * 导入结果里先按下架建的有几个：认后端汇总里的 summary.held_offline（没有就是 0，不出这个键），
+ * 汇总里没有时按逐个商品的 held_offline 数（已经建好的才算）。
+ */
+export function heldOfflineCount(job: Pick<BatchJob, 'items' | 'summary'>) {
+  const n = Number(job.summary?.held_offline ?? 0);
+  if (Number.isFinite(n) && n > 0) return n;
+  return (job.items ?? []).filter(
+    (it) => it.action === 'created' && heldOffline(it),
+  ).length;
+}
+
 type ManualPriceSource = Pick<
   BatchPlanItem,
   'manual_prices' | 'needs_manual_price' | 'warnings'

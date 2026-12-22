@@ -60,7 +60,8 @@ import (
 //   - /status    的 data: {"status":"running","metrics":{...}}
 //   - 其余动词 data 可为空。
 //
-// 所有调用应幂等：provision 用 instance_no 判重，重复调用返回已有资源。
+// 所有调用应幂等：provision 必须用 instance_no 判重，重复调用返回已有资源，否则重试会重复建机——平台按这条契约
+// 把开通、变配当成「能安全重试」（见 ProvisionRetrySafe），没拿到结果的会自动重试（文档 docs/provisioner-http-driver.md）。
 type httpDriverPlugin struct {
 	// cfgOverride 仅测试用：绕开 PluginManager 注入配置
 	cfgOverride map[string]string
@@ -293,6 +294,13 @@ func (p *httpDriverPlugin) WithConfig(cfg map[string]string) plugin.Plugin {
 }
 
 func init() { plugin.Register(&httpDriverPlugin{}) }
+
+// ProvisionRetrySafe 实现 plugin.RetrySafety（2.6.3.1 R2h）：开通驱动契约要求 /provision 按 instance_no 判重、
+// 重复调用返回已有资源（见文件头的契约表）。按契约接入的外部插件（NewExternalHTTPDriver）同样适用。
+func (*httpDriverPlugin) ProvisionRetrySafe() bool { return true }
+
+// ChangePlanRetrySafe 实现 plugin.RetrySafety：契约要求所有调用幂等，/change-plan 带的是目标规格（绝对值）。
+func (*httpDriverPlugin) ChangePlanRetrySafe() bool { return true }
 
 // Power 实现 plugin.PowerOperator：转发 POST /power {instance_no, external_id, action}。
 // 第三方未实现该 webhook 时返回非 0 code 即可，平台会把错误透传给用户。

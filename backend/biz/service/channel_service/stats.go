@@ -295,6 +295,8 @@ func load(ctx context.Context, channelID int64) ([]bindingRow, []orderRow, error
 	//
 	// 退款经支付单关联订单：线上建退款单（PaymentRepo.CreateRefund）只写 payment_id、
 	// 不写 refunds.order_id，按 order_id 找永远是 0。两种关联都认，一张退款单只算一次。
+	// 退的是「没算进订单」的那笔（重复收款等，payments.extra 带 duplicate_of）不算订单退款：那笔钱本来就不在
+	// paid_amount 里，再减就把订单冲没了（2.6.3.1 第四轮复核 四-P2-3；口径同 payment_service/auto_refund.go）。
 	orows, err := globals.DB.Pool.Query(ctx, `
 		SELECT o.tenant_id, o.paid_at,
 		       (CASE WHEN COALESCE(o.paid_amount, 0) > 0 THEN o.paid_amount ELSE o.payable_amount END)::text,
@@ -308,7 +310,8 @@ func load(ctx context.Context, channelID int64) ([]bindingRow, []orderRow, error
 		       COALESCE((SELECT SUM(rf.amount) FROM refunds rf
 		                   LEFT JOIN payments p ON p.id = rf.payment_id
 		                  WHERE rf.status = 3
-		                    AND (rf.order_id = o.id OR (p.related_type = 'order' AND p.related_id = o.id))), 0)::text
+		                    AND (rf.order_id = o.id OR (p.related_type = 'order' AND p.related_id = o.id))
+		                    AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of')), 0)::text
 		  FROM orders o
 		 WHERE o.tenant_id = ANY($1) AND o.status IN (1, 3) AND o.paid_at IS NOT NULL`, ids)
 	if err != nil {

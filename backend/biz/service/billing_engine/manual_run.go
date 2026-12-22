@@ -2,6 +2,7 @@ package billing_engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -57,13 +58,30 @@ func runProvisionTaskRequeue(ctx context.Context, _ *config.BillingConfig) {
 }
 
 // runOrderTimeout 取消超时未支付订单（连同名下待支付的支付单），再关闭超时没付的充值单；和定时任务同一个函数。
-func runOrderTimeout(ctx context.Context, _ *config.BillingConfig) {
-	cancelled, closed := order_service.RunOrderTimeout(ctx)
+func runOrderTimeout(ctx context.Context, cfg *config.BillingConfig) {
+	_ = runOrderTimeoutSkippable(ctx, cfg)
+}
+
+// runOrderTimeoutSkippable 后台补跑 order_timeout 走这个：上一轮（定时任务或别的副本）还没跑完时，超时订单这次没处理，
+// 回跳过的原因（执行记录记成跳过、补跑回错误），不再回成功、取消 0 张让管理员以为补跑过了（第三轮复核 三-P2-2）。
+func runOrderTimeoutSkippable(ctx context.Context, _ *config.BillingConfig) string {
+	cancelled, closed, err := order_service.RunOrderTimeoutChecked(ctx)
 	if cancelled > 0 {
 		hlog.CtxInfof(ctx, "order_timeout: cancelled %d expired orders", cancelled)
 	}
 	if closed > 0 {
 		hlog.CtxInfof(ctx, "order_timeout: closed %d expired pending payments", closed)
+	}
+	if errors.Is(err, order_service.ErrOrderTimeoutBusy) {
+		return fmt.Sprintf("上一轮超时取消还没跑完（可能在等支付渠道查单），这次没有处理超时订单；超时的充值单照常关闭了 %d 张", closed)
+	}
+	return ""
+}
+
+// skippableJobs 会自己判断「这次跳过了」的任务（回非空的原因）。补跑时用它代替 jobRegistry 里的同名函数。
+func skippableJobs() map[string]func(ctx context.Context, cfg *config.BillingConfig) string {
+	return map[string]func(ctx context.Context, cfg *config.BillingConfig) string{
+		"order_timeout": runOrderTimeoutSkippable,
 	}
 }
 
@@ -98,11 +116,21 @@ func RunJob(ctx context.Context, name string, operatorID int64) error {
 	hlog.CtxInfof(ctx, "billing job %q: manual run started", name)
 	// 走与定时任务同一把 advisory lock：若同名任务正在跑（cron 或另一次补跑），
 	// 本次跳过并明确报错，避免与出账/扣费任务并发造成重复出账。
-	ran := runExclusiveTracked(ctx, name, TriggerManual, operatorID, func() {
+	var skipped string
+	ran := runExclusiveTrackedSkippable(ctx, name, TriggerManual, operatorID, func() string {
+		if run, ok := skippableJobs()[name]; ok {
+			skipped = run(ctx, &globals.Cfg.Billing)
+			return skipped
+		}
 		fn(ctx, &globals.Cfg.Billing)
+		return ""
 	})
 	if !ran {
 		return fmt.Errorf("billing job %q is already running, try again later", name)
+	}
+	if skipped != "" {
+		hlog.CtxWarnf(ctx, "billing job %q: manual run skipped: %s", name, skipped)
+		return fmt.Errorf("计费任务「%s」已跳过：上一轮还没跑完，请稍后再试", name)
 	}
 	hlog.CtxInfof(ctx, "billing job %q: manual run finished", name)
 	return nil

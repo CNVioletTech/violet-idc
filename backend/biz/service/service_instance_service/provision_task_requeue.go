@@ -11,9 +11,14 @@ package service_instance_service
 //     马上执行，攒了几百条的接入点一恢复就几百个请求同时打上去），之后照原退避走；每条任务最多自动重排一次；
 //   - **续费同步不自动重排**：它在上游是「下单 + 付款」，管理员可能已经在上游手工续过了，
 //     再自动做一次就多花一期上游的钱——只能管理员在任务页手动重试；
-//   - **已经发到过上游的不自动重排**（result.upstream_called，代码审查 upgrade-10）：前几次上游报错或超时，
-//     动作其实可能已经生效，转售渠道的变配再做一遍可能再下一张上游单——留在待人工，由管理员核对后
-//     手动重试或关闭（任务页照样标着「已发到上游」）；
+//   - **不幂等、又已经发到过上游的不自动重排**（result.upstream_called，代码审查 upgrade-10；2.6.3.1 E1 + E2）：
+//     前几次上游报错或超时，动作其实可能已经生效。不幂等的是两种：还没进入轮询的开通（通用上游是「下单 + 付款」）、
+//     变配（转售渠道是「下升配单 + 付款」），再做一遍可能再下一张上游单——留在待人工，由管理员核对后手动重试或关闭
+//     （任务页照样标着「已发到上游」）。暂停、解除暂停、退订在上游只是置状态 / 释放，做两遍结果一样；轮询中的开通
+//     只查进度不下单——这几种发到过上游也照排（以前一律排除，客户付了钱的机器要等管理员手动重试才解封）；
+//   - **升级前就失败过的不幂等任务不自动重排**（2.6.3.1 B1）：那时还不记 upstream_called，前几次发没发到过上游
+//     不知道。只有从第 1 次执行起就由新版本经手的（result.upstream_tracked）才按上面的标记判断；
+//   - 渠道声明了开通 / 变配能安全重试、这条按这个判断执行过的（result.retry_safe，2.6.3.1 R2h）不受上面两条限制；
 //   - 重排过的任务在 result 里记 auto_requeued_at，任务页据此标出「系统自动重排过」。
 //
 // 暂停 / 解除暂停重排后执行前照样核对本地状态（规则 1），本地已经不想要了会自己作废。
@@ -22,6 +27,7 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"strings"
 	"sync"
 
 	"Printf/backend_template/biz/model/entity"
@@ -44,6 +50,16 @@ var (
 	requeueCursor int64
 	requeueMu     sync.Mutex
 )
+
+// requeueSafeSQL 自动重排的幂等条件（E1 + E2 + B1 + C7）：不幂等的动作（见 nonIdempotentTaskSQL：变配、
+// 不是「轮询中且有机器号」的开通）只在确知没发到过上游时才排——没记 upstream_called，而且这条任务从第 1 次执行起
+// 就由会记这个标记的版本经手（upstream_tracked）。升级前就失败过的老任务没有这个标记，发没发过上游不知道，一律留在
+// 待人工（B1：以前没标记就当没发过，渠道恢复后照样重排、再下一单）。暂停、解除暂停、退订、轮询中的开通照排。
+// 渠道声明了能安全重试、按这个判断执行过的（result.retry_safe，R2h）也照排：重做能认出上一次已经建的。
+// 候选查询和条件重排两处共用，t 是 provision_tasks 的别名。
+var requeueSafeSQL = `NOT (` + strings.NewReplacer("verb", "t.verb", "result", "t.result").Replace(nonIdempotentTaskSQL) + `
+	                  AND COALESCE(t.result->>'retry_safe', '') <> 'true'
+	                  AND (COALESCE(t.result->>'upstream_called', '') = 'true' OR COALESCE(t.result->>'upstream_tracked', '') <> 'true'))`
 
 // autoRequeueVerbs 渠道恢复后可以自动重排的动作（续费同步除外）。
 var autoRequeueVerbs = []string{
@@ -84,7 +100,7 @@ func RequeueRecoveredChannelTasks(ctx context.Context) int {
 			   AND t.last_error LIKE '开通渠道不可用%'
 			   AND t.finished_at > NOW() - make_interval(days => $2)
 			   AND NOT (COALESCE(t.result, '{}'::jsonb) ? 'auto_requeued_at')
-			   AND COALESCE(t.result->>'upstream_called', '') <> 'true'
+			   AND `+requeueSafeSQL+`
 			   AND t.id > $3 AND t.id <= $4
 			 ORDER BY t.id
 			 LIMIT `+strconv.Itoa(requeueBatch), autoRequeueVerbs, requeueWindowDays, cursor, upper)
@@ -173,7 +189,7 @@ func requeueRecovered(ctx context.Context, id int64, verb string, siID int64) bo
 		                                                            'auto_requeue_reason', '开通渠道已恢复，系统自动重排'),
 		       updated_at = NOW()
 		 WHERE t.id = $1 AND t.status = 'failed' AND t.attempts >= t.max_attempts
-		   AND COALESCE(t.result->>'upstream_called', '') <> 'true'
+		   AND `+requeueSafeSQL+`
 		   AND NOT EXISTS (SELECT 1 FROM provision_task_reviews r WHERE r.task_id = t.id AND r.closed_at IS NOT NULL)
 		   AND NOT (t.verb = 'provision' AND EXISTS (
 		        SELECT 1 FROM provision_tasks o

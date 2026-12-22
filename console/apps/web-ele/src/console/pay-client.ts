@@ -7,8 +7,7 @@ import { payScene } from '#/utils/device';
 import { plainWording } from './pay-action';
 
 /**
- * 付款请求（充值、付订单）里和设备、页面有关的几项（需求表 #4，约定见
- * reports/pay-products-2026-12/后端报告.md「前端要配合的」和后端 docs/payment-products.md）。
+ * 付款请求（充值、付订单）里和设备、页面有关的几项（需求表 #4，约定见后端 docs/payment-products.md）。
  * 后台按渠道勾选已签约的支付产品，后端按设备场景在勾选的产品里挑；收银台和充值页共用这一份。
  */
 export interface PayClient {

@@ -367,6 +367,16 @@
           />
         </el-form-item>
       </el-form>
+      <!-- 管理员暂停的机器：续完仍停在「已暂停」（E6，后端给 renew_keeps_admin_suspend） -->
+      <el-alert
+        v-if="renewKeepsAdminSuspend(renewRow)"
+        class="renew-keeps-suspend"
+        type="warning"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 8px"
+        :title="$t(RENEW_KEEPS_SUSPEND_TIP)"
+      />
       <el-alert
         type="warning"
         :closable="false"
@@ -389,6 +399,11 @@
   import { listRoutes, type Route } from '#/api/admin-routes';
   import { KitMessage } from '#/admin/kit';
   import { showSyncResult } from '#/admin/sync-notice';
+  import {
+    RENEW_KEEPS_SUSPEND_TIP,
+    renewKeepsAdminSuspend,
+    showRenewResult
+  } from '#/admin/renew-result';
   import { placeText } from '#/console/route-text';
   import type {
     Columns,
@@ -669,9 +684,10 @@
       periods: renewForm.periods,
       reason: renewForm.reason || undefined
     })
-      .then((notice) => {
+      .then((res) => {
         renewVisible.value = false;
-        showSyncResult(notice, t('已续费'));
+        // 上游没同步上、续完仍是管理员暂停（E6），都在这里提示
+        showRenewResult(res);
         reload();
       })
       .catch((e: Error) => {

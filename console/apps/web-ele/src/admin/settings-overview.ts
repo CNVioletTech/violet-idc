@@ -15,6 +15,12 @@
  *
  * 这个文件只放数据和纯函数（不引界面、不发请求），页面负责取数、翻译、画出来。
  */
+import type { DedicatedConfigKey } from '#/admin/config-dedicated';
+
+import {
+  DEDICATED_CONFIG_PAGES,
+  dedicatedConfigPage,
+} from '#/admin/config-dedicated';
 import { siteConfigHome } from '#/admin/site-config-home';
 
 /** 系统配置的一行（/v1/admin/config/list） */
@@ -215,18 +221,78 @@ const SYS_ORDER = [
  */
 const SYS_GONE = new Set(['console.ui']);
 
+/** 有专门页面的键列在清单的哪一组 */
+type ElsewhereGroup = 'analytics' | 'finance' | 'open';
+
 /**
- * 系统配置里有自己的页面的键：不去「系统配置」改，去它自己的页面。
- * 后台入口码的值不在这里显示。
+ * 系统配置表里有专门设置页的键（清单和后端拒改的一致，见 admin/config-dedicated.ts）：
+ * 不去「系统配置」改，去它自己的页面（新增-4）；放进清单的哪一组、叫什么、值怎么显示在这里。
+ * show：值怎么显示（不给就和系统配置那几行一样，认 options、unit）；后台入口码的值不在这里显示。
+ * 类型上要求和 admin/config-dedicated.ts 的清单一个不多、一个不少。
  */
 const SYS_ELSEWHERE: Record<
-  string,
-  { label: string; page: string; secret?: boolean }
+  DedicatedConfigKey,
+  {
+    group: ElsewhereGroup;
+    label: string;
+    options?: { label: string; value: string }[];
+    secret?: boolean;
+    show?: (value: string) => OverviewValue;
+    sub?: string;
+    unit?: string;
+  }
 > = {
   'admin.entry_code': {
+    group: 'open',
     label: '后台入口码',
-    page: '/sys/admin-entry',
     secret: true,
+  },
+  'currency.base': {
+    group: 'finance',
+    label: '记账本位币',
+    sub: '请在「币种与汇率」页点「更换本位币」：先预检，再按汇率折算余额和待付金额。在「系统配置」里直接改值不会折算。',
+  },
+  'exchange_rate.auto_daily': {
+    group: 'finance',
+    label: '汇率每日自动同步',
+    show: (v) => ({ kind: 'switch', on: v === '1' }),
+  },
+  // 返佣三项：返佣结算页「返佣配置」里存的（开关存 true / false，比例存小数，页面上按百分比填）
+  'referral.enabled': {
+    group: 'analytics',
+    label: '启用返佣',
+    show: (v) => ({ kind: 'switch', on: v !== 'false' && v !== '0' }),
+    sub: '请在「返佣结算」页点「返佣配置」修改',
+  },
+  'referral.rate': {
+    group: 'analytics',
+    label: '返佣比例',
+    show: (v) => {
+      const n = Number(v);
+      if (v === '') return { kind: 'empty', why: 'default' };
+      return Number.isFinite(n)
+        ? {
+            kind: 'text',
+            text: String(Math.round(n * 10_000) / 100),
+            unit: '%',
+          }
+        : { kind: 'text', text: clip(v) };
+    },
+    sub: '请在「返佣结算」页点「返佣配置」修改',
+  },
+  'referral.settle_delay_days': {
+    group: 'analytics',
+    label: '返佣结算延迟',
+    sub: '请在「返佣结算」页点「返佣配置」修改',
+    unit: '天',
+  },
+  'update.channel': {
+    group: 'open',
+    label: '更新通道',
+    options: [
+      { label: '稳定版', value: 'stable' },
+      { label: '开发版', value: 'beta' },
+    ],
   },
 };
 
@@ -423,7 +489,7 @@ export function buildOverview(
       }),
   );
 
-  // 三、系统管理 › 系统配置：系统配置表里的每一行（有自己页面的两个键去自己的页面）
+  // 三、系统管理 › 系统配置：系统配置表里的每一行（有专门页面的键去它自己的页面，见 SYS_ELSEWHERE）
   const rank = (key: string) => {
     const i = SYS_ORDER.indexOf(key);
     return i === -1 ? SYS_ORDER.length : i;
@@ -435,7 +501,7 @@ export function buildOverview(
       .filter(
         (c) =>
           !SYS_GONE.has(c.key) &&
-          !SYS_ELSEWHERE[c.key] &&
+          !dedicatedConfigPage(c.key) &&
           has(SYS_KNOWN[c.key]?.module),
       )
       .toSorted(
@@ -455,7 +521,28 @@ export function buildOverview(
       }),
   );
 
-  // 四、交易与账务：税率、币种、开票、审批流程、对账
+  /** 系统配置表里有专门页面的键：放进它那一组，去它自己的页面（那几页没有按键定位，不带 ?key=） */
+  const elsewhere = (group: ElsewhereGroup): OverviewRow[] =>
+    Object.entries(SYS_ELSEWHERE)
+      .filter(([, e]) => e.group === group)
+      .flatMap(([key, e]): OverviewRow[] => {
+        const row = sys.find((c) => c.key === key);
+        if (!row) return [];
+        let value: OverviewValue = sysValue(row, e);
+        if (e.secret) value = { kind: 'secret' };
+        else if (e.show) value = e.show(row.value ?? '');
+        return [
+          {
+            key,
+            label: e.label,
+            page: DEDICATED_CONFIG_PAGES[key as DedicatedConfigKey],
+            ...(e.sub ? { sub: e.sub } : {}),
+            value,
+          },
+        ];
+      });
+
+  // 四、交易与账务：税率、币种（记账本位币、汇率自动同步紧跟在后面）、开票、审批流程、对账
   add('finance', '交易与账务', [
     { label: '税率', page: '/finance/tax-rates', value: { kind: 'none' } },
     {
@@ -466,6 +553,7 @@ export function buildOverview(
           ? { kind: 'text', text: data.baseCurrency }
           : { kind: 'none' },
     },
+    ...elsewhere('finance'),
     {
       label: '发票申请怎么处理',
       page: '/finance/fapiao',
@@ -484,6 +572,9 @@ export function buildOverview(
       value: { kind: 'none' },
     },
   ]);
+
+  // 经营分析：返佣结算页的返佣配置
+  add('analytics', '经营分析', elsewhere('analytics'));
 
   // 五、消息与通知：发送设置、模板
   add('notify', '消息与通知', [
@@ -572,17 +663,7 @@ export function buildOverview(
       page: '/platform/platform-keys',
       value: { kind: 'none' },
     } satisfies OverviewRow,
-    ...Object.entries(SYS_ELSEWHERE)
-      .filter(([key]) => sys.some((c) => c.key === key))
-      .map(([key, e]): OverviewRow => {
-        const row = sys.find((c) => c.key === key)!;
-        return {
-          key,
-          label: e.label,
-          page: e.page,
-          value: e.secret ? { kind: 'secret' } : sysValue(row),
-        };
-      }),
+    ...elsewhere('open'),
   ]);
 
   // 九、界面上改不了的

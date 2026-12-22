@@ -36,6 +36,7 @@ import {
   categoryOptions,
   categoryPlanText,
   clockText,
+  heldOffline,
   jobCounts,
   kindPlanText,
   manualPriceLines,
@@ -155,6 +156,16 @@ const manualCount = computed(
         needsManualPrice(it),
     ).length,
 );
+/**
+ * 设置是上架时，新建的商品里有几个要先填价格、导入时会先按下架建（后端预览标的 held_offline，2.6.3.1 product-3）。
+ * 老后端没有这个键，是 0。
+ */
+const heldCount = computed(() =>
+  props.job.settings?.status === 1
+    ? props.job.items.filter((it) => it.action === 'create' && heldOffline(it))
+        .length
+    : 0,
+);
 /** 上游不是按本位币标价：写明汇率 */
 const converted = (it: BatchPlanItem) =>
   !!it.convert_rate && Number(it.convert_rate) !== 1;
@@ -180,7 +191,13 @@ async function confirmImport() {
           v2: c.resourceTypesToCreate,
         })
       : '',
-    c.create > 0
+    c.create > 0 && heldCount.value > 0
+      ? t(
+          '新建的商品导入后是「上架」，但其中 {v1} 个需先填价格才能上架，会先建为「下架」。',
+          { v1: heldCount.value },
+        )
+      : '',
+    c.create > 0 && heldCount.value === 0
       ? t('新建的商品导入后是「{v1}」。', {
           v1: t(PRODUCT_STATUS[props.job.settings?.status] ?? '下架'),
         })
@@ -452,6 +469,16 @@ async function confirmImport() {
               :type="ACTION[row.action]?.type ?? 'info'"
             >
               {{ t(ACTION[row.action]?.text ?? row.action) }}
+            </ElTag>
+            <!-- 设置是上架、这个商品要先填价格：导入时先按下架建（后端 held_offline） -->
+            <ElTag
+              v-if="row.action === 'create' && heldOffline(row)"
+              class="ubp-gap ubp-held"
+              disable-transitions
+              size="small"
+              type="warning"
+            >
+              {{ t('先下架（待填价）') }}
             </ElTag>
             <div
               v-if="row.reason"

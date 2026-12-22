@@ -168,8 +168,8 @@ func cartZoneRealNameGate(ctx context.Context, tid, productID, zoneID int64) int
 // 客户当初是看得到并选了它的，购物车里要能说清「哪一行、哪条线路」不能买了。
 //
 // 但车行上的 _route_id 不一定是服务端写的：2.5.0.x 的加购会原样存客户传上来的 _ 键，升级前塞进车里的行
-// 可以带任意线路编号。所以只给「这个商品勾着（被删了的线路勾选关系跟着删了，按删除前算）、可见范围含这个客户」
-// 的线路补名字；别的商品的线路、客户看不到的线路，线路名和可用区名都不补（编号是车行里本来就有的，照旧返回）。
+// 可以带任意线路编号。所以只给「没删、这个商品勾着、可见范围含这个客户」的线路补名字；
+// 别的商品的线路、客户看不到的线路、已删的线路，线路名和可用区名都不补（编号是车行里本来就有的，照旧返回）。
 // 整车最多三次查询。
 func fillLinePlacementNames(ctx context.Context, tid int64, lines []CartLine) {
 	var rids, zids []int64
@@ -208,8 +208,10 @@ func fillLinePlacementNames(ctx context.Context, tid int64, lines []CartLine) {
 		l := &lines[i]
 		if l.RouteId > 0 && l.RouteName == "" {
 			r := routes[l.RouteId]
-			if r == nil || !shown[r.ID] || !(r.Deleted || ticked[[2]int64{l.ProductId, r.ID}]) {
-				// 不是这个商品的线路、或者客户看不到：线路名不补，车行上的可用区也不补名字（多半就是那条线路的可用区）
+			if r == nil || r.Deleted || !shown[r.ID] || !ticked[[2]int64{l.ProductId, r.ID}] {
+				// 不是这个商品的线路、客户看不到、或者已经删了：线路名不补，车行上的可用区也不补名字（多半就是那条线路的可用区）。
+				// 已删的线路勾选关系跟着删了，分不清当初是不是这个商品勾着的，一律不补（2.6.3.1 sec-08 残留）：
+				// 以前「删了就补」，塞一条对客户可见、已删的别家线路就能拿到它删除前的名字。车行只回编号和原因码。
 				continue
 			}
 			l.RouteName = r.Name

@@ -1,6 +1,6 @@
 /*
  * 管理后台的样子（「简洁」，2026-12 起后台唯一的一套）：照 ContiNew Admin 5.x 演示站的样子（shadcn 风格）自己写的。
- * 颜色、尺寸是在演示站页面上量的计算样式（见 reports/ui-framework-2026-12/样稿-后台/说明.md 第 5 节），
+ * 颜色、尺寸是在演示站页面上量的计算样式，
  * 没有用 ContiNew 的任何源码、样式表和图标。
  *
  * 全部规则挂在 html.adm-shell.adm-skin-clean 下面：

@@ -62,7 +62,10 @@ func init() {
 				  -- 申请时另存的 extra.refund_method；没有的老单，还没处理（0 待审 / 1 已批准 / 2 处理中）时 remark 里就是它，
 				  -- 处理过的老单已被审批备注盖掉，给空串（页面显示「—」）
 				  'refund_method', COALESCE(NULLIF(r.extra->>'refund_method', ''),
-				                            CASE WHEN r.status IN (0, 1, 2) AND r.remark IN ('original', 'balance') THEN r.remark END, ''))::text
+				                            CASE WHEN r.status IN (0, 1, 2) AND r.remark IN ('original', 'balance') THEN r.remark END, ''),
+				  -- 后台「退回多收的钱」代客户发起的退款单：发起的管理员 id 和用户名（客户自己申请的是 0 / 空串，2.6.3.1）
+				  'initiated_by_admin', COALESCE((r.extra->>'initiated_by_admin')::bigint, 0),
+				  'initiated_by_admin_name', COALESCE((SELECT a.username FROM admins a WHERE a.id = (r.extra->>'initiated_by_admin')::bigint), ''))::text
 				FROM refunds r LEFT JOIN payments p ON p.id = r.payment_id WHERE r.id = $1`, id)
 		},
 		execApprove: func(ctx context.Context, c *app.RequestContext, id int64, in ActionInput) *Fail {

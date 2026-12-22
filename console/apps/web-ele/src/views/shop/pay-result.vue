@@ -23,6 +23,7 @@ import {
   lineByKey,
   loadLines,
 } from '#/console/lines';
+import { paidViaTitle } from '#/console/pay-pending';
 import { isOsSpec, osFamily } from '#/utils/os-family';
 import OsIcon from '#/views/instance/parts/os-icon.vue';
 import {
@@ -35,8 +36,7 @@ import {
 } from '#/views/instance/parts/shared';
 
 /**
- * 开通结果页（/pay/<订单号>/result）：付款成功以后看开通进度。原型见
- * reports/ndy-upstream-2026-12-01/prototype/console-23.prototype.html（主人 12-01 看过）。
+ * 开通结果页（/pay/<订单号>/result）：付款成功以后看开通进度。照 2026-12-01 定下的开通结果页原型做。
  *
  * 独立的地址：按订单号取订单和它开出的实例，刷新不丢；在线支付付完也回跳到这里。
  * 上面是结果横幅和三步进度（已付款 → 开通中 → 已开通），每 3 秒刷新一次实例状态，
@@ -390,17 +390,17 @@ async function load() {
   schedule();
 }
 
-/** 支付方式的名字：地址里带了 ?via=（收银台跳过来时带上的） */
+/**
+ * 支付方式的名字：地址里带了 ?via=（收银台跳过来时带上的）。付清时收银台带的是付款接口回包的 pay_method
+ * （真正付清这单的方式，可能是组合支付「balance+渠道」、0 元订单 free），写法见 console/pay-pending.ts 的 paidViaTitle
+ */
 async function loadPayTitle() {
   const via = String(route.query.via ?? '');
   if (!via) return;
-  if (via === 'balance') {
-    payTitle.value = t('余额支付');
-    return;
-  }
+  const onlyBalance = via.split('+').every((p) => p.trim() === 'balance');
   try {
-    const list = await listPayMethods();
-    payTitle.value = list.find((m) => m.name === via)?.title ?? '';
+    const list = onlyBalance ? [] : await listPayMethods();
+    payTitle.value = paidViaTitle(via, list, t('余额支付'));
   } catch {
     /* 不写支付方式 */
   }

@@ -97,6 +97,18 @@ func NormalizeAccess(in map[string]any) map[string]any {
 	return out
 }
 
+// IsCustomerAccessKey 接入信息里这个键能不能给客户看（2.6.3.1 B3）：规范键、规范键的别名（含 PVE 的 ci_password），
+// 以及它们落库加密后的 <键>_enc。其余是渠道专属信息（PVE 的 node / vmid、魔方云的安全组、转售渠道的
+// upstream_order_id / upstream_name / upstream_invoice_id、下游主机号……），只给管理端。
+func IsCustomerAccessKey(k string) bool {
+	k = strings.TrimSuffix(k, "_enc")
+	if isCanonicalAccessKey(k) {
+		return true
+	}
+	_, isAlias := accessAliases[normalizeAccessAliasKey(k)]
+	return isAlias
+}
+
 func isCanonicalAccessKey(k string) bool {
 	switch k {
 	case AccessMainIP, AccessIPs, AccessIPv6, AccessHostname, AccessUsername,

@@ -463,3 +463,102 @@ describe('后台实例列表：手工续费带上打开弹窗时看到的到期�
     unmount();
   });
 });
+
+describe('后台实例列表：管理员暂停的机器续费后仍保持暂停（2.6.3.1 E6）', () => {
+  const TIP = '这台是管理员暂停的，续费后仍会保持暂停，需要的话请手动解除。';
+  const KEPT = '已续费。这台仍是管理员暂停状态，需要的话请手动解除暂停。';
+  const NOTICE = {
+    reason: '上游超时',
+    remote_sync: 'failed',
+    task_id: 31,
+    verb_label: '续费'
+  };
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    perm.denied.clear();
+    reloads.length = 0;
+    for (const m of Object.values(kit)) m.mockClear();
+    showSyncResult.mockClear();
+    request.get.mockReset();
+    request.get.mockImplementation(async (url: string) =>
+      url === '/v1/admin/service-instances'
+        ? ok({ count: rows.length, list: rows.map((r) => ({ ...r })) })
+        : ok({})
+    );
+    request.post.mockReset();
+    request.post.mockResolvedValue(ok({}));
+  });
+
+  it('后端说这台续完仍是暂停（renew_keeps_admin_suspend）：续费弹窗里多一行黄色提醒；别的机器、老后端不带这个字段的都没有', async () => {
+    rows = [
+      row({ renew_keeps_admin_suspend: true, status: 3 }),
+      row({ id: 8, renew_keeps_admin_suspend: false, status: 3 }),
+      row({ id: 9, status: 2 })
+    ];
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    const tip = document.body.querySelector('.kit-modal .renew-keeps-suspend');
+    expect(text(tip)).toBe(TIP);
+    expect(tip!.classList.contains('el-alert--warning')).toBe(true);
+    for (const id of [8, 9]) {
+      button('取消').click();
+      await tick();
+      link(id, '续费')!.click();
+      await tick();
+      expect([id, text(document.body.querySelector('.kit-modal'))]).toEqual([
+        id,
+        expect.not.stringContaining(TIP)
+      ]);
+    }
+    unmount();
+  });
+
+  it('续费回包带 admin_suspend_kept：提示换成「已续费。这台仍是管理员暂停状态……」（黄色），不再是普通的「已续费」', async () => {
+    rows = [row({ renew_keeps_admin_suspend: true, status: 3 })];
+    request.post.mockResolvedValue(ok({ admin_suspend_kept: true }));
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(kit.warning).toHaveBeenCalledWith(KEPT);
+    expect(kit.success).not.toHaveBeenCalled();
+    expect(showSyncResult).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('admin_suspend_kept 和 notice（上游没同步上）一起来：两个都提示', async () => {
+    rows = [row({ renew_keeps_admin_suspend: true, status: 3 })];
+    request.post.mockResolvedValue(
+      ok({ admin_suspend_kept: true, notice: NOTICE })
+    );
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(showSyncResult).toHaveBeenCalledWith(NOTICE, '已续费');
+    expect(kit.warning).toHaveBeenCalledWith(KEPT);
+    unmount();
+  });
+
+  it('没带 admin_suspend_kept（老后端、普通机器）：和以前一样', async () => {
+    rows = [row()];
+    request.post.mockResolvedValue(ok({ notice: NOTICE }));
+    const unmount = await mountPage();
+    link(7, '续费')!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(showSyncResult).toHaveBeenCalledWith(NOTICE, '已续费');
+    expect(kit.warning).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('两句提示英文词表里有', async () => {
+    const { enBiz } = await import('@/i18n/lang/en-biz');
+    expect(enBiz[TIP]).toBeTruthy();
+    expect(enBiz[KEPT]).toBeTruthy();
+  });
+});

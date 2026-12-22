@@ -102,6 +102,8 @@ HTTP 非 2xx 也当失败。插件应是无状态的：不要把 `config` 存下
 `/payment/create`，直接拒绝下单并提示站长去填本站域名（2.6.0.2 起，不再按请求的 Host 推导）。
 `amount` 是两位小数字符串，`currency` 是订单结算币种；网关只收某一币种时自己换算并回填 `charged_*`。
 `/payment/create` 会重试，以 `out_trade_no` 判重。
+`/payment/query` 查到网关那边**没有这笔单**（客户没打开过付款页、没扫过码）时回 `paid: false`，不要回非零 code：
+主程序把非零 code 当成「暂时查不清」，客户换付款方式时会被挡住、订单过期后要等 24 小时才取消（2.6.3.1 起）。
 
 ### 5.2 通知 `notification`
 
@@ -129,6 +131,11 @@ HTTP 非 2xx 也当失败。插件应是无状态的：不要把 `config` 存下
 `/terminate` `/change-plan` `/status` 与可选的快照/备份/防火墙/控制台等），只需再加 `GET /manifest`
 （`type: "provisioner"`）与 `GET /health`。作为外部插件登记后，商品的资源类型直接选它的标识，
 不必再手工配置 httpdriver 接入点；`timeouts.provision` 即开通超时秒数。
+
+**开通必须按 `instance_no` 判重，否则重试会重复建机。** 平台对开通类外部插件的开通、变配按「能安全重试」处理
+（2.6.3.1 起）：请求发出去以后没拿到结果（超时、回包出错、平台中途重启）会自动重试。转售型实现（收到请求再去
+自己的上游下单）尤其要先按 `instance_no` 找已有的那台；`/change-plan` 按绝对值设规格。详见
+`provisioner-http-driver.md`「幂等要求」。
 
 ## 5.6 参考实现
 

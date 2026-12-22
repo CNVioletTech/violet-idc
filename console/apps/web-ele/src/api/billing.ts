@@ -5,6 +5,10 @@ import type { PayScene } from '#/utils/device';
 
 import { requestClient } from '#/api/request';
 import {
+  ORDER_ALREADY_PAID,
+  PREV_PAYMENT_PENDING,
+} from '#/console/pay-pending';
+import {
   ROUTE_CHANGE_BLOCK_CODES,
   ROUTE_RENEW_OFF,
   ROUTE_SPEC_LOCKED,
@@ -212,8 +216,14 @@ export async function listOrderInstances(
   ];
 }
 
+/**
+ * 取消待支付订单。2.6.3.1 起后端取消前先去查这单的待支付付款：查到已经付了回 110007（订单没取消，页面提示后刷新），
+ * 查不清回 60712（什么都没动，只能稍后再试）。这两个码由订单页自己提示，请求层不弹。
+ */
 export function cancelOrder(id: number) {
-  return requestClient.post(`/v1/orders/${id}/cancel`, {});
+  return requestClient.post(`/v1/orders/${id}/cancel`, {}, {
+    silentCodes: [PREV_PAYMENT_PENDING, ORDER_ALREADY_PAID],
+  } as any);
 }
 
 /* ---------- 续费 ---------- */

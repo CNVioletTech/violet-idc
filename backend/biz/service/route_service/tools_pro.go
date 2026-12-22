@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -354,11 +355,12 @@ func PreviewAssign(ctx context.Context, in AssignInput) (*AssignPreview, *Fail) 
 	}
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT si.id, si.name, COALESCE(si.identifier, ''), si.tenant_id, si.status, COALESCE(si.domain_id, 0),
-		       COALESCE(si.specs, '{}'::jsonb)::text, COALESCE(si.billing_status, ''), si.expires_at, si.suspended_at
+		       COALESCE(si.specs, '{}'::jsonb)::text, COALESCE(si.billing_status, ''), si.expires_at,
+		       CASE WHEN si.suspended_at IS NOT NULL THEN `+repo.OverdueRetainFromSQL("si", "$2::int")+` END
 		  FROM service_instances si
 		 WHERE si.product_id = $1 AND si.deleted_at IS NULL AND si.status <> 4
 		   AND NOT EXISTS (SELECT 1 FROM service_instance_routes sir WHERE sir.service_instance_id = si.id)
-		 ORDER BY si.id LIMIT 5000`, in.ProductID)
+		 ORDER BY si.id LIMIT 5000`, in.ProductID, GlobalGraceDays(ctx))
 	if err != nil {
 		if route_policy.IsUndefinedTable(err) {
 			return nil, fail(code.SystemError)
@@ -372,14 +374,15 @@ func PreviewAssign(ctx context.Context, in AssignInput) (*AssignPreview, *Fail) 
 		name, ident, specs string
 		status             int16
 		billing            string
-		expires, suspended *time.Time
+		expires            *time.Time
+		retainFrom         *time.Time // 欠费终止的保留期起算（repo.OverdueRetainFromSQL）；欠费暂停的就是暂停时间
 	}
 	now := time.Now()
 	globalDays := GlobalRetainDays(ctx)
 	var list []inst
 	for rows.Next() {
 		var x inst
-		if rows.Scan(&x.id, &x.name, &x.ident, &x.tenant, &x.status, &x.domain, &x.specs, &x.billing, &x.expires, &x.suspended) == nil {
+		if rows.Scan(&x.id, &x.name, &x.ident, &x.tenant, &x.status, &x.domain, &x.specs, &x.billing, &x.expires, &x.retainFrom) == nil {
 			list = append(list, x)
 		}
 	}
@@ -462,9 +465,9 @@ func PreviewAssign(ctx context.Context, in AssignInput) (*AssignPreview, *Fail) 
 		case x.status == 3 && x.expires != nil && x.expires.Before(cutoff):
 			it.WillTerminate = true
 			it.TerminateReason = fmt.Sprintf("已过期 %d 天，超过线路「%s」的保留天数 %d 天", int(now.Sub(*x.expires).Hours()/24), r.Name, it.RetainDays)
-		case x.status == 2 && (x.billing == "overdue" || x.billing == "grace_period") && x.suspended != nil && x.suspended.Before(cutoff):
+		case x.status == 2 && (x.billing == "overdue" || x.billing == "grace_period") && x.retainFrom != nil && x.retainFrom.Before(cutoff):
 			it.WillTerminate = true
-			it.TerminateReason = fmt.Sprintf("欠费暂停 %d 天，超过线路「%s」的保留天数 %d 天", int(now.Sub(*x.suspended).Hours()/24), r.Name, it.RetainDays)
+			it.TerminateReason = fmt.Sprintf("欠费暂停 %d 天，超过线路「%s」的保留天数 %d 天", int(now.Sub(*x.retainFrom).Hours()/24), r.Name, it.RetainDays)
 		}
 		if it.WillTerminate {
 			out.WillTerminateCount++

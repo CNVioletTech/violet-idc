@@ -9,7 +9,8 @@ import (
 	"Printf/backend_template/internal/globals"
 )
 
-// 「实名记录-查看」第一次补进库时，授给原来有「实名待审-查看」的角色；「租户-设置实名状态」不自动授给任何角色。
+// 「实名记录-查看」第一次补进库时，只授给原来同时有「实名待审-查看」和「租户-查看」（都勾着）的角色——
+// 全部记录是所有客户的实名资料，可见范围不能比原来大（2.6.3.1 sec-03）；「租户-设置实名状态」不自动授给任何角色。
 func TestEnsureAuthorityPoints_GrantsRealNameRecords(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: %v", err)
@@ -28,7 +29,12 @@ func TestEnsureAuthorityPoints_GrantsRealNameRecords(t *testing.T) {
 			if i > 0 {
 				menu += ","
 			}
-			menu += fmt.Sprintf(`{"menuId":%d,"authority":%q,"checked":true}`, i+1, a)
+			// 前面带「-」的表示角色快照里有、但取消了勾选
+			checked := true
+			if a[0] == '-' {
+				a, checked = a[1:], false
+			}
+			menu += fmt.Sprintf(`{"menuId":%d,"authority":%q,"checked":%v}`, i+1, a, checked)
 		}
 		menu += "]"
 		var id int64
@@ -39,7 +45,12 @@ func TestEnsureAuthorityPoints_GrantsRealNameRecords(t *testing.T) {
 		t.Cleanup(func() { pool.Exec(ctx, `DELETE FROM roles WHERE id = $1`, id) })
 		return id
 	}
-	reviewer := mkRole("reviewer", "admin:real-name:pending:get", "admin:real-name::approve:post", "admin:tenants::put")
+	// 能看待审、也能看客户列表：原来就看得到全部客户（客户列表里实名信息打码），补授
+	reviewer := mkRole("reviewer", "admin:real-name:pending:get", "admin:real-name::approve:post", "admin:tenants:get", "admin:tenants::put")
+	// 只管审核、看不了客户列表：原来只看得到待审的几个人，不补授
+	pendingOnly := mkRole("pending_only", "admin:real-name:pending:get", "admin:real-name::approve:post", "admin:tenants::put")
+	// 待审那一项取消了勾选：不算有
+	unticked := mkRole("unticked", "-admin:real-name:pending:get", "admin:tenants:get")
 	other := mkRole("other", "admin:tenants:get", "admin:tenants::put")
 	has := func(role int64, auth string) bool {
 		var n int
@@ -50,12 +61,18 @@ func TestEnsureAuthorityPoints_GrantsRealNameRecords(t *testing.T) {
 	}
 	EnsureAuthorityPoints(ctx, pool)
 	if !has(reviewer, records) {
-		t.Errorf("有「实名待审-查看」的角色应自动拿到 %s", records)
+		t.Errorf("同时有「实名待审-查看」「租户-查看」的角色应自动拿到 %s", records)
+	}
+	if has(pendingOnly, records) {
+		t.Errorf("只有「实名待审-查看」、看不了客户列表的角色不该拿到 %s（可见范围会变大）", records)
+	}
+	if has(unticked, records) {
+		t.Errorf("「实名待审-查看」没勾着的角色不该拿到 %s", records)
 	}
 	if has(other, records) {
 		t.Errorf("没有「实名待审-查看」的角色不该拿到 %s", records)
 	}
-	for _, r := range []int64{reviewer, other} {
+	for _, r := range []int64{reviewer, pendingOnly, unticked, other} {
 		if has(r, setStatus) {
 			t.Errorf("「租户-设置实名状态」不该自动授给已有角色（role %d）", r)
 		}

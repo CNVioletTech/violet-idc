@@ -16,6 +16,10 @@ const (
 	OrderExpired       = 60708 // 订单已过期
 	OrderPayFailed     = 60710 // 支付订单失败
 	OrderCancelFailed  = 60711 // 取消订单失败
+	// OrderPrevPaymentPending 换付款方式（或改用余额付）时，本单在别的渠道上还有一笔没确认的付款：
+	// 向那个渠道查单查不清（网络错误、网关报错、插件停用或配置坏了）。不让换，免得客户已经付了的那笔被关掉、
+	// 又在新渠道再付一次（2.6.3.1 A1）。客户稍后再试，或继续用原来的方式付款。
+	OrderPrevPaymentPending = 60712
 
 	// 订单类型与明细
 	InvalidOrderType    = 60720 // 无效的订单类型

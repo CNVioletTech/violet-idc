@@ -33,7 +33,7 @@
 |---|---|
 | Suspend / Unsuspend | `POST clouds/{id}/suspend {type:due}` / `unsuspend` |
 | Terminate | `DELETE clouds/{id} {force:0}` → **进回收站**，面板可恢复；彻底删除要在回收站清 |
-| ChangePlan | `PUT clouds/{id}`（cpu / memory / 盘 / 带宽） |
+| ChangePlan | `PUT clouds/{id}`（只改 cpu / memory；一个认得的键都没有时——比如流量超额的限速 `net_rate_mbps`——报「不支持」转待人工，不再回成功） |
 | QueryStatus | `GET clouds/{id}/status` + `POST clouds/real_data`（实时 CPU/内存/带宽） |
 | Power | `on` / `off` / `reboot` / `hardoff` / `hard_reboot`（HardPower 支持） |
 | Console | `GET v1/novnc?...`（渠道自带页面，走 `ConsoleProvider` 直接打开） |
@@ -43,6 +43,7 @@
 | ResetPassword / Rescue | `PUT clouds/{id}/password` / `POST clouds/{id}/rescue` · `DELETE .../rescue` |
 | IP | 只读列表（详情 `data.ip[]`）；按数量加减 IP 与「绑定某个 IP」语义不符，Attach/Detach 不支持 |
 | MetricsHistory | `statistics`（CPU/内存/网络曲线） |
+| BatchMetrics（定时采集） | `GET clouds?page=N&per_page=500` 翻页到 `meta.total`（最多 40 页）；取 cpu / 内存 / 带宽 / `traffic_used`（按 GB）/ `traffic_percent` |
 
 ## 自定义动作（`CustomActionProvider`，`mofang_actions.go`）
 
@@ -55,6 +56,8 @@
 - **快照、重装等渠道任务进行中，其它一切操作都会被 400 拒绝**（「创建快照中不能执行该操作」「重装中不能执行该操作」）。
   平台已把渠道原话透传到响应与操作日志；退订被拒时打 `terminate_failed` 标记，对账任务 5 分钟内重试。
 - 镜像按节点同步，重装白名单按**实例所在节点**取（`InstanceOSImageLister`），不是插件全局配置。
+- **流量超额本地最多只提醒**：开通时规格里的 `flow` 已作为流量额度传给魔方云，魔方云自己按它管超额；
+  实例规格里另配了 `traffic_quota_gb` 的，平台超额检查对魔方云实例不停机、不限速，只发「流量超出配额提醒」。
 - 本机 DNS 把渠道域名解析到 198.18.x（fake-ip 代理）时会撞 SSRF 守卫，本地调试加 `APP_PLUGIN_ALLOW_PRIVATE_URL=true`。
 - 联调铁律：正式魔方云上**只动本次新建的实例**，收尾用平台退订（回收站），不发 force=1。
 

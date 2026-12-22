@@ -65,7 +65,8 @@ func (s *ServiceInstanceService) DeleteServiceInstance(ctx context.Context, c *a
 
 	// 上游释放资源：本地已经翻成终止，上游失败（含渠道用不了）不能悄悄落下——机器会一直跑在上游
 	// 而客户已经不付费了。失败落退订任务重试约 24 小时，主机行标 terminate_failed，用尽转待人工并告警。
-	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerCustomer, Reason: reason,
+	// 发给上游的原因是固定文案，客户填的原因只留在本地（C8，见 upstreamTerminateReason）
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbTerminate, Trigger: TriggerCustomer, Reason: upstreamTerminateReason,
 		Actor: TaskActor{Type: entity.ActorUser, ID: utils.CurrentUserID(c)}})
 
 	return &resp, code.Success

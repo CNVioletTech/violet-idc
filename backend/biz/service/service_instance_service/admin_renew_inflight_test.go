@@ -103,7 +103,9 @@ func TestAdminRenewExpectedExpireAt(t *testing.T) {
 	ep := f.endpoint(claimRaceName, true)
 	crReset()
 	si := f.buyActive(f.product(claimRaceName, ep))
-	l0 := time.Now().Add(240 * time.Hour).Truncate(time.Second)
+	// 起始到期日固定成明年的 12-31 10:00（和今天几号无关，永远在未来）：以前用「今天 + 10 天」，落在月末的那几天
+	// 期望值和逐月续的结果对不上，这条测试按日期间歇失败。固定在月末，每次都把月末顺延这个最容易错的情况走一遍。
+	l0 := time.Date(time.Now().Year()+1, time.December, 31, 10, 0, 0, 0, time.Local)
 	crMu.Lock()
 	crDue[crExt(si)] = l0
 	crMu.Unlock()
@@ -156,14 +158,19 @@ func TestAdminRenewExpectedExpireAt(t *testing.T) {
 	if rc := renew(`{"billing_cycle":1,"periods":1}`); rc != code.Success {
 		t.Fatalf("不带 expected_expire_at 应照旧续，得到 %d", rc)
 	}
-	if e := expires(); !e.Equal(l0.AddDate(0, 3, 0)) {
-		t.Fatalf("一共续了 3 次，应到 %s，得到 %s", l0.AddDate(0, 3, 0), e)
+	// 一次一个月地续了 3 次：月末会顺延（12-31 → 1-31 → 3-3 → 4-3，闰年 3-2 → 4-2），不等于一次加 3 个月（3-31）
+	three := monthsAfter(l0, 3)
+	if three.Equal(l0.AddDate(0, 3, 0)) {
+		t.Fatalf("起始到期日 %s 应落在会顺延的月末", l0)
+	}
+	if e := expires(); !e.Equal(three) {
+		t.Fatalf("一共续了 3 次，应到 %s，得到 %s", three, e)
 	}
 	// 5. 格式认不出：按参数错误拒绝，不续
 	if rc := renew(`{"billing_cycle":1,"periods":1,"expected_expire_at":"明天"}`); rc != code.InvalidRequest {
 		t.Fatalf("认不出的到期日应按参数错误拒绝，得到 %d", rc)
 	}
-	if e := expires(); !e.Equal(l0.AddDate(0, 3, 0)) {
+	if e := expires(); !e.Equal(three) {
 		t.Fatalf("参数错误时到期不应变，得到 %s", e)
 	}
 	t.Logf("弹窗里看到的到期日 %q；最后到期 %s", opened, expires().Format("2006-01-02 15:04:05"))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/config"
@@ -24,7 +25,7 @@ import (
 // 步骤：
 //  1. 到期未付账单 status 0→2（逾期），发 invoice.overdue 事件
 //  2. 欠费超过宽限期的运行中实例 → 暂停 (status=2, suspended_at)，发 service.suspended
-//  3. 暂停超过保留期的欠费实例 → 终止 (status=4, terminated_at)
+//  3. 暂停超过保留期的欠费实例 → 终止 (status=4, terminated_at)；保留期从欠费开始算（别的原因暂停的先算宽限期），见 repo.OverdueRetainFromSQL
 func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 	now := time.Now()
 	// 运营可调的催收参数（config 表优先，env 兜底）
@@ -63,16 +64,25 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 		for _, inv := range overdueInvoices {
 			applyLateFee(ctx, ds, inv.id, inv.amount)
 		}
-		// 逾期租户的实例进入欠费状态（记录 overdue_since 供后续推进）
+		// 逾期租户的实例进入欠费状态（记录 overdue_since 供后续推进）。起因记 invoice（R2c，见 repo.OverdueCauseSetSQL）：
+		// 客户只付了某台的续费单不清，付清账单才清。一句改好几台：先按 id 排序锁住再改（第四轮复核 P2①，见 restoreOverdueInstances）
 		for tenantID := range overdueTenants {
-			if _, err := globals.DB.Pool.Exec(ctx, `
-				UPDATE service_instances
+			if err := retryTxConflict(ctx, fmt.Sprintf("tenant=%d 标欠费", tenantID), func() error {
+				_, err := globals.DB.Pool.Exec(ctx, `
+				WITH lk AS MATERIALIZED (
+				    SELECT id FROM service_instances
+				     WHERE tenant_id = $1 AND deleted_at IS NULL AND status = 1 AND billing_status = 'normal'
+				     ORDER BY id
+				     FOR UPDATE)
+				UPDATE service_instances si
 				SET billing_status = 'overdue',
-				    extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{overdue_since}',
-				                      COALESCE(extra->'overdue_since', to_jsonb(NOW()))),
+				    extra = `+repo.OverdueCauseSetSQL(`jsonb_set(COALESCE(extra, '{}'::jsonb), '{overdue_since}',
+					                      COALESCE(extra->'overdue_since', to_jsonb(NOW())))`, repo.OverdueCauseInvoice)+`,
 				    updated_at = NOW()
-				WHERE tenant_id = $1 AND deleted_at IS NULL AND status = 1
-				  AND billing_status = 'normal'`, tenantID); err != nil {
+				FROM lk
+				WHERE si.id = lk.id AND si.deleted_at IS NULL AND si.status = 1 AND si.billing_status = 'normal'`, tenantID)
+				return err
+			}); err != nil {
 				hlog.CtxErrorf(ctx, "overdue_check: mark tenant=%d instances overdue failed: %v", tenantID, err)
 			}
 		}
@@ -80,35 +90,57 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 
 	// ---- 2. 宽限期结束 → 暂停 ----
 	// 给客户看的暂停原因（#100，extra.suspension）和状态同一句写，结清恢复时一起清（invoice_auto_pay.go）
+	// 一句停好几台：先按 id 排序锁住再改（第四轮复核 P2①：以前顺序不固定，撞上付清账单后的恢复会互相死锁），
+	// 撞上死锁 / 串行化失败整句重做。读完、确认整句成功了才发事件、去上游停机（以前边读边发，读到一半报错的也发了）
 	graceCutoff := now.Add(-time.Duration(ds.GraceDays) * 24 * time.Hour)
-	rows, err = globals.DB.Pool.Query(ctx, `
-		UPDATE service_instances
+	type suspendedRow struct{ id, tenant, product int64 }
+	var sus []suspendedRow
+	err = retryTxConflict(ctx, "欠费暂停", func() error {
+		sus = sus[:0]
+		rows, err := globals.DB.Pool.Query(ctx, `
+		WITH lk AS MATERIALIZED (
+		    SELECT id FROM service_instances
+		     WHERE deleted_at IS NULL AND status = 1
+		       AND billing_status IN ('overdue', 'grace_period')
+		       AND (extra->>'overdue_since')::timestamptz < $1
+		     ORDER BY id
+		     FOR UPDATE)
+		UPDATE service_instances si
 		SET status = 2, suspended_at = NOW(), billing_status = 'grace_period',
-		    extra = jsonb_set(COALESCE(extra, '{}'::jsonb), ARRAY[$2::text], $3::jsonb),
+		    extra = jsonb_set(COALESCE(si.extra, '{}'::jsonb), ARRAY[$2::text], $3::jsonb),
 		    updated_at = NOW()
-		WHERE deleted_at IS NULL AND status = 1
-		  AND billing_status IN ('overdue', 'grace_period')
-		  AND (extra->>'overdue_since')::timestamptz < $1
-		RETURNING id, tenant_id, product_id`, graceCutoff, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeOverdue, ""))
+		FROM lk
+		WHERE si.id = lk.id AND si.deleted_at IS NULL AND si.status = 1
+		  AND si.billing_status IN ('overdue', 'grace_period')
+		  AND (si.extra->>'overdue_since')::timestamptz < $1
+		RETURNING si.id, si.tenant_id, si.product_id`, graceCutoff, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeOverdue, ""))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x suspendedRow
+			if rows.Scan(&x.id, &x.tenant, &x.product) == nil {
+				sus = append(sus, x)
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		hlog.CtxErrorf(ctx, "overdue_check: suspend instances failed: %v", err)
 	} else {
-		suspended := make([]int64, 0, 8)
-		for rows.Next() {
-			var siID, tenantID, productID int64
-			if err := rows.Scan(&siID, &tenantID, &productID); err == nil {
-				suspended = append(suspended, siID)
-				publishBillingEvent(ctx, mq.SubjectServiceSuspended, map[string]any{
-					"service_instance_id": siID, "tenant_id": tenantID, "product_id": productID,
-					"reason": "overdue",
-				})
-				// 下游代理商必须知道自己进的货被停了——他那边的客户还在用
-				// （开放供货 API 的下游回调，商业版，见 commercial_pro.go）
-				oemInstanceSuspended(ctx, tenantID, siID, productID)
-				hlog.CtxWarnf(ctx, "overdue_check: si=%d suspended (grace %dd exceeded)", siID, ds.GraceDays)
-			}
+		suspended := make([]int64, 0, len(sus))
+		for _, x := range sus {
+			suspended = append(suspended, x.id)
+			publishBillingEvent(ctx, mq.SubjectServiceSuspended, map[string]any{
+				"service_instance_id": x.id, "tenant_id": x.tenant, "product_id": x.product,
+				"reason": "overdue",
+			})
+			// 下游代理商必须知道自己进的货被停了——他那边的客户还在用
+			// （开放供货 API 的下游回调，商业版，见 commercial_pro.go）
+			oemInstanceSuspended(ctx, x.tenant, x.id, x.product)
+			hlog.CtxWarnf(ctx, "overdue_check: si=%d suspended (grace %dd exceeded)", x.id, ds.GraceDays)
 		}
-		rows.Close()
 		// 上游同步停机：只改本地状态不停上游 = 欠费客户白跑资源。失败（含渠道用不了）落任务重试，用尽告警
 		for _, siID := range suspended {
 			service_instance_service.SyncRemoteByID(ctx, siID, service_instance_service.SyncRequest{
@@ -118,19 +150,15 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 
 	// ---- 3. 保留期结束 → 终止 ----
 	retainCutoff := now.Add(-time.Duration(ds.RetainDays) * 24 * time.Hour)
-	trows, err := queryOverdueTerminate(ctx, now, retainCutoff, ds.RetainDays)
-	if err != nil {
+	var terminated []int64
+	if err := retryTxConflict(ctx, "欠费终止", func() error {
+		var err error
+		terminated, err = collectIDs(queryOverdueTerminate(ctx, now, retainCutoff, ds.RetainDays, ds.GraceDays))
+		return err
+	}); err != nil {
 		hlog.CtxErrorf(ctx, "overdue_check: terminate instances failed: %v", err)
 		return
 	}
-	terminated := make([]int64, 0, 8)
-	for trows.Next() {
-		var siID int64
-		if err := trows.Scan(&siID); err == nil {
-			terminated = append(terminated, siID)
-		}
-	}
-	trows.Close()
 	if len(terminated) > 0 {
 		hlog.CtxWarnf(ctx, "overdue_check: terminated %d instances (retain %dd exceeded)", len(terminated), ds.RetainDays)
 	}
@@ -143,36 +171,87 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 }
 
 // queryOverdueTerminate 欠费暂停后保留期满终止的那条 UPDATE。线路上设了保留天数的实例按线路的天数算
-// （第三步一期），其余按全站：COALESCE(线路保留天数, 全站)，终止原因写实际用了几天。
-// 线路的表还没建、或本构建不带保留天数覆盖时，执行改造前的原句。
-func queryOverdueTerminate(ctx context.Context, now, retainCutoff time.Time, globalDays int) (pgx.Rows, error) {
+// （第三步一期），其余按全站：COALESCE(线路保留天数, 全站)，终止原因写实际用了几天。保留期从哪一刻算见 repo.OverdueRetainFromSQL。
+// 线路的表还没建、或本构建不带保留天数覆盖时，执行改造前的原句（保留期起算同上）。
+// 一句终止好几台：先按 id 排序锁住再改（第四轮复核 P2①，见 restoreOverdueInstances）。
+func queryOverdueTerminate(ctx context.Context, now, retainCutoff time.Time, globalDays, graceDays int) (pgx.Rows, error) {
 	if route_policy.RetainDaysEnabled() {
 		rows, err := globals.DB.Pool.Query(ctx, `
+			WITH d AS MATERIALIZED (
+			    SELECT s.id, COALESCE(r.retain_days, $2::int) AS days
+			      FROM service_instances s
+			      LEFT JOIN service_instance_routes sir ON sir.service_instance_id = s.id
+			      LEFT JOIN routes r ON r.id = sir.route_id AND r.deleted_at IS NULL
+			     WHERE s.deleted_at IS NULL AND s.status = 2
+			       AND s.billing_status IN ('overdue', 'grace_period')
+			       AND s.suspended_at IS NOT NULL
+			       AND `+repo.OverdueRetainFromSQL("s", "$3::int")+` < $1::timestamptz - make_interval(hours => COALESCE(r.retain_days, $2::int) * 24)
+			     ORDER BY s.id
+			     FOR UPDATE OF s)
 			UPDATE service_instances si
 			SET status = 4, terminated_at = NOW(),
 			    termination_reason = '欠费终止 (暂停超过 ' || d.days || ' 天)',
 			    billing_status = 'cancelled', updated_at = NOW()
-			FROM (SELECT s.id, COALESCE(r.retain_days, $2::int) AS days
-			        FROM service_instances s
-			        LEFT JOIN service_instance_routes sir ON sir.service_instance_id = s.id
-			        LEFT JOIN routes r ON r.id = sir.route_id AND r.deleted_at IS NULL
-			       WHERE s.deleted_at IS NULL AND s.status = 2 AND s.suspended_at IS NOT NULL) d
+			FROM d
 			WHERE si.id = d.id AND si.deleted_at IS NULL AND si.status = 2
 			  AND si.billing_status IN ('overdue', 'grace_period')
-			  AND si.suspended_at IS NOT NULL AND si.suspended_at < $1::timestamptz - make_interval(hours => d.days * 24)
-			RETURNING si.id`, now, globalDays)
+			  AND si.suspended_at IS NOT NULL
+			  AND `+repo.OverdueRetainFromSQL("si", "$3::int")+` < $1::timestamptz - make_interval(hours => d.days * 24)
+			RETURNING si.id`, now, globalDays, graceDays)
 		if err == nil || !route_policy.IsUndefinedTable(err) {
 			return rows, err
 		}
 	}
 	return globals.DB.Pool.Query(ctx, `
-		UPDATE service_instances
+		WITH lk AS MATERIALIZED (
+		    SELECT s.id FROM service_instances s
+		     WHERE s.deleted_at IS NULL AND s.status = 2
+		       AND s.billing_status IN ('overdue', 'grace_period')
+		       AND s.suspended_at IS NOT NULL AND `+repo.OverdueRetainFromSQL("s", "$3::int")+` < $1
+		     ORDER BY s.id
+		     FOR UPDATE OF s)
+		UPDATE service_instances si
 		SET status = 4, terminated_at = NOW(),
 		    termination_reason = $2,
 		    billing_status = 'cancelled', updated_at = NOW()
-		WHERE deleted_at IS NULL AND status = 2
-		  AND billing_status IN ('overdue', 'grace_period')
-		  AND suspended_at IS NOT NULL AND suspended_at < $1
-		RETURNING id`,
-		retainCutoff, fmt.Sprintf("欠费终止 (暂停超过 %d 天)", globalDays))
+		FROM lk
+		WHERE si.id = lk.id AND si.deleted_at IS NULL AND si.status = 2
+		  AND si.billing_status IN ('overdue', 'grace_period')
+		  AND si.suspended_at IS NOT NULL AND `+repo.OverdueRetainFromSQL("si", "$3::int")+` < $1
+		RETURNING si.id`,
+		retainCutoff, fmt.Sprintf("欠费终止 (暂停超过 %d 天)", globalDays), graceDays)
+}
+
+// retryTxConflict 跑 fn，碰到死锁 / 串行化失败（整个事务被数据库回滚了）稍等重做，最多 repo.TxConflictRetries 次
+// （第四轮复核 P2①）。fn 必须整个重做也安全：单句自动提交，或者自己开、自己提交的事务。
+func retryTxConflict(ctx context.Context, what string, fn func() error) error {
+	for n := 0; ; n++ {
+		err := fn()
+		if err == nil || !repo.IsTxConflict(err) || n >= repo.TxConflictRetries {
+			return err
+		}
+		hlog.CtxWarnf(ctx, "billing engine: %s 撞上死锁 / 串行化失败，第 %d 次重做: %v", what, n+1, err)
+		if !repo.TxConflictBackoff(ctx, n+1) {
+			return err
+		}
+	}
+}
+
+// collectIDs 读完一句 RETURNING id 的结果；读到一半出错（死锁也可能这时才报）整句已回滚，前面读到的都不算。
+func collectIDs(rows pgx.Rows, err error) ([]int64, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }

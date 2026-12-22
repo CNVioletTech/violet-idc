@@ -104,6 +104,14 @@ var pluginURLKeys = []string{"base_url", "api_url"}
 // 改了就不能沿用库里的密钥（cr-1210 sec-05）。
 func PluginURLKeys() []string { return append([]string(nil), pluginURLKeys...) }
 
+// PluginAddressKeys 插件全局配置里「改了就不能沿用库里密钥」的地址类字段名（副本）：
+// 上面的出站地址，加上邮件插件的 SMTP 主机 host、西部数码的接口地址 api_base 和实名资料上传地址 upload_url
+// （2.6.3.1 sec-05 残留）。只用于「要求重填密钥」，不等于都过 SSRF 校验（那份是 pluginURLKeys）。
+// 新插件用了别的键名放请求地址，要补进来。
+func PluginAddressKeys() []string {
+	return append(PluginURLKeys(), "host", "api_base", "upload_url")
+}
+
 // ValidatePluginConfigURLs 在**写入侧**校验插件配置里的出站地址。
 //
 // 放在写入侧而不是每个插件的请求路径上：插件有五六个、请求点更多，

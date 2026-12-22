@@ -330,6 +330,11 @@ paths:
       description: |
         密钥调用**只接受 `pay_method=balance`**（租户余额），其他值返回 `10003`。
         余额支付在一个数据库事务内完成，成功后立即触发异步开通。余额不足 `60610`（月结授信可透支到额度）。
+        这张订单在网关渠道上还有一笔待支付（客户在网页上点过在线支付）时，扣余额之前先向那个渠道查单：
+        已付就按那笔入账、返回 `pay_status: paid`（`pay_method` 是那笔的渠道），不扣余额；暂时查不清（网络 / 网关报错，
+        那笔最后一次发码在 30 分钟内）返回 `60712`（上一笔付款还在确认中），稍后重试。
+        扣多少以事务内复查的订单待付金额为准：和请求开始时读到的不一样（客户刚在网页上用「余额+在线支付」冻结了一部分、
+        订单被改价）时不扣款，返回 `60710`（订单待付金额刚刚变了），重新读订单后再调。
       parameters:
         - $ref: "#/components/parameters/id"
       requestBody:
@@ -359,7 +364,7 @@ paths:
               example:
                 code: 60700
                 success: true
-                data: { order_no: "20260903101522004217391", pay_status: paid, amount: "50.15", pay_url: "", payment_no: "", instructions: "", manual: false }
+                data: { order_no: "20260903101522004217391", pay_status: paid, amount: "50.15", pay_url: "", payment_no: "PAY1788459322004217391", pay_method: balance, instructions: "", manual: false }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   # ===================== 服务实例 =====================
@@ -1377,9 +1382,12 @@ components:
       properties:
         order_no: { type: string }
         pay_status: { type: string, enum: [paid, pending] }
-        amount: { $ref: "#/components/schemas/Money" }
+        amount:
+          allOf: [{ $ref: "#/components/schemas/Money" }]
+          description: "pay_status=paid 时是订单应付总额；pending 时是这次要付的金额（组合支付是余额抵扣后的差额）"
         pay_url: { type: string }
-        payment_no: { type: string }
+        payment_no: { type: string, description: "这次的支付单号；pay_status=paid 时是付清这单的那张（余额付清为余额支付单）" }
+        pay_method: { type: string, description: "pay_status=paid 时真正付清这单的支付方式（余额付清为 balance）；其余情况为空" }
         instructions: { type: string }
         manual: { type: boolean }
     Order:
@@ -1439,7 +1447,7 @@ components:
 
     Access:
       type: object
-      description: 实例接入信息（规范键；渠道特有键原样保留）
+      description: 实例接入信息（规范键和渠道回的别名，如 ci_password；渠道特有键只在平台后台看，不对外返回）
       properties:
         main_ip: { type: string }
         ips: { type: array, items: { type: string } }

@@ -3,12 +3,14 @@ package payment_service
 import (
 	"Printf/backend_template/pkg/currency"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/notify_service"
 	"Printf/backend_template/biz/service/order_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
@@ -63,6 +65,12 @@ const (
 	paymentStatusClosed  int16 = 3
 )
 
+// orders.status 口径：0 待支付 / 1 已支付 / 2 已取消 / 3 已退款 / 4 已关闭。
+const (
+	orderStatusPending int16 = 0
+	orderStatusPaid    int16 = 1
+)
+
 // 订单付款时复用的待支付单在网关那边下单失败、查单已付：订单服务当场按回调同一条链路入账（cr-1210 pay-01）。
 func init() { order_service.SettleGatewayPaid = handleGatewayPaid }
 
@@ -74,6 +82,22 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 		return false
 	}
 	defer tx.Rollback(ctx)
+
+	// 订单支付单：先按 id 锁住订单名下全部支付单，再锁这张、再锁订单行——和取消 / 超时 / 改价 / 组合支付回退、
+	// PayOrder 下单后复查同一个加锁顺序（入账时要关掉本单其余待支付单、可能退回冻结的余额，不按同一顺序会互相等成死锁）。
+	var preType string
+	var preRel int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(related_type, ''), COALESCE(related_id, 0) FROM payments WHERE payment_no = $1`,
+		paymentNo).Scan(&preType, &preRel); err != nil {
+		hlog.CtxErrorf(ctx, "AlipayNotify: payment %s not found: %v", paymentNo, err)
+		return false
+	}
+	if preType == "order" && preRel > 0 {
+		if err := order_service.LockOrderPayments(ctx, tx, preRel); err != nil {
+			hlog.CtxErrorf(ctx, "AlipayNotify: lock payments of order %d failed: %v", preRel, err)
+			return false
+		}
+	}
 
 	var (
 		paymentID   int64
@@ -101,30 +125,24 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 	if status == 1 {
 		return true // 已处理过（重复回调）
 	}
-	// status=3 已关闭：这张支付单是用户换渠道时被 PayOrder 主动关掉的
-	// （见 order_service.closeOtherPendingPayments），本订单的钱已经/正在
-	// 从另一个渠道收。此刻还有回调进来，只可能是用户在关闭前就已经付了款 ——
-	// 直接入账就是同一张订单收两次。这里拒绝入账并告警，由财务核对后按重复
-	// 收款走退款，绝不能静默吞掉（钱是真收到了）。
-	//
-	// 返回 false 会让网关继续重推；这正是想要的：重推期间人工介入还来得及，
-	// 应答 success 则这笔钱在系统里再也不会出现。
-	// 充值单超时被 order_timeout 关闭后用户才扫码付掉：钱是真收到了，而且充值
-	// 不存在"同一订单跨渠道收两次"的问题，直接当待支付入账。
-	if status == paymentStatusClosed && payType == "recharge" {
+	// status=3 已关闭，又收到了钱：
+	//   - 充值单超时被 order_timeout 关闭后用户才扫码付掉：钱是真收到了，而且充值
+	//     不存在"同一订单跨渠道收两次"的问题，直接当待支付入账。
+	//   - 订单支付单（换渠道 / 取消 / 超时 / 改价 / 订单付清时关掉的）：钱同样是真收到了，照收；算不算进订单由
+	//     order_service.ApplyGatewayMoneyTx 定（2.6.3.1 复核 P0-1 / P1-2）——订单还差这么多就入账，
+	//     组合支付冻了余额、收到的是整单金额就退回冻结的余额再入账，其余记成没算进订单、能在系统里退款。
+	//     原来只照收「换渠道时关掉、金额正好等于还差的」，组合支付的旧单（整单金额）永远对不上，钱收了只能线下退。
+	//   - 其余已关闭的单：拒绝入账，告警交人工。返回 false 会让网关继续重推，重推期间人工介入还来得及。
+	closed := status == paymentStatusClosed
+	if closed && (payType == "recharge" || relatedType == "order") {
 		status = paymentStatusPending
 	}
 	if status == paymentStatusClosed {
 		// 按支付单号去重：返回 false 会让网关**持续重推**这条回调（这正是想要的，
-		// 见下面注释），而每一次重推都会走到这里 —— 不去重的话一张有问题的支付单
+		// 见上面注释），而每一次重推都会走到这里 —— 不去重的话一张有问题的支付单
 		// 就能在人工介入前刷出几百条同样的告警，把告警通道淹掉。
 		// 1 小时一条：值班交接后仍会再响，不会被遗忘。
-		if alert.Dedup(ctx, "dup_pay:"+paymentNo, time.Hour) {
-			alert.Moneyf(ctx, alert.ScenarioGatewayOrderFailed,
-				"payment_no=%s(渠道 %s) 已关闭的支付单仍收到已支付回调，金额 %s ——"+
-					"很可能是同一订单跨渠道重复付款，未入账，请人工核对并退款",
-				paymentNo, gateway, totalAmount)
-		}
+		reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount, "这张单已关闭")
 		hlog.CtxErrorf(ctx, "handleGatewayPaid: payment %s is closed (status=3), refuse to settle", paymentNo)
 		return false
 	}
@@ -140,6 +158,10 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 	if !gatewayMatches(gateway, payMethod, payGateway) {
 		hlog.CtxErrorf(ctx, "AlipayNotify: gateway mismatch payment_no=%s callback_from=%s payment_method=%s payment_gateway=%s",
 			paymentNo, gateway, payMethod, payGateway)
+		if relatedType == "order" {
+			reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount,
+				"通知来自 "+gateway+"，和这张单登记的渠道 "+payMethod+" 对不上")
+		}
 		return false
 	}
 
@@ -151,6 +173,11 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 	}
 	if money.Cmp(totalAmount, expect) != 0 {
 		hlog.CtxErrorf(ctx, "AlipayNotify: amount mismatch payment_no=%s expect=%s(%s) got=%s", paymentNo, expect, payCurrency, totalAmount)
+		// 订单支付单金额对不上（含已关闭的单，复核 P2-4：原来先放行成待支付、到这里静默返回）：告警 + 运营提醒
+		if relatedType == "order" {
+			reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount,
+				fmt.Sprintf("网关报的金额 %s 和这张单的 %s %s 对不上", money.Normalize(totalAmount), money.Normalize(expect), payCurrency))
+		}
 		return false
 	}
 
@@ -206,6 +233,23 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 		}
 	}
 
+	// 订单款：在同一个事务里定去向（算进订单 / 标成没算进订单），2.6.3.1 复核 P0-1。
+	// 原来提交以后另起事务置订单已支付，失败（累计超过应付、订单已取消、券核销失败）时支付单已成功、订单还待支付，
+	// 超时任务取消不了、客户也申请不了退款，冻结的余额卡死；标重复收款也是提交以后另写，中间崩了就没标上（P2-6）。
+	var (
+		gm   order_service.GatewayMoney
+		disp *order_service.GatewayDisposition
+	)
+	if relatedType == "order" {
+		gm = order_service.GatewayMoney{OrderID: relatedID, PaymentNo: paymentNo, Method: gateway, Amount: money.Normalize(amount)}
+		d, err := order_service.ApplyGatewayMoneyTx(ctx, tx, gm)
+		if err != nil {
+			hlog.CtxErrorf(ctx, "AlipayNotify: apply payment %s to order %d failed: %v", paymentNo, relatedID, err)
+			return false
+		}
+		disp = d
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return false
 	}
@@ -213,13 +257,8 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 	// 支付单已落定，分发提交后的业务动作。
 	switch relatedType {
 	case "order":
-		// 订单开通在自己的事务里完成，只能提交后调；失败只告警（支付事实已记录，
-		// 可由内联兜底/对账补偿），不影响已应答网关。
-		if err := order_service.CompleteGatewayPayment(ctx, relatedID, gateway, money.Normalize(amount)); err != nil {
-			// 钱已收、支付单已落定，但订单完成失败：不影响已应答网关，必须告警人工跟进
-			alert.Moneyf(ctx, alert.ScenarioGatewayOrderFailed,
-				"payment_no=%s order_id=%d 网关已收款但订单完成失败: %v", paymentNo, relatedID, err)
-		}
+		// 付清联动（开通 / 通知 / 会员累计 / 返佣）或「没算进订单」的告警和运营提醒；失败只告警，不影响已应答网关。
+		order_service.AfterGatewayMoney(ctx, gm, disp)
 	case "asset_account":
 		// 充值已在上面的事务内入账，无需再处理
 	default:
@@ -245,4 +284,39 @@ func gatewayMatches(callbackFrom, payMethod, payGateway string) bool {
 		return false
 	}
 	return gw == "" || gw == from
+}
+
+// reportUnsettledPaid 网关说已付、这边没入账（支付单已关闭且不是订单 / 充值单，或渠道 / 金额对不上）：MONEY-ALERT + 运营提醒。
+// 返回 false 会让网关持续重推：告警按支付单号 1 小时一条去重，免得把告警通道淹掉；运营提醒同一张单 24 小时一条，
+// 和查单时「网关说已付、没入成账」那条共用一个去重（order_service.ReviewNoticeDue，第二轮复核 P2-4）；
+// 之前发过「查不了网关、已放行」的不影响这条（第三轮复核 三-P2-1）。
+func reportUnsettledPaid(ctx context.Context, relatedType string, relatedID int64, paymentNo, gateway, totalAmount, why string) {
+	if alert.Dedup(ctx, "dup_pay:"+paymentNo, time.Hour) {
+		alert.Moneyf(ctx, alert.ScenarioGatewayOrderFailed,
+			"payment_no=%s(渠道 %s) 收到已支付回调，金额 %s ——未入账（%s），请人工核对并退款",
+			paymentNo, gateway, totalAmount, why)
+	}
+	if !order_service.ReviewNoticeDue(ctx, paymentNo) {
+		return
+	}
+	// 日志和计数两站都没人盯：同时给管理员发运营提醒（后台通知记录、客服邮箱、钉钉 / 企微 / Webhook）
+	notifyPaymentNeedsReview(ctx, relatedType, relatedID, paymentNo, gateway, money.Normalize(totalAmount),
+		"支付单 "+paymentNo+"（"+gateway+"）收到了支付渠道的已付款通知，但"+why+"，没有入账，也没有记进系统。支付渠道会继续重发这条通知。",
+		"请到支付渠道后台核对这笔交易：确实收到了钱，就在渠道后台原路退给客户（这笔没记进系统，系统里退不了），或联系技术核对。")
+}
+
+// notifyPaymentNeedsReview 收款要管理员核对时的运营提醒（事件 pay.duplicate）。
+func notifyPaymentNeedsReview(ctx context.Context, relatedType string, relatedID int64, paymentNo, gateway, amount, detail, advice string) {
+	orderNo := ""
+	if relatedType == "order" {
+		_ = globals.DB.Pool.QueryRow(ctx, `SELECT order_no FROM orders WHERE id = $1`, relatedID).Scan(&orderNo)
+	}
+	head, content := "支付单 "+paymentNo, detail
+	if orderNo != "" {
+		head, content = "订单 "+orderNo+" 的支付单 "+paymentNo, "订单 "+orderNo+"："+detail
+	}
+	notify_service.NotifyOps(ctx, notify_service.EventPayDuplicate,
+		"收款待核对："+head+" 收到 "+amount+"，没入账",
+		content+"\n"+advice,
+		map[string]string{"order_no": orderNo, "payment_no": paymentNo, "amount": amount, "pay_method": gateway, "detail": detail})
 }

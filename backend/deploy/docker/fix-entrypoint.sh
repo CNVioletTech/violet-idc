@@ -96,7 +96,7 @@ IMAGE_BIN=/app/server
 BIN_DIR=${APP_BIN_DIR:-/app/storage/bin}
 RUN_BIN=$BIN_DIR/server
 version_of() {
-    v=$("$1" --version 2>/dev/null | awk '{print $2}' | sed 's/^v//; s/[-+].*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$')
+    v=$("$1" --version 2>/dev/null | awk '{print $2}' | sed 's/^v//; s/[-+].*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' || true)
     [ -n "$v" ] || { echo 0.0.0.0; return; }
     case "$v" in *.*.*.*) echo "$v" ;; *) echo "$v.0" ;; esac
 }

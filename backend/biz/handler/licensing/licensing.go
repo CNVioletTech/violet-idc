@@ -14,6 +14,7 @@ import (
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
 // Status GET /v1/admin/license 授权状态（status.service 是回连时授权服务器给的售后服务信息，只用来显示）
@@ -96,7 +97,7 @@ func Activate(ctx context.Context, c *app.RequestContext) {
 		if replyRejected(ctx, c, err, code.LicenseActivateFail) {
 			return
 		}
-		utils.BadRequest(ctx, c, err)
+		replyCheckinError(ctx, c, "activate", err)
 		return
 	}
 	utils.Ok(ctx, c, code.Success, statusFor(m, utils.RequestLang(ctx, c)))
@@ -135,7 +136,7 @@ func Refresh(ctx context.Context, c *app.RequestContext) {
 		if replyRejected(ctx, c, err, code.LicenseCheckRejected) {
 			return
 		}
-		utils.BadRequest(ctx, c, err)
+		replyCheckinError(ctx, c, "refresh", err)
 		return
 	}
 	utils.Ok(ctx, c, code.Success, statusFor(m, utils.RequestLang(ctx, c)))
@@ -151,6 +152,24 @@ func replyRejected(ctx context.Context, c *app.RequestContext, err error, errCod
 	}
 	utils.ErrorDetail(ctx, c, errCode, err.Error())
 	return true
+}
+
+// replyCheckinError 回连没成功、也不是被拒时怎么回（2.6.3.1 120-1）。以前一律 BadRequest，页面弹
+// 「请求参数错误：Post "https://…": dial tcp …」——参数没错，还把对端地址和底层网络错误露给了页面。
+//   - 连不上（网络不通、对端 5xx / 不是 JSON、证书验签不过）→ 71009，只有文案，原始错误只进日志；
+//   - 本站这边还验证不了（没激活、没配授权服务器地址或本站域名）→ 71010 + 原因（原因说清了该改哪儿）；
+//   - 别的（本地写证书文件失败之类）→ 系统错误，原始错误进日志。
+func replyCheckinError(ctx context.Context, c *app.RequestContext, op string, err error) {
+	switch {
+	case license.IsUnreachable(err):
+		hlog.CtxWarnf(ctx, "[LICENSE] %s: 连不上授权服务器: %v", op, err)
+		utils.Error(ctx, c, code.LicenseServerUnreachable)
+	case license.IsNotReady(err):
+		utils.ErrorDetail(ctx, c, code.LicenseNotReady, err.Error())
+	default:
+		hlog.CtxErrorf(ctx, "[LICENSE] %s 失败: %v", op, err)
+		utils.Error(ctx, c, code.SystemError)
+	}
 }
 
 // statusFor 授权状态，售后服务的档位名按这次请求的语言挑好（英文界面显示英文档位名，接口约定 11.2）。

@@ -39,8 +39,10 @@ RUN_BIN=$BIN_DIR/server
 # version_of 打印二进制自报的版本号（"smart 2.6.3.0 (abc)" → 2.6.3.0；2.6.2.0 及以前的社区版是
 # "smart 2.5.0.0 社区版 (abc)"，同样取第二段），失败打印 0.0.0.0。
 # 2.4.0.0 起版本号是四段；三段的老版本按第四段为 0 处理。
+# grep 一行都没匹配上时返回 1：set -e 下不加 || true 会让 version_of 当场退出、走不到兜底，
+# 外面的 img=$(version_of …) 跟着失败，整个入口脚本退出，容器起不来（2.6.3.1）。
 version_of() {
-    v=$("$1" --version 2>/dev/null | awk '{print $2}' | sed 's/^v//; s/[-+].*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$')
+    v=$("$1" --version 2>/dev/null | awk '{print $2}' | sed 's/^v//; s/[-+].*$//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$' || true)
     [ -n "$v" ] || { echo 0.0.0.0; return; }
     case "$v" in *.*.*.*) echo "$v" ;; *) echo "$v.0" ;; esac
 }

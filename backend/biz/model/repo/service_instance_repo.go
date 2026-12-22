@@ -6,16 +6,19 @@ package repo
 import (
 	"Printf/backend_template/pkg/live"
 	"context"
+	"errors"
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/alert"
 	"Printf/backend_template/pkg/billingcycle"
 	"Printf/backend_template/pkg/postgres"
 	"Printf/backend_template/pkg/postgres/types"
 	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/bytedance/sonic"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/henvic/pgq"
 	"github.com/jackc/pgx/v5"
 )
@@ -46,6 +49,8 @@ type ServiceInstanceRepo interface {
 
 	// RenewServiceInstance 用户端：续费（延长 expires_at / next_billing_at）
 	RenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32) bool
+	// RenewServiceInstanceOutcome 用户端：续费，返回这次实际改了什么（续费前后的状态、到期日）
+	RenewServiceInstanceOutcome(ctx context.Context, id int64, billingCycle string, periods int32) (RenewOutcome, error)
 
 	// UpgradeServiceInstance 用户端：立即升配，更新 specs，更新 current_price
 	UpgradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string) bool
@@ -80,8 +85,8 @@ type ServiceInstanceRepo interface {
 	// AdminUpdateServiceInstance 管理端：更新部分字段
 	AdminUpdateServiceInstance(ctx context.Context, instance *entity.ServiceInstance) bool
 
-	// AdminRenewServiceInstance 管理端：手动续费
-	AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string) bool
+	// AdminRenewServiceInstance 管理端：手动续费。expect 非 nil 时只在到期日还是它时续（弹窗里看到的到期日，E9）
+	AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time) (RenewOutcome, error)
 
 	// CreateReturning 插入并返回带 ID 的完整实体（provisioning 开通流程用）
 	CreateReturning(ctx context.Context, instance *entity.ServiceInstance) *entity.ServiceInstance
@@ -222,74 +227,302 @@ func addCycle(base time.Time, billingCycle string, periods int32) time.Time {
 	return billingcycle.Add(base, billingCycle, int(periods))
 }
 
+// RenewOutcome 一次续费实际改了什么（renewExtend 条件更新成功的那一次读到的旧值和写进去的新值）。
+// 调用方按它决定要不要去上游解除暂停、续费同步带哪个旧到期日——不能再自己另读一次：
+// 另读的那一次和真正写库之间，到期处理可能已经把它置成「已过期」（E3）。
+type RenewOutcome struct {
+	PrevStatus  int16
+	PrevExpires time.Time // 续费前的到期日（零值 = 原来没有到期日）
+	NewStatus   int16
+	NewExpires  time.Time
+	// AdminSuspended 续费时暂停标记是管理员暂停（extra.suspension.code=admin，E6）
+	AdminSuspended bool
+	// ClearedOverdue 这次续费把欠费标记（billing_status overdue / grace_period）清回了 normal（A1）
+	ClearedOverdue bool
+	// OverdueKept 欠着费、这次续费没清的原因（R2c：欠费不是这台到期没续上引起的，或起因不明）；清了或本来不欠费是空串
+	OverdueKept string
+	// LegacySuspendKept 清了欠费，但它是没有暂停标记的老暂停（2.6.0.0 以前停的），没有自动恢复运行（R2j）
+	LegacySuspendKept bool
+}
+
+// Resumed 这次续费把实例拉回了运行中：从「已过期」（到期时上游已停机），或者从欠费暂停（A1，上游也停着）。
+// 两种都要去上游解除暂停。
+func (o RenewOutcome) Resumed() bool {
+	return o.NewStatus == ServiceInstanceStatusActive &&
+		(o.PrevStatus == ServiceInstanceStatusExpired || o.PrevStatus == ServiceInstanceStatusSuspended)
+}
+
+// KeptAdminSuspend 续费以后实例仍是管理员暂停（E6）：管理员暂停期间到期的被放回「已暂停」（renew-05），
+// 或者本来就是管理员暂停的「已暂停」（续费不动状态）。两种都没有恢复运行，后台续费回包据此提示。
+func (o RenewOutcome) KeptAdminSuspend() bool {
+	return o.NewStatus == ServiceInstanceStatusSuspended && o.AdminSuspended
+}
+
+var (
+	// ErrRenewNotFound 实例不存在（或已软删）。
+	ErrRenewNotFound = errors.New("renew: 实例不存在")
+	// ErrRenewTerminated 实例已终止，不能续费。
+	ErrRenewTerminated = errors.New("renew: 实例已终止")
+	// ErrRenewExpiryChanged 调用方指定了「只在到期日还是这个时续」，而库里的到期日已经变了（E9）。
+	ErrRenewExpiryChanged = errors.New("renew: 到期日已被别的续费 / 到期处理改过")
+	// ErrRenewContended 同一台机器同时被好几笔写，重读重算 renewCASAttempts 次都没写进去（极少见）。
+	ErrRenewContended = errors.New("renew: 这台机器同时被别的操作改动，重试几次都没写进去")
+)
+
+// renewCASAttempts 续费条件更新改不到（别的续费、到期处理、自动续费刚改过这一台）时最多重读重算几次。
+// 一台机器同一时刻能撞上的写不过两三笔（客户续费单、后台手工续费、每分钟的到期处理），5 次足够。
+const renewCASAttempts = 5
+
 // renewExtend 在 expires_at / next_billing_at 之上叠加新的周期。
-// keepAdminSuspend：客户自己续费时为 true——管理员暂停（违规 / 风控）期间到期的实例续费后回到「已暂停」，不解封（renew-05）。
-func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string, keepAdminSuspend bool) bool {
-	existing := r.FindByID(ctx, id)
-	if existing == nil {
-		return false
-	}
-	if existing.Status == ServiceInstanceStatusTerminated {
-		return false
-	}
+//
+// 写库是条件更新（E3、E9）：带上这一次读到的到期日和状态，库里的已经变了就改不到。以前先读后按 id 整列写回，
+// 和别的续费、自动续费、到期处理同时落到一台机器上时：两笔续费读到同一个旧到期日、后写的覆盖先写的（客户付了两期
+// 只续上一期）；到期处理刚把它置成「已过期」并去上游停机，续费按读到的「运行中」只改了到期日，实例停在「已过期」、
+// 到期日却在未来。现在改不到就重读重算（最多 renewCASAttempts 次），两笔都续上、状态按最新的算。
+//
+// expect 非 nil（后台手工续费带了弹窗里看到的到期日，E9）：只在到期日还是它时续；到期日变了返回 ErrRenewExpiryChanged
+// ——管理员按旧到期日决定续一期，到期日变了要刷新重看，不能在别人刚续上的那一期上再白送一期。写库时改不到也照样
+// 重读：到期日变了按上面拒绝；只是状态 / 欠费标记变了（到期处理刚把它置成已过期、自动续费刚标了欠费），到期日没动，
+// 按新状态再写一次（C3：以前一律回「到期日已被改过」，提示和实际不符，管理员刷新后看到的到期日还是原来那个）。
+//
+// 管理员暂停（违规 / 风控）期间到期的实例（到期时留着 extra.suspension.code=admin，见 billing_cycle_check）：
+// 不论客户自己续费还是后台手工续费，续费后都回到「已暂停」，不解封（renew-05、E6）。以前后台手工续费会回到运行中、
+// 还去上游解除暂停：另一位管理员续一下费就绕过了管理员的暂停，弹窗还没有任何提示。要恢复运行，管理员另外点「恢复」。
+//
+// 欠费标记同一句清掉（A1），和自动续费扣款成功那一句（billing_cycle_check）同一口径：billing_status 是 overdue /
+// grace_period 的恢复成 normal；因欠费暂停的（status=2，暂停标记是欠费）改回运行中、清掉暂停标记，
+// 调用方据 Resumed() 去上游解除暂停；管理员 / 流量 / 下游暂停的状态不动。auto_renew_tried_at、
+// auto_renew_fail_notified 是上一期的，一律清掉。以前续费只延到期日：自动续费扣款失败进了欠费的机器，客户自己付了
+// 续费单，欠费标记还在，宽限期满照样被暂停、保留期满被终止并去上游退订；已经欠费暂停的，付了钱也不恢复。
+//
+// 只清这台到期没续上引起的欠费（R2c，见 DecideOverdueOnRenew）：欠费是租户的逾期账单、按量扣不上引起的，或者租户还有
+// 和这台有关的逾期账单，续费只延到期日，不清欠费、不解封（已过期的回到欠费暂停），原因记进日志、回包（OverdueKept）；
+// 升级前标的欠费没记起因、分不清的也不清，发提醒人工核对。写库时带上读到的起因，读和写之间起因变了的重读重算。
+// 没有暂停标记的老暂停（2.6.0.0 以前停的，可能是流量超额或管理员停的）清了欠费也不自动解封，发提醒（R2j）。
+func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time) (RenewOutcome, error) {
+	conflicts := 0
+	for attempt := 1; attempt <= renewCASAttempts; attempt++ {
+		var (
+			out     RenewOutcome
+			dec     OverdueOnRenew
+			written bool
+		)
+		// 读、判断、写在同一个事务里，先锁住这一台（R3-1）。以前不加锁、只靠写库时比对旧值：判断「租户还有和这台有关的
+		// 逾期账单、不清欠费」以后，那张账单刚好被付清、付清账单的恢复对这台写回了原样的起因（到期没续上的保留），
+		// 比对拦不住，照样写进「起因 invoice」，之后没有没付的账单、恢复不会再跑，机器一直挂着欠费，宽限期满被停、
+		// 保留期满被删。写库那句再核对一次账单也不够：写库那句要是已经在等这一台的行锁，等到以后只按新的这一行重新比对，
+		// 账单表还是按这句开始时看到的（PostgreSQL 读已提交的规矩）。锁住以后，恢复要么排在前面（这边判断时看到账单
+		// 已付）、要么排在后面（恢复看到这边写的起因 invoice，照常清掉）。
+		err := pgx.BeginFunc(ctx, globals.DB.Pool, func(tx pgx.Tx) error {
+			var (
+				status      int16
+				expires     *time.Time
+				billingSt   string
+				extra       map[string]any
+				tenantID    int64
+				billingType string
+				causesRaw   *string
+			)
+			err := tx.QueryRow(ctx, `
+			SELECT status, expires_at, COALESCE(billing_status, ''), COALESCE(extra, '{}'::jsonb), tenant_id,
+			       COALESCE(billing_type, ''), (extra->'`+OverdueCausesKey+`')::text
+			  FROM service_instances
+			 WHERE id = $1 AND deleted_at IS NULL
+			   FOR UPDATE`, id).Scan(&status, &expires, &billingSt, &extra, &tenantID, &billingType, &causesRaw)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRenewNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if status == ServiceInstanceStatusTerminated {
+				return ErrRenewTerminated
+			}
+			var base time.Time
+			if expires != nil {
+				base = *expires
+			}
+			if expect != nil && !base.Equal(*expect) {
+				return ErrRenewExpiryChanged
+			}
 
-	base := time.Time(existing.ExpiresAt)
-	newExpire := addCycle(base, billingCycle, periods)
-	newNextBilling := newExpire
+			newExpire := addCycle(base, billingCycle, periods)
+			overdue := billingSt == "overdue" || billingSt == "grace_period"
+			if overdue {
+				dec = DecideOverdueOnRenew(ctx, tx, id, tenantID, billingType, extra)
+			}
+			clear := overdue && dec.Clear
+			code := suspensionCode(extra)
+			out = RenewOutcome{PrevStatus: status, PrevExpires: base, NewStatus: status, NewExpires: newExpire,
+				AdminSuspended: code == suspendreason.CodeAdmin, ClearedOverdue: clear}
+			if overdue && !clear {
+				out.OverdueKept = dec.Why
+			}
+			// 条件里也带上读到的 billing_status、欠费起因：读和写之间自动续费扣款失败刚标了欠费的，重读后一起算
+			ub := pgq.Update("service_instances").
+				Set("expires_at", types.ZeroNullJsonTime(newExpire)).
+				Set("next_billing_at", types.ZeroNullJsonTime(newExpire)).
+				Set("updated_at", pgq.Expr("NOW()")).
+				Where(pgq.Expr("id = ?", id)).
+				Where(pgq.Expr("deleted_at IS NULL")).
+				Where(pgq.Expr("status = ?", status)).
+				Where(pgq.Expr("COALESCE(billing_status, '') = ?", billingSt)).
+				Where(pgq.Expr("(extra->'"+OverdueCausesKey+"')::text IS NOT DISTINCT FROM ?::text", causesRaw))
+			if overdue {
+				if cond, args := dec.guardSQL(tenantID, id); cond != "" {
+					ub = ub.Where(pgq.Expr(cond, args...))
+				}
+			}
+			if expires != nil {
+				ub = ub.Where(pgq.Expr("expires_at = ?", *expires))
+			} else {
+				ub = ub.Where(pgq.Expr("expires_at IS NULL"))
+			}
 
-	ub := pgq.Update("service_instances").
-		Set("expires_at", types.ZeroNullJsonTime(newExpire)).
-		Set("next_billing_at", types.ZeroNullJsonTime(newNextBilling)).
-		Set("updated_at", pgq.Expr("NOW()")).
-		Where(pgq.Expr("id = ?", id)).
-		Where(pgq.Expr("deleted_at IS NULL"))
+			// 续费只负责延长到期时间。只有"因过期而停"的实例才因续费回到运行中；
+			// 无条件置 1 会把管理员刚暂停（欠费/违规）的实例静默解封，也会把待开通(0)当成已开通。
+			// 管理员暂停期间到期的：只延长到期、回到「已暂停」（见函数注释）。回到运行中的，留着的暂停标记一起清掉。
+			// 欠费没清的（R2c）：已过期的回到欠费暂停（到期时上游已停机，付清账单后由结清恢复解封），其余状态不动。
+			clearSuspension, markOverdueSuspend, retainFromNow := false, false, false
+			switch {
+			case status == ServiceInstanceStatusExpired:
+				switch {
+				case out.AdminSuspended:
+					out.NewStatus = ServiceInstanceStatusSuspended
+				case extra[LegacySuspendKey] == true:
+					// 没有暂停标记的老暂停到期了（R3-3，到期时记的 legacy_suspend）：和到期前付的（R2j）同一口径，
+					// 回到已暂停、不自动解封；欠费清了（或本来不欠）的发提醒，没清的照旧欠着，付清账单时由恢复发提醒
+					out.NewStatus = ServiceInstanceStatusSuspended
+					out.LegacySuspendKept = !overdue || clear
+				case overdue && !clear:
+					out.NewStatus = ServiceInstanceStatusSuspended
+					markOverdueSuspend = true
+					ub = ub.Set("suspended_at", pgq.Expr("NOW()"))
+				default:
+					out.NewStatus = ServiceInstanceStatusActive
+					clearSuspension = true
+				}
+				// 回到已暂停、欠费没清的：保留期从这一刻算（R3-4）。过期期间不进欠费检查第 3 步，不能回来以后
+				// 按早就过去的暂停时间（管理员暂停的）、欠费时间算，第二天就被终止
+				retainFromNow = out.NewStatus == ServiceInstanceStatusSuspended && overdue && !clear
+				ub = ub.Set("status", out.NewStatus)
+			case status == ServiceInstanceStatusSuspended && clear && code == suspendreason.CodeOverdue:
+				// 欠费暂停的：钱付了就恢复运行（A1）
+				out.NewStatus = ServiceInstanceStatusActive
+				clearSuspension = true
+				ub = ub.Set("status", out.NewStatus).Set("suspended_at", nil)
+			case status == ServiceInstanceStatusSuspended && clear && code == "":
+				// 没有暂停标记的老暂停（R2j）：不知道是不是欠费停的（流量超额、管理员停的也没有标记），不自动解封
+				out.LegacySuspendKept = true
+			}
+			if clear {
+				ub = ub.Set("billing_status", "normal")
+			}
 
-	// 续费只负责延长到期时间。只有"因过期而停"的实例才因续费回到运行中；
-	// 无条件置 1 会把管理员刚暂停（欠费/违规）的实例静默解封，也会把待开通(0)当成已开通。
-	// 管理员暂停期间到期的（到期时留着 extra.suspension.code=admin，见 billing_cycle_check）：客户自己续费只延长到期、
-	// 回到「已暂停」（renew-05）——以前回到运行中，provisionRenew 还会去上游解除暂停，客户付一次续费就绕过了管理员的暂停。
-	// 回到运行中的，留着的暂停标记一起清掉。
-	clearSuspension := false
-	if existing.Status == ServiceInstanceStatusExpired {
-		if keepAdminSuspend && suspendedByAdmin(existing.Extra) {
-			ub = ub.Set("status", ServiceInstanceStatusSuspended)
-		} else {
-			ub = ub.Set("status", ServiceInstanceStatusActive)
-			clearSuspension = true
+			// 续费原因写进 extra.last_renew，不能写 admin_notes ——
+			// admin_notes 是编辑弹窗那个"备注"字段，写进去等于每次续费都顶掉运营填的备注。
+			// 上一期的自动续费失败记录一律清掉（A1）；欠费清了的连同 overdue_since、起因一起清，没清的留着、起因改成剩下的
+			// 老暂停标记只在「已过期」时有用，续费以后一律删掉（R3-3）
+			extraExpr := `(COALESCE(extra, '{}'::jsonb) - 'auto_renew_tried_at' - 'auto_renew_fail_notified' - '` + LegacySuspendKey + `')`
+			extraArgs := []any{}
+			switch {
+			case clear || !overdue:
+				extraExpr = `(` + extraExpr + ` - 'overdue_since' - '` + OverdueCausesKey + `' - '` + OverdueRetainFromKey + `')`
+			default:
+				causesJSON, _ := sonic.MarshalString(dec.Causes)
+				extraExpr, extraArgs = `jsonb_set(`+extraExpr+`, '{`+OverdueCausesKey+`}', ?::jsonb)`, append(extraArgs, causesJSON)
+			}
+			if clearSuspension {
+				extraExpr, extraArgs = `(`+extraExpr+` - ?::text)`, append(extraArgs, suspendreason.ExtraKey)
+			}
+			if markOverdueSuspend {
+				extraExpr = `jsonb_set(` + extraExpr + `, ARRAY[?::text], ?::jsonb)`
+				extraArgs = append(extraArgs, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeOverdue, ""))
+			}
+			if retainFromNow {
+				extraExpr = `jsonb_set(` + extraExpr + `, '{` + OverdueRetainFromKey + `}', to_jsonb(NOW()))`
+			}
+			if reason != "" {
+				extraExpr += ` || jsonb_build_object('last_renew',
+					     jsonb_build_object('at', NOW(), 'reason', ?::text,
+					                        'billing_cycle', ?::text, 'periods', ?::int))`
+				extraArgs = append(extraArgs, reason, billingCycle, periods)
+			}
+			ub = ub.Set("extra", pgq.Expr(extraExpr, extraArgs...))
+
+			sqlStr, args, err := ub.SQL()
+			if err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, sqlStr, args...)
+			if err != nil {
+				postgres.ExecErr(err, "", "ServiceInstanceRepo.renewExtend")
+				return err
+			}
+			written = tag.RowsAffected() == 1
+			return nil
+		})
+		if err != nil {
+			// 死锁 / 串行化失败（第四轮复核 P2①）：整个事务被数据库回滚了，什么都没写，稍等重做（不占重读重算的次数）。
+			// 以前直接返回，续费单就成了「付了钱没续上、转人工」
+			if IsTxConflict(err) && conflicts < TxConflictRetries {
+				conflicts++
+				hlog.CtxWarnf(ctx, "renew si=%d: 撞上死锁 / 串行化失败，第 %d 次重做: %v", id, conflicts, err)
+				if TxConflictBackoff(ctx, conflicts) {
+					attempt--
+					continue
+				}
+			}
+			return RenewOutcome{}, err
 		}
+		if written {
+			noteRenewOverdueKept(ctx, id, out, dec)
+			return out, nil
+		}
+		// 改不到：锁住以后不会再被别的写改动，只剩写库那句的账单核对（guardSQL）没过——判断和写库之间账单刚逾期、
+		// 刚付清。重读重算：到期日变了的，带 expect 的在上面拒绝（ErrRenewExpiryChanged）
+		hlog.CtxInfof(ctx, "renew si=%d: 读到的到期日 / 状态在写库前已被改过（第 %d 次），重读重算", id, attempt)
 	}
-
-	// 续费原因写进 extra.last_renew，不能写 admin_notes ——
-	// admin_notes 是编辑弹窗那个"备注"字段，写进去等于每次续费都顶掉运营填的备注。
-	extraExpr, extraArgs := `COALESCE(extra, '{}'::jsonb)`, []any{}
-	if clearSuspension {
-		extraExpr, extraArgs = `(`+extraExpr+` - ?::text)`, append(extraArgs, suspendreason.ExtraKey)
-	}
-	if reason != "" {
-		extraExpr += ` || jsonb_build_object('last_renew',
-			     jsonb_build_object('at', NOW(), 'reason', ?::text,
-			                        'billing_cycle', ?::text, 'periods', ?::int))`
-		extraArgs = append(extraArgs, reason, billingCycle, periods)
-	}
-	if len(extraArgs) > 0 {
-		ub = ub.Set("extra", pgq.Expr(extraExpr, extraArgs...))
-	}
-	return postgres.Update(globals.DB.Pool, ctx, ub)
+	hlog.CtxWarnf(ctx, "renew si=%d: 重读重算 %d 次都没写进去", id, renewCASAttempts)
+	return RenewOutcome{}, ErrRenewContended
 }
 
 // RenewServiceInstance 用户端续费
 func (r *ServiceInstanceRepoImpl) RenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32) bool {
-	defer live.Notify(live.ModuleInstances, 0, id)
-	// TODO: integrate with pricing_service/order_service: 通过 pricing_snapshot 计算金额并生成续费订单
-	return r.renewExtend(ctx, id, billingCycle, periods, "", true)
+	_, err := r.RenewServiceInstanceOutcome(ctx, id, billingCycle, periods)
+	return err == nil
 }
 
-// suspendedByAdmin extra.suspension.code 是不是管理员暂停（违规 / 风控）。
-func suspendedByAdmin(extra any) bool {
+// RenewServiceInstanceOutcome 用户端续费，返回这次实际改了什么（provisionRenew 据此决定要不要去上游解除暂停）。
+func (r *ServiceInstanceRepoImpl) RenewServiceInstanceOutcome(ctx context.Context, id int64, billingCycle string, periods int32) (RenewOutcome, error) {
+	defer live.Notify(live.ModuleInstances, 0, id)
+	// TODO: integrate with pricing_service/order_service: 通过 pricing_snapshot 计算金额并生成续费订单
+	return r.renewExtend(ctx, id, billingCycle, periods, "", nil)
+}
+
+// suspensionCode extra.suspension.code（暂停标记的原因分类）；没有标记（2.6.0.0 以前暂停的）是空串。
+// 只有 overdue（欠费暂停）是付了钱能自动解封的；管理员、流量、下游对接、迁移来的、没有标记的都不自动解封（A1、R2a、R2j）。
+func suspensionCode(extra any) string {
 	m, _ := extra.(map[string]any)
 	s, _ := m[suspendreason.ExtraKey].(map[string]any)
 	c, _ := s["code"].(string)
-	return c == suspendreason.CodeAdmin
+	return c
+}
+
+// noteRenewOverdueKept 续费写进去以后：欠费没清、老暂停没解封的打日志；要人工核对的发提醒（R2c、R2j）。
+func noteRenewOverdueKept(ctx context.Context, id int64, out RenewOutcome, dec OverdueOnRenew) {
+	if out.OverdueKept != "" {
+		if dec.Alert {
+			alert.Moneyf(ctx, alert.ScenarioRenewOverdueKept, "实例 %d 已付续费，只延长了到期日，欠费未清除：%s", id, out.OverdueKept)
+		} else {
+			hlog.CtxInfof(ctx, "renew si=%d: 只延长了到期日，欠费未清除、没解封：%s", id, out.OverdueKept)
+		}
+	}
+	if out.LegacySuspendKept {
+		alert.Moneyf(ctx, alert.ScenarioRenewOverdueKept,
+			"实例 %d 已付续费，欠费已清除，但因没有暂停原因记录（2.6.0.0 以前暂停的，可能是流量超额或管理员暂停的），"+
+				"没有自动恢复运行。请人工核对，确认可以恢复的，在后台点击「恢复」", id)
+	}
 }
 
 // UpgradeServiceInstance 用户端立即升配
@@ -489,8 +722,8 @@ func (r *ServiceInstanceRepoImpl) SetAutoRenew(ctx context.Context, id int64, te
 	return tag.RowsAffected() > 0
 }
 
-// AdminRenewServiceInstance 管理端续费
-func (r *ServiceInstanceRepoImpl) AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string) bool {
+// AdminRenewServiceInstance 管理端续费。expect 非 nil 时只在到期日还是它时续（E9，见 renewExtend）。
+func (r *ServiceInstanceRepoImpl) AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time) (RenewOutcome, error) {
 	defer live.Notify(live.ModuleInstances, 0, id)
-	return r.renewExtend(ctx, id, billingCycle, periods, reason, false)
+	return r.renewExtend(ctx, id, billingCycle, periods, reason, expect)
 }

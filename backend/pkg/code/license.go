@@ -12,6 +12,12 @@ const (
 	// LicenseCheckRejected 立即验证时授权服务器明确拒绝了这份授权（吊销、到期、域名不符……），
 	// 不是请求参数错误（第四批 6）。message = 「授权验证没通过：」+ 服务器原话。
 	LicenseCheckRejected = 71008
+	// LicenseServerUnreachable 激活 / 立即验证时连不上授权服务器（网络不通、对端 5xx 或返回的不是 JSON、
+	// 下发的证书验签不过）。只回文案，原始错误进日志（2.6.3.1 120-1）。
+	LicenseServerUnreachable = 71009
+	// LicenseNotReady 本站这边还验证不了：没激活就点立即验证、没配授权服务器地址或本站域名。
+	// message = 文案 +「：」+ 原因（说清该改哪儿）（2.6.3.1 120-1）。
+	LicenseNotReady = 71010
 )
 
 // Update 在线更新错误码 71101-71199

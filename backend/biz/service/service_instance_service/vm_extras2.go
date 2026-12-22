@@ -211,9 +211,13 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 	// 这条写不进去 = 机器已经重装好了、库里还停在"待开通"，用户点不了任何操作。
 	// 所以它不能跟着请求 ctx 一起被取消（用户此刻很可能已经关掉页面），
 	// 也不能一次失败就算了 —— 见 markReinstallResult 的重试。
+	//
+	// identifier 和开通回写同一个规矩：INS 编号不覆盖（新的渠道 id 在主机行和 extra.external_id 里），
+	// 只有老实例（identifier 本来就是渠道 id）才跟着换。以前无条件覆盖，重装过的实例 INS 编号就没了，
+	// 之后传给渠道的实例编号退回成实例名（#113）。
 	markReinstallResult(ctx, si.Id,
 		`UPDATE service_instances
-		    SET identifier = $2,
+		    SET identifier = CASE WHEN COALESCE(identifier, '') LIKE 'INS%' THEN identifier ELSE $2 END,
 		        extra = (COALESCE(extra, '{}'::jsonb) || $4::jsonb)
 		                - 'reinstalling_at' - 'reinstall_failed'
 		                - 'reinstall_failed_at' - 'reinstall_failed_reason',

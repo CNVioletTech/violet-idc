@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  *  - 下拉「扫码收款签的是」默认是当面付，两项都能选；
  *  - 公众号 AppSecret 是密码框。
  * 页面、弹窗、Element Plus 都用真的，接口用假数据（配置项照后端分支 CNVioletTech/pay-products 的 5c6bdafe 抄的，
- * 和 reports/pay-products-2026-12/前端证据/tools/plugins-fixture.json 是同一份）。
+ * 和当时前端走查用的插件假数据是同一份）。
  */
 vi.mock('vue-router', () => ({
   useRoute: () => ({

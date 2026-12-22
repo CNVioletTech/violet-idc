@@ -1,6 +1,7 @@
 package service_instance_service
 
 import (
+	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/suspendreason"
@@ -11,6 +12,32 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
+
+// upstreamSuspendReason 后台暂停、下游对接系统请求暂停时发给上游渠道的暂停原因（renew-03）。
+// 以前把管理员内部备注原样发过去：转售渠道开了「暂停透传」时，上游的管理员、上游给我们开的面板都看得到，
+// 备注里常写着客户的投诉、风控判断。和渠道没收到原因时的默认值（zjmf / mofang_finance 的 orDefault）同一句。
+const upstreamSuspendReason = "代理商暂停"
+
+// upstreamTerminateReason 后台退订、客户（含开放接口的下游对接系统）退订时发给上游渠道的退订原因（2.6.3.1 C8）。
+// 管理员、客户填的原因原文只写本地（终止原因），不发给上游：转售渠道把它放进上游的退款 / 退订申请里，
+// 上游的管理员看得到（智简魔方的 suspend_reason、HTTP 驱动的 reason）。
+const upstreamTerminateReason = "代理商退订"
+
+// upstreamReasonOf 执行暂停 / 退订任务时发给上游的原因：后台、客户触发的一律用固定文案。任务里存的原因照旧是
+// 落任务时的那一份；升级前落下的任务里存的还是内部备注 / 客户填的原文（renew-03、C8 以前），执行时在这里换掉。
+// 到期、欠费、流量这些系统触发的原因本来就是固定的代码，照旧。
+func upstreamReasonOf(t *entity.ProvisionTask) string {
+	switch requestString(t, "trigger") {
+	case TriggerAdmin, TriggerCustomer:
+		switch t.Verb {
+		case entity.TaskVerbSuspend:
+			return upstreamSuspendReason
+		case entity.TaskVerbTerminate:
+			return upstreamTerminateReason
+		}
+	}
+	return requestString(t, "reason")
+}
 
 // AdminSuspendServiceInstance 管理端暂停服务实例
 //
@@ -58,8 +85,9 @@ func (s *ServiceInstanceService) suspendInstance(ctx context.Context, c *app.Req
 		return &resp, code.SuspendFailed
 	}
 
-	// 上游同步停机：本地已暂停不回滚；失败（含渠道用不了）落任务重试，响应带 notice（见 SyncRemote）
-	SyncRemote(ctx, existing, SyncRequest{Verb: VerbSuspend, Trigger: TriggerAdmin, Reason: note, Actor: adminTaskActor(c)})
+	// 上游同步停机：本地已暂停不回滚；失败（含渠道用不了）落任务重试，响应带 notice（见 SyncRemote）。
+	// 发给上游的原因是固定文案，内部备注只留在本地（renew-03，见 upstreamSuspendReason）
+	SyncRemote(ctx, existing, SyncRequest{Verb: VerbSuspend, Trigger: TriggerAdmin, Reason: upstreamSuspendReason, Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
 }

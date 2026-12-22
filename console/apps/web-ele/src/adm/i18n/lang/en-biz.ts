@@ -2929,6 +2929,11 @@ export const enBiz: Record<string, string> = {
   已下发退出救援系统: 'Exit rescue command sent',
   已卸载: 'Ejected',
   已续费: 'Renewed',
+  // 2.6.3.1 E6：管理员暂停的机器续费后仍保持暂停
+  '这台是管理员暂停的，续费后仍会保持暂停，需要的话请手动解除。':
+    'This instance was suspended by an admin. It will stay suspended after renewal; unsuspend it manually if needed.',
+  '已续费。这台仍是管理员暂停状态，需要的话请手动解除暂停。':
+    'Renewed. The instance is still suspended by an admin; unsuspend it manually if needed.',
   已移除: 'Removed',
   '已用内存 MB': 'Memory used (MB)',
   '已用余额抵扣 {cur}{v}': '{cur}{v} already covered by balance',
@@ -3793,5 +3798,47 @@ export const enBiz: Record<string, string> = {
     '{v1} specs need prices set manually on the pricing page after import; otherwise those options are effectively free',
   要手填价格: 'Manual price needed',
   '缺价的周期：{v1}': 'Cycles without a price: {v1}',
-  所有周期: 'all cycles'
+  所有周期: 'all cycles',
+  // 后台取消订单、改价、余额扣款碰上付款查单（2.6.3.1，admin/order-pay-check.ts）
+  '这张订单已经付过了，已刷新列表':
+    'This order has already been paid. The list has been refreshed.',
+  '这张订单的付款还在确认中，请稍后再试':
+    'A payment for this order is still being confirmed. Try again later.',
+  '（支付单号 {v1}）': ' (payment no. {v1})',
+  // 没算进订单的收款（2.6.3.1，admin/unapplied-payment.ts）
+  没算进订单: 'Not counted toward the order',
+  收款去向: 'Where the payment went',
+  '这笔收款没算进订单：退款只退钱，不会把订单改成已退款，也不会停机。':
+    'This payment was not counted toward the order. This refund only returns the money: the order is not marked as refunded and the service keeps running.',
+  // 退回多收的钱（2.6.3.1，admin/duplicate-refund.ts；文案定稿第三批 D1–D10）
+  退回多收的钱: 'Refund overpayment',
+  '提交后会生成一张退款单，到「审批中心」通过后才会真正退钱。只退这一笔，订单不变，机器也不会停。':
+    'Submitting creates a refund request. The money is only refunded after approval in Approvals. Only this payment is refunded; the order stays the same and the service keeps running.',
+  支付单金额: 'Payment amount',
+  '剩余可退金额（以提交结果为准）':
+    'Remaining refundable amount (actual amount shown after you submit)',
+  '没退过的退整张单，客户先退过一部分的只退剩下的':
+    'Refunds the full payment if nothing has been refunded yet, or the remaining amount if the customer already received a partial refund.',
+  '这张是外币收款，暂不支持原路退回，只能退到客户余额':
+    "This payment was made in a foreign currency. Refunds to the original payment method aren't supported yet, so it can only be refunded to the customer's balance.",
+  支付单备注: 'Payment note',
+  退到客户余额: 'Refund to customer balance',
+  '选填，客户在自己的退款记录里看得到':
+    'Optional; the customer can see it in their refund records',
+  提交退款申请: 'Submit refund request',
+  '这张支付单还有审批中的退款，或已经全部退完，请到「审批中心」查看':
+    'This payment already has a refund pending approval or has been fully refunded. Check Approvals.',
+  '已生成退款单 {v1}，到「审批中心」通过后才会真正退钱。':
+    'Refund request {v1} was created. The money is only refunded after approval in Approvals.',
+  '已生成退款单 {v1}，退款金额 {v2}，到「审批中心」通过后才会真正退钱。':
+    'Refund request {v1} for {v2} was created. The money is only refunded after approval in Approvals.',
+  已提交退款申请: 'Refund request submitted',
+  去审批这张退款单: 'Review this refund',
+  '管理员代客户发起：{v1}': 'Initiated by admin for the customer: {v1}',
+  这张是你自己发起的: 'Initiated by you',
+  // 支付记录「确认收款」：已关闭的订单支付单不论渠道也能确认（2.6.3.1；文案定稿第五批 N1–N3）
+  '这张支付单已关闭。确认后按收到这笔钱处理：订单还差这么多就算进订单并自动开通，否则记成「没算进订单」，需要退给客户。请先核对支付渠道后台或银行流水，确认钱确实到了。':
+    'This payment is closed. Confirming will record it as received: if this amount is still due, it will be applied to the order and provisioning will start automatically; otherwise, it will be marked "Not counted toward the order" and must be refunded to the customer. Check the payment channel dashboard or bank statement first to verify the money actually arrived.',
+  渠道交易号: 'Channel transaction ID',
+  支付渠道后台里对应的交易号: 'Transaction ID from the payment channel dashboard'
 };

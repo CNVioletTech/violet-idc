@@ -68,8 +68,13 @@ import { latestOnly } from '#/admin/latest';
 import { refreshApprovalBadge, setApprovalBadge } from '#/admin/menu-badges';
 import { PageLink } from '#/admin/page-link';
 import {
+  isUnappliedPayment,
+  UNAPPLIED_REFUND_NOTE,
+} from '#/admin/unapplied-payment';
+import {
   approveApproval,
   FinanceError,
+  findAdminPayment,
   getApproval,
   getRefundMethod,
   listApprovals,
@@ -330,8 +335,9 @@ const detailLatest = latestOnly();
 
 /** 退款详情里的退款方式；取不到就不显示这一行 */
 const refundMethod = ref<null | string>(null);
+/** 退到余额叫「退到客户余额」：和「退回多收的钱」确认框、后端提醒（定稿 D3、D12）一个叫法 */
 const REFUND_METHOD: Record<string, string> = {
-  balance: '退到余额',
+  balance: '退到客户余额',
   original: '原路退回',
 };
 /** 审批详情里没带退款方式（老后端）时另外从原退款接口取，见 getRefundMethod */
@@ -359,6 +365,31 @@ function applyRefundMethod(d: ApprovalDetail, current: () => boolean) {
   const given = d.biz?.refund_method;
   if (typeof given === 'string') refundMethod.value = given;
   else loadRefundMethod(d, current);
+  loadUnapplied(d, current, detailUnapplied);
+}
+
+/**
+ * 退的是不是「没算进订单的收款」（2.6.3.1，admin/unapplied-payment.ts）：审批详情不带原支付单的备注，
+ * 按原支付单号去支付记录里查一次（要「支付记录-查看」权限，没有就不查、照旧显示）。
+ * 是的话详情里多一行「收款去向」，通过对话框里不再写「订单置为已退款、终止实例」（退这种单只退钱）。
+ */
+const detailUnapplied = ref(false);
+const targetUnapplied = ref(false);
+async function loadUnapplied(
+  d: ApprovalDetail,
+  current: () => boolean,
+  into: { value: boolean },
+) {
+  into.value = false;
+  const no = String(d.biz?.payment_no ?? '');
+  if (d.type !== 'refund' || !no || !hasPermission('admin:payments:get'))
+    return;
+  try {
+    const p = await findAdminPayment(no);
+    if (current()) into.value = isUnappliedPayment(p);
+  } catch {
+    /* 查不到就照普通退款显示 */
+  }
 }
 
 async function loadDetail(item: ApprovalItem) {
@@ -526,11 +557,19 @@ const approveComments = computed(() =>
     ),
 );
 
+/** 详情里的一行：tag 是值后面的小标签（比如「这张是你自己发起的」） */
+interface BizRow {
+  k: string;
+  label: string;
+  tag?: string;
+  v: string;
+}
+
 const bizRows = computed(() => {
   const d = detail.value;
   if (!d?.biz) return [];
   const rejected = d.status === 'rejected';
-  const rows = (BIZ_FIELDS[d.type] ?? [])
+  const rows: BizRow[] = (BIZ_FIELDS[d.type] ?? [])
     // 退款单还没处理时 remark 里存的是客户选的退款方式（original / balance），另有「退款方式」一行，不重复显示
     .filter(
       ([k]) =>
@@ -552,6 +591,28 @@ const bizRows = computed(() => {
       v: bizValue(k, d.biz[k]),
     }))
     .filter((x) => x.v);
+  // 退款：管理员在支付记录里点「退回多收的钱」代客户发起的（biz.initiated_by_admin 非 0，2.6.3.1），
+  // 写在最前面，带上发起的管理员（用户名没了写 #ID）。客户自己申请的是 0，老后端没有这个键。
+  // 发起人就是正在看的我（biz.initiated_by_me，复核4）：旁边提示一句；允许自己批，不拦
+  const byAdmin = Number(d.biz.initiated_by_admin ?? 0);
+  if (d.type === 'refund' && byAdmin > 0) {
+    const name = String(d.biz.initiated_by_admin_name ?? '').trim();
+    rows.unshift({
+      k: 'initiated_by_admin',
+      label: '发起人',
+      tag: d.biz.initiated_by_me === true ? t('这张是你自己发起的') : '',
+      v: t('管理员代客户发起：{v1}', { v1: name || `#${byAdmin}` }),
+    });
+  }
+  // 退款：原支付单是「没算进订单的收款」的，紧跟在原支付单后面写明只退钱
+  if (d.type === 'refund' && detailUnapplied.value) {
+    const at = rows.findIndex((x) => x.k === 'payment_no');
+    rows.splice(at === -1 ? rows.length : at + 1, 0, {
+      k: 'payment_unapplied',
+      label: '收款去向',
+      v: t(UNAPPLIED_REFUND_NOTE),
+    });
+  }
   // 退款：退款方式排在申请原因后面（审批详情直接给，老后端另外取；取不到不显示，老单为空显示「—」）
   if (d.type === 'refund' && refundMethod.value !== null) {
     const m = refundMethod.value;
@@ -688,6 +749,7 @@ async function refreshTarget(item: ApprovalItem, kind: 'approve' | 'reject') {
     // 对话框已经关了、或者换了另一张单据（不同类型的单据 id 可能相同，类型也要比）：不管这次的回包
     if (!sameTarget(item, kind)) return false;
     targetDetail.value = d;
+    loadUnapplied(d, () => sameTarget(item, kind), targetUnapplied);
     if (d.status !== 'pending') {
       closeAction();
       KitMessage.warning(t('这张单据刚被别人处理了，已经不是待审核了。'));
@@ -730,6 +792,7 @@ async function refreshTarget(item: ApprovalItem, kind: 'approve' | 'reject') {
 async function openApprove(item: ApprovalItem) {
   target.value = item;
   targetDetail.value = null;
+  targetUnapplied.value = false;
   staleNotice.value = '';
   Object.assign(approveForm, {
     comment: '',
@@ -1231,7 +1294,16 @@ const approveText = (x: ApprovalItem) =>
         <div class="kit-kvs is-one">
           <div v-for="r in bizRows" :key="r.k" class="kit-kv">
             <span>{{ t(r.label) }}</span>
-            <span class="ap-pre">{{ r.v }}</span>
+            <span class="ap-pre"
+              >{{ r.v
+              }}<ElTag
+                v-if="r.tag"
+                class="ap-row-tag"
+                size="small"
+                type="warning"
+                >{{ r.tag }}</ElTag
+              ></span
+            >
           </div>
           <template v-if="detail.type === 'offline_payment'">
             <div class="kit-kv">
@@ -1385,9 +1457,19 @@ const approveText = (x: ApprovalItem) =>
           :title="afterApprove(target, targetDetail)"
           :type="target.final_step ? 'warning' : 'info'"
         />
-        <!-- 和原退款审批页一样的提醒：通过不可逆 -->
+        <!-- 和原退款审批页一样的提醒：通过不可逆。退「没算进订单的收款」只退钱，换成那句说明 -->
         <ElAlert
-          v-if="target.final_step && target.type === 'refund'"
+          v-if="
+            target.final_step && target.type === 'refund' && targetUnapplied
+          "
+          class="ap-alert"
+          :closable="false"
+          show-icon
+          :title="t(UNAPPLIED_REFUND_NOTE)"
+          type="info"
+        />
+        <ElAlert
+          v-else-if="target.final_step && target.type === 'refund'"
           class="ap-alert"
           :closable="false"
           show-icon
@@ -1632,6 +1714,11 @@ const approveText = (x: ApprovalItem) =>
 .ap-pre {
   word-break: break-all;
   white-space: pre-wrap;
+}
+
+.ap-row-tag {
+  margin-left: 8px;
+  vertical-align: middle;
 }
 
 .ap-foot {

@@ -45,13 +45,23 @@ export async function pageList<T = any>(
   return Promise.reject(new Error(res.data.message));
 }
 
+/**
+ * 失败时 reject 的错误：后端那句话，带上业务码和 data（2.6.3.1 起取消订单、改价、余额扣款要认
+ * 110007 / 60712 / 60710，60712 的 data 里有那张支付单号，见 admin/order-pay-check.ts）。只读 message 的地方不受影响。
+ */
+function apiFail(res: ApiResult<unknown>) {
+  return Promise.reject(
+    Object.assign(new Error(res.message), { code: res.code, data: res.data })
+  );
+}
+
 /** 无返回体动作（取消/审批等） */
 async function doAction(url: string, body?: Record<string, unknown>) {
   const res = await request.post<ApiResult<unknown>>(url, body ?? {});
   if (res.data.code === 0) {
     return res.data.message;
   }
-  return Promise.reject(new Error(res.data.message));
+  return apiFail(res.data);
 }
 
 /** 详情查询（GET 单条） */
@@ -77,7 +87,7 @@ async function postData<T = any>(url: string, body?: object): Promise<T> {
   if (res.data.code === 0) {
     return (res.data.data ?? ({} as T)) as T;
   }
-  return Promise.reject(new Error(res.data.message));
+  return apiFail(res.data);
 }
 
 /**
@@ -235,6 +245,36 @@ export async function adminCreateInvoice(body: {
 // ============ 支付记录 ============
 export const listAdminPayments = (params: Record<string, unknown>) =>
   pageList('/v1/admin/payments', params);
+
+/** 「退回多收的钱」的退款方式：原路退回 / 退到客户余额（和客户申请退款同一套） */
+export type DuplicateRefundMethod = 'balance' | 'original';
+/** 「退回多收的钱」建出的退款单（待审核） */
+export interface DuplicateRefundResult {
+  amount: string;
+  refund_id: number;
+  refund_method: string;
+  refund_no: string;
+}
+/**
+ * 后台「退回多收的钱」：管理员代客户对一张没算进订单的支付单发起退款（2.6.3.1，admin/duplicate-refund.ts）。
+ * 退的是可退余额（后端算：整张单减已退完的部分），成功回包的 amount 就是这张退款单的金额。
+ * POST /v1/admin/payments/:id/duplicate-refund，:id 是支付记录 id；只带填了的字段（原因去掉首尾空白，空的不带）。
+ * 失败带业务码：60845 不是多收的钱、60835 还有在审的或已全部退完、60804 支付记录不存在、
+ * 60846 外币收款选了原路退回（只认 balance）。
+ */
+export const adminRefundDuplicatePayment = (
+  id: number,
+  body: { reason?: string; refund_method?: DuplicateRefundMethod }
+) => {
+  const reason = body.reason?.trim();
+  return postData<DuplicateRefundResult>(
+    `/v1/admin/payments/${id}/duplicate-refund`,
+    {
+      ...(body.refund_method ? { refund_method: body.refund_method } : {}),
+      ...(reason ? { reason } : {})
+    }
+  );
+};
 
 // ============ 退款 ============
 export const listAdminRefunds = (params: Record<string, unknown>) =>
@@ -517,7 +557,7 @@ export async function adminUpdateTenant(
 
 // ============ 管理端：服务实例 ============
 /**
- * 管理端实例列表。2.6.0.0 第 3 路（接口约定 reports/v2.6.0.0/v26-instances/接口约定.md 第 1 节）：
+ * 管理端实例列表。2.6.0.0 加的（接口见后端 docs/delivery-frontend-api.md 第 4.9、4.10 节）：
  *  - 筛选多了 upstream_first=true（只看上游先到期的）；product_id、user_id、route_id 现在能和 IP 等条件叠加；
  *  - 每行多了上游到期的 5 个字段（upstream_expire_at / _read_at / _source、upstream_no_expiry、upstream_first）；
  *  - 带了 product_id 时回包多一个 filter_product_name（这个商品的名字，给页面上的筛选标签用；商品不存在是空串）。
@@ -645,7 +685,12 @@ export const adminListAccountTransactions = (
  * expected_expire_at：打开续费弹窗时拿到的实例到期时间（接口给什么就原样传回去）。
  * 后端按它核对库里当前的到期日，不一致（比如刚刚已经续过）就拒绝并给中文报错，免得重复续费；不带照旧。
  */
-export const adminRenewInstance = (
+/**
+ * 管理端手工续费。回包里除了 notice（上游没当场同步上），2.6.3.1 起（E6）还可能带 admin_suspend_kept: true：
+ * 这台是管理员暂停的，续完只延长到期日、停在「已暂停」，不去上游解除暂停。两个互不影响，可能同时有。
+ * 老后端不带这个键，当 false。
+ */
+export async function adminRenewInstance(
   id: number,
   data: {
     billing_cycle: number;
@@ -653,7 +698,19 @@ export const adminRenewInstance = (
     periods?: number;
     reason?: string;
   }
-) => doActionNotice(`/v1/admin/service-instances/${id}/renew`, data);
+): Promise<{ adminSuspendKept: boolean; notice?: SyncNotice }> {
+  const res = await request.post<
+    ApiResult<{ admin_suspend_kept?: boolean; notice?: SyncNotice }>
+  >(`/v1/admin/service-instances/${id}/renew`, data);
+  if (res.data.code === 0)
+    return {
+      adminSuspendKept: res.data.data?.admin_suspend_kept === true,
+      notice: res.data.data?.notice ?? undefined
+    };
+  return Promise.reject(
+    Object.assign(new Error(res.data.message), { code: res.data.code })
+  );
+}
 
 /** 管理端：实例信息修改（备注/自动续费/到期时间） */
 export async function adminUpdateInstance(

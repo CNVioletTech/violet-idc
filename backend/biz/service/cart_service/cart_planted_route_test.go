@@ -5,8 +5,10 @@ package cart_service
 //   - 别的商品上「仅代理商」的线路；
 //   - 这个商品自己勾着、但可见范围不含这个客户的线路；
 //   - 别的商品上的线路（就算对客户可见，也不是这一车商品的线路）。
-// 这个商品勾着、客户看得到的线路照旧补名字（停用、关了前台显示也补，见 TestCartWithRoutes）；
-// 客户当初选的线路后来被删了（删之前要先从商品上取消勾选），也照旧补名字。
+// 这个商品勾着、客户看得到的线路照旧补名字（停用、关了前台显示也补，见 TestCartWithRoutes）。
+// 已经删掉的线路一律不补名字（2.6.3.1 sec-08 残留）：删线路时商品上的勾选关系跟着删了，分不清「这一车的商品当初勾着」
+// 还是「别家商品的线路被塞进车行」——以前按「删了就补」处理，塞一条对客户可见、已删的别家线路就能拿到它删除前的名字。
+// 客户当初选的线路被删了，车行只回编号和原因码 73131（所选线路不在这个商品的可售范围内）。
 
 import (
 	"testing"
@@ -28,7 +30,9 @@ func TestCartListHidesForeignRouteNames(t *testing.T) {
 	hidden := f.Route(zone, "代理内部专线-SECRET", map[string]string{"line_id": "99"})
 	f.Exec(`UPDATE routes SET visibility = 2 WHERE id = $1`, hidden)
 	otherPub := f.Route(zone, "别家线路-SECRET", map[string]string{"line_id": "98"})
-	f.Tick(other, hidden, otherPub)
+	// 别的商品上、对客户可见、后来删掉的线路
+	otherGone := f.Route(zone, "别家已删线路-SECRET", map[string]string{"line_id": "97"})
+	f.Tick(other, hidden, otherPub, otherGone)
 
 	// 客户自己车里的商品：勾了一条普通线路、一条「仅代理商」线路
 	mine := f.Product("manual", nil, "10.00")
@@ -49,6 +53,12 @@ func TestCartListHidesForeignRouteNames(t *testing.T) {
 	if fl := route_service.Delete(f.Ctx, gone); fl != nil {
 		t.Fatal(fl)
 	}
+	if _, fl := route_service.SaveProductScope(f.Ctx, other, route_service.SaveScopeInput{RouteIDs: []int64{hidden, otherPub}}); fl != nil {
+		t.Fatal(fl)
+	}
+	if fl := route_service.Delete(f.Ctx, otherGone); fl != nil {
+		t.Fatal(fl)
+	}
 
 	// 旧版本留下的车行：规格里带着客户看不到的线路编号（有的还带着那条线路的可用区）
 	plant := func(routeID, domainID int64) int64 {
@@ -57,11 +67,13 @@ func TestCartListHidesForeignRouteNames(t *testing.T) {
 			RETURNING id`, tid, mine, routeID, domainID)
 	}
 	planted := map[int64]string{
-		plant(hidden, 0):      "别的商品的仅代理商线路",
-		plant(hidden, zone):   "别的商品的仅代理商线路（带可用区）",
-		plant(mineHidden, 0):  "本商品勾着、但客户看不到的线路",
-		plant(otherPub, 0):    "别的商品的线路",
-		plant(otherPub, zone): "别的商品的线路（带可用区）",
+		plant(hidden, 0):       "别的商品的仅代理商线路",
+		plant(hidden, zone):    "别的商品的仅代理商线路（带可用区）",
+		plant(mineHidden, 0):   "本商品勾着、但客户看不到的线路",
+		plant(otherPub, 0):     "别的商品的线路",
+		plant(otherPub, zone):  "别的商品的线路（带可用区）",
+		plant(otherGone, 0):    "别的商品上、对客户可见、已删的线路",
+		plant(otherGone, zone): "别的商品上、对客户可见、已删的线路（带可用区）",
 	}
 
 	res, rc := Get().List(f.Ctx, c)
@@ -72,8 +84,11 @@ func TestCartListHidesForeignRouteNames(t *testing.T) {
 	for _, l := range lines {
 		what, isPlanted := planted[l.Id]
 		if !isPlanted {
-			if !l.Unavailable || l.RouteId != gone || l.RouteName != "已删线路" || l.DomainName != "杭州一区" {
-				t.Errorf("客户当初选的线路被删了，车行应标不可结算并照样带线路名和可用区名: %+v", l)
+			if !l.Unavailable || l.RouteId != gone || l.UnavailableCode != code.RouteNotForProduct {
+				t.Errorf("客户当初选的线路被删了，车行应标不可结算、原因码 %d: %+v", code.RouteNotForProduct, l)
+			}
+			if l.RouteName != "" || l.DomainName != "" {
+				t.Errorf("已删的线路不补名字（分不清是不是这一车商品的线路）：route_name=%q domain_name=%q", l.RouteName, l.DomainName)
 			}
 			continue
 		}

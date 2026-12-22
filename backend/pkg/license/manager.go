@@ -25,6 +25,32 @@ import (
 // ErrNotActivated 还没激活（本地没有证书，回连时也没给授权码）：没什么可回连的，不是「连不上」，也不是被拒。
 var ErrNotActivated = errors.New("尚未激活，请先填写授权码")
 
+// ErrNoServerURL 没配授权服务器地址：本站这边没配好，不是「连不上」。
+var ErrNoServerURL = errors.New("未配置授权服务器地址")
+
+// ErrNeedDomain 没配本站域名（APP_LICENSE_DOMAIN）：回连一律要带域名，本站这边没配好。
+var ErrNeedDomain = errors.New(MsgNeedDomain)
+
+// IsNotReady 回连之前就知道验证不了：还没激活、没配授权服务器地址或本站域名。
+// 错误文字（Error()）说清了该做什么，可以直接给管理员看（2.6.3.1 120-1）。
+func IsNotReady(err error) bool {
+	return errors.Is(err, ErrNotActivated) || errors.Is(err, ErrNoServerURL) || errors.Is(err, ErrNeedDomain)
+}
+
+// UnreachableError 这次没连上授权服务器、或者连上了但回话不能用：网络不通、对端 5xx 或返回的不是 JSON、
+// 下发的证书验签不过。本地证书照用（宽限期），既不是被拒，也不是本站没配好（2.6.3.1 120-1）。
+// Error() 是原始错误（带对端地址、底层网络错误），只适合写日志，不要原样给页面看。
+type UnreachableError struct{ Err error }
+
+func (e *UnreachableError) Error() string { return e.Err.Error() }
+func (e *UnreachableError) Unwrap() error { return e.Err }
+
+// IsUnreachable 见 UnreachableError。
+func IsUnreachable(err error) bool {
+	var u *UnreachableError
+	return errors.As(err, &u)
+}
+
 // RejectedError 授权服务器连上了、明确拒绝了这份授权（吊销、到期、域名 / 机器不符、授权码无效……）。
 //
 // 和「连不上」（网络不通、对端 5xx、返回的不是 JSON、证书验签不过）是两回事：
@@ -440,12 +466,12 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 		return ErrNotActivated
 	}
 	if url == "" {
-		return errors.New("未配置授权服务器地址")
+		return ErrNoServerURL
 	}
 	// 回连一律要带域名（社区授权绑域名、不锁机器，不报域名服务端直接拒绝）：这里先说清楚该改哪儿
 	if m.domain == "" {
 		m.noteError(MsgNeedDomain)
-		return errors.New(MsgNeedDomain)
+		return ErrNeedDomain
 	}
 
 	body, _ := json.Marshal(map[string]string{
@@ -457,7 +483,8 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		url+"/v1/license/activate", bytes.NewReader(body))
 	if err != nil {
-		return err
+		// 地址本身拼不成请求（格式不对）：也是连不上，原始错误只进日志
+		return &UnreachableError{Err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
 
@@ -465,7 +492,7 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 	if err != nil {
 		// 网络不通。**不动本地证书**——这正是宽限期要覆盖的情况。
 		m.noteError("无法连接授权服务器: " + err.Error())
-		return err
+		return &UnreachableError{Err: err}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -473,7 +500,7 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 	var r checkinResp
 	if err := json.Unmarshal(raw, &r); err != nil {
 		m.noteError(fmt.Sprintf("授权服务器返回异常（HTTP %d）", resp.StatusCode))
-		return fmt.Errorf("授权服务器返回异常: HTTP %d", resp.StatusCode)
+		return &UnreachableError{Err: fmt.Errorf("授权服务器返回异常: HTTP %d", resp.StatusCode)}
 	}
 	RememberClaimURL(r.ClaimURL)
 	if !r.OK {
@@ -505,7 +532,7 @@ func (m *Manager) checkin(ctx context.Context, licenseID string) error {
 		// 服务器给了个验不过的证书。可能是公钥换了、也可能中间被人调包。
 		// 无论哪种都不能接受，保留旧证书继续用宽限期。
 		m.noteError("服务器下发的证书验签失败: " + err.Error())
-		return err
+		return &UnreachableError{Err: fmt.Errorf("服务器下发的证书验签失败: %w", err)}
 	}
 	m.mu.Lock()
 	m.token, m.payload = r.Token, pl

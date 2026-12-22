@@ -6,12 +6,12 @@
  * 它不是网址，是「要画成二维码让微信扫」的内容：电脑上跳过去会打开微信电脑版，手机浏览器上只会问
  * 「是否允许打开外部应用」，都付不了款。
  *
- * 怎么展示由后端说了算（2026-12 起两个付款接口多了 pay_mode、qr_content，约定见
- * reports/pay-bugs-2026-12/后端报告.md「前端要配合的」）：redirect 整页跳、qrcode 把 qr_content 画成二维码、
+ * 怎么展示由后端说了算（2026-12 起两个付款接口多了 pay_mode、qr_content，取值见
+ * 后端 docs/payment-products.md 第 3 节）：redirect 整页跳、qrcode 把 qr_content 画成二维码、
  * manual 线下付款指引、paid 已付清。老后端（线上 2.5.0.2 还没带这次修复时）没有 pay_mode，
  * 这时才按回来的内容判断：不是 http(s) 网页地址的一律画成二维码，不跳。
  *
- * 2026-12 需求表 #4 又多了一种（约定见 reports/pay-products-2026-12/后端报告.md「前端要配合的」）：
+ * 2026-12 需求表 #4 又多了一种（流程见后端 docs/payment-products.md 第 4 节）：
  * oauth 是微信 JSAPI 的第一步，整页跳去微信做网页授权拿付款人的 openid；这一步后端没有建支付单，
  * 授权完微信跳回发起页，页面带着地址里的 code 再调一次付款接口（见 console/pay-client.ts）。
  * jsapi 是第二步：把 jsapi_params 原样交给微信收银台（views/billing/parts/wxpay-box.vue），到账以查到的为准。

@@ -138,6 +138,25 @@ func GlobalRetainDays(ctx context.Context) int {
 	return days
 }
 
+// GlobalGraceDays 全站欠费宽限天数（与出账引擎同一口径：config 表优先，否则环境变量）。线路影响面预估欠费终止时用
+// （管理员 / 流量暂停的机器欠费后先算宽限期再算保留期，见 repo.OverdueRetainFromSQL）。
+func GlobalGraceDays(ctx context.Context) int {
+	days := 3
+	if globals.Cfg != nil {
+		days = globals.Cfg.Billing.GraceDays
+	}
+	if !dbReady() {
+		return days
+	}
+	var v string
+	if err := globals.DB.Pool.QueryRow(ctx, `SELECT value FROM config WHERE key = 'billing.grace_days'`).Scan(&v); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+			days = n
+		}
+	}
+	return days
+}
+
 // CurrentGlobals 全站值。
 func CurrentGlobals(ctx context.Context) Globals { return Globals{RetainDays: GlobalRetainDays(ctx)} }
 

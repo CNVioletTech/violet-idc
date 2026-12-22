@@ -7,7 +7,7 @@ import { requestClient } from '#/api/request';
 
 /**
  * 管理端：产品线（业务线）配置、访问密钥管理、过户记录。
- * 接口文档：smart/docs/console-api-2026-12.md 第 1.7、2.8 节；业务线见 reports/ndy-upstream-2026-12-01/API.md 第 2 节。
+ * 接口文档：后端 docs/console-api-2026-12.md 第 1.7、2.8 节；业务线的字段见下面各类型的注释。
  * 失败原因由请求层弹提示，页面里 catch 住不用再提示。
  */
 
@@ -27,7 +27,6 @@ async function paged<T>(url: string, q: object): Promise<Paged<T>> {
 
 /**
  * 一个开通渠道（资源类型）。渠道只在后台出现：客户看到的是它归到的业务线。
- * 接口约定见 smart/reports/ndy-upstream-2026-12-01/API.md 第 2 节。
  */
 export interface LineChannel {
   /** manual：管理员指定的归属；auto：按对接模块自动归的 */

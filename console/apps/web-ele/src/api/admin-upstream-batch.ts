@@ -258,6 +258,12 @@ export interface BatchPlanItem {
   cycles?: BatchCyclePrice[];
   existing?: BatchLinkedProduct[];
   group_id: string;
+  /**
+   * 导入设置是「上架」、这个商品又有规格要手填价格：先按下架建（2.6.3.1 product-3）。
+   * 预览里是「导入时会先按下架建」（action=create），导入结果里是「实际按下架建了」（action=created）。
+   * 不是 true 时不出这个键，老后端也没有，当 false。
+   */
+  held_offline?: boolean;
   group_name: string;
   kind: string;
   kind_name: string;

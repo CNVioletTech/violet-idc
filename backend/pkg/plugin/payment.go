@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 )
@@ -192,6 +193,12 @@ type PaymentQueryResult struct {
 	Paid           bool
 	TotalAmount    string // 网关侧金额（元）
 }
+
+// ErrTradeNotExist 查单时网关明说「没有这笔交易」（支付宝 ACQ.TRADE_NOT_EXIST、微信 ORDER_NOT_EXIST）：
+// 客户还没打开过付款页、没扫过码，这笔一定没付。插件查单时用 %w 包上它返回；
+// 订单服务换渠道前查旧单、补单接口据此当「没付」处理，不当成「查不清」（2.6.3.1 A1、A3）。
+// 网络错误、网关别的报错照旧是查不清。
+var ErrTradeNotExist = errors.New("网关没有这笔交易")
 
 // QueryCapability 支付插件能不能真的向网关查单（可选接口，没实现的当作能查）。
 //

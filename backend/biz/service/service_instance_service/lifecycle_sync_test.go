@@ -29,8 +29,10 @@ func TestLifecycleSyncRules(t *testing.T) {
 	ep := f.endpoint(syncFakeName, true)     // 一直可用（靠 syncFakeFail 模拟上游报错）
 	epDown := f.endpoint(syncFakeName, true) // 买完机器后停用：渠道用不了
 	pid, pidDown := f.product(syncFakeName, ep), f.product(syncFakeName, epDown)
+	// 置本地状态；置成暂停时顺带标欠费（这里的暂停都按欠费暂停发，欠费结清了的欠费暂停会按过时作废，R2d）
 	setLocal := func(id int64, st int16) {
-		f.exec(`UPDATE service_instances SET status = $2 WHERE id = $1`, id, st)
+		f.exec(`UPDATE service_instances SET status = $2::smallint,
+		        billing_status = CASE WHEN $2::smallint = 2 THEN 'overdue' ELSE billing_status END WHERE id = $1`, id, st)
 	}
 	fresh := func(id int64) *entity.ServiceInstance { return loadInstanceAnyState(ctx, id) }
 	countTasks := func(siID int64, verb string) int {

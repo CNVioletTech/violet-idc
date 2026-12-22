@@ -331,3 +331,63 @@ describe('批量导入 · 导入结果', () => {
     p.unmount();
   });
 });
+
+describe('批量导入 · 导入结果：设置是上架、要先填价格的先按下架建（2.6.3.1 product-3）', () => {
+  const HELD =
+    '选了导入后上架，但「镜像」要先在计价页填价格（不填就按 0 元或低一档卖），这个商品先按下架建：填好价格再上架';
+  /** 设置是上架、十堰 E5 要手填价格，后端先按下架建了 */
+  function heldJob() {
+    const job = doneJob();
+    job.settings.status = 1;
+    const e5 = job.items.find((it) => it.name === '十堰 E5')!;
+    e5.held_offline = true;
+    e5.warnings = [...e5.warnings, HELD];
+    job.summary = { ...job.summary, held_offline: 1 };
+    return job;
+  }
+
+  it('汇总多一句「1 个商品需先填价格才能上架，已先建为「下架」。」；「已经上架」那句只算真上架了的', async () => {
+    const p = await open(heldJob());
+    expect(text(p.el.querySelector('.ubr-held-note')!).trim()).toBe(
+      '1 个商品需先填价格才能上架，已先建为「下架」。',
+    );
+    expect(text(p.el)).toContain(
+      '新建的商品里有 1 个已「上架」，客户现在就能买。',
+    );
+    expect(text(p.el)).not.toContain('新建的商品已经是「上架」');
+    p.unmount();
+  });
+
+  it('那一行标「先下架（待填价）」，后端那句提示照常列；别的行没有', async () => {
+    const p = await open(heldJob());
+    const row = rowOf('十堰 E5', p.el)!;
+    expect(text(row.querySelector('.ubr-held')!).trim()).toBe(
+      '先下架（待填价）',
+    );
+    expect(text(row)).toContain(HELD);
+    expect(p.el.querySelectorAll('.ubr-held')).toHaveLength(1);
+    p.unmount();
+  });
+
+  it('新建的全是先按下架建的：不再说「客户现在就能买」', async () => {
+    const job = heldJob();
+    job.items.find((it) => it.name === '香港 A')!.held_offline = true;
+    job.summary = { ...job.summary, held_offline: 2 };
+    const p = await open(job);
+    expect(text(p.el)).toContain(
+      '2 个商品需先填价格才能上架，已先建为「下架」。',
+    );
+    expect(text(p.el)).not.toContain('客户现在就能买');
+    p.unmount();
+  });
+
+  it('老后端（没有 held_offline）：和以前一样', async () => {
+    const job = doneJob();
+    job.settings.status = 1;
+    const p = await open(job);
+    expect(p.el.querySelector('.ubr-held-note')).toBeNull();
+    expect(p.el.querySelectorAll('.ubr-held')).toHaveLength(0);
+    expect(text(p.el)).toContain('新建的商品已经是「上架」，客户现在就能买。');
+    p.unmount();
+  });
+});

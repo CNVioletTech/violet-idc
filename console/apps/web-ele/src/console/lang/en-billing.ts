@@ -197,6 +197,10 @@ const en: Record<string, string> = {
   取消订单: 'Cancel order',
   不取消: 'Keep order',
   订单已取消: 'Order cancelled',
+  '这张订单的付款还在确认中，暂时不能取消，请稍后再试':
+    'A payment for this order is still being confirmed, so it cannot be cancelled yet. Try again later.',
+  '这张订单已经付过了，没有取消':
+    'This order has already been paid, so it was not cancelled.',
   '只显示搜索到的这一张订单。': 'Showing only the order you searched for.',
   查看全部订单: 'View all orders',
   订单号: 'Order no.',

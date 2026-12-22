@@ -37,6 +37,16 @@
           </el-tag>
         </template>
         <template #action="{ row }">
+          <!-- 有专门设置页的键（记账本位币等）：不在这里改，给那一页的链接（新增-4；后端也拒改，回 10023） -->
+          <PageLink
+            v-if="ownPageOf(row.key)"
+            class="sc-own"
+            :to="ownPageOf(row.key)!.path"
+            >{{
+              tr('去「{v1}」修改', { v1: tr(ownPageOf(row.key)!.title) })
+            }}</PageLink
+          >
+          <template v-else>
           <el-link type="primary" :underline="false" @click="openEdit(row)"
             >{{ $t('编辑') }}</el-link
           >
@@ -53,6 +63,7 @@
               ></template
             >
           </el-popconfirm>
+          </template>
         </template>
       </kit-pro-table>
     </kit-card>
@@ -113,6 +124,9 @@
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
   import { findConfigRow, sysConfigRequired } from '#/admin/sys-config-form';
+  import { dedicatedConfigPage } from '#/admin/config-dedicated';
+  import { adminGroups } from '#/admin/menu';
+  import { PageLink } from '#/admin/page-link';
   import { Plus } from '@element-plus/icons-vue';
   import type { FormInstance, FormRules } from 'element-plus';
   import type {
@@ -184,7 +198,7 @@
     {
       columnKey: 'action',
       label: tr('操作'),
-      width: 120,
+      width: 160,
       align: 'center',
       slot: 'action'
     }
@@ -198,6 +212,15 @@
     }
   };
   const reload = () => t.value?.reload?.({ page: 1 });
+  /** 有专门设置页的键：那一页的地址和菜单上的名字（admin/config-dedicated.ts） */
+  const ownPageOf = (key: unknown) => {
+    const path = dedicatedConfigPage(key);
+    if (!path) return undefined;
+    const page = adminGroups
+      .flatMap((g) => g.pages)
+      .find((p) => p.path === path);
+    return { path, title: page?.title ?? path };
+  };
   const openEdit = (row?: any) => {
     if (row) {
       Object.assign(f, {
@@ -256,7 +279,16 @@
     try {
       const { list } = await listConfigs({ page: 1, limit: 500 });
       const row = findConfigRow(list as { key: string }[], key);
-      if (row) openEdit(row);
+      const own = row && ownPageOf(row.key);
+      // 有专门设置页的键（老的收藏、链接带过来的）：不打开原始值编辑框，说去哪一页改
+      if (own)
+        KitMessage.warning(
+          tr('「{v1}」有专门的设置页，请到「{v2}」修改', {
+            v1: row.key,
+            v2: tr(own.title)
+          })
+        );
+      else if (row) openEdit(row);
       else KitMessage.warning(tr('没有找到配置「{v1}」', { v1: String(key) }));
     } catch (e: any) {
       KitMessage.error(e.message);
@@ -282,6 +314,13 @@
   :deep(.sc-code) {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 13px;
+  }
+
+  // 「去 XX 修改」：和「编辑」一样的链接色（进不去那一页时是普通文字）
+  :deep(a.sc-own) {
+    font-size: 13px;
+    color: var(--el-color-primary);
+    text-decoration: none;
   }
 
   // 表单项下方的解释文案：form-item content 是 flex 容器，占满一行才不会挤在控件右边

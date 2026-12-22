@@ -28,7 +28,7 @@ import (
 // 第四批 6（浏览器验收第 13 条）：吊销后点「立即验证」，提示是「请求参数错误：授权已被吊销」——
 // 请求参数没错，是授权服务器明确拒绝了这份授权。拒绝时不再走 10003「请求参数错误」：
 // 立即验证说「授权验证没通过：<服务器原话>」，激活说「激活失败：<服务器原话>」。
-// 连不上授权服务器不是「拒绝」，不归这一条管；请求体本身不对照旧是请求参数错误。
+// 请求体本身不对照旧是请求参数错误。连不上授权服务器、本站没配好也不是参数错误：分别是 71009、71010（2.6.3.1 120-1）。
 func TestVerifyAndActivateRejectionWording(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -41,15 +41,17 @@ func TestVerifyAndActivateRejectionWording(t *testing.T) {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	reply := ""
+	reply, status := "", http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
 		_, _ = w.Write([]byte(reply))
 	}))
 	defer srv.Close()
-	say := func(s string) { mu.Lock(); reply = s; mu.Unlock() }
+	say := func(s string) { mu.Lock(); reply, status = s, http.StatusOK; mu.Unlock() }
+	sayStatus := func(code int, s string) { mu.Lock(); reply, status = s, code; mu.Unlock() }
 
 	m, err := license.New(license.Options{Product: "smart", PublicKey: base64.StdEncoding.EncodeToString(pub),
 		ServerURL: srv.URL, Domain: "cloud.example.com", Version: "2.6.3.0",
@@ -118,10 +120,57 @@ func TestVerifyAndActivateRejectionWording(t *testing.T) {
 		t.Fatalf("其它拒绝也应是授权验证没通过: %+v", got)
 	}
 
-	// 连不上授权服务器不是「拒绝」：不说「没通过」
-	srv.Close()
-	if got := post("/api/v1/admin/license/refresh", `{}`); got.Code == code.LicenseCheckRejected ||
-		strings.Contains(got.Message, "没通过") {
-		t.Fatalf("连不上不是授权服务器拒绝: %+v", got)
+	// 2.6.3.1 120-1：授权服务器 5xx、返回的不是 JSON：71009「连不上授权服务器」，不说参数错误
+	sayStatus(http.StatusBadGateway, `<html>502 Bad Gateway</html>`)
+	for _, path := range []string{"/api/v1/admin/license/refresh", "/api/v1/admin/license/activate"} {
+		got := post(path, `{"license_id":"r1"}`)
+		if got.Code != code.LicenseServerUnreachable || strings.Contains(got.Message, "请求参数错误") || strings.Contains(got.Message, "HTTP 502") {
+			t.Errorf("%s：授权服务器 5xx 应是 %d「连不上授权服务器」，不带原始错误: %+v", path, code.LicenseServerUnreachable, got)
+		}
 	}
+
+	// 连不上授权服务器不是「拒绝」：不说「没通过」；是 71009，原始网络错误（对端地址、dial tcp）不给页面
+	srv.Close()
+	for _, path := range []string{"/api/v1/admin/license/refresh", "/api/v1/admin/license/activate"} {
+		got := post(path, `{"license_id":"r1"}`)
+		if got.Code == code.LicenseCheckRejected || strings.Contains(got.Message, "没通过") {
+			t.Fatalf("连不上不是授权服务器拒绝: %+v", got)
+		}
+		if got.Code != code.LicenseServerUnreachable || !strings.HasPrefix(got.Message, "连不上授权服务器") {
+			t.Errorf("%s：连不上应是 %d「连不上授权服务器…」: %+v", path, code.LicenseServerUnreachable, got)
+		}
+		for _, leak := range []string{"请求参数错误", "dial", "Post ", "127.0.0.1", srv.URL} {
+			if strings.Contains(got.Message, leak) {
+				t.Errorf("%s：原始错误只进日志，页面上不该出现 %q: %+v", path, leak, got)
+			}
+		}
+	}
+
+	// 本站这边还验证不了：71010「授权还不能验证：<原因>」
+	notReady := func(o license.Options, path, body, want string) {
+		t.Helper()
+		o.Product, o.PublicKey, o.Version = "smart", base64.StdEncoding.EncodeToString(pub), "2.6.3.1"
+		o.StatePath = filepath.Join(t.TempDir(), "license.json")
+		m, err := license.New(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		license.SetGlobal(m)
+		got := post(path, body)
+		if got.Code != code.LicenseNotReady || !strings.HasPrefix(got.Message, "授权还不能验证：") || !strings.Contains(got.Message, want) {
+			t.Errorf("%s：应是 %d「授权还不能验证：…%s…」: %+v", path, code.LicenseNotReady, want, got)
+		}
+		if strings.Contains(got.Message, "请求参数错误") {
+			t.Errorf("不能说请求参数错误: %+v", got)
+		}
+	}
+	// 没激活就点立即验证
+	notReady(license.Options{ServerURL: "https://license.example.com", Domain: "cloud.example.com"},
+		"/api/v1/admin/license/refresh", `{}`, "尚未激活")
+	// 没配本站域名
+	notReady(license.Options{ServerURL: "https://license.example.com"},
+		"/api/v1/admin/license/activate", `{"license_id":"r1"}`, "APP_LICENSE_DOMAIN")
+	// 没配授权服务器地址
+	notReady(license.Options{Domain: "cloud.example.com"},
+		"/api/v1/admin/license/activate", `{"license_id":"r1"}`, "未配置授权服务器地址")
 }

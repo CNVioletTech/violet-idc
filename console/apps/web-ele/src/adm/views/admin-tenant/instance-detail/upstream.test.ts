@@ -4,7 +4,7 @@ import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 后台实例详情的「上游到期」（需求 #10，2.6.0.0 第 3 路；接口约定 reports/v2.6.0.0/v26-instances/接口约定.md 第 2 节、1.4）：
+ * 后台实例详情的「上游到期」（需求 #10，2.6.0.0；接口见后端 docs/delivery-frontend-api.md 第 4.9 节）：
  *  - 要点卡里多一张「上游到期」：上游到期时间，下面「读取于 … · 从哪读到的」；没有上游、还没读到过的不出这一张；
  *  - 上游先到期（后端给的 upstream_first）：时间标红、带标签，页面上方出一条红色提示，写明早多少、后果和怎么办；
  *  - 「拉取信息」后重新取一次实例，换上新的上游到期（/sync 的返回里不带）；只换这几个字段，页面别的东西不动；

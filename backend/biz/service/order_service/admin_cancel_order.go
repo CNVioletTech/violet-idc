@@ -26,6 +26,11 @@ func (s *OrderService) AdminCancelOrder(ctx context.Context, c *app.RequestConte
 		return resp, code.OrderInvalidStatus
 	}
 
+	// 关掉名下待支付单之前先问网关（2.6.3.1 复核 P1-4），规矩同用户端取消
+	if rc, stop := s.guardBeforeClose(ctx, c, current.Id, "取消"); stop {
+		return resp, rc
+	}
+
 	if reason := req.GetReason(); reason != "" {
 		_ = s.orderRepo.UpdateRemarks(ctx, current.Id, nil, &reason, nil)
 	}

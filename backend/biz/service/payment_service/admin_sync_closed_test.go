@@ -73,7 +73,8 @@ func TestAdminSyncPayment_ClosedRechargePaidAtGateway_Credits(t *testing.T) {
 	}
 }
 
-// 已关闭的订单支付单（换渠道时本地关掉的）补单不处理，但要明说，不能回「支付操作成功」。
+// 已关闭的订单支付单：2.6.3.1 复核 P2-1 起补单照样去网关查（查到已付由回调同一条链路定算不算进订单）；
+// 查不了（这里渠道插件没启用）就回错，不能回「支付操作成功」，单子不动。
 func TestAdminSyncPayment_ClosedOrderPayment_NotReportedAsSuccess(t *testing.T) {
 	e := newGwEnv(t)
 	oid := e.newOrder("10")
@@ -84,7 +85,7 @@ func TestAdminSyncPayment_ClosedOrderPayment_NotReportedAsSuccess(t *testing.T) 
 		t.Fatal(err)
 	}
 	_, rc := Get().AdminSyncPayment(e.ctx, app.NewContext(1), &payment.AdminSyncPaymentReq{Id: pid})
-	if rc != code.PaymentModInvalidStatus {
-		t.Fatalf("已关闭的订单支付单补单应回 %d（支付状态异常），得到 %d", code.PaymentModInvalidStatus, rc)
+	if code.IsSuccess(rc) || e.paymentStatus(fmt.Sprintf("GWCLOSED%d", oid)) != 3 {
+		t.Fatalf("查不了单不能回成功、单子不动：code=%d status=%d", rc, e.paymentStatus(fmt.Sprintf("GWCLOSED%d", oid)))
 	}
 }

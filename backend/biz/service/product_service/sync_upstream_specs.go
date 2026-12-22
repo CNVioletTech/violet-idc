@@ -66,7 +66,8 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 	if product == nil {
 		return nil, fmt.Errorf("商品不存在")
 	}
-	if st, ok := loadFollowState(product); ok && st != nil && st.Mode == "follow" {
+	st, hasState := loadFollowState(product)
+	if hasState && st != nil && st.Mode == "follow" {
 		rs, err := ResyncUpstreamProduct(ctx, productID, true)
 		if err != nil {
 			return nil, err
@@ -77,6 +78,10 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 		}
 		return out, nil
 	}
+	// 从「跟随上游」转成自定价的商品（extra.upstream_follow.mode=custom 只有 SwitchFollowOff 会写；复制商品连 extra 一起带走，
+	// 副本也算）：方案基础价还是跟随时写进去的上游整机价，已经含了默认配置那份钱，档位价得照跟随时一样按差价写，
+	// 不能再把默认部分加回每一档——否则默认配置在基础价里收一次、在计价项里又收一次（V-1）。
+	fromFollow := hasState && st != nil && st.Mode == "custom"
 	params := map[string]any{}
 	if m, ok := any(product.ProvisionParams).(map[string]any); ok {
 		params = m
@@ -126,7 +131,14 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 				noPrice = cerr.Error()
 				res.Warnings = append(res.Warnings, "档位价未生成："+cerr.Error())
 			} else {
-				fp = BuildFollowPlan(absoluteUpstreamPrices(up), Markup{Type: "fixed", Value: "0", Rounding: "cent"}, conv)
+				prices := absoluteUpstreamPrices(up)
+				if fromFollow {
+					prices = up
+					if writePrices && hasUpstreamRefs(up) {
+						res.Warnings = append(res.Warnings, followTurnedCustomNote)
+					}
+				}
+				fp = BuildFollowPlan(prices, Markup{Type: "fixed", Value: "0", Rounding: "cent"}, conv)
 				res.Warnings = append(res.Warnings, fp.Warnings...)
 			}
 		}
@@ -364,7 +376,8 @@ func writeCustomSpecPricing(ctx context.Context, tx pgx.Tx, productID int64, fp 
 
 // absoluteUpstreamPrices 自定价用的上游报价：渠道并进整机价的默认部分（UpstreamPrice.Refs）加回每一档，
 // 档位价变回绝对价。自定价商品的基础价是运营照上游「不含配置的商品价」定的，按差价写就少收了默认配置
-// 那份钱（老财务默认 1 个 IP 的 10 元）。跟随上游的基础价就是整机价，不走这里。
+// 那份钱（老财务默认 1 个 IP 的 10 元）。跟随上游的基础价就是整机价，不走这里；从跟随上游转成自定价的商品
+// 基础价也还是整机价，同样不走这里（见 syncUpstreamSpecs 的 fromFollow）。
 // 周期整机价不动：自定价只写档位价。up 可能是目录缓存里的那份，只拷不改。
 func absoluteUpstreamPrices(up *plugin.UpstreamProduct) *plugin.UpstreamProduct {
 	out := *up
@@ -390,6 +403,22 @@ func absoluteUpstreamPrices(up *plugin.UpstreamProduct) *plugin.UpstreamProduct 
 		out.Prices[i] = pr
 	}
 	return &out
+}
+
+// followTurnedCustomNote 从「跟随上游」转成自定价的商品同步规格时给运营的说明（只在渠道有「默认部分」这个口径时说：老财务）。
+const followTurnedCustomNote = "该商品是从「跟随上游」转为自定价的：方案基础价已包含默认配置，各档位按相对默认配置的差价填写（默认档为 0 元）。" +
+	"如果你已将基础价改为不含默认配置的价格，请到计价页补上默认档价格，否则默认配置会少收钱。"
+
+// hasUpstreamRefs 渠道有没有给「并进整机价的默认部分」（UpstreamPrice.Refs）：有的话绝对价和差价才不一样。
+func hasUpstreamRefs(up *plugin.UpstreamProduct) bool {
+	for _, pr := range up.Prices {
+		for _, v := range pr.Refs {
+			if !money.Parse(v).IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkNoStaleUpstreamPricing 上次自动生成的档位价是旧口径时，确认这次都重写了。

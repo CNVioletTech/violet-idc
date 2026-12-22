@@ -55,6 +55,11 @@ const (
 	// EventServiceAutoRenewFailed 自动续费扣款失败（余额不够，#116）。与 mq.SubjectServiceAutoRenewFailed 同值。
 	// 默认只发站内信和邮件，短信默认关（SMSOff）。
 	EventServiceAutoRenewFailed = "service.auto_renew_failed"
+	// EventPayDuplicate 收款要管理员核对（2.6.3.1）：收到的钱没算进订单（重复收款、订单已取消、金额对不上……，
+	// 钱记成收到、可以退款），网关说已付这边没入账，或关单前查不了网关、放行关掉了。运营侧事件：发到客服邮箱和
+	// 钉钉 / 企微 / Webhook，通知记录里留底。由 NotifyOps 发，见 order_service.AfterGatewayMoney / noticeUnprobeable、
+	// payment_service.reportUnsettledPaid。
+	EventPayDuplicate = "pay.duplicate"
 )
 
 // 自动补齐的变量
@@ -132,6 +137,10 @@ var events = []EventDef{
 	{Key: EventNotifyTest, Label: "通知渠道测试", Category: "admin", Ops: true},
 	{Key: EventSiteLead, Label: "官网新留言", Category: "admin", Ops: true, Vars: []VarDef{
 		{Name: "lead_name", Label: "称呼"}, {Name: "lead_contact", Label: "联系方式"}, {Name: "lead_message", Label: "需求描述"}}},
+	{Key: EventPayDuplicate, Label: "重复收款 / 收款待核对", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "order_no", Label: "订单号"}, {Name: "payment_no", Label: "这笔收款的支付单号"},
+		{Name: "other_payment_no", Label: "已付清订单的支付单号（没有则为空）"}, {Name: "amount", Label: "收款金额"},
+		{Name: "pay_method", Label: "支付渠道"}, {Name: "detail", Label: "情况说明和处理建议"}}},
 }
 
 // Catalog 返回事件目录（含自动变量）。
@@ -179,6 +188,7 @@ func SampleVars(event string) map[string]string {
 		"title": "示例标题", "replier": "客服小云", "balance": "12.50", "reason": "证件照片不清晰，请重新上传",
 		"detail": "示例详情内容", "change_type": "升配", "count": "3",
 		"code": "483920", "ttl_minutes": "10", "purpose": "登录", "status": "已实名",
+		"payment_no": "PAY1766300000000000002", "other_payment_no": "PAY1766300000000000001",
 		"lead_name": "张先生", "lead_contact": "sales@example.com", "lead_message": "需要 10 台香港云服务器，带宽 50M 以上",
 		"renew_notice": "注意：该服务所在的线路「香港 CN2」已停止续费，到期后无法续费（自动续费也不会扣款），请提前备份数据。如需继续使用，请联系客服。",
 	}

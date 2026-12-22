@@ -20,6 +20,7 @@ type fakeMofang struct {
 	calls []string
 	body  map[string]map[string]any
 	resp  map[string]any // "METHOD path[?query]" → 响应体
+	fail  string         // 这个 "METHOD path[?query]" 回 http 500（模拟上游出错）
 }
 
 func (f *fakeMofang) handler(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +47,14 @@ func (f *fakeMofang) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	f.body[key] = b
 	resp, ok := f.resp[key]
+	fail := f.fail != "" && f.fail == key
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	if fail {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"error":"上游出错"}`))
+		return
+	}
 	if !ok {
 		_, _ = w.Write([]byte(`{}`))
 		return

@@ -18,6 +18,7 @@ import { money } from '#/api/shop';
 import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { offlineRejectedText } from '#/console/offline-rejected';
+import { isOrderAlreadyPaid, prevPaymentPending } from '#/console/pay-pending';
 import { placeText } from '#/console/route-text';
 import { useTabPage } from '#/console/tab-cache';
 import { fmtDate } from '#/views/instance/parts/shared';
@@ -94,8 +95,29 @@ async function cancel(o: OrderRow) {
     await cancelOrder(o.id);
     ElMessage.success(t('订单已取消'));
     load();
-  } catch {
-    /* 已提示 */
+  } catch (error) {
+    cancelFailed(error);
+  }
+}
+
+/**
+ * 取消前后端先去查这单的付款（2.6.3.1）：
+ *  - 60712 查不清：订单没动，弹框只给「稍后再试」（这里没有「继续用原来的方式」）；
+ *  - 110007 其实已经付了：订单没取消，提示一句、刷新列表看到「已支付」。
+ * 两种都用页面自己的话（定稿 W1、W2），不用后端那句：后端 60712 给的是付款页那句通用的
+ * 「…或继续用原来的方式付款」，和这里只有「稍后再试」对不上；110007 给的「订单已支付」没说订单没取消。
+ * 别的失败请求层已经提示了。
+ */
+function cancelFailed(error: unknown) {
+  if (prevPaymentPending(error, [])) {
+    ElMessageBox.alert(
+      t('这张订单的付款还在确认中，暂时不能取消，请稍后再试'),
+      t('取消订单'),
+      { confirmButtonText: t('稍后再试'), type: 'warning' },
+    ).catch(() => {});
+  } else if (isOrderAlreadyPaid(error)) {
+    ElMessage.info(t('这张订单已经付过了，没有取消'));
+    load();
   }
 }
 

@@ -83,6 +83,7 @@
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { orderPayCheckFailed } from '#/admin/order-pay-check';
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   import {
     adminAdjustOrder,
@@ -199,7 +200,12 @@
       emit('done', res?.order);
       emit('update:modelValue', false);
     } catch (e: any) {
-      KitMessage.error(e?.message || t('改价失败'));
+      // 2.6.3.1：其实已经付了（110007，关掉弹窗、刷新列表）/ 付款还在确认中（60712，弹窗留着），见 admin/order-pay-check.ts
+      const handled = orderPayCheckFailed(e, () => {
+        if (props.order) emit('done', props.order);
+        emit('update:modelValue', false);
+      });
+      if (!handled) KitMessage.error(e?.message || t('改价失败'));
     } finally {
       submitting.value = false;
     }

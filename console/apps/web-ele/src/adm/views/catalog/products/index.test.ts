@@ -326,7 +326,22 @@ const asked = () =>
     return { category_id, name };
   });
 
-async function open() {
+/** 弹窗的替身：开着时画出标题、内容和底部按钮（只有要点弹窗里按钮的测试才用它，别的测试弹窗都是空的） */
+const ModalStub = defineComponent({
+  props: ['modelValue', 'title'],
+  setup(props, { slots }) {
+    return () =>
+      props.modelValue
+        ? h('div', { class: 'kit-modal' }, [
+            h('div', { class: 'kit-modal__title' }, props.title),
+            slots.default?.(),
+            slots.footer?.()
+          ])
+        : null;
+  }
+});
+
+async function open(o: { modals?: boolean } = {}) {
   const state = reactive({ shown: true });
   const el = document.createElement('div');
   document.body.append(el);
@@ -350,7 +365,7 @@ async function open() {
   app.config.globalProperties.$t = t as any;
   app.component('KitPage', Slot);
   app.component('KitCard', Slot);
-  app.component('KitModal', Empty);
+  app.component('KitModal', o.modals ? ModalStub : Empty);
   app.component('KitStatusTabs', Empty);
   app.component('KitText', Empty);
   app.component('KitProTable', ProTable);
@@ -1260,6 +1275,150 @@ describe('商品管理列表 · 左边分类树分页（只在前端分）', () 
     expect(
       (pager()!.querySelector('.el-pager .is-active')!.textContent || '').trim()
     ).toBe('2');
+    p.unmount();
+  });
+});
+
+describe('商品管理列表 · 跟随上游「改加价规则」以后后端的提醒要看得见（R5）', () => {
+  /** 后端 upstream_follow.go 里原样的两句 */
+  const NEG =
+    '周期「月付」按当前加价规则算出的售价为负，已按 0 处理，请检查加价规则';
+  const SKIP =
+    '上游周期「按小时」是按小时计费，本地小时计费不支持档位定价，已跳过';
+  /** 跟随上游定价、按官网价打折打过头的商品 */
+  const FOLLOW = {
+    extra: {
+      upstream_follow: {
+        markup: {
+          basis: 'standard',
+          rounding: 'cent',
+          type: 'percent',
+          value: '-120'
+        },
+        mode: 'follow'
+      }
+    },
+    id: 21,
+    in_use_count: 0,
+    name: '跟随 2C4G',
+    status: 1
+  };
+  let setMarkup: any;
+  beforeEach(async () => {
+    env.perms = new Set(ALL_PERMS);
+    withRows([FOLLOW]);
+    setMarkup = ((await import('@/api/smart/admin-catalog')) as any)
+      .adminSetProductMarkup;
+    setMarkup.mockReset();
+  });
+  /** 打开「加价规则」，点「保存并重算」 */
+  const save = async () => {
+    await more(21, '加价规则');
+    button('保存并重算')!.click();
+    await tick();
+  };
+  const items = () =>
+    [...box().querySelectorAll('li')].map((li) => ({
+      text: (li.textContent || '').trim(),
+      zeroed: li.classList.contains('is-zeroed')
+    }));
+
+  it('有周期售价为负、按 0 处理：不再只弹「已重算」，弹框说清现在是 0 元在卖，这一句排最前、标红，别的提醒列在后面', async () => {
+    setMarkup.mockResolvedValue({
+      applied: true,
+      changes: [{}, {}],
+      warnings: [SKIP, NEG]
+    });
+    const p = await open({ modals: true });
+    await save();
+    expect(setMarkup).toHaveBeenCalledWith(21, {
+      basis: 'standard',
+      rounding: 'cent',
+      type: 'percent',
+      value: '-120'
+    });
+    expect(kitMessage.success).not.toHaveBeenCalled();
+    expect(boxText()).toContain('已重算：2 处价格更新');
+    expect(boxText()).toContain(
+      '按当前加价规则，有 1 个周期算出负价，已按 0 元处理，当前正以 0 元售卖。请修改加价规则后重新保存。'
+    );
+    expect(items()).toEqual([
+      { text: NEG, zeroed: true },
+      { text: SKIP, zeroed: false }
+    ]);
+    // 价格已经按新规则写进去了：加价弹窗收起、列表刷新
+    expect(document.querySelector('.kit-modal')).toBeNull();
+    expect(queries()).toHaveLength(2);
+    expect(boxButtons()).toEqual(['知道了']);
+    await boxClick('知道了');
+    p.unmount();
+  });
+
+  it('只有别的提醒（某个周期跳过了）：一样列出来，不标红、不说 0 元在卖', async () => {
+    setMarkup.mockResolvedValue({
+      applied: true,
+      changes: [{}],
+      warnings: [SKIP]
+    });
+    const p = await open({ modals: true });
+    await save();
+    expect(kitMessage.success).not.toHaveBeenCalled();
+    expect(boxText()).toContain('已重算：1 处价格更新');
+    expect(boxText()).not.toContain('0 元在卖');
+    expect(items()).toEqual([{ text: SKIP, zeroed: false }]);
+    await boxClick('知道了');
+    p.unmount();
+  });
+
+  it('没有提醒：和原来一样只提示「已重算：N 处价格更新」', async () => {
+    setMarkup.mockResolvedValue({ applied: true, changes: [{}], warnings: [] });
+    const p = await open({ modals: true });
+    await save();
+    expect(kitMessage.success).toHaveBeenCalledWith('已重算：1 处价格更新');
+    expect(box()).toBeUndefined();
+    expect(document.querySelector('.kit-modal')).toBeNull();
+    p.unmount();
+  });
+
+  it('「同步上游」的预览框：一样的提醒，按 0 处理的排最前、标红，别的照旧是警告色', async () => {
+    const resync = ((await import('@/api/smart/admin-catalog')) as any)
+      .adminResyncUpstream;
+    resync.mockReset();
+    resync.mockResolvedValue({ changes: [], rules: null, warnings: [SKIP, NEG] });
+    const p = await open();
+    const link = [...rowEl(21).querySelectorAll('a, button, .el-link')].find(
+      (b) => (b.textContent || '').trim() === '同步上游'
+    ) as HTMLElement;
+    link.click();
+    await tick();
+    expect(resync).toHaveBeenCalledWith(21, false);
+    const lines = [...box().querySelectorAll('.el-message-box__message div div')]
+      .filter((d) => d.children.length === 0)
+      .map((d) => ({
+        text: (d.textContent || '').trim(),
+        zeroed: d.classList.contains('is-zeroed')
+      }))
+      .filter((x) => x.text === NEG || x.text === SKIP);
+    expect(lines).toEqual([
+      { text: NEG, zeroed: true },
+      { text: SKIP, zeroed: false }
+    ]);
+    await boxClick('取消');
+    expect(resync).toHaveBeenCalledTimes(1);
+    p.unmount();
+  });
+
+  it('保存失败：照常弹后端那句话，加价弹窗留着', async () => {
+    setMarkup.mockRejectedValue(
+      new Error('当前渠道不支持按上游标准价定价（这次没从上游拿到官网标准价）')
+    );
+    const p = await open({ modals: true });
+    await save();
+    expect(kitMessage.error).toHaveBeenCalledWith(
+      '当前渠道不支持按上游标准价定价（这次没从上游拿到官网标准价）'
+    );
+    expect(box()).toBeUndefined();
+    expect(document.querySelector('.kit-modal')).not.toBeNull();
     p.unmount();
   });
 });

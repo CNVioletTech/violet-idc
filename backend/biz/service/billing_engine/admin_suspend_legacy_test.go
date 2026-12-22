@@ -5,7 +5,9 @@ package billing_engine
 //  1. 管理员暂停的标记 extra.suspension 是 2.6.0.0 才有的，升级没有回填：从 2.5.x 升上来的站，挂着的违规 / 风控暂停
 //     没有标记，到期后客户自己续费照样回到运行中、上游被解封。现在到期处理对「已暂停、账单正常、没有暂停标记、
 //     不是流量停机」的机器补一份管理员暂停的标记再置已过期（宁可多当成管理员暂停，也别漏）。
-//     欠费停机（billing_status 是 overdue / grace_period）、流量停机（traffic_over_action_done = suspend）不在此列，续费照旧恢复。
+//     流量停机（traffic_over_action_done = suspend、账单正常）不在此列，续费照旧恢复。欠着费、没有标记的（2.5.x 时欠费停机，
+//     也可能是流量超额、管理员停的又欠了费，分不清）到期时记 extra.legacy_suspend，续费后回到已暂停、不自动解封、发提醒
+//     （2.6.3.1 R3-3，和到期前付的 R2j 同一口径；以前当成欠费暂停，续费就恢复）。
 //  2. 运行中的机器带着旧的管理员标记（2.6.0.2 到期留下标记后，同版本线回滚到 2.6.0.1 或升级窗口里由老进程处理了续费，
 //     老进程把已过期改回运行中、extra 原样不动），下次正常到期、客户正常续费会被停在已暂停。现在到期时只有
 //     「已暂停且是管理员暂停」的才留着标记，其余一律清掉。
@@ -101,7 +103,7 @@ func TestExpiryMarksLegacyAdminSuspensionAndClearsStaleMarker(t *testing.T) {
 		want int16
 	}{
 		"2.5.x 时后台暂停（没有标记）": {legacyAdmin, repo.ServiceInstanceStatusSuspended},
-		"2.5.x 时欠费停机":       {legacyOverdue, repo.ServiceInstanceStatusActive},
+		"2.5.x 时欠费停机":       {legacyOverdue, repo.ServiceInstanceStatusSuspended},
 		"2.5.x 时流量停机":       {legacyTraffic, repo.ServiceInstanceStatusActive},
 		"运行中带旧的管理员标记":       {staleRunning, repo.ServiceInstanceStatusActive},
 	} {

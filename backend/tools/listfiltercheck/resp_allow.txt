@@ -36,6 +36,8 @@ coupon.CouponInfo.Currency <- entity.Coupon | 库里无此列：coupons 表没�
 coupon.CouponInfo.UpdatedAt <- entity.Coupon | 库里无此列：coupons 只有 created_at 与 used_at，没有 updated_at
 order.OrderInfo.CompletedAt <- entity.Order | 库里无此列：orders 只有 paid_at / cancelled_at / expires_at，没有完成时间；不拿 paid_at 冒充
 order.OrderInfo.CouponCode <- entity.Order | TODO: 真缺口，orders.coupon_id 有值，券码在 coupons.code；coupon_id 已返回，前端订单页当前只用 coupon_id
+payment.PaymentInfo.DuplicateRefundBalanceOnly <- entity.Payment | 管理端专用的算出来的字段（「退回多收的钱」是不是只能退到余额）：后台支付记录列表 / 详情由 enrichDuplicateRefundable 显式赋值；客户端 ListPayment 出参走 ClientPayment 白名单、本就不返回它，恒为 false 是对的
+payment.PaymentInfo.DuplicateRefundable <- entity.Payment | 管理端专用的算出来的字段（能不能点「退回多收的钱」）：后台支付记录列表 / 详情由 enrichDuplicateRefundable 显式赋值；客户端 ListPayment 出参走 ClientPayment 白名单、本就不返回它，恒为 false 是对的
 payment.PaymentInfo.InvoiceNo <- entity.Payment | TODO: 真缺口，related_type='invoice' 时 related_id 指向 invoices，单号要联表；invoice_id 已由 fillPaymentRelatedOne 摊平出来
 payment.RefundInfo.Currency <- entity.Refund | 库里无此列：refunds 表没有币种列（同上），系统事实上单币种，前端退款页不读
 payment.RefundInfo.OrderNo <- entity.Refund | TODO: 真缺口，refunds.order_id 有值，单号在 orders.order_no。前端「我的退款」的「关联订单」列恒显示 '-'

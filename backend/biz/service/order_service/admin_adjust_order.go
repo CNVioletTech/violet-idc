@@ -219,6 +219,14 @@ func (s *OrderService) AdminAdjustOrder(ctx context.Context, c *app.RequestConte
 		return resp, code.OrderUpdateFailed
 	}
 
+	// 应付变了要关掉本单还开着的待支付单（见下）：关之前先问网关（2.6.3.1 复核 P1-4）。客户其实付了的当场入账、不改价；
+	// 暂时查不清的不让改（60712）。
+	if payableStr != money.Normalize(current.PayableAmount) {
+		if rc, stop := s.guardBeforeClose(ctx, c, current.Id, "改价"); stop {
+			return resp, rc
+		}
+	}
+
 	// ---- 事务 ----
 	tx, err := globals.DB.Pool.Begin(ctx)
 	if err != nil {

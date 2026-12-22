@@ -843,7 +843,7 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <div class="tbl"><table><thead><tr><th>键</th><th>类型</th><th>说明</th></tr></thead><tbody>
 <tr><td class="f">provisioner</td><td class="t">string</td><td>开通渠道插件名。</td></tr>
 <tr><td class="f">external_id</td><td class="t">string</td><td>上游资源 ID。</td></tr>
-<tr><td class="f">access</td><td class="t">object</td><td><b>接入信息</b>，规范键：<code>main_ip</code>、<code>ips[]</code>、<code>ipv6[]</code>、<code>hostname</code>、<code>username</code>、<code>password</code>、<code>port</code>、<code>os_name</code>、<code>os_icon</code>、<code>panel_url</code>。渠道特有键原样保留。</td></tr>
+<tr><td class="f">access</td><td class="t">object</td><td><b>接入信息</b>，规范键：<code>main_ip</code>、<code>ips[]</code>、<code>ipv6[]</code>、<code>hostname</code>、<code>username</code>、<code>password</code>、<code>port</code>、<code>os_name</code>、<code>os_icon</code>、<code>panel_url</code>（渠道回的别名，如 <code>ci_password</code>，也会给）。渠道特有键（虚拟化节点、上游订单号等）只在平台后台看，不对外返回。</td></tr>
 <tr><td class="f">custom_fields</td><td class="t">object</td><td>下单时携带的自定义字段。</td></tr>
 <tr><td class="f">pending_specs / pending_price / pending_since</td><td class="t">—</td><td>已提交、下周期生效的降配。</td></tr>
 <tr><td class="f">reinstalling_at, reinstall_failed, reinstall_failed_at, terminate_failed, terminate_failed_at</td><td class="t">—</td><td>重装 / 销毁的进行中与失败标记、失败时间（失败时渠道的原话只在平台后台看）。</td></tr>
@@ -1290,7 +1290,7 @@ function verify(string $secret, string $ts, string $rawBody, string $sign): bool
 <tr><td class="f">/change-plan</td><td>同上 + <code>specs</code></td><td>—</td></tr>
 <tr><td class="f">/status</td><td><code>instance_no, external_id</code></td><td><code>status, metrics</code></td></tr>
 </tbody></table></div>
-<p>可选动作（未实现返回非零 code 即可）：<code>/snapshot-*</code>、<code>/backup-*</code>、<code>/firewall-*</code>、<code>/power</code>、<code>/console</code>（只接受 http/https）、<code>/metrics-history</code>、<code>/os-images</code>、<code>/reinstall</code>、<code>/iso-*</code>、<code>/ip-*</code>、<code>/rdns-set</code>。远端失败只记错误日志，<b>不会回滚平台侧的计费状态</b>，所以幂等是硬要求。完整字段与一致性测试见仓库 <code>docs/provisioner-http-driver.md</code> 与 <code>plugins/provisioner/conformance/</code>。</p>
+<p>可选动作（未实现返回非零 code 即可）：<code>/snapshot-*</code>、<code>/backup-*</code>、<code>/firewall-*</code>、<code>/power</code>、<code>/console</code>（只接受 http/https）、<code>/metrics-history</code>、<code>/os-images</code>、<code>/reinstall</code>、<code>/iso-*</code>、<code>/ip-*</code>、<code>/rdns-set</code>。远端失败只记错误日志，<b>不会回滚平台侧的计费状态</b>，所以幂等是硬要求。<b>开通必须按 <code>instance_no</code> 判重，否则重试会重复建机</b>：平台发出开通、变配后没拿到结果（超时、回包出错、平台中途重启）会自动重试；变配按绝对值设规格。完整字段与一致性测试见仓库 <code>docs/provisioner-http-driver.md</code> 与 <code>plugins/provisioner/conformance/</code>。</p>
 
 <h3 id="ext-plugins">方式三：进程外插件（支付 / 通知 / 验证码 / 实名，推荐第三方使用）</h3>
 <p>进程外插件是<b>你自己部署的一个 HTTP 服务</b>：平台按契约签名调用它，你的代码不进平台二进制。发新版只需改清单里的 <code>version</code>，客户在后台点「刷新清单」，平台不用重新打包。签名、信封、幂等要求与上面的 HTTP 开通驱动<b>完全一致</b>；开通类继续用开通驱动，这里覆盖 <code>payment</code> / <code>notification</code> / <code>captcha</code> / <code>realname</code> 四类。</p>

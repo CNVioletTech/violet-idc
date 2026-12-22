@@ -7,6 +7,8 @@ package metrics_service
 
 import (
 	"context"
+	"fmt"
+	"sort"
 	"time"
 
 	"Printf/backend_template/internal/globals"
@@ -15,95 +17,325 @@ import (
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
-// CollectMetrics 遍历已启用且支持批量指标的 provisioner 插件，
-// 采集利用率并按 service_instances.identifier 对齐落库。
-// 返回落库条数。
+// CollectMetrics 遍历已启用且支持批量指标的开通插件，把上游采样对到本地实例并落库，返回落库条数。
+//
+// 怎么对（#113）：按主机行 service_instance_hosts 的「渠道 + 接入点 + 外部 id」三个值对。
+//   - 只用外部 id 会串号：两台魔方云服务器（两个接入点）的 id 都从 1 起，老财务 / V10 的上游主机 id 也是数字；
+//   - 采集本来就是按「插件 × 接入点」分别拉的，每份数据来自哪个接入点是知道的，用它对；
+//   - 没有主机行的老实例才退回 identifier（2.5.0.3 起新开 / 迁移来的实例 identifier 都是 INS 编号，不是渠道 id）。
+//
+// 对不上的不再静默跳过：每轮一条汇总日志（对上几台、本地在管却没对上几台、样例），三元组重复另记一条。
 func CollectMetrics(ctx context.Context) int {
 	if globals.DB == nil || globals.DB.Pool == nil {
 		return 0
 	}
-
-	// 本地实例：external_id → (实例ID, 租户ID)
-	type ref struct{ siID, tenantID int64 }
-	index := map[string]ref{}
-	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT id, tenant_id, identifier FROM service_instances
-		WHERE deleted_at IS NULL AND status IN (1, 2)
-		  AND identifier IS NOT NULL AND identifier <> ''`)
+	idx, err := loadMetricsIndex(ctx)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "metrics_collect: load instances failed: %v", err)
 		return 0
 	}
-	for rows.Next() {
-		var r ref
-		var extID string
-		if rows.Scan(&r.siID, &r.tenantID, &extID) == nil {
-			index[extID] = r
-		}
-	}
-	rows.Close()
-	if len(index) == 0 {
+	if idx.size() == 0 {
 		hlog.CtxDebugf(ctx, "metrics_collect: no provisioned instance with external id")
 		return 0
 	}
+	st := collectRound(ctx, idx)
+	st.log(ctx)
+	return st.saved
+}
 
-	saved := 0
+// metricsRef 本地实例。
+type metricsRef struct{ siID, tenantID int64 }
+
+// hostKey 主机行三元组：渠道插件名 + 接入点（0 = 插件全局配置）+ 渠道侧外部 id。
+type hostKey struct {
+	prov string
+	ep   int64
+	ext  string
+}
+
+// legacyKey 没有主机行的老实例：渠道插件名 + 渠道 id（extra.external_id，其次非 INS 的 identifier）。
+type legacyKey struct{ prov, ext string }
+
+// legacyRef 老实例 + 它的接入点（extra.endpoint_id，其次商品开通参数；同 resolveProvisioner 的取法）。
+type legacyRef struct {
+	metricsRef
+	ep int64
+}
+
+// metricsIndex 本轮要对的本地实例。
+type metricsIndex struct {
+	exact  map[hostKey]metricsRef
+	legacy map[legacyKey]legacyRef
+	dupIDs []int64 // 三元组（或老实例的渠道 + 渠道 id）重复的在管实例：都不落，记日志
+}
+
+func (x *metricsIndex) size() int { return len(x.exact) + len(x.legacy) }
+
+// loadMetricsIndex 两条批量 SQL 建对照表（不逐台调 resolveProvisioner：逐台查库，而且在 service_instance_service 包里）。
+// 优先级同 resolveProvisioner：有主机行（渠道非空）的只认主机行；渠道 manual / 外部 id 为空的没有远端资源，不采。
+func loadMetricsIndex(ctx context.Context) (*metricsIndex, error) {
+	idx := &metricsIndex{exact: map[hostKey]metricsRef{}, legacy: map[legacyKey]legacyRef{}}
+	rows, err := globals.DB.Pool.Query(ctx, `
+		SELECT si.id, si.tenant_id, h.provisioner, h.endpoint_id, h.external_id
+		FROM service_instances si
+		JOIN service_instance_hosts h ON h.service_instance_id = si.id
+		WHERE si.deleted_at IS NULL AND si.status IN (1, 2)
+		  AND h.provisioner NOT IN ('', 'manual') AND h.external_id <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	dupExact := map[hostKey][]int64{}
+	for rows.Next() {
+		var r metricsRef
+		var k hostKey
+		if rows.Scan(&r.siID, &r.tenantID, &k.prov, &k.ep, &k.ext) != nil {
+			continue
+		}
+		// 同一台上游机器挂了两个以上在管实例：不猜，都不落
+		if ids, dup := dupExact[k]; dup {
+			dupExact[k] = append(ids, r.siID)
+			continue
+		}
+		if old, ok := idx.exact[k]; ok {
+			dupExact[k] = []int64{old.siID, r.siID}
+			delete(idx.exact, k)
+			continue
+		}
+		idx.exact[k] = r
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, ids := range dupExact {
+		idx.dupIDs = append(idx.dupIDs, ids...)
+	}
+
+	// 没有主机行（或主机行渠道为空）的老实例：渠道取 extra.provisioner，其次商品→资源类型
+	rows, err = globals.DB.Pool.Query(ctx, `
+		SELECT si.id, si.tenant_id,
+		       COALESCE(NULLIF(si.extra->>'provisioner', ''), crt.provisioner_type, ''),
+		       COALESCE(NULLIF(si.extra->>'external_id', ''),
+		                CASE WHEN si.identifier NOT LIKE 'INS%' THEN si.identifier END, ''),
+		       CASE WHEN COALESCE(si.extra->>'endpoint_id', '') ~ '^[0-9]+$' THEN (si.extra->>'endpoint_id')::bigint ELSE 0 END,
+		       CASE WHEN COALESCE(si.extra->>'provisioner', '') = ''
+		             AND COALESCE(p.provision_params->>'endpoint_id', '') ~ '^[0-9]+$'
+		            THEN (p.provision_params->>'endpoint_id')::bigint ELSE 0 END
+		FROM service_instances si
+		LEFT JOIN service_instance_hosts h ON h.service_instance_id = si.id
+		LEFT JOIN products p ON p.id = si.product_id
+		LEFT JOIN cloud_resource_types crt ON crt.id = p.resource_type_id
+		WHERE si.deleted_at IS NULL AND si.status IN (1, 2)
+		  AND COALESCE(h.provisioner, '') = ''`)
+	if err != nil {
+		return nil, err
+	}
+	dupLegacy := map[legacyKey][]int64{}
+	for rows.Next() {
+		var r legacyRef
+		var k legacyKey
+		var epProduct int64
+		if rows.Scan(&r.siID, &r.tenantID, &k.prov, &k.ext, &r.ep, &epProduct) != nil {
+			continue
+		}
+		if k.prov == "" || k.prov == "manual" || k.ext == "" {
+			continue
+		}
+		if r.ep == 0 {
+			r.ep = epProduct
+		}
+		if ids, dup := dupLegacy[k]; dup {
+			dupLegacy[k] = append(ids, r.siID)
+			continue
+		}
+		if old, ok := idx.legacy[k]; ok {
+			dupLegacy[k] = []int64{old.siID, r.siID}
+			delete(idx.legacy, k)
+			continue
+		}
+		idx.legacy[k] = r
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, ids := range dupLegacy {
+		idx.dupIDs = append(idx.dupIDs, ids...)
+	}
+	sort.Slice(idx.dupIDs, func(i, j int) bool { return idx.dupIDs[i] < idx.dupIDs[j] })
+	return idx, nil
+}
+
+// srcKey 一个采集源：插件 × 接入点（0 = 插件全局配置那份）。
+type srcKey struct {
+	prov string
+	ep   int64
+}
+
+// collectStats 一轮采集的汇总。
+type collectStats struct {
+	upstream  int      // 上游返回的机器数（各采集源加总）
+	matched   int      // 对上的本地实例数
+	saved     int      // 落库条数
+	extra     int      // 上游有、本地没有的（不归本平台管的机器、已删的实例……）
+	extraIDs  []string // 样例
+	missing   []int64  // 本地在管、所在采集源这轮拉全了，上游列表里却没有
+	unfetched []int64  // 本地在管、所在采集源这轮没拉到或没拉全（接入点停用 / 删除、拉取失败）
+	dupIDs    []int64  // 三元组重复，没落
+}
+
+// 日志里每类最多列这么多个样例，免得一轮刷几百个 id。
+const logSampleMax = 10
+
+func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
+	st := &collectStats{dupIDs: idx.dupIDs}
+	done := map[int64]bool{}         // 同一轮同一台只落一条
+	withSources := map[string]bool{} // 实现了批量指标、开着的插件
+	fetched := map[srcKey]bool{}     // 这轮拉全了的采集源
+	fetchedProv := map[string]bool{} // 至少有一个采集源拉全了的插件（老实例按插件算）
 	for _, p := range plugin.ByType(plugin.TypeProvisioner) {
 		name := p.Manifest().Name
 		// 采的是已经开出来的实例：开通类收费插件授权不可用时照常采（Q71，只挡新开通）
 		if globals.PluginManager == nil || !globals.PluginManager.SwitchedOn(name) {
 			continue
 		}
-		// 采集源 = 全局配置的基座实例 + 该插件全部已启用接入点的绑定实例
-		var sources []plugin.MetricsSource
+		// 采集源 = 全局配置的基座实例 + 该插件全部已启用接入点的绑定实例；记住每份来自哪个接入点
+		type source struct {
+			ep  int64
+			src plugin.MetricsSource
+		}
+		var sources []source
 		if src, ok := p.(plugin.MetricsSource); ok {
-			sources = append(sources, src)
+			sources = append(sources, source{0, src})
 		}
 		for _, eid := range globals.EnabledEndpointIDs(ctx, name) {
 			if ep, ok := globals.ProvisionerPluginForExisting(ctx, name, eid); ok {
 				if src, ok2 := ep.(plugin.MetricsSource); ok2 {
-					sources = append(sources, src)
+					sources = append(sources, source{eid, src})
 				}
 			}
 		}
 		if len(sources) == 0 {
 			continue // 该 provisioner 不支持指标采集
 		}
-		var metrics []plugin.InstanceMetrics
-		for _, src := range sources {
-			part, err := src.BatchMetrics(ctx)
+		withSources[name] = true
+		type part struct {
+			ep int64
+			ms []plugin.InstanceMetrics
+		}
+		var parts []part
+		for _, s := range sources {
+			ms, err := s.src.BatchMetrics(ctx)
 			if err != nil {
-				hlog.CtxWarnf(ctx, "metrics_collect: %s batch metrics failed: %v", name, err)
-				continue
+				// 拉了一半（比如翻页翻到一半出错）：拉到的照样用，但这个源不算拉全，没对上的记「没拉到」
+				hlog.CtxWarnf(ctx, "metrics_collect: %s (endpoint=%d) batch metrics failed (got %d): %v", name, s.ep, len(ms), err)
+			} else {
+				fetched[srcKey{name, s.ep}] = true
+				fetchedProv[name] = true
 			}
-			metrics = append(metrics, part...)
+			if len(ms) > 0 {
+				parts = append(parts, part{s.ep, ms})
+			}
 		}
-		for _, m := range metrics {
-			r, hit := index[m.ExternalID]
-			if !hit {
-				continue // 不是本平台开通的资源
+		// 老实例的渠道 id 在几个采集源里出现：只出现在一个源里就认；出现在多个源里只认它接入点那份
+		seenIn := map[string]int{}
+		for _, pt := range parts {
+			once := map[string]bool{}
+			for _, m := range pt.ms {
+				if !once[m.ExternalID] {
+					once[m.ExternalID] = true
+					seenIn[m.ExternalID]++
+				}
 			}
-			collectedAt := m.CollectedAt
-			if collectedAt.IsZero() {
-				collectedAt = time.Now()
+		}
+		for _, pt := range parts {
+			for _, m := range pt.ms {
+				st.upstream++
+				r, hit := idx.exact[hostKey{name, pt.ep, m.ExternalID}]
+				if !hit {
+					if lr, ok := idx.legacy[legacyKey{name, m.ExternalID}]; ok && (seenIn[m.ExternalID] == 1 || lr.ep == pt.ep) {
+						r, hit = lr.metricsRef, true
+					}
+				}
+				if !hit {
+					st.extra++
+					if len(st.extraIDs) < logSampleMax {
+						st.extraIDs = append(st.extraIDs, fmt.Sprintf("%s/%d/%s", name, pt.ep, m.ExternalID))
+					}
+					continue
+				}
+				if done[r.siID] {
+					continue
+				}
+				done[r.siID] = true
+				st.matched++
+				collectedAt := m.CollectedAt
+				if collectedAt.IsZero() {
+					collectedAt = time.Now()
+				}
+				if _, err := globals.DB.Pool.Exec(ctx, `
+					INSERT INTO instance_metrics
+						(service_instance_id, tenant_id, cpu_usage, mem_usage, mem_total_mb,
+						 bandwidth_in, bandwidth_out, traffic_used_gb, traffic_percent, granularity, collected_at)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'raw',$10)`,
+					r.siID, r.tenantID, m.CPUUsage, m.MemUsage, m.MemTotalMB,
+					m.BandwidthIn, m.BandwidthOut, m.TrafficUsedGB, m.TrafficPercent, collectedAt); err != nil {
+					hlog.CtxWarnf(ctx, "metrics_collect: insert si=%d failed: %v", r.siID, err)
+					continue
+				}
+				st.saved++
 			}
-			if _, err := globals.DB.Pool.Exec(ctx, `
-				INSERT INTO instance_metrics
-					(service_instance_id, tenant_id, cpu_usage, mem_usage, mem_total_mb,
-					 bandwidth_in, bandwidth_out, traffic_used_gb, traffic_percent, granularity, collected_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'raw',$10)`,
-				r.siID, r.tenantID, m.CPUUsage, m.MemUsage, m.MemTotalMB,
-				m.BandwidthIn, m.BandwidthOut, m.TrafficUsedGB, m.TrafficPercent, collectedAt); err != nil {
-				hlog.CtxWarnf(ctx, "metrics_collect: insert si=%d failed: %v", r.siID, err)
-				continue
-			}
-			saved++
 		}
 	}
-	if saved > 0 {
-		hlog.CtxInfof(ctx, "metrics_collect: saved %d samples", saved)
+
+	// 本地在管、却没对上的：所在采集源拉全了 = 上游列表里没有它（「没对上」）；没拉全 = 「没拉到」
+	for k, r := range idx.exact {
+		if !withSources[k.prov] || done[r.siID] {
+			continue // 渠道不支持采集（老财务、V10、上游 Smart……）或已对上
+		}
+		if fetched[srcKey{k.prov, k.ep}] {
+			st.missing = append(st.missing, r.siID)
+		} else {
+			st.unfetched = append(st.unfetched, r.siID)
+		}
 	}
-	return saved
+	for k, r := range idx.legacy {
+		if !withSources[k.prov] || done[r.siID] {
+			continue
+		}
+		if fetchedProv[k.prov] {
+			st.missing = append(st.missing, r.siID)
+		} else {
+			st.unfetched = append(st.unfetched, r.siID)
+		}
+	}
+	sort.Slice(st.missing, func(i, j int) bool { return st.missing[i] < st.missing[j] })
+	sort.Slice(st.unfetched, func(i, j int) bool { return st.unfetched[i] < st.unfetched[j] })
+	return st
+}
+
+func headIDs(ids []int64) []int64 {
+	if len(ids) > logSampleMax {
+		return ids[:logSampleMax]
+	}
+	return ids
+}
+
+// log 一轮一条汇总；本地在管却没对上 / 没拉到的用 Warn。三元组重复另记一条 Warn。
+func (st *collectStats) log(ctx context.Context) {
+	if len(st.dupIDs) > 0 {
+		hlog.CtxWarnf(ctx, "metrics_collect: %d 台在管实例的「渠道 + 接入点 + 外部 id」重复（同一台上游机器挂了多个实例），"+
+			"这几台都没落采样，请在后台核对主机信息：si=%v", len(st.dupIDs), headIDs(st.dupIDs))
+	}
+	msg := fmt.Sprintf("metrics_collect: 本轮上游返回 %d 台，对上 %d 台、落库 %d 条；本地在管没对上 %d 台 si=%v、所在接入点没拉到 %d 台 si=%v；"+
+		"上游有本地没有的 %d 台（多半不归本平台管）样例 %v",
+		st.upstream, st.matched, st.saved, len(st.missing), headIDs(st.missing), len(st.unfetched), headIDs(st.unfetched),
+		st.extra, st.extraIDs)
+	if len(st.missing) > 0 || len(st.unfetched) > 0 {
+		hlog.CtxWarnf(ctx, "%s", msg)
+	} else {
+		hlog.CtxInfof(ctx, "%s", msg)
+	}
 }
 
 // RollupMetrics 把 30 天前的明细聚合为日粒度后删除明细，控制表膨胀。

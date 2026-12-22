@@ -42,11 +42,15 @@ vi.mock('#/console/mode', () => ({
 }));
 const msgError = vi.fn();
 const msgInfo = vi.fn();
+/** 弹框：单测里不真的弹，看页面让它弹了什么、按了哪个按钮由单测决定 */
+const boxAlert = vi.fn(async (..._a: any[]): Promise<any> => 'confirm');
+const boxConfirm = vi.fn(async (..._a: any[]): Promise<any> => 'confirm');
 vi.mock('element-plus', async (orig) => {
   const m: any = await orig();
   return {
     ...m,
     ElMessage: { ...m.ElMessage, error: msgError, info: msgInfo },
+    ElMessageBox: { ...m.ElMessageBox, alert: boxAlert, confirm: boxConfirm },
   };
 });
 
@@ -82,6 +86,8 @@ let payError: null | { code: number; data?: unknown; message: string } = null;
 let methods = METHODS;
 /** 订单详情里的 offline_payment_rejected；undefined = 老后端，详情里没有这个字段 */
 let rejected: unknown;
+/** 客户的余额（默认 ¥1，不够付 ¥100 的单） */
+let balanceAmount = '1.00';
 const sent: { data?: any; method: string; params?: any; url: string }[] = [];
 const ok = (config: any, data: unknown) => ({
   config,
@@ -131,7 +137,7 @@ requestClient.instance.defaults.adapter = async (config: any) => {
   if (url.endsWith('/v1/payment-methods'))
     return ok(config, { list: methods, recharge_min_amount: '0' });
   if (url.endsWith('/v1/asset-accounts'))
-    return ok(config, { count: 1, list: [{ balance: '1.00' }] });
+    return ok(config, { count: 1, list: [{ balance: balanceAmount }] });
   return ok(config, {});
 };
 
@@ -197,6 +203,12 @@ beforeEach(() => {
   payError = null;
   methods = METHODS;
   rejected = undefined;
+  balanceAmount = '1.00';
+  boxAlert.mockReset();
+  boxAlert.mockResolvedValue('confirm');
+  boxConfirm.mockReset();
+  // 默认按「稍后再试」（Element Plus 的确认框按取消是 reject）：后端一直回 60712 时不会一直重付
+  boxConfirm.mockRejectedValue('cancel');
   sent.length = 0;
   push.mockClear();
   replace.mockClear();
@@ -1205,5 +1217,296 @@ describe('收银台：上一次交的线下付款被驳回了（2.6.0.0）', () 
     await settle();
     expect(note(el)).toBeNull();
     expect(msgError).not.toHaveBeenCalled();
+  });
+});
+
+describe('收银台：换了付款方式，上一笔还在确认中（2.6.3.1 A1，后端 60712）', () => {
+  const PENDING_TEXT =
+    '上一笔付款还在确认中，请稍后再试，或继续用原来的付款方式付款';
+  /** 客户先在支付宝点过「去支付」，现在换微信付：后端去支付宝查单查不清 */
+  const pendingOn = (prev: string, no = 'PAY1766300000000000001') => ({
+    code: 60_712,
+    data: { prev_pay_method: prev, prev_payment_no: no },
+    message: PENDING_TEXT,
+  });
+
+  it('弹框写后端那句话，给「继续用原来的方式」「稍后再试」；请求层不再另弹红字', async () => {
+    payError = pendingOn('alipay');
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => boxConfirm.mock.calls.length > 0);
+
+    expect(boxConfirm).toHaveBeenCalledTimes(1);
+    const [text, , opts] = boxConfirm.mock.calls[0]!;
+    expect(text).toBe(PENDING_TEXT);
+    expect(opts).toMatchObject({
+      cancelButtonText: '稍后再试',
+      confirmButtonText: '继续用原来的方式',
+      distinguishCancelAndClose: true,
+      type: 'warning',
+    });
+    expect(msgError).not.toHaveBeenCalled();
+    expect(boxAlert).not.toHaveBeenCalled();
+  });
+
+  it('点「继续用原来的方式」：付款方式选回支付宝，再调一次付款接口，拿回原来那张单照常跳过去', async () => {
+    payError = pendingOn('alipay');
+    boxConfirm.mockImplementation(async () => {
+      // 这一次后端回的是原来那张支付宝的单
+      payError = null;
+      payReply = {
+        pay_status: 'pending',
+        pay_url: ALIPAY_URL,
+        payment_no: 'P1',
+      };
+      return 'confirm';
+    });
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => payCalls().length > 1);
+    await settle();
+
+    expect(payCalls().map((c) => c.data.pay_method)).toEqual([
+      'wechat',
+      'alipay',
+    ]);
+    expect(button(el, /支付宝/)!.getAttribute('aria-checked')).toBe('true');
+    expect(loc.href).toBe(ALIPAY_URL);
+  });
+
+  it('点「稍后再试」（或关掉弹框）：留在付款页，付款方式不变，不再调付款接口', async () => {
+    for (const answer of ['cancel', 'close']) {
+      payError = pendingOn('alipay');
+      sent.length = 0;
+      boxConfirm.mockReset();
+      boxConfirm.mockRejectedValue(answer);
+      const el = await open();
+      await payWith(el, /微信支付/);
+      await until(() => boxConfirm.mock.calls.length > 0);
+      await settle();
+
+      expect([answer, boxConfirm.mock.calls.length]).toEqual([answer, 1]);
+      expect([answer, payCalls().length]).toEqual([answer, 1]);
+      expect(button(el, /微信支付/)!.getAttribute('aria-checked')).toBe('true');
+      expect(button(el, /确认支付/)!.disabled).toBe(false);
+      expect(replace).not.toHaveBeenCalled();
+      page?.unmount();
+      page = undefined;
+    }
+  });
+
+  it('改用余额付时碰上：一样弹框，选回原来的微信，出原来那张码', async () => {
+    balanceAmount = '500.00';
+    payError = pendingOn('wechat');
+    boxConfirm.mockImplementation(async () => {
+      payError = null;
+      payReply = {
+        pay_mode: 'qrcode',
+        pay_status: 'pending',
+        pay_url: CODE_URL,
+        payment_no: 'PAY1',
+        qr_content: CODE_URL,
+      };
+      return 'confirm';
+    });
+    const el = await open();
+    // 余额够：默认就是余额支付
+    expect(button(el, /余额支付/)!.getAttribute('aria-checked')).toBe('true');
+    button(el, /确认支付/)!.click();
+    await until(() => !!el.querySelector('img[alt="二维码"]'));
+
+    expect(payCalls().map((c) => c.data.pay_method)).toEqual([
+      'balance',
+      'wechat',
+    ]);
+  });
+
+  it('原来那个渠道现在选不了（被停了、这台设备上用不了）或后端没给：只给「稍后再试」，话也不叫客户「继续用原来的方式」', async () => {
+    for (const prev of ['epay', '']) {
+      payError = pendingOn(prev, prev ? 'PAY2' : '-');
+      boxAlert.mockClear();
+      boxConfirm.mockClear();
+      const el = await open();
+      await payWith(el, /微信支付/);
+      await until(() => boxAlert.mock.calls.length > 0);
+
+      expect([prev, boxConfirm.mock.calls.length]).toEqual([prev, 0]);
+      const [text, , opts] = boxAlert.mock.calls[0]!;
+      // 后端那句是通用的「…或继续用原来的方式付款」，这一版没有那个按钮：用页面自己的话
+      expect(text).toBe('上一笔付款还在确认中，请稍后再试');
+      expect(text).not.toContain('原来的方式');
+      expect(opts).toMatchObject({ confirmButtonText: '稍后再试' });
+      expect(payCalls()).toHaveLength(1);
+      expect(button(el, /确认支付/)).toBeTruthy();
+      page?.unmount();
+      page = undefined;
+      sent.length = 0;
+    }
+  });
+
+  it('原来的渠道在列表里但这台设备上用不了（置灰的）：也只给「稍后再试」', async () => {
+    methods = [
+      { available: true, manual: false, name: 'balance', title: '余额支付' },
+      {
+        available: false,
+        hint: '仅限微信内',
+        manual: false,
+        name: 'alipay',
+        title: '支付宝',
+      },
+      { available: true, manual: false, name: 'wechat', title: '微信支付' },
+    ];
+    payError = pendingOn('alipay');
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => boxAlert.mock.calls.length > 0);
+    expect(boxAlert).toHaveBeenCalledTimes(1);
+    expect(boxConfirm).not.toHaveBeenCalled();
+  });
+
+  it('换渠道时查到上一笔已经付了（回 pay_status=paid）：去开通结果页，支付方式写真正付清的那个（回包的 pay_method）', async () => {
+    payReply = {
+      amount: '100.00',
+      order_no: 'N1',
+      pay_method: 'alipay',
+      pay_mode: 'paid',
+      pay_status: 'paid',
+      payment_no: 'PAY-A',
+    };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => replace.mock.calls.length > 0);
+
+    // 客户这次点的是微信，钱是在支付宝付的
+    expect(replace).toHaveBeenCalledWith('/pay/N1/result?via=alipay');
+    expect(el.querySelector('img[alt="二维码"]')).toBeNull();
+    expect(loc.href).toBe(HOME);
+    expect(boxConfirm).not.toHaveBeenCalled();
+  });
+
+  it('下单这一会儿订单被付清了（后端回 110007 订单已支付）：提示一句，去开通结果页，不再弹红字', async () => {
+    payError = { code: 110_007, message: '订单已支付' };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => replace.mock.calls.length > 0);
+
+    expect(msgInfo).toHaveBeenCalledWith('订单已支付');
+    expect(msgError).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledWith('/pay/N1/result');
+  });
+
+  it('别的失败照旧：请求层弹后端那句话，不弹框、不跳', async () => {
+    payError = { code: 60_701, message: '支付失败：渠道维护中' };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => msgError.mock.calls.length > 0);
+
+    expect(String(msgError.mock.calls[0]![0])).toContain(
+      '支付失败：渠道维护中',
+    );
+    expect(boxConfirm).not.toHaveBeenCalled();
+    expect(boxAlert).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('收银台：付款接口第二、三轮的变化（2.6.3.1 路 1 付款约定 1.2–1.4）', () => {
+  it('老后端回已付、没有 pay_method：支付方式照旧写这次选的', async () => {
+    payReply = { pay_mode: 'paid', pay_status: 'paid' };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => replace.mock.calls.length > 0);
+    expect(replace).toHaveBeenCalledWith('/pay/N1/result?via=wechat');
+  });
+
+  it('下单的那几秒里订单被付清（回 60700 + pay_status=paid）：去开通结果页，不出码', async () => {
+    payReply = {
+      amount: '100.00',
+      pay_method: 'balance+alipay',
+      pay_mode: 'paid',
+      pay_status: 'paid',
+      payment_no: 'PAY-B',
+    };
+    const el = await open();
+    await payWith(el, /支付宝/);
+    await until(() => replace.mock.calls.length > 0);
+    expect(replace).toHaveBeenCalledWith('/pay/N1/result?via=balance%2Balipay');
+    expect(el.querySelector('img[alt="二维码"]')).toBeNull();
+    expect(loc.href).toBe(HOME);
+  });
+
+  it('出码时「应付金额」以回包的 amount 为准（订单金额刚被调过）', async () => {
+    payReply = {
+      amount: '88.00',
+      pay_mode: 'qrcode',
+      pay_status: 'pending',
+      pay_url: CODE_URL,
+      payment_no: 'PAY1',
+      qr_content: CODE_URL,
+    };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => !!el.querySelector('img[alt="二维码"]'));
+    expect(el.querySelector('.py-amount b')!.textContent).toBe('¥88.00');
+  });
+
+  it('回包没有 amount（老后端）：照旧用订单上的应付', async () => {
+    payReply = { pay_status: 'pending', pay_url: CODE_URL, payment_no: 'PAY1' };
+    const el = await open();
+    await payWith(el, /微信支付/);
+    await until(() => !!el.querySelector('img[alt="二维码"]'));
+    expect(el.querySelector('.py-amount b')!.textContent).toBe('¥100.00');
+  });
+
+  it('余额付时待付金额刚变了（60710）：照常提示后端那句话，重新取一次订单和余额，不自动再付', async () => {
+    balanceAmount = '500.00';
+    payError = {
+      code: 60_710,
+      message:
+        '订单待付金额刚刚变了（可能在其他页面用余额抵扣过，或订单被调整过），请刷新页面后重新支付',
+    };
+    const el = await open();
+    const listsBefore = sent.filter((s) => s.url.endsWith('/v1/orders')).length;
+    const balanceBefore = sent.filter((s) =>
+      s.url.endsWith('/v1/asset-accounts'),
+    ).length;
+    button(el, /确认支付/)!.click();
+    await until(
+      () =>
+        sent.filter((s) => s.url.endsWith('/v1/asset-accounts')).length >
+        balanceBefore,
+    );
+    await settle();
+
+    expect(String(msgError.mock.calls[0]![0])).toContain(
+      '订单待付金额刚刚变了',
+    );
+    expect(sent.filter((s) => s.url.endsWith('/v1/orders')).length).toBe(
+      listsBefore + 1,
+    );
+    expect(payCalls()).toHaveLength(1);
+    // 还在付款页，还是余额支付，客户自己再点
+    expect(button(el, /余额支付/)!.getAttribute('aria-checked')).toBe('true');
+    expect(button(el, /确认支付/)!.disabled).toBe(false);
+  });
+
+  it('选的是在线方式时碰上 60710：刷新以后付款方式还是它', async () => {
+    payError = { code: 60_710, message: '支付订单失败' };
+    const el = await open();
+    const before = sent.filter((s) =>
+      s.url.endsWith('/v1/asset-accounts'),
+    ).length;
+    await payWith(el, /微信支付/);
+    await until(
+      () =>
+        sent.filter((s) => s.url.endsWith('/v1/asset-accounts')).length >
+        before,
+    );
+    await settle();
+    expect(
+      sent.filter((s) => s.url.endsWith('/v1/asset-accounts')).length,
+    ).toBeGreaterThan(before);
+    expect(payCalls()).toHaveLength(1);
+    expect(button(el, /微信支付/)!.getAttribute('aria-checked')).toBe('true');
   });
 });

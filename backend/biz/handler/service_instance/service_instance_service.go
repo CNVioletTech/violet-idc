@@ -29,6 +29,11 @@ func AdminListServiceInstance(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp, code := service_instance_service.Get().AdminListServiceInstance(ctx, c, &req)
+	if resp != nil && pkgcode.IsSuccess(code) {
+		// 每项多带 renew_keeps_admin_suspend（续费弹窗提示「仍保持管理员暂停」，E6）
+		utils.Ok(ctx, c, code, withAdminListFlags(resp))
+		return
+	}
 	utils.Ok(ctx, c, code, resp)
 }
 
@@ -51,8 +56,8 @@ func AdminGetServiceInstance(ctx context.Context, c *app.RequestContext) {
 
 	resp, code := service_instance_service.Get().AdminGetServiceInstance(ctx, c, &req)
 	if resp != nil && pkgcode.IsSuccess(code) {
-		// 客户备注只读带出（2.6.1 #110 A2），和管理员内部备注 remark 分开
-		utils.Ok(ctx, c, code, withCustomerNote(resp, service_instance_service.CustomerNoteOf(ctx, resp.Id)))
+		// 客户备注只读带出（2.6.1 #110 A2），和管理员内部备注 remark 分开；另带 renew_keeps_admin_suspend（E6）
+		utils.Ok(ctx, c, code, withAdminDetail(resp, service_instance_service.CustomerNoteOf(ctx, resp.Id)))
 		return
 	}
 	utils.Ok(ctx, c, code, resp)

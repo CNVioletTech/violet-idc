@@ -385,6 +385,17 @@ const en: Record<string, string> = {
   '它可能已经付过、已取消，或者超时关闭了。':
     'It may have been paid, cancelled, or closed after timing out.',
   查看我的订单: 'View my orders',
+  // 2.6.3.1 A1、A2：换了付款方式，上一笔还在确认中（60712）；点支付时订单已经付清（110007）
+  付款提示: 'Payment notice',
+  '上一笔付款还在确认中，请稍后再试，或继续用原来的方式付款':
+    'Your previous payment is still being confirmed. Try again later, or continue with the original payment method.',
+  // 原来的方式选不了、只给「稍后再试」时（文案定稿第五批 N4）
+  '上一笔付款还在确认中，请稍后再试':
+    'Your previous payment is still being confirmed. Please try again later.',
+  继续用原来的方式: 'Use the original method',
+  稍后再试: 'Try again later',
+  '这张订单已经付过了，正在打开开通结果':
+    'This order has already been paid. Opening the activation status page.',
 
   // ---- 开通结果（views/shop/pay-result.vue） ----
   '付款成功，域名和企业邮箱正在处理':

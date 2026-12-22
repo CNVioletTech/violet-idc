@@ -16,6 +16,10 @@ import {
   guestTotal,
   guestUpdateExt,
 } from '#/console/guest-cart';
+import {
+  ORDER_ALREADY_PAID,
+  PREV_PAYMENT_PENDING,
+} from '#/console/pay-pending';
 import { buyableProducts } from '#/utils/catalog-visible';
 
 /**
@@ -748,6 +752,11 @@ export async function getBalance() {
 }
 
 export interface PayResult {
+  /**
+   * 金额（2.6.3.1 起说清）：pay_status=pending 时是这次要付的（付款页显示「应付」以它为准，订单金额可能刚被调过）；
+   * pay_status=paid 时是订单应付总额。老后端可能没有
+   */
+  amount?: string;
   instructions?: string;
   /** pay_mode=jsapi 时调起微信收银台的参数，原样交给微信（utils/wechat-bridge.ts） */
   jsapi_params?: Record<string, string>;
@@ -763,6 +772,11 @@ export interface PayResult {
   pay_mode?: string;
   /** 实际用的支付产品：page / wap / precreate / native / h5 / jsapi；不分产品的渠道为空 */
   pay_product?: string;
+  /**
+   * pay_status=paid 时真正付清这单的支付方式（2.6.3.1 起）：换渠道时查到上一笔已付是原来那个渠道，
+   * 余额付清是 balance，组合支付是「balance+渠道」，0 元订单是 free。没付清时是空串，老后端没有
+   */
+  pay_method?: string;
   /** paid = 已付清；其余是等待在线支付或人工确认 */
   pay_status: string;
   /** 在线支付的跳转地址；微信支付的是 weixin://…，只能画成二维码，不能跳 */
@@ -776,6 +790,7 @@ export interface PayResult {
  * 后端按它在后台勾选的支付产品里挑；不带时后端按浏览器型号认设备。
  * 带着授权码的那一次（微信网页授权回来接着付）失败了不在这里弹提示，由页面按业务码提示：
  * 60815 是授权失效，提示「微信授权已失效，请重新点击支付」；别的照后端的原话（console/pay-client.ts 的 oauthFailText）。
+ * 60712（上一笔付款还在确认中）、110007（订单已支付）平时也不弹，页面自己弹框 / 去开通结果页（console/pay-pending.ts）。
  */
 export function payOrder(
   id: number,
@@ -790,7 +805,9 @@ export function payOrder(
       ...(returnUrl ? { return_url: returnUrl } : {}),
       ...client,
     },
-    client?.oauth_code ? ({ silent: true } as any) : undefined,
+    client?.oauth_code
+      ? ({ silent: true } as any)
+      : ({ silentCodes: [PREV_PAYMENT_PENDING, ORDER_ALREADY_PAID] } as any),
   );
 }
 

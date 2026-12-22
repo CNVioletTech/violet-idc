@@ -132,6 +132,18 @@ type CreateRefundReq struct {
 	RefundAmount string
 	Reason       string
 	RefundMethod string
+
+	// 下面三项只给后台「退回多收的钱」用（2.6.3.1，payment_service.RefundDuplicatePayment），客户申请时都是零值。
+	//
+	// OnlyUnapplied：只退记成「没算进订单」的收款（extra.duplicate_reason 非空），这张单不能有在退的退款单（待审 / 已批准 /
+	// 处理中），而且还有没退的钱；金额固定是可退余额（整张支付单减去已完成的退款，客户先部分退过也能退剩下的，第四轮复核 四-P2-2），
+	// RefundAmount 不看。外币收款（IsForeignPayment）只能退到余额（RefundMethod 必须是 balance，既-1 止血）。
+	// 都在锁住支付单以后判断，两个管理员同时点只建一张。
+	OnlyUnapplied bool
+	// AdminID 代客户发起的管理员，记进 refunds.extra.initiated_by_admin。
+	AdminID int64
+	// AfterInsert 退款单插进去以后、同一个事务里再做的事（写审计）；返回 error 整个撤回。
+	AfterInsert func(ctx context.Context, tx pgx.Tx, refund *entity.Refund, paymentNo string) error
 }
 
 // PaymentRepo 是完整的仓储接口
@@ -184,6 +196,21 @@ const (
 	payMethodInternal   = "internal"
 	refundMethodBalance = "balance"
 )
+
+// IsForeignPayment 这张支付单是不是外币收款：渠道实收币种不是本位币，或渠道实收金额（foreign_amount）和本位币记账额对不上。
+// 本位币收款下单时 foreign_amount 就记成和 amount 一样（order_service.insertPayment），不算外币。
+// 用在后台「退回多收的钱」：外币收款原路退回时交给渠道的是本位币金额（AdminApproveRefund），会少退，只许退到余额。
+func IsForeignPayment(payCurrency, foreignAmount, amount string) bool {
+	if c := strings.TrimSpace(payCurrency); c != "" && !currency.IsBase(c) {
+		return true
+	}
+	if strings.TrimSpace(foreignAmount) == "" {
+		return false
+	}
+	fa, err1 := decimal.NewFromString(strings.TrimSpace(foreignAmount))
+	am, err2 := decimal.NewFromString(strings.TrimSpace(amount))
+	return err1 == nil && err2 == nil && !fa.Equal(am)
+}
 
 // refundToBalance 判断这笔退款是否应该退回租户的资产账户。
 //
@@ -249,6 +276,9 @@ const (
 	repoCodeRefundApproveFailed    = 60841
 	repoCodeRefundRejectFailed     = 60842
 	repoCodeRefundOrderPending     = 60844
+	repoCodeRefundAlreadyExists    = 60835 // 后台「退回多收的钱」：这张单已经在退或已退
+	repoCodeRefundNotUnapplied     = 60845 // 后台「退回多收的钱」：这张单不是记成「没算进订单」的收款
+	repoCodeRefundForeignOriginal  = 60846 // 后台「退回多收的钱」：外币收款不能原路退回
 )
 
 // ============ 用户端方法 ============
@@ -384,9 +414,13 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 		return nil, repoCodePaymentNotFound
 	}
 
-	refundAmount, err := parseAmount(req.RefundAmount)
-	if err != nil || !refundAmount.IsPositive() {
-		return nil, repoCodeRefundAmountInvalid
+	var refundAmount decimal.Decimal
+	if !req.OnlyUnapplied {
+		amt, err := parseAmount(req.RefundAmount)
+		if err != nil || !amt.IsPositive() {
+			return nil, repoCodeRefundAmountInvalid
+		}
+		refundAmount = amt
 	}
 
 	var payment entity.Payment
@@ -399,7 +433,8 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 		// 1.a 加锁查询支付单（避免与并发 CreateRefund 竞态）
 		row := tx.QueryRow(ctx,
 			`SELECT id, tenant_id, payment_no, type, amount, payment_method, status, paid_at,
-			        COALESCE(related_type, ''), COALESCE(related_id, 0)
+			        COALESCE(related_type, ''), COALESCE(related_id, 0), COALESCE(extra, '{}'::jsonb) ? 'duplicate_of',
+			        COALESCE(extra->>'duplicate_reason', '') <> '', COALESCE(currency, ''), COALESCE(foreign_amount::numeric::text, '')
 			 FROM payments WHERE id = $1 FOR UPDATE`, req.PaymentId)
 
 		var (
@@ -413,8 +448,12 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			tenantId      int64
 			id            int64
 			status        int16
+			unapplied     bool
+			hasDupReason  bool
+			payCurrency   string
+			foreignAmount string
 		)
-		if err := row.Scan(&id, &tenantId, &paymentNo, &payType, &amountStr, &paymentMethod, &status, &paidAt, &relatedType, &relatedID); err != nil {
+		if err := row.Scan(&id, &tenantId, &paymentNo, &payType, &amountStr, &paymentMethod, &status, &paidAt, &relatedType, &relatedID, &unapplied, &hasDupReason, &payCurrency, &foreignAmount); err != nil {
 			return fmt.Errorf("payment not found: %w", err)
 		}
 		payment.Id = id
@@ -425,6 +464,31 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 		payment.PaymentMethod = paymentMethod
 		payment.Status = status
 
+		var unappliedDone decimal.Decimal // OnlyUnapplied：这张单已完成的退款合计
+		if req.OnlyUnapplied {
+			// 后台「退回多收的钱」：先看是不是多收的钱，再看是不是有在退的 / 已退完（这两种要回不同的码给管理员）
+			if !hasDupReason {
+				return errRefundNotUnapplied
+			}
+			var (
+				inflight bool
+				doneStr  string
+			)
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM refunds WHERE payment_id = $1 AND status IN (0, 1, 2)),
+				       COALESCE((SELECT SUM(amount) FROM refunds WHERE payment_id = $1 AND status = $2), 0)::text`,
+				req.PaymentId, refundStatusSuccess).Scan(&inflight, &doneStr); err != nil {
+				return fmt.Errorf("query open refunds: %w", err)
+			}
+			if inflight || status == paymentStatusRefunded {
+				return errRefundOpenExists
+			}
+			done, err := parseAmount(doneStr)
+			if err != nil {
+				return fmt.Errorf("invalid refunded amount: %w", err)
+			}
+			unappliedDone = done
+		}
 		if status != paymentStatusSuccess {
 			return errInvalidPaymentStatus
 		}
@@ -433,7 +497,8 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 		}
 		// 所属订单还在待支付（组合支付先抵扣的余额部分就是这种支付单）：
 		// 这笔钱会随订单取消/超时原路退回，这里再退一次就是重复退款。
-		if relatedType == "order" && relatedID > 0 {
+		// 标了 duplicate_of 的（收到了、没算进订单，2.6.3.1 复核 P0-1）除外：它不会随订单退回，只能在这里退。
+		if relatedType == "order" && relatedID > 0 && !unapplied {
 			var orderStatus int16
 			if err := tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, relatedID).Scan(&orderStatus); err == nil && orderStatus == 0 {
 				return errRefundOrderPending
@@ -445,6 +510,18 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			return fmt.Errorf("invalid payment amount: %w", err)
 		}
 		paidAmount = paid
+		if req.OnlyUnapplied {
+			// 可退余额（整张支付单减已完成的退款），不让管理员填；退完了回「已退」
+			refundAmount = paid.Sub(unappliedDone)
+			if !refundAmount.IsPositive() {
+				return errRefundOpenExists
+			}
+			req.RefundAmount = refundAmount.StringFixed(2)
+			// 外币收款原路退回时交给渠道的是本位币金额，会少退（第四轮复核 既-1，原路退外币另立项修）：这个按钮只许退到余额
+			if req.RefundMethod != refundMethodBalance && IsForeignPayment(payCurrency, foreignAmount, amountStr) {
+				return errRefundForeignOriginal
+			}
+		}
 
 		// 1.b 汇总该支付单已存在退款金额（剔除被驳回的）
 		if err := tx.QueryRow(ctx,
@@ -488,6 +565,19 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 				return fmt.Errorf("save refund method: %w", err)
 			}
 		}
+		if req.AdminID > 0 {
+			// 管理员代客户发起（后台「退回多收的钱」）：记下是谁，退款列表 / 审批详情都能看出来不是客户自己申请的
+			if _, err := tx.Exec(ctx, `
+				UPDATE refunds SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('initiated_by_admin', $2::bigint, 'initiated_for', 'duplicate')
+				 WHERE id = $1`, refund.Id, req.AdminID); err != nil {
+				return fmt.Errorf("save refund initiator: %w", err)
+			}
+		}
+		if req.AfterInsert != nil {
+			if err := req.AfterInsert(ctx, tx, &refund, paymentNo); err != nil {
+				return fmt.Errorf("after insert refund: %w", err)
+			}
+		}
 
 		// 这里**不写** transaction_records：退款申请只是待审批的意向，钱还没动。
 		// 申请时写一条、AdminApproveRefund 完成时再写一条，两条都是 -amount，
@@ -505,6 +595,12 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			return nil, repoCodeRefundAmountExceeded
 		case errRefundOrderPending:
 			return nil, repoCodeRefundOrderPending
+		case errRefundNotUnapplied:
+			return nil, repoCodeRefundNotUnapplied
+		case errRefundOpenExists:
+			return nil, repoCodeRefundAlreadyExists
+		case errRefundForeignOriginal:
+			return nil, repoCodeRefundForeignOriginal
 		}
 		// 找不到 payment / 其他 DB 错误
 		if strings.Contains(txErr.Error(), "payment not found") {
@@ -1047,6 +1143,9 @@ var (
 	errInvalidPaymentStatus   = fmt.Errorf("payment not in success status")
 	errRefundAmountExceeded   = fmt.Errorf("refund amount exceeds available")
 	errRefundOrderPending     = fmt.Errorf("order of payment is still pending")
+	errRefundNotUnapplied     = fmt.Errorf("payment is not recorded as unapplied money")
+	errRefundOpenExists       = fmt.Errorf("payment already has an open refund or is fully refunded")
+	errRefundForeignOriginal  = fmt.Errorf("foreign-currency payment can only be refunded to balance here")
 	errRefundAlreadyProcessed = fmt.Errorf("refund already processed")
 	errRefundInvalidStatus    = fmt.Errorf("refund status invalid for this operation")
 )

@@ -8,7 +8,7 @@ package payment_service
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"testing"
 
 	"Printf/backend_template/biz/model/hertz/order"
@@ -19,7 +19,8 @@ import (
 )
 
 // freshPay 像支付宝当面付的测试渠道：场景 alipay 出 Fresh 的 precreate 码，场景 pc 出 Native（换产品用）；
-// 查单按 paid 回答，没扫过的码查单报错（支付宝对还没人扫的当面付单回 ACQ.TRADE_NOT_EXIST）。
+// 查单按 paid 回答，没扫过的码查单报「交易不存在」（支付宝对还没人扫的当面付单回 ACQ.TRADE_NOT_EXIST，
+// 真插件把它包成 plugin.ErrTradeNotExist = 没付，2.6.3.1 A1）。
 type freshPay struct {
 	planPay
 	paid    map[string]string // 商户单号 → 付了多少
@@ -33,7 +34,7 @@ func (p *freshPay) Query(_ context.Context, no string) (*plugin.PaymentQueryResu
 	if amt, ok := p.paid[no]; ok {
 		return &plugin.PaymentQueryResult{Paid: true, GatewayTradeNo: "2026121122001" + no, TotalAmount: amt}, nil
 	}
-	return nil, errors.New("alipay trade query failed: ACQ.TRADE_NOT_EXIST 交易不存在")
+	return nil, fmt.Errorf("%w: alipay trade query failed: ACQ.TRADE_NOT_EXIST 交易不存在", plugin.ErrTradeNotExist)
 }
 
 func (p *freshPay) precreates() int {

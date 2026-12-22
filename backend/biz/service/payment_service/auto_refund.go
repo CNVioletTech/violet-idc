@@ -68,6 +68,7 @@ func RefundOrderPartToBalance(ctx context.Context, orderID int64, amount, reason
 		       (p.amount - COALESCE((SELECT SUM(r.amount) FROM refunds r WHERE r.payment_id = p.id AND r.status <> 4), 0))::numeric::text
 		FROM payments p
 		WHERE p.related_type = 'order' AND p.related_id = $1 AND p.type = 'pay' AND p.status = 1
+		  AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of')
 		ORDER BY CASE WHEN p.payment_method IN ('balance','internal') THEN 0 ELSE 1 END, p.id`, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("auto refund: 查支付单失败: %w", err)
@@ -140,7 +141,8 @@ func applyPartialRefundSideEffects(ctx context.Context, orderID int64, refunded 
 	if err := globals.DB.Pool.QueryRow(ctx, `
 		SELECT o.tenant_id, COALESCE(o.paid_amount, 0)::numeric::text,
 		       COALESCE((SELECT SUM(r.amount) FROM refunds r JOIN payments p ON p.id = r.payment_id
-		                 WHERE p.related_type = 'order' AND p.related_id = o.id AND r.status = $2), 0)::numeric::text
+		                 WHERE p.related_type = 'order' AND p.related_id = o.id AND r.status = $2
+		                   AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of')), 0)::numeric::text
 		FROM orders o WHERE o.id = $1`, orderID, refundStatusSuccessValue).Scan(&tenantID, &paid, &refundedAll); err != nil {
 		hlog.CtxErrorf(ctx, "auto refund: order %d 读取联动上下文失败: %v", orderID, err)
 		return

@@ -173,13 +173,14 @@ func clearInstanceOverdue(ctx context.Context, tenantID, serviceInstanceID int64
 	unsuspendResumed(ctx, resumed)
 }
 
-// markInstanceOverdue 实例进入欠费状态；首次记录 overdue_since 供状态机推进
+// markInstanceOverdue 实例进入欠费状态；首次记录 overdue_since 供状态机推进。
+// 起因记 usage（R2c，见 repo.OverdueCauseSetSQL）：付了续费单不清，扣上了（且租户没有没付的账单）才清。
 func markInstanceOverdue(ctx context.Context, serviceInstanceID int64) {
 	_, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE service_instances
 		SET billing_status = 'overdue',
-		    extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{overdue_since}',
-		                      COALESCE(extra->'overdue_since', to_jsonb(NOW()))),
+		    extra = `+repo.OverdueCauseSetSQL(`jsonb_set(COALESCE(extra, '{}'::jsonb), '{overdue_since}',
+		                      COALESCE(extra->'overdue_since', to_jsonb(NOW())))`, repo.OverdueCauseUsage)+`,
 		    updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL`, serviceInstanceID)
 	if err != nil {

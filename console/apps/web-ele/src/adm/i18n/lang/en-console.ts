@@ -1277,10 +1277,23 @@ export const enConsole: Record<string, string> = {
   客户的访问密钥: 'Customer access keys',
   '每个客户最多能建几把，在「系统配置」的「客户访问密钥上限」':
     'How many keys each customer may create is the "Customer access key limit" in System › Settings',
+  // 2.6.3.1 新增-4：系统配置表里有专门页面的键，设置总览指到专门页面
+  记账本位币: 'Base currency',
+  '请在「币种与汇率」页点「更换本位币」：先预检，再按汇率折算余额和待付金额。在「系统配置」里直接改值不会折算。':
+    'Click "Change base currency" on "Currencies & Rates": it runs a pre-check first, then converts balances and amounts due at the exchange rate. Editing the value directly in "Settings" does not convert anything.',
+  汇率每日自动同步: 'Daily automatic exchange rate sync',
+  返佣比例: 'Commission rate',
+  返佣结算延迟: 'Commission holding period',
+  '请在「返佣结算」页点「返佣配置」修改':
+    'Click "Commission settings" on "Commission Settlement" to change it',
   '平台只读 API 的密钥': 'Platform read-only API keys',
   '可以留空：说明里写着「留空」的配置，留空就是用默认值':
     'May be left empty: for settings whose description mentions leaving it empty, empty means the default is used',
   '没有找到配置「{v1}」': 'Setting "{v1}" was not found',
+  // 2.6.3.1 新增-4：系统配置页里有专门设置页的键
+  '去「{v1}」修改': 'Edit in "{v1}"',
+  '「{v1}」有专门的设置页，请到「{v2}」修改':
+    '"{v1}" has its own settings page. Change it in "{v2}".',
 
   // ---- 2026-12 后台导航改造：顶栏入口、侧栏小组、合并页、设置中心 ----
   服务: 'Service',
@@ -1754,7 +1767,6 @@ export const enConsole: Record<string, string> = {
   '{v1}，上游还没同步上': '{v1}, not synced upstream yet',
   // 后台改造：退款方式
   退款方式: 'Refund method',
-  退到余额: 'To balance',
   原路退回: 'Original route',
   '（客户申请时选的；充值单的退款一律原路退回）': ' (chosen by the customer; refunds of top-ups always go back the original route)',
   // 后台改造：人工确认收款不分渠道

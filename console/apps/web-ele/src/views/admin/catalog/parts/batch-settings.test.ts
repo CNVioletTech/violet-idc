@@ -239,7 +239,12 @@ describe('批量导入 · 设置', () => {
     expect(text(p.el)).not.toContain('选了直接上架');
     await choose(box, '上架');
     expect(p.state.settings.status).toBe(1);
-    expect(text(p.el)).toContain('选了直接上架：导完客户马上就能买');
+    expect(text(p.el)).toContain('选了直接上架：导入后客户马上就能买');
+    // 2.6.3.1 product-3 起要手填价格的新商品先按下架建，不再说「等于白送」
+    expect(text(p.el)).toContain(
+      '有规格要手填价格的商品会先建为「下架」，填好价格再上架',
+    );
+    expect(text(p.el)).not.toContain('等于白送');
     p.unmount();
   });
 

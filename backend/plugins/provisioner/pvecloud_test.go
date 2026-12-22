@@ -28,6 +28,8 @@ type fakePVC struct {
 	tasks     map[string]map[string]any
 	seq       int
 	userID    string
+	// hidePassword 列表、详情不回 password（上游不一定回明文，R3-2）；改密（reset-password）照样改机器上的密码
+	hidePassword bool
 }
 
 type pvFakeErr struct {
@@ -75,7 +77,20 @@ func (f *fakePVC) handler(w http.ResponseWriter, r *http.Request) {
 	f.body[key] = append(f.body[key], b)
 	f.headers[key] = append(f.headers[key], r.Header.Clone())
 	resp, has := f.resp[key]
+	hide := f.hidePassword
 	f.mu.Unlock()
+	view := func(it map[string]any) map[string]any {
+		if !hide {
+			return it
+		}
+		out := map[string]any{}
+		for k, v := range it {
+			if k != "password" {
+				out[k] = v
+			}
+		}
+		return out
+	}
 	if has {
 		if e, ok := resp.(pvFakeErr); ok {
 			f.write(w, e.status, e)
@@ -109,7 +124,7 @@ func (f *fakePVC) handler(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		var list []map[string]any
 		for _, it := range f.instances {
-			list = append(list, it)
+			list = append(list, view(it))
 		}
 		f.mu.Unlock()
 		if list == nil {
@@ -121,7 +136,7 @@ func (f *fakePVC) handler(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		var list []map[string]any
 		for _, it := range f.instances {
-			list = append(list, it)
+			list = append(list, view(it))
 		}
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -137,7 +152,29 @@ func (f *fakePVC) handler(w http.ResponseWriter, r *http.Request) {
 			f.write(w, 404, pvFakeErr{404, "instance not found"})
 			return
 		}
-		f.write(w, 200, it)
+		f.write(w, 200, view(it))
+		return
+	case r.Method == "POST" && strings.HasPrefix(path, "/api/v1/instances/") && strings.HasSuffix(path, "/reset-password"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/instances/"), "/reset-password")
+		f.mu.Lock()
+		it, ok := f.instances[id]
+		creating := ok && it["status"] == "creating"
+		var task string
+		if ok && !creating {
+			f.seq++
+			task = fmt.Sprintf("task-%d", f.seq)
+			it["password"] = b["password"]
+			f.tasks[task] = map[string]any{"id": task, "type": "reset_password", "status": "success", "progress": 100}
+		}
+		f.mu.Unlock()
+		switch {
+		case !ok:
+			f.write(w, 404, pvFakeErr{404, "instance not found"})
+		case creating:
+			f.write(w, 409, pvFakeErr{409, "实例有任务在执行"})
+		default:
+			f.write(w, 200, map[string]any{"taskId": task})
+		}
 		return
 	case r.Method == "GET" && strings.HasPrefix(path, "/api/v1/tasks/"):
 		id := strings.TrimPrefix(path, "/api/v1/tasks/")

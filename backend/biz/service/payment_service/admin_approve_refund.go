@@ -54,6 +54,7 @@ func (s *PaymentService) AdminApproveRefund(ctx context.Context, c *app.RequestC
 	}
 
 	applyRefundSideEffects(ctx, req.GetId())
+	writeDuplicateRefundApproveAudit(ctx, c, req.GetId(), operatorID)
 
 	resp.Code = int32(code.RefundSuccess)
 	resp.Msg = "退款已通过"
@@ -69,6 +70,8 @@ type refundContext struct {
 	payAmt      string // 原支付单金额（按比例冲减佣金的分母）
 	refundedAll bool   // 该支付单累计成功退款额 >= 支付额（全额退款）
 	provisioned bool   // 订单是否已开通（orders.extra.provisioned_at 非空）
+	// duplicate 退的是一笔重复收款（支付单标了 extra.duplicate_of：订单早被别的单付清，这笔没算进订单，2.6.3.1）
+	duplicate bool
 }
 
 // applyRefundSideEffects 执行退款成功后的全部账实联动。
@@ -96,6 +99,14 @@ func applyRefundSideEffects(ctx context.Context, refundID int64) {
 	// 只有订单退款才有后续联动。充值单退款（related_type='asset_account'）在这里
 	// 就结束：钱原路退回余额，既没有订单可翻状态，也没有实例要释放。
 	if rc.orderID <= 0 {
+		return
+	}
+
+	// 退的是重复收款的那一笔：这笔钱从来没算进订单（没累计会员消费、没记佣），订单靠别的支付单付清、照常在用。
+	// 只退钱，不冲会员累计、不冲佣金、不把订单置已退款、不停机——否则管理员按提醒给客户退多收的那笔，
+	// 客户的机器反被终止了。
+	if rc.duplicate {
+		hlog.CtxInfof(ctx, "refund %d: 退的是订单 %d 的重复收款，只退钱，订单和机器不动", refundID, rc.orderID)
 		return
 	}
 
@@ -159,10 +170,11 @@ func loadRefundContext(ctx context.Context, refundID int64) (refundContext, bool
 		       COALESCE(p.related_type, ''),
 		       COALESCE(p.related_id, 0),
 		       COALESCE((SELECT SUM(r2.amount) FROM refunds r2
-		                 WHERE r2.payment_id = r.payment_id AND r2.status = $2), 0)::numeric::text
+		                 WHERE r2.payment_id = r.payment_id AND r2.status = $2), 0)::numeric::text,
+		       COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of'
 		FROM refunds r JOIN payments p ON p.id = r.payment_id
 		WHERE r.id = $1`, refundID, refundStatusSuccessValue).
-		Scan(&rc.tenantID, &rc.refundAmt, &payAmount, &relType, &relID, &refunded)
+		Scan(&rc.tenantID, &rc.refundAmt, &payAmount, &relType, &relID, &refunded, &rc.duplicate)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "refund %d: 加载联动上下文失败: %v", refundID, err)
 		return rc, false

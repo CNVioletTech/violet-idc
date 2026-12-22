@@ -13,6 +13,8 @@ import {
   defaultSettings,
   ensureSettings,
   forgetJob,
+  heldOffline,
+  heldOfflineCount,
   jobCounts,
   kindMismatch,
   kindMismatchHint,
@@ -711,5 +713,25 @@ describe('记住最近的任务', () => {
     expect(recallJob()).toBeNull();
     localStorage.setItem('smart_admin_upstream_batch_job', '{"id":""}');
     expect(recallJob()).toBeNull();
+  });
+});
+
+describe('设置是上架、但要先填价格的：先按下架建（2.6.3.1 product-3）', () => {
+  it('只认 held_offline === true；老后端没有这个键、给的不是 true 都当 false', () => {
+    expect(heldOffline({ held_offline: true })).toBe(true);
+    for (const v of [false, undefined, 'true', 1])
+      expect([v, heldOffline({ held_offline: v as any })]).toEqual([v, false]);
+  });
+
+  it('导入结果里几个：认汇总的 summary.held_offline；汇总里没有时数新建成功里 held_offline 的', () => {
+    const job = structuredClone(importSample.data) as BatchJob;
+    expect(heldOfflineCount(job)).toBe(0);
+    job.items.find((it) => it.name === '十堰 E5')!.held_offline = true;
+    expect(heldOfflineCount(job)).toBe(1);
+    // 失败的、跳过的不算（没建出来）
+    job.items.find((it) => it.name === '导入时失败')!.held_offline = true;
+    expect(heldOfflineCount(job)).toBe(1);
+    job.summary = { ...job.summary, held_offline: 2 };
+    expect(heldOfflineCount(job)).toBe(2);
   });
 });

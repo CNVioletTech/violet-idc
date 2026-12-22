@@ -63,4 +63,6 @@ export default {
   "{v1} 台": "{v1}",
   "已恢复「{v1}」，现在是下架，确认无误后再上架": "\"{v1}\" has been restored and is unlisted. Put it on sale once you have checked it",
   "已恢复「{v1}」": "\"{v1}\" has been restored",
+  // ---- 2.6.3.1 R5：改加价规则以后后端的提醒 ----
+  "按当前加价规则，有 {n} 个周期算出负价，已按 0 元处理，当前正以 0 元售卖。请修改加价规则后重新保存。": "With this markup rule, {n} billing cycles calculated to a negative price. They were set to 0 and are currently being sold for free. Update the markup rule and save again.",
 };

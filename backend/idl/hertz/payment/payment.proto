@@ -35,6 +35,8 @@ message PaymentInfo {
   string updated_at = 20; // 更新时间
   string voucher_url = 21; // 用户上传的付款凭证（线下渠道）
   string reject_reason = 23; // 线下入款被驳回的原因（给客户看，不含操作人和内部备注）；超时关闭等其它情况为空
+  bool duplicate_refundable = 24; // 管理端：这张单能不能点「退回多收的钱」（已支付、记成没算进订单、没有在退的退款单、还有没退的钱）；客户端恒为 false
+  bool duplicate_refund_balance_only = 25; // 管理端：「退回多收的钱」只能退到余额（外币收款，原路退回金额会不准）；客户端恒为 false
 }
 
 // RefundInfo 退款信息

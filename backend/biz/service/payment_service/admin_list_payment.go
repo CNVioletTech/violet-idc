@@ -39,6 +39,7 @@ func (s *PaymentService) AdminListPayment(ctx context.Context, c *app.RequestCon
 	enrichPaymentInfos(resp.List, result.List)
 	enrichPaymentIdentities(ctx, resp.List)
 	enrichPaymentOrderNos(ctx, resp.List)
+	enrichDuplicateRefundable(ctx, resp.List)
 	resp.Count = result.Count
 	return resp, code.PaymentModSuccess
 }

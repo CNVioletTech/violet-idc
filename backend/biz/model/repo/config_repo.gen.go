@@ -144,9 +144,9 @@ func (r *ConfigRepoImpl) FindList(ctx context.Context, req *ConfigFindListReq) *
 func (r *ConfigRepoImpl) Create(ctx context.Context, config *entity.Config) bool {
 	req := config
 	ib := pgq.Insert("config").Columns(
-		"value", "description", "title", "user_visible", "config_group", "type", "value_scope", "name_scope", "sort_order",
+		"key", "value", "description", "title", "user_visible", "config_group", "type", "value_scope", "name_scope", "sort_order",
 	).Values(
-		req.Value, req.Description, req.Title, req.UserVisible, req.ConfigGroup, req.Type, req.ValueScope, req.NameScope, req.SortOrder,
+		req.Key, req.Value, req.Description, req.Title, req.UserVisible, req.ConfigGroup, req.Type, req.ValueScope, req.NameScope, req.SortOrder,
 	).Returning("*")
 
 	sqlStr, args, err := ib.SQL()

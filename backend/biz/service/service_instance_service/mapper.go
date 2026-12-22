@@ -8,6 +8,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/pricing_service"
+	"Printf/backend_template/pkg/plugin"
 	"Printf/backend_template/pkg/speckeys"
 	"Printf/backend_template/pkg/suspendreason"
 
@@ -175,15 +176,22 @@ func instanceToProto(e *entity.ServiceInstance) *service_instance.ServiceInstanc
 //   - last_renew：管理员后台手工续费的记录，原因是管理员自己填的（repo.renewExtend）；
 //   - terminate_error、reinstall_failed_reason：退订 / 重装失败时渠道的原话，可能带上游地址（失败标记和时间照旧给）；
 //   - reinstall_mark_failed、reinstall_mark_failed_at、reinstall_mark_failed_what、reinstall_mark_failed_reason：
-//     重装收尾写库失败的内部标记（reconcile_reinstall.go）。
+//     重装收尾写库失败的内部标记（reconcile_reinstall.go）；
+//   - overdue_causes：欠费起因（计费内部记账用，2.6.3.1 R2c，见 repo/overdue_cause.go）；
+//   - legacy_suspend、overdue_retain_from：老暂停到期标记、欠费终止保留期起算时刻（计费内部用，R3-3、R3-4）。
 //
-// 其余键照旧：provisioner、external_id、access（列表不解密、详情解密）、custom_fields、pending_*、reinstalling_at、
+// access 另外只留白名单（filterCustomerAccess，2.6.3.1 B3）：规范键和它们的别名。以前原样给，转售渠道开通回来的
+// upstream_order_id、upstream_name、upstream_invoice_id，PVE 的 node / vmid 之类的渠道内部键跟着出去了
+// （renew-04 只剥了 remote-status 那一处）。
+//
+// 其余键照旧：provisioner、external_id（开放接口文档里列了）、access（列表不解密、详情解密）、custom_fields、pending_*、reinstalling_at、
 // reinstall_failed / reinstall_failed_at、terminate_failed / terminate_failed_at、suspension、overdue_since、hourly_spent、
 // traffic_over_*、expiry_notified_on、迁移来源 source / source_id / source_status / first_payment。
 var customerHiddenInstanceExtraKeys = []string{
 	"upstream_token", "raw", "suspend_reason", "suspend_type", "module", "endpoint_id", "last_renew",
 	"terminate_error", "reinstall_failed_reason",
 	"reinstall_mark_failed", "reinstall_mark_failed_at", "reinstall_mark_failed_what", "reinstall_mark_failed_reason",
+	"overdue_causes", "legacy_suspend", "overdue_retain_from",
 }
 
 // hideAdminFields 客户端实例出口（GetServiceInstance / ListServiceInstance；开放接口 /api/open/v1/instances 复用同一组 handler）
@@ -200,6 +208,20 @@ func hideAdminFields(infos ...*service_instance.ServiceInstanceInfo) {
 			for _, k := range customerHiddenInstanceExtraKeys {
 				delete(i.Extra.Fields, k)
 			}
+			filterCustomerAccess(i.Extra.Fields["access"])
+		}
+	}
+}
+
+// filterCustomerAccess 客户端出口的 extra.access 只留 plugin.IsCustomerAccessKey 认的键（顶层；留下的键值原样）。
+func filterCustomerAccess(v *structpb.Value) {
+	access := v.GetStructValue()
+	if access == nil {
+		return
+	}
+	for k := range access.Fields {
+		if !plugin.IsCustomerAccessKey(k) {
+			delete(access.Fields, k)
 		}
 	}
 }

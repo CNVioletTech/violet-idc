@@ -102,7 +102,7 @@ func TestCombinedPay_HoldCompleteAndRelease(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE asset_accounts SET balance = 500 WHERE id = $1`, accID); err != nil {
 		t.Fatal(err)
 	}
-	if rc := s.payByBalance(ctx, balancePayment{orderID: o3.Id, tenantID: tenantID, amount: "70.00", paymentNo: "PAYT3", payMethod: "balance", discount: "0.00"}); rc != code.OrderSuccess {
+	if rc, _ := s.payByBalance(ctx, balancePayment{orderID: o3.Id, tenantID: tenantID, amount: "70.00", paymentNo: "PAYT3", payMethod: "balance", discount: "0.00"}); rc != code.OrderSuccess {
 		t.Fatalf("payByBalance: code=%d", rc)
 	}
 	got = r.FindByID(ctx, o3.Id)
@@ -232,24 +232,36 @@ func TestCombinedPay_ConcurrentHoldDoesNotOvercharge(t *testing.T) {
 	if money.Cmp(string(got.PaidAmount), "60") != 0 {
 		t.Fatalf("paid_amount 应为 60：%s", got.PaidAmount)
 	}
-	// 一张按旧差额（90）建出来的网关单被付掉：不得置为已支付，paid_amount 不得超过应付
-	if err := s.createPayment(ctx, o.Id, f.tenantID, "90.00", "alipay", "PAYCCOLD", "pending", "CNY", "90.00", "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := CompleteGatewayPayment(ctx, o.Id, "alipay", "90.00"); err == nil {
+	// 既不是还差的 30、也不是整单 90 的一笔（真超收）：不算进订单，paid_amount 不得超过应付
+	if err := CompleteGatewayPayment(ctx, o.Id, "alipay", "100.00"); err == nil {
 		t.Fatal("超收回调应被拒绝")
 	}
 	got = repo.NewOrderRepo().FindByID(ctx, o.Id)
 	if got.Status != 0 || money.Cmp(string(got.PaidAmount), "60") != 0 {
 		t.Errorf("超收后订单应仍待支付、paid_amount=60：status=%d paid=%s", got.Status, got.PaidAmount)
 	}
-	// 按正确差额 30 回调：整单付清
+	// 一张按旧差额（90 = 整单应付）建出来的网关单被付掉：客户等于付了全款——冻结的 60 退回余额，订单由这笔付清
+	// （2.6.3.1 复核 P0-1：原来当成超收拒掉，订单卡在待支付、余额一直冻着）
+	if err := s.createPayment(ctx, o.Id, f.tenantID, "90.00", "alipay", "PAYCCOLD", "pending", "CNY", "90.00", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := CompleteGatewayPayment(ctx, o.Id, "alipay", "90.00"); err != nil {
+		t.Fatalf("整单金额应入账: %v", err)
+	}
+	got = repo.NewOrderRepo().FindByID(ctx, o.Id)
+	if got.Status != 1 || money.Cmp(string(got.PaidAmount), "90") != 0 || string(got.PaymentMethod) != "alipay" {
+		t.Errorf("整单应由网关付清 90：status=%d paid=%s method=%s", got.Status, got.PaidAmount, got.PaymentMethod)
+	}
+	if b := f.balance(ctx); money.Cmp(b, "60") != 0 {
+		t.Errorf("冻结的 60 应退回余额，得到 %s", b)
+	}
+	// 之后差额那张（30）也被付了：订单已付清，是重复收款，不算进订单
 	if err := CompleteGatewayPayment(ctx, o.Id, "alipay", "30.00"); err != nil {
-		t.Fatalf("complete: %v", err)
+		t.Fatalf("重复收款不报错（记成重复、提醒退款）: %v", err)
 	}
 	got = repo.NewOrderRepo().FindByID(ctx, o.Id)
 	if got.Status != 1 || money.Cmp(string(got.PaidAmount), "90") != 0 {
-		t.Errorf("整单应已支付 90：status=%d paid=%s", got.Status, got.PaidAmount)
+		t.Errorf("重复收款不该动订单：status=%d paid=%s", got.Status, got.PaidAmount)
 	}
 }
 

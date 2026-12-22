@@ -24,7 +24,7 @@ const sample = (name: string) =>
 /**
  * 2.5.0.3 在线更新页渲染更新说明的做法（render-notes.ts：marked，gfm + breaks）。
  * 它后面还过一道 DOMPurify，只去掉危险的标签、不改段落和列表；单测环境（happy-dom）里 DOMPurify 会把开头那个 <p> 吞掉，
- * 所以这里不过它，真浏览器里的样子见走查（reports/update-notice-2026-12/截图/旧页面-2503/）。
+ * 所以这里不过它，真浏览器里的样子另外在浏览器里走查过。
  */
 function oldPage(src: string): HTMLElement {
   const el = document.createElement('div');

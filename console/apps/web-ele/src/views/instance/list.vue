@@ -44,7 +44,7 @@ import {
 import TransferDialog from './parts/transfer-dialog.vue';
 
 /**
- * 实例列表。对应原型 reports/console-instance-2026-11.prototype.html 第一屏。
+ * 实例列表。对应 2026-11 实例页原型的第一屏。
  *
  * 一次把这条业务线下进行中的实例全取回来（上限见 LINE_MAX），筛选和搜索在前端做——
  * 页签上的数量要同时算出来，分页取就算不了。

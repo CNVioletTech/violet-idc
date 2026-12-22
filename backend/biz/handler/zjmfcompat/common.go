@@ -65,7 +65,16 @@ func okMsg(c *app.RequestContext, msg string, data any) {
 	if data != nil {
 		body["data"] = data
 	}
+	dropServiceBody(c)
 	c.JSON(200, body)
+}
+
+// dropServiceBody 兼容接口复用本平台的 service（PayOrder / CancelOrder），它们遇到要带数据回给前端的错误
+// （如 60712「上一笔付款还在确认中」）会自己写回包并 Abort。这里回的是魔方格式，先把那段清掉，免得两段 JSON 拼在一起。
+func dropServiceBody(c *app.RequestContext) {
+	if c.IsAborted() {
+		c.Response.ResetBody()
+	}
 }
 
 // okRaw 顶层还要塞别的键（如 code:"Paid"）。
@@ -76,6 +85,7 @@ func okRaw(c *app.RequestContext, body map[string]any) {
 	if _, has := body["msg"]; !has {
 		body["msg"] = "ok"
 	}
+	dropServiceBody(c)
 	c.JSON(200, body)
 }
 
@@ -86,6 +96,7 @@ func failStatus(c *app.RequestContext, status int, msg string, data any) {
 	if data != nil {
 		body["data"] = data
 	}
+	dropServiceBody(c)
 	c.JSON(200, body) // 魔方下游：HTTP 非 200 一律当网络异常，业务失败必须 HTTP 200 + status
 }
 

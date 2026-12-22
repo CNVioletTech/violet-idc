@@ -40,6 +40,10 @@ const (
 	RefundRejectFailed     = 60842 // 拒绝退款失败
 	RefundExecuteFailed    = 60843 // 执行退款失败
 	RefundOrderPending     = 60844 // 所属订单尚未支付完成，不能对已抵扣的部分申请退款
+	// RefundNotDuplicate 后台「退回多收的钱」只用于记成「没算进订单」的收款（重复收款、订单已取消、金额对不上……，2.6.3.1）
+	RefundNotDuplicate = 60845 // 这张支付单不是多收的钱，不能用「退回多收的钱」
+	// RefundForeignOriginal 外币收款的「退回多收的钱」只能退到余额：原路退回交给渠道的是本位币金额，会少退（2.6.3.1 第四轮复核 既-1 止血）
+	RefundForeignOriginal = 60846 // 外币收款不能原路退回，请选退到余额
 
 	// ---- 交易流水 ----
 	TransactionRecordSuccess      = 60870 // 交易流水操作成功

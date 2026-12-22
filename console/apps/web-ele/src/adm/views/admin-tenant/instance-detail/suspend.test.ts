@@ -595,3 +595,65 @@ describe('后台实例详情：手工续费带上打开弹窗时看到的到期�
     unmount();
   });
 });
+
+describe('后台实例详情：管理员暂停的机器续费后仍保持暂停（2.6.3.1 E6）', () => {
+  const TIP = '这台是管理员暂停的，续费后仍会保持暂停，需要的话请手动解除。';
+  const KEPT = '已续费。这台仍是管理员暂停状态，需要的话请手动解除暂停。';
+  const renewButton = () =>
+    [...document.body.querySelectorAll('button')].find(
+      (b) => text(b) === '续费'
+    ) as HTMLButtonElement | undefined;
+
+  it('详情里 renew_keeps_admin_suspend 是 true：续费弹窗里多一行黄色提醒', async () => {
+    instance = { ...INST, renew_keeps_admin_suspend: true, status: 3 };
+    const unmount = await mountPage();
+    renewButton()!.click();
+    await tick();
+    const tip = document.body.querySelector('.kit-modal .renew-keeps-suspend');
+    expect(text(tip)).toBe(TIP);
+    expect(tip!.classList.contains('el-alert--warning')).toBe(true);
+    unmount();
+  });
+
+  it('false 或者没这个字段（老后端）：没有这行提醒', async () => {
+    for (const extra of [{ renew_keeps_admin_suspend: false }, {}]) {
+      instance = { ...INST, status: 2, ...extra };
+      const unmount = await mountPage();
+      renewButton()!.click();
+      await tick();
+      expect(document.body.querySelector('.kit-modal')).toBeTruthy();
+      expect(
+        document.body.querySelector('.kit-modal .renew-keeps-suspend')
+      ).toBeNull();
+      unmount();
+    }
+  });
+
+  it('续费回包带 admin_suspend_kept：提示换成「已续费。这台仍是管理员暂停状态……」（黄色）', async () => {
+    instance = { ...INST, renew_keeps_admin_suspend: true, status: 3 };
+    request.post.mockImplementation(async (url: string) =>
+      url === '/v1/admin/service-instances/7/renew'
+        ? ok({ admin_suspend_kept: true })
+        : ok({})
+    );
+    const unmount = await mountPage();
+    renewButton()!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(kit.warning).toHaveBeenCalledWith(KEPT);
+    expect(showSyncResult).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('没带 admin_suspend_kept：和以前一样「已续费」', async () => {
+    const unmount = await mountPage();
+    renewButton()!.click();
+    await tick();
+    button('确认续费').click();
+    await tick();
+    expect(showSyncResult).toHaveBeenCalledWith(undefined, '已续费');
+    expect(kit.warning).not.toHaveBeenCalledWith(KEPT);
+    unmount();
+  });
+});

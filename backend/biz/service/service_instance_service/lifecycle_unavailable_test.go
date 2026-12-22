@@ -38,6 +38,8 @@ type syncFake struct{ cfg map[string]string }
 var (
 	syncFakeFail      atomic.Bool
 	syncFakeLastRenew atomic.Value // 最近一次续费的「周期×期数」
+	syncFakeLastSusp  atomic.Value // 最近一次暂停发给上游的原因
+	syncFakeLastTerm  atomic.Value // 最近一次退订发给上游的原因
 	syncFakeCalls     = map[string]*atomic.Int64{
 		VerbSuspend: {}, VerbUnsuspend: {}, VerbTerminate: {}, VerbChangePlan: {}, VerbRenew: {},
 	}
@@ -67,11 +69,13 @@ func (*syncFake) Provision(_ context.Context, req plugin.ProvisionRequest) (*plu
 	return &plugin.ProvisionResult{ExternalID: "sync-" + req.InstanceNo, Status: "active",
 		AccessInfo: map[string]any{plugin.AccessMainIP: "203.0.113.20"}}, nil
 }
-func (p *syncFake) Suspend(context.Context, plugin.ResourceRef, string) error {
+func (p *syncFake) Suspend(_ context.Context, _ plugin.ResourceRef, reason string) error {
+	syncFakeLastSusp.Store(reason)
 	return p.do(VerbSuspend)
 }
 func (p *syncFake) Unsuspend(context.Context, plugin.ResourceRef) error { return p.do(VerbUnsuspend) }
-func (p *syncFake) Terminate(context.Context, plugin.ResourceRef, string) error {
+func (p *syncFake) Terminate(_ context.Context, _ plugin.ResourceRef, reason string) error {
+	syncFakeLastTerm.Store(reason)
 	return p.do(VerbTerminate)
 }
 func (p *syncFake) ChangePlan(context.Context, plugin.ResourceRef, map[string]any) error {

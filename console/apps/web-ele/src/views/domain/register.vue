@@ -29,7 +29,7 @@ import { CHECK_STATUS } from './parts/shared';
 import './parts/domain.css';
 
 /**
- * 域名查询加车。对应原型 reports/console-2026-11.prototype.html 的「域名查询加车」：
+ * 域名查询加车。对应 2026-11 控制台原型的「域名查询加车」：
  * 左边查询、后缀、结果，右边是「已选域名」面板（清单、合计、去结算）。
  *
  * 两种查法：一个名字配多个后缀；或者一次贴一批域名（最多 50 个）。

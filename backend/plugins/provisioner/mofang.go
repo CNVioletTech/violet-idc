@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -457,17 +458,28 @@ func (p *mofangPlugin) Terminate(ctx context.Context, ref plugin.ResourceRef, re
 	return nil
 }
 
+// ChangePlan PUT clouds/{id}，只改 CPU 和内存。
+//
+// 一个认得的键都没有时（比如流量超额限速发来的 net_rate_mbps）报「不支持」（包 ErrNeedsManual：不自动重试，
+// 落任务的转待人工）。以前直接 return nil，上层当成功：客户收到「已限速」、本地记 limit，魔方云那边什么都没变。
 func (p *mofangPlugin) ChangePlan(ctx context.Context, ref plugin.ResourceRef, newSpecs map[string]any) error {
 	cfg := p.cfg()
+	cpuKey, memKey := orDefault(cfg["spec_cpu_key"], "cpu"), orDefault(cfg["spec_mem_key"], "memory_gb")
 	body := map[string]any{}
-	if cpu := specInt(newSpecs, orDefault(cfg["spec_cpu_key"], "cpu")); cpu > 0 {
+	if cpu := specInt(newSpecs, cpuKey); cpu > 0 {
 		body["cpu"] = cpu
 	}
-	if memGB := specInt(newSpecs, orDefault(cfg["spec_mem_key"], "memory_gb")); memGB > 0 {
+	if memGB := specInt(newSpecs, memKey); memGB > 0 {
 		body["memory"] = memGB * 1024
 	}
 	if len(body) == 0 {
-		return nil
+		keys := make([]string, 0, len(newSpecs))
+		for k := range newSpecs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return fmt.Errorf("%w：魔方云变配只支持 CPU（规格键 %s）和内存（规格键 %s），本次提交的 [%s] 都不支持，未发给魔方云",
+			plugin.ErrNeedsManual, cpuKey, memKey, strings.Join(keys, ", "))
 	}
 	data, status, err := p.httpDo(ctx, http.MethodPut, "v1/clouds/"+ref.ExternalID, body)
 	if err != nil {
@@ -627,43 +639,110 @@ func (p *mofangPlugin) nodeImageOptions(ctx context.Context, node string) ([]plu
 	return out, nil
 }
 
-// BatchMetrics 实现 plugin.MetricsSource：一次拉取名下全部云主机的利用率。
+// 魔方云列表翻页（BatchMetrics）：每页要 500 台，最多翻这么多页（2 万台）。翻页参数 page（从 1 起）/ per_page、
+// 响应 {data:[...], meta:{total}}，照官方 mf_cloud 模块（IdcsmartCloud.php 的列表调用、CloudLogic.php 读 meta.total）。
+const mofangCloudsPerPage = 500
+
+var mofangCloudsMaxPages = 40 // 变量只为测试能调小
+
+// BatchMetrics 实现 plugin.MetricsSource：翻页拉取名下全部云主机的利用率。
 //
 // 魔方云 GET v1/clouds 列表已直接返回 cpu_usage / memory_usage / memory_total /
 // current_in_bw / current_out_bw / traffic_used / traffic_percent 等字段，
-// 因此用一次列表调用取代逐台 /status，请求量从 N 次降为 1 次。
+// 因此用列表调用取代逐台 /status，请求量从 N 次降为 N/500 次。
+//
+// 以前只拉第一页 500 台：一台魔方云上超过 500 台机器（含不是本平台开的）时，后面的永远采不到。
+// 什么时候停：拉够 meta.total 台；没有 total 时某页不满 per_page；某页一台新的都没有（上游不认 page，
+// 每页都回第一页）；翻到 mofangCloudsMaxPages。上游把每页压得比 500 少时靠 total 接着翻。
+// 第 2 页起出错：已拉到的连同错误一起返回（采集照用拉到的，这个接入点记成「没拉全」）。
 func (p *mofangPlugin) BatchMetrics(ctx context.Context) ([]plugin.InstanceMetrics, error) {
-	data, status, err := p.httpDo(ctx, http.MethodGet, "v1/clouds?per_page=500", nil)
-	if err != nil {
-		return nil, err
-	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("mofang clouds list: http %d %s", status, truncate(data))
-	}
 	now := time.Now()
-	items := extractList(data)
-	out := make([]plugin.InstanceMetrics, 0, len(items))
-	for _, it := range items {
-		id := anyToStr(it["id"])
-		if id == "" {
-			continue
+	seen := map[string]bool{}
+	var out []plugin.InstanceMetrics
+	for page := 1; ; page++ {
+		path := fmt.Sprintf("v1/clouds?page=%d&per_page=%d", page, mofangCloudsPerPage)
+		data, status, err := p.httpDo(ctx, http.MethodGet, path, nil)
+		if err == nil && (status < 200 || status >= 300) {
+			err = fmt.Errorf("mofang clouds list page %d: http %d %s", page, status, truncate(data))
 		}
-		out = append(out, plugin.InstanceMetrics{
-			ExternalID:     id,
-			CPUUsage:       anyToFloat(it["cpu_usage"]),
-			MemUsage:       anyToFloat(it["memory_usage"]),
-			MemTotalMB:     int64(anyToFloat(it["memory_total"])),
-			MemUsedMB:      int64(anyToFloat(it["memory_total"]) - anyToFloat(it["memory_usable"])),
-			BandwidthIn:    anyToFloat(it["current_in_bw"]),
-			BandwidthOut:   anyToFloat(it["current_out_bw"]),
-			TrafficUsedGB:  anyToFloat(it["traffic_used"]),
-			TrafficPercent: anyToFloat(it["traffic_percent"]),
-			DiskGB:         int64(anyToFloat(it["disk"])),
-			Status:         anyToStr(it["status"]),
-			CollectedAt:    now,
-		})
+		if err != nil {
+			return out, err
+		}
+		items := extractList(data)
+		added := 0
+		for _, it := range items {
+			id := anyToStr(it["id"])
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			added++
+			out = append(out, mofangMetricsOf(it, now))
+		}
+		total := mofangListTotal(data)
+		totalText := "上游没给总数"
+		if total >= 0 {
+			totalText = fmt.Sprintf("上游说共 %d 台", total)
+		}
+		switch {
+		case len(items) == 0, total >= 0 && len(seen) >= total:
+			return out, nil
+		case added == 0:
+			hlog.CtxWarnf(ctx, "mofang clouds list: 第 %d 页没有新机器（上游可能不认 page 参数），停在 %d 台（%s）", page, len(out), totalText)
+			return out, nil
+		case total < 0 && len(items) < mofangCloudsPerPage:
+			return out, nil
+		case page >= mofangCloudsMaxPages:
+			hlog.CtxWarnf(ctx, "mofang clouds list: 翻到安全上限 %d 页，停在 %d 台（%s）", page, len(out), totalText)
+			return out, nil
+		}
 	}
-	return out, nil
+}
+
+// mofangListTotal 列表响应里的总条数（meta.total，兼容 total / data.total / data.meta.total）；没有返回 -1。
+func mofangListTotal(raw []byte) int {
+	var obj map[string]any
+	if err := sonic.Unmarshal(raw, &obj); err != nil {
+		return -1
+	}
+	pick := func(m map[string]any) (int, bool) {
+		if meta, ok := m["meta"].(map[string]any); ok {
+			if v, ok := meta["total"]; ok && anyToStr(v) != "" {
+				return int(anyToFloat(v)), true
+			}
+		}
+		if v, ok := m["total"]; ok && anyToStr(v) != "" {
+			return int(anyToFloat(v)), true
+		}
+		return 0, false
+	}
+	if n, ok := pick(obj); ok {
+		return n
+	}
+	if d, ok := obj["data"].(map[string]any); ok {
+		if n, ok := pick(d); ok {
+			return n
+		}
+	}
+	return -1
+}
+
+// mofangMetricsOf 列表里的一台 → 采样。traffic_used 当 GB 用（单位核对见 #113 报告：没有接口文档能证明）。
+func mofangMetricsOf(it map[string]any, now time.Time) plugin.InstanceMetrics {
+	return plugin.InstanceMetrics{
+		ExternalID:     anyToStr(it["id"]),
+		CPUUsage:       anyToFloat(it["cpu_usage"]),
+		MemUsage:       anyToFloat(it["memory_usage"]),
+		MemTotalMB:     int64(anyToFloat(it["memory_total"])),
+		MemUsedMB:      int64(anyToFloat(it["memory_total"]) - anyToFloat(it["memory_usable"])),
+		BandwidthIn:    anyToFloat(it["current_in_bw"]),
+		BandwidthOut:   anyToFloat(it["current_out_bw"]),
+		TrafficUsedGB:  anyToFloat(it["traffic_used"]),
+		TrafficPercent: anyToFloat(it["traffic_percent"]),
+		DiskGB:         int64(anyToFloat(it["disk"])),
+		Status:         anyToStr(it["status"]),
+		CollectedAt:    now,
+	}
 }
 
 func (p *mofangPlugin) simplePost(ctx context.Context, path string, body any) error {
@@ -742,6 +821,13 @@ func firstNonEmpty(m map[string]any, keys ...string) any {
 }
 
 func init() { plugin.Register(&mofangPlugin{}) }
+
+// ProvisionRetrySafe 实现 plugin.RetrySafety（2.6.3.1 R2h）：开通直接 POST 创建云主机，不按实例编号查重，
+// 再做一遍会多建一台，不能。
+func (*mofangPlugin) ProvisionRetrySafe() bool { return false }
+
+// ChangePlanRetrySafe 实现 plugin.RetrySafety：变配 PUT clouds/{id}，CPU、内存是绝对值，再做一遍结果一样。
+func (*mofangPlugin) ChangePlanRetrySafe() bool { return true }
 
 func orDefaultInt(v, def int) int {
 	if v > 0 {

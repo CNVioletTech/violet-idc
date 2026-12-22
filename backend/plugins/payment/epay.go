@@ -226,6 +226,7 @@ func (p epayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.Payme
 	data, _ := httpx.ReadLimited(resp.Body, httpx.DefaultMaxRespBytes)
 	var r struct {
 		Code    any    `json:"code"`
+		Msg     string `json:"msg"`
 		Status  any    `json:"status"`
 		TradeNo string `json:"trade_no"`
 		Money   string `json:"money"`
@@ -246,6 +247,10 @@ func (p epayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.Payme
 		return 0
 	}
 	if toInt(r.Code) != 1 {
+		if epayTradeNotExist(r.Msg) {
+			// 易支付那边没有这笔单：下单只拼了跳转地址，客户的浏览器没打开过付款页，这笔一定没付（第二轮复核 N2a）
+			return nil, fmt.Errorf("%w: epay query: %.200s", plugin.ErrTradeNotExist, string(data))
+		}
 		return nil, fmt.Errorf("epay query: 查询失败: %.200s", string(data))
 	}
 	return &plugin.PaymentQueryResult{
@@ -253,6 +258,32 @@ func (p epayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.Payme
 		Paid:           toInt(r.Status) == 1,
 		TotalAmount:    money.Normalize(r.Money),
 	}, nil
+}
+
+// epayTradeNotExist 易支付查单失败时的 msg 是不是「没有这笔单」。易支付是一类兼容协议、各家实现的报错文案不统一，
+// 常见的是「订单号不存在」「订单不存在」「交易不存在」「商户订单号不存在」；英文实现回 order / trade not exist（not found）。
+// 「商户不存在」「商户号错误」「KEY 校验失败」「签名错误」这类配置错误不算（那是查不清，不能当没付）；
+// 一条里既说没有这笔单、又提到商户号 / 密钥 / 签名的，也按查不清。
+// 「商户订单号 / 商户单号」说的就是 out_trade_no（第三轮复核 三-P2-3：原来带「商户」两字的一律排除，它也被排除了），
+// 先把它换成「订单号」再判断。
+func epayTradeNotExist(msg string) bool {
+	m := strings.ToLower(strings.TrimSpace(msg))
+	for _, alias := range []string{"商户订单号", "商户订单", "商户单号", "merchant order"} {
+		m = strings.ReplaceAll(m, alias, "订单号")
+	}
+	if m == "" {
+		return false
+	}
+	for _, cfgErr := range []string{"商户", "merchant", "pid", "密钥", "签名", "key", "sign"} {
+		if strings.Contains(m, cfgErr) {
+			return false
+		}
+	}
+	if strings.Contains(m, "不存在") && (strings.Contains(m, "订单") || strings.Contains(m, "交易")) {
+		return true
+	}
+	return (strings.Contains(m, "order") || strings.Contains(m, "订单号") || strings.Contains(m, "trade")) &&
+		(strings.Contains(m, "not exist") || strings.Contains(m, "not found") || strings.Contains(m, "does not exist"))
 }
 
 func orDefaultStr(s, def string) string {

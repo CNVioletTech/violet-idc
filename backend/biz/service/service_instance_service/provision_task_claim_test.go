@@ -301,18 +301,18 @@ func TestReclaimedProvisionNotOrderedTwice(t *testing.T) {
 	ep := f.endpoint(claimRaceName, true)
 	pid := f.product(claimRaceName, ep)
 	crReset()
-	crMu.Lock()
-	crFailProv = true
-	crMu.Unlock()
-	a := f.buy(pid) // 客户付款后开通：上游超时，任务第 1 次失败、1 分钟后重试
+	// 客户付款后开通：接入点这时停着，任务第 1 次失败（没发到上游）、1 分钟后重试。
+	// 不能用「上游超时」做第 1 次失败：发到过上游的开通失败直接转待人工、不再自动重试（2.6.3.1 A2）
+	f.exec(`UPDATE provisioner_endpoints SET enabled = false WHERE id = $1`, ep)
+	a := f.buy(pid)
 	b := f.buy(pid)
 	f.waitTask(a.Id)
 	f.waitTask(b.Id)
+	f.exec(`UPDATE provisioner_endpoints SET enabled = true WHERE id = $1`, ep)
 	noA, noB := InstanceNoOf(a), InstanceNoOf(b)
 	holdA := make(chan struct{})
 	crMu.Lock()
-	crFailProv = false
-	crHold[noA] = holdA // 上游恢复了但很慢：A 这一单一直不回
+	crHold[noA] = holdA // 渠道恢复了但上游很慢：A 这一单一直不回
 	crMu.Unlock()
 	f.exec(`UPDATE provision_tasks SET next_run_at = NOW() - INTERVAL '10 seconds' WHERE service_instance_id = $1 AND verb = 'provision'`, a.Id)
 	f.exec(`UPDATE provision_tasks SET next_run_at = NOW() - INTERVAL '9 seconds' WHERE service_instance_id = $1 AND verb = 'provision'`, b.Id)

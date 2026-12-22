@@ -1155,12 +1155,20 @@ func buildInsertFields(entityMeta *entityMeta) []entityFieldInfo {
 	}
 	fields := make([]entityFieldInfo, 0, len(entityMeta.fields))
 	for _, info := range entityMeta.fields {
-		if info.isPK || info.isAuto || isCreateSkipColumn(info.column) {
+		if (info.isPK && !callerSuppliedPK(info)) || info.isAuto || isCreateSkipColumn(info.column) {
 			continue
 		}
 		fields = append(fields, info)
 	}
 	return fields
+}
+
+// callerSuppliedPK 主键由调用方给值、库里不会自己生成：文本主键（config 表的 key）。
+// 自增 id 交给库，INSERT 里不写；文本主键不写的话 INSERT 必然失败（NOT NULL），
+// 系统配置页「新建配置」就是这样一直建不成的（2.6.3.1 新增-7）。
+// 整数主键没标 orm.auto 的（migrations 的 id，实际是 SERIAL）照旧当库生成，不改它的生成结果。
+func callerSuppliedPK(info entityFieldInfo) bool {
+	return info.isPK && !info.isAuto && isStringField(info.field)
 }
 
 func buildInsertColumns(entityMeta *entityMeta) []string {

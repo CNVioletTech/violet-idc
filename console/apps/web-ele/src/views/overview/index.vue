@@ -42,7 +42,7 @@ import BalanceAlertDialog from '#/views/billing/parts/balance-alert-dialog.vue';
 import { activityAction } from '#/views/instance/activity-text';
 
 /**
- * 控制台总览。版式对应原型 reports/console-2026-11.prototype.html 的第一屏：
+ * 控制台总览。版式对应 2026-11 控制台原型的第一屏：
  * 欢迎横幅、四个待办数字、未来 30 天到期、我的产品、本月费用、底部三张卡。
  *
  * 「我的产品」是后端的产品线（名称、图标、数量都来自 /v1/product-lines）；

@@ -171,7 +171,7 @@ type SyncOutcome struct {
 	Done   bool   // 上游已同步，或本来就不用做（含两条暂停 / 解除暂停抵消）
 	TaskID int64  // 落了后台任务（当场失败转重试，或排在同一台机器的其他任务后面）
 	Err    error  // 当场那一次的失败原因（排队的为 nil）
-	Note   string // cancelled_out：与没发出去的反向任务抵消；queued：排队；requeued：复用了在办的同一动作任务
+	Note   string // cancelled_out：与没发出去的反向任务抵消；stale：本地状态已经不想要这个动作（B2）；queued：排队；requeued：复用了在办的同一动作任务
 }
 
 // inlineSyncTimeout 当场同步调上游的时间上限（见 SyncRemote）。必须小于执行器回收「执行中」任务的阈值
@@ -211,7 +211,7 @@ func SyncRemote(ctx context.Context, si *entity.ServiceInstance, req SyncRequest
 	}
 	out := SyncOutcome{TaskID: plan.taskID, Note: plan.note}
 	switch {
-	case plan.note == "cancelled_out":
+	case plan.note == "cancelled_out", plan.note == "stale":
 		out.Done = true
 	case plan.inline:
 		dctx, note := withRenewNote(ctx)
@@ -233,6 +233,11 @@ func SyncRemote(ctx context.Context, si *entity.ServiceInstance, req SyncRequest
 			break
 		}
 		out.Err = err
+		// 变配在上游不幂等（转售渠道是「下升配单 + 付款」）：当场这次发到过上游、没拿到结果，上游可能已经改了、扣了钱，
+		// 不再落成 1 分钟后的普通重试，直接待人工（A2，和执行器同一口径）。渠道声明了变配能安全重试（设绝对值）的照常重试（R2h）
+		if req.Verb == VerbChangePlan && !plan.retrySafe && !notSentUpstream(err) && !errors.Is(err, plugin.ErrNeedsManual) {
+			err = fmt.Errorf("%w：%s: %v", plugin.ErrNeedsManual, sentUpstreamManualNote, err)
+		}
 		var (
 			id int64
 			e  error
@@ -300,9 +305,10 @@ func EnqueueRemoteByID(ctx context.Context, siID int64, req SyncRequest) (int64,
 // ==================== 规则 2、3：排队前看同一台机器上在办的同类任务 ====================
 
 type syncPlan struct {
-	inline bool
-	taskID int64
-	note   string
+	inline    bool
+	taskID    int64
+	note      string
+	retrySafe bool // 当场变配：渠道声明了能安全重试（R2h）
 }
 
 type openTask struct {
@@ -323,6 +329,8 @@ func syncFamily(verb string) []string {
 // planSync 在一个短事务里决定这次怎么做；要排队的顺手把任务建好（提交后由调用方 kick）。
 // 「在办」= 排队 / 执行中 / 轮询中，或失败了（重试中、待人工）且没被管理员关闭。
 func planSync(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, wantInline bool) (syncPlan, error) {
+	// 当场变配：渠道声明了能安全重试没有（R2h），记进占位任务、决定失败后转不转待人工。在开事务之前读（要查主机行）
+	safe := wantInline && req.Verb == VerbChangePlan && retrySafeFor(ctx, si, VerbChangePlan)
 	tx, err := globals.DB.Pool.Begin(ctx)
 	if err != nil {
 		return syncPlan{}, err
@@ -331,6 +339,27 @@ func planSync(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, 
 	// 同一台机器的同步决策串行：两个请求不能同时看到「没有在办的任务」
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('lifecycle_sync:' || $1::bigint::text, 0))`, si.Id); err != nil {
 		return syncPlan{}, err
+	}
+	// 规则 1 也用在当场同步上（B2）：拿到决策锁以后按库里现在的状态再核对一次，本地已经不想要这个动作了就不做。
+	// 以前只有排队执行的那条路核对（executeTask → staleIntent）：到期处理把实例置成已过期、还没发暂停，客户的续费单
+	// 先做完（回到运行中、当场解除暂停），到期处理随后的暂停照样当场发到上游——本地运行中、上游停着，客户付了钱用不了。
+	// 调用方都是先提交本地状态再调 SyncRemote；决策锁让同一台机器的决策串行，核对通过以后对方改状态、再来同步，
+	// 会看到这次落的占位任务、排在它后面（执行前同样核对），所以这里不必再锁实例行（锁行的话，哪天有调用方拿着
+	// 实例行锁调进来就会互相等死）。
+	// 欠费暂停另看欠费状态（R2d，见 staleIntent）。
+	if req.Verb == VerbSuspend || req.Verb == VerbUnsuspend {
+		var (
+			st int16
+			bs string
+		)
+		if err := tx.QueryRow(ctx, `SELECT status, COALESCE(billing_status, '') FROM service_instances WHERE id = $1`, si.Id).Scan(&st, &bs); err == nil {
+			cur := *si
+			cur.Status, cur.BillingStatus = st, bs
+			if why := staleIntent(&cur, req.Verb, req.Trigger); why != "" {
+				hlog.CtxInfof(ctx, "lifecycle sync: instance %d %s 不再下发：%s", si.Id, verbLabel(req.Verb), why)
+				return syncPlan{note: "stale"}, nil
+			}
+		}
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT t.id, t.verb, t.status, COALESCE(t.result->>'upstream_called', '') = 'true', COALESCE(t.request->'specs', '{}'::jsonb)
@@ -463,11 +492,12 @@ func planSync(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, 
 	// （续费同步重读上游到期日，只补剩下的差）。
 	// 进程在调上游途中死掉的话，占位会在执行上限过后被执行器放回队列重做。退订是终态，不用占位。
 	if plan.inline && inlineNeedsPlaceholder(req.Verb) {
-		id, err := insertInlinePlaceholderTx(ctx, tx, si, req, specs)
+		id, err := insertInlinePlaceholderTx(ctx, tx, si, req, specs, safe)
 		if err != nil {
 			return syncPlan{}, err
 		}
 		plan.taskID = id
+		plan.retrySafe = safe
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return syncPlan{}, err
@@ -484,7 +514,9 @@ func inlineNeedsPlaceholder(verb string) bool {
 }
 
 // insertInlinePlaceholderTx 当场同步前的占位任务：状态「执行中」、由本进程认领。
-func insertInlinePlaceholderTx(ctx context.Context, tx pgx.Tx, si *entity.ServiceInstance, req SyncRequest, specs map[string]any) (int64, error) {
+// 落下就马上去上游，所以同时记下「已开始执行」（exec_token，R2g）和这次按哪种判断执行（retry_safe，R2h）：
+// 进程在调上游途中死掉的话，不能安全重试的变配回收时转待人工，不再放回队列再发一次。
+func insertInlinePlaceholderTx(ctx context.Context, tx pgx.Tx, si *entity.ServiceInstance, req SyncRequest, specs map[string]any, safe bool) (int64, error) {
 	actor := req.Actor
 	if actor.Type == "" {
 		actor = systemActor
@@ -493,11 +525,13 @@ func insertInlinePlaceholderTx(ctx context.Context, tx pgx.Tx, si *entity.Servic
 	var id int64
 	err := tx.QueryRow(ctx, `
 		INSERT INTO provision_tasks (service_instance_id, order_id, tenant_id, verb, status, attempts, max_attempts,
-		                             next_run_at, request, actor_type, actor_id, locked_by, locked_at, started_at,
+		                             next_run_at, request, result, actor_type, actor_id, locked_by, locked_at, started_at,
 		                             created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 'running', 0, $5, NOW(), $6::jsonb, $7, $8, $9, NOW(), NOW(), NOW(), NOW())
+		VALUES ($1, $2, $3, $4, 'running', 0, $5, NOW(), $6::jsonb,
+		        jsonb_build_object('exec_token', md5($9::varchar), 'retry_safe', $10::bool),
+		        $7, $8, $9, NOW(), NOW(), NOW(), NOW())
 		RETURNING id`,
-		si.Id, req.OrderID, si.TenantId, req.Verb, req.maxAttempts(), reqRaw, actor.Type, actor.ID, taskWorkerID).Scan(&id)
+		si.Id, req.OrderID, si.TenantId, req.Verb, req.maxAttempts(), reqRaw, actor.Type, actor.ID, taskWorkerID, safe).Scan(&id)
 	return id, err
 }
 
@@ -520,7 +554,7 @@ func settleInlinePlaceholder(ctx context.Context, siID, id int64, extra map[stri
 
 // failInlinePlaceholder 当场同步失败：占位任务原地改成第 1 次失败，1 分钟后按退避重试（与 recordInlineFailure 同口径）。
 func failInlinePlaceholder(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, id int64, cause error) error {
-	result := map[string]any{"inline": true}
+	result := map[string]any{"inline": true, "upstream_tracked": true} // 第 1 次执行就由记标记的版本经手（B1）
 	if !notSentUpstream(cause) {
 		result["upstream_called"] = true
 	}
@@ -595,7 +629,7 @@ func recordInlineFailure(ctx context.Context, si *entity.ServiceInstance, req Sy
 	if errors.Is(cause, plugin.ErrNeedsManual) {
 		attempts = max // 插件判断要人处理的，不自动重试，直接待人工
 	}
-	result := map[string]any{}
+	result := map[string]any{"upstream_tracked": true} // 第 1 次执行就由记标记的版本经手（B1）
 	if !notSentUpstream(cause) {
 		result["upstream_called"] = true
 	}
@@ -654,12 +688,19 @@ var instanceStatusLabels = map[int16]string{
 	repo.ServiceInstanceStatusTerminated: "已终止",
 }
 
-// staleIntent 本地状态已经不想要这个动作了就返回作废原因。
-func staleIntent(si *entity.ServiceInstance, verb string) string {
+// staleIntent 本地状态已经不想要这个动作了就返回作废原因。trigger 是动作的触发来源（Trigger*）。
+//
+// 欠费暂停（TriggerOverdue）另看欠费状态（R2d）：欠费已经结清（续费清了这台的欠费、付清了账单）就不发。
+// 06:00 的欠费检查和自动续费、付清账单撞上时，迟到的欠费暂停不能再把上游停掉——本地照样是暂停的情形
+// （管理员暂停的机器，结清欠费不解封）只看 status 拦不住。
+func staleIntent(si *entity.ServiceInstance, verb, trigger string) string {
 	switch verb {
 	case VerbSuspend:
 		if si.Status != repo.ServiceInstanceStatusSuspended && si.Status != repo.ServiceInstanceStatusExpired {
 			return fmt.Sprintf("本地已不是暂停 / 过期状态（现在是「%s」），不再下发暂停", instanceStatusLabels[si.Status])
+		}
+		if trigger == TriggerOverdue && si.BillingStatus != "overdue" && si.BillingStatus != "grace_period" {
+			return "欠费已结清（续费 / 付清账单），不再执行欠费暂停"
 		}
 	case VerbUnsuspend:
 		if si.Status != repo.ServiceInstanceStatusActive {
@@ -782,9 +823,32 @@ type SyncNotice struct {
 }
 
 // SyncNoticeSlot 一次请求里最后一条同步提示。
+// 后台手工续费另记一项 adminSuspendKept：这次续费让实例停在「已暂停」（管理员暂停期间到期，E6），回包带 admin_suspend_kept。
 type SyncNoticeSlot struct {
-	mu sync.Mutex
-	n  *SyncNotice
+	mu               sync.Mutex
+	n                *SyncNotice
+	adminSuspendKept bool
+}
+
+// AdminSuspendKept 这次后台续费有没有让实例停在「已暂停」（管理员暂停期间到期，E6）。
+func (s *SyncNoticeSlot) AdminSuspendKept() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.adminSuspendKept
+}
+
+// noteAdminSuspendKept 后台续费让实例停在「已暂停」时记一笔（ctx 上没挂槽就什么都不做）。
+func noteAdminSuspendKept(ctx context.Context) {
+	s, _ := ctx.Value(syncNoticeKey{}).(*SyncNoticeSlot)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.adminSuspendKept = true
+	s.mu.Unlock()
 }
 
 // Notice 没有提示（上游已同步 / 本来不用做）时为 nil。

@@ -13,6 +13,9 @@ import (
 func (s *AdminConfigService) UpdateConfig(ctx context.Context, c *app.RequestContext, req *admin_config.UpdateConfigReq) (*admin_config.CommonResp, int) {
 	var resp admin_config.CommonResp
 
+	if rejectManagedKey(ctx, req.Key) {
+		return &resp, code.ConfigManagedElsewhere
+	}
 	existing := s.configRepo.FindByID(ctx, req.Key)
 	if existing == nil {
 		hlog.CtxWarnf(ctx, "Config not found for update, key=%v", req.Key)

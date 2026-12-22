@@ -25,7 +25,7 @@ const {
 
 /**
  * 实例列表 / 详情的上游到期、用户 ID、按商品筛用的小工具（admin/instance-list.ts）。
- * 样例照后端的接口约定和它存的响应样例（reports/v2.6.0.0/v26-instances/api-samples/instances-all.json）：
+ * 样例照后端的接口说明（docs/delivery-frontend-api.md 第 4.9 节）和当时存下的真实响应样例：
  * 上游早 10 天的、上游晚半小时的、上游不限期的、没有上游的、已终止的（上游更早但不标红）。
  */
 const EARLY_10D = {

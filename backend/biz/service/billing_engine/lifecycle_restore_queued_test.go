@@ -79,7 +79,8 @@ func TestRestoreQueuedDoesNotWaitForUpstream(t *testing.T) {
 	si := one(`INSERT INTO service_instances (tenant_id, product_id, name, specs, status, billing_type, billing_cycle,
 	                   billing_status, current_price, extra, suspended_at)
 		VALUES ($1, $2, 'slow', '{}'::jsonb, 2, 'prepaid', 'monthly', 'grace_period', 0,
-		        '{"overdue_since": "2026-01-01T00:00:00Z"}'::jsonb, NOW()) RETURNING id`, tenant, pid)
+		        '{"overdue_since": "2026-01-01T00:00:00Z", "overdue_causes": {"invoice": true}, "suspension": {"code": "overdue"}}'::jsonb,
+		        NOW()) RETURNING id`, tenant, pid)
 	if _, err := globals.DB.Pool.Exec(ctx, `INSERT INTO service_instance_hosts (service_instance_id, provisioner, endpoint_id, external_id, provision_status)
 		VALUES ($1, $2, 0, $3, 'active')`, si, slowFakeName, "ext-slow-"+sfx); err != nil {
 		t.Fatal(err)

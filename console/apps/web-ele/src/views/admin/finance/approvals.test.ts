@@ -147,9 +147,12 @@ function deferred<T>() {
 /** 每张单据的详情请求、退款方式请求（按单据 ID） */
 let detailReq: Record<number, ReturnType<typeof deferred<any>>> = {};
 let methodReq: Record<number, ReturnType<typeof deferred<string>>> = {};
+/** 按支付单号查到的后台支付记录（「没算进订单的收款」用，见 admin/unapplied-payment.ts）；null = 查不到 */
+let payments: Record<string, any> = {};
 const api = {
   approveApproval: vi.fn(),
   FinanceError: class extends Error {},
+  findAdminPayment: vi.fn(async (no: string) => payments[no] ?? null),
   getApproval: vi.fn((_type: string, id: number) => {
     detailReq[id] ??= deferred<any>();
     return detailReq[id]!.promise;
@@ -224,15 +227,17 @@ beforeEach(() => {
   kit.error.mockClear();
   api.getApproval.mockClear();
   api.getRefundMethod.mockClear();
+  api.findAdminPayment.mockClear();
+  payments = {};
 });
 
 describe('审批中心：退款方式直接用审批详情里的 biz.refund_method', () => {
-  it('后端给了 balance：显示「退到余额」，不再去原退款接口取', async () => {
+  it('后端给了 balance：显示「退到客户余额」，不再去原退款接口取', async () => {
     const unmount = await mountPage();
     await openRow(1);
     detailReq[1]!.resolve(detailOf(1, { refund_method: 'balance' }));
     await tick();
-    expect(methodRow()).toBe('退到余额');
+    expect(methodRow()).toBe('退到客户余额');
     expect(api.getRefundMethod).not.toHaveBeenCalled();
     unmount();
   });
@@ -271,7 +276,7 @@ describe('审批中心：退款方式直接用审批详情里的 biz.refund_meth
     expect(methodRow()).toBeNull();
     methodReq[1]!.resolve('balance');
     await tick();
-    expect(methodRow()).toBe('退到余额');
+    expect(methodRow()).toBe('退到客户余额');
     unmount();
   });
 });
@@ -490,6 +495,195 @@ describe('审批中心：申请日期点 × 清空以后照常查', () => {
     await tick();
     expect(kit.error).not.toHaveBeenCalled();
     expect(rows()).toBe(2);
+    unmount();
+  });
+});
+
+describe('审批中心：退的是「没算进订单的收款」（2.6.3.1，路 1 付款约定 3.4）', () => {
+  /** 详情里某一行的值；没有这一行返回 null */
+  function kvRow(label: string): null | string {
+    const row = [...(drawer()?.querySelectorAll('.kit-kv') ?? [])].find((x) =>
+      text(x).startsWith(label),
+    );
+    return row ? text(row).slice(label.length).trim() : null;
+  }
+  /** 后台支付记录接口原样带出的 extra（JSON 对象）；备注换了说法，不带「待退款」 */
+  const DUP = {
+    extra: {
+      duplicate_at: '2026-12-21T10:00:00+08:00',
+      duplicate_of: '',
+      duplicate_reason: 'order_closed',
+    },
+    payment_no: 'PAY202612080099',
+    remark: '[收款没算进订单：订单已取消]',
+  };
+  const NOTE =
+    '这笔收款没算进订单：退款只退钱，不会把订单改成已退款，也不会停机。';
+  const FULL =
+    '全额退款将把订单置为已退款，并终止该订单已开通的实例（不可恢复）';
+  const resolveDetail = async (id: number, paymentNo: string) => {
+    detailReq[id]!.resolve(
+      detailOf(id, { payment_no: paymentNo, refund_method: 'original' }),
+    );
+    await tick();
+  };
+  /** 点列表里那一行的「通过」 */
+  async function approveRow(id: number) {
+    const btn = [
+      ...document.body.querySelectorAll(`tr[data-id="${id}"] button`),
+    ].find((b) => text(b) === '通过') as HTMLButtonElement;
+    btn.click();
+    await tick();
+  }
+  const dialogText = () =>
+    [...document.body.querySelectorAll('.el-dialog')]
+      .map((d) => text(d))
+      .join(' ');
+
+  it('详情：按原支付单号查支付记录，是这种单就多一行「收款去向」写明只退钱', async () => {
+    payments = { [DUP.payment_no]: DUP };
+    const unmount = await mountPage();
+    await openRow(1);
+    await resolveDetail(1, DUP.payment_no);
+    expect(api.findAdminPayment).toHaveBeenCalledWith(DUP.payment_no);
+    expect(kvRow('收款去向')).toBe(NOTE);
+    unmount();
+  });
+
+  it('详情：普通支付单（extra 里没有标记，备注里写着「待退款」也不算）、查不到的：没有这一行', async () => {
+    payments = {
+      PAY1: { extra: null, payment_no: 'PAY1', remark: '[……，这笔待退款]' },
+    };
+    const unmount = await mountPage();
+    await openRow(1);
+    await resolveDetail(1, 'PAY1');
+    expect(kvRow('收款去向')).toBeNull();
+    await closeDrawer();
+    await openRow(2);
+    await resolveDetail(2, 'PAY-NOT-FOUND');
+    expect(kvRow('收款去向')).toBeNull();
+    unmount();
+  });
+
+  it('通过对话框（最后一步）：这种单不再写「订单置为已退款、终止实例」，换成只退钱的说明', async () => {
+    payments = { [DUP.payment_no]: DUP };
+    const unmount = await mountPage();
+    await approveRow(1);
+    await resolveDetail(1, DUP.payment_no);
+    expect(dialogText()).toContain(NOTE);
+    expect(dialogText()).not.toContain(FULL);
+    unmount();
+  });
+
+  it('通过对话框：普通支付单照旧提醒「终止实例」', async () => {
+    payments = { PAY1: { payment_no: 'PAY1', remark: '' } };
+    const unmount = await mountPage();
+    await approveRow(1);
+    await resolveDetail(1, 'PAY1');
+    expect(dialogText()).toContain(FULL);
+    expect(dialogText()).not.toContain(NOTE);
+    unmount();
+  });
+});
+
+describe('审批中心：管理员代客户发起的退款（2.6.3.1，路 1 付款约定 6.4）', () => {
+  function kvRow(label: string): null | string {
+    const row = [...(drawer()?.querySelectorAll('.kit-kv') ?? [])].find((x) =>
+      text(x).startsWith(label),
+    );
+    return row ? text(row).slice(label.length).trim() : null;
+  }
+  const NOTE =
+    '这笔收款没算进订单：退款只退钱，不会把订单改成已退款，也不会停机。';
+
+  it('biz.initiated_by_admin 非 0：详情里写「发起人：管理员代客户发起：用户名」；只退钱的说明照旧', async () => {
+    payments = {
+      PAY9: {
+        extra: { duplicate_of: '', duplicate_reason: 'order_closed' },
+        payment_no: 'PAY9',
+        remark: '',
+      },
+    };
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, {
+        initiated_by_admin: 5,
+        initiated_by_admin_name: 'finance01',
+        payment_no: 'PAY9',
+        refund_method: 'original',
+      }),
+    );
+    await tick();
+    expect(kvRow('发起人')).toBe('管理员代客户发起：finance01');
+    expect(kvRow('收款去向')).toBe(NOTE);
+    unmount();
+  });
+
+  it('管理员没有用户名（删掉了）：写 #ID', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, { initiated_by_admin: 5, initiated_by_admin_name: '' }),
+    );
+    await tick();
+    expect(kvRow('发起人')).toBe('管理员代客户发起：#5');
+    unmount();
+  });
+
+  it('biz.initiated_by_me（发起人就是我，复核4）：发起人那一行旁边提示「这张是你自己发起的」，不拦审批', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, {
+        initiated_by_admin: 5,
+        initiated_by_admin_name: 'finance01',
+        initiated_by_me: true,
+      }),
+    );
+    await tick();
+    expect(kvRow('发起人')).toContain('管理员代客户发起：finance01');
+    const row = [...(drawer()?.querySelectorAll('.kit-kv') ?? [])].find((x) =>
+      text(x).startsWith('发起人'),
+    );
+    expect(text(row!.querySelector('.el-tag'))).toBe('这张是你自己发起的');
+    const approve = [...(drawer()?.querySelectorAll('button') ?? [])].find(
+      (b) => text(b) === '通过',
+    ) as HTMLButtonElement;
+    expect(approve).toBeTruthy();
+    expect(approve.disabled).toBe(false);
+    unmount();
+  });
+
+  it('别人发起的（initiated_by_me 为 false）：不提示', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, {
+        initiated_by_admin: 5,
+        initiated_by_admin_name: 'finance01',
+        initiated_by_me: false,
+      }),
+    );
+    await tick();
+    expect(kvRow('发起人')).toBe('管理员代客户发起：finance01');
+    expect(text(drawer())).not.toContain('这张是你自己发起的');
+    unmount();
+  });
+
+  it('客户自己申请的（0）、老后端没这个键：没有这一行', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, { initiated_by_admin: 0, initiated_by_admin_name: '' }),
+    );
+    await tick();
+    expect(kvRow('发起人')).toBeNull();
+    await closeDrawer();
+    await openRow(2);
+    detailReq[2]!.resolve(detailOf(2, {}));
+    await tick();
+    expect(kvRow('发起人')).toBeNull();
     unmount();
   });
 });

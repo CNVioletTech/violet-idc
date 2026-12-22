@@ -4,7 +4,7 @@ import ElementPlus from 'element-plus';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 后台订单列表的「租户」列和按用户 ID 查（需求 #11，2.6.0.0 第 3 路；接口约定 reports/v2.6.0.0/v26-instances/接口约定.md 第 3 节）：
+ * 后台订单列表的「租户」列和按用户 ID 查（需求 #11，2.6.0.0；接口见后端 docs/delivery-frontend-api.md 第 4.10 节末尾）：
  *  - 「租户」列名字下面小字「ID n」，n 是用户 ID（每行的 user_id）；点名字去用户详情（按租户开的页面，用 tenant_id）；
  *  - 工具栏多一个「用户 ID」输入框，带 user_id 去查，能和订单号、状态一起筛；「重置」一并清掉。
  *

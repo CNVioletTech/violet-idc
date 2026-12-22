@@ -1802,6 +1802,7 @@
   import type { Component } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
+  import { orderPayCheckFailed } from '#/admin/order-pay-check';
   import { ElMessageBox } from 'element-plus';
   import {
     Wallet,
@@ -2702,7 +2703,11 @@
         KitMessage.success(t('已取消'));
         reloadOrders();
       })
-      .catch((e: Error) => KitMessage.error(e.message || t('取消失败')));
+      .catch((e: Error) => {
+        // 2.6.3.1：其实已经付了（110007）/ 付款还在确认中（60712），见 admin/order-pay-check.ts
+        if (orderPayCheckFailed(e, reloadOrders)) return;
+        KitMessage.error(e.message || t('取消失败'));
+      });
   };
   const payOrderByBalance = (row: any) => {
     ElMessageBox.confirm(
@@ -2728,6 +2733,8 @@
       })
       .catch((e: any) => {
         if (e === 'cancel' || e === 'close') return;
+        // 2.6.3.1：已经付了（110007）/ 别的渠道还在确认中（60712）/ 待付金额刚变了（60710），见 admin/order-pay-check.ts
+        if (orderPayCheckFailed(e, reloadOrders)) return;
         KitMessage.error(e?.message || t('扣款失败'));
       });
   };

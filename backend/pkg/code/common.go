@@ -25,6 +25,9 @@ const (
 	PartialCreateFailed = 10020 // 部分创建失败
 	InternalServerError = 10021 // 服务器内部错误
 	ForbiddenAccess     = 10022 // 无权限访问
+	// ConfigManagedElsewhere 这个配置项有专门的设置页（本位币、后台入口、更新通道、返佣等），
+	// 不能走「系统配置」的通用增删改（2.6.3.1 新增-4）。
+	ConfigManagedElsewhere = 10023
 )
 
 // File 文件操作错误码 60001-60999

@@ -1097,6 +1097,14 @@ func mfEpoch(v any) string {
 
 func init() { plugin.Register(&zjmfPlugin{}) }
 
+// ProvisionRetrySafe 实现 plugin.RetrySafety（2.6.3.1 R2h）：开通第一步清购物车兼做幂等探针，上游按下游身份
+// （downstream_token + host_id）认出「这台已经下过单」：已开通的找回机器（找不回直接报错要人工核对，不再下单），
+// 上次结算了没付的直接付那张订单，都不会再下一单。
+func (*zjmfPlugin) ProvisionRetrySafe() bool { return true }
+
+// ChangePlanRetrySafe 实现 plugin.RetrySafety：变配是在上游下升降配单再余额支付，再做一遍就是再下一张、再付一次，不能。
+func (*zjmfPlugin) ChangePlanRetrySafe() bool { return false }
+
 // firstNonNil 取第一个非空值（上游不同版本字段名不一样时兜底）。
 func firstNonNil(vs ...any) any {
 	for _, v := range vs {

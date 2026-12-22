@@ -470,3 +470,61 @@ describe('批量导入 · 预览', () => {
     p.unmount();
   });
 });
+
+describe('批量导入 · 预览：设置是上架、要先填价格的先按下架建（2.6.3.1 product-3）', () => {
+  const HELD =
+    '选了导入后上架，但「镜像」要先在计价页填价格（不填就按 0 元或低一档卖），这个商品先按下架建：填好价格再上架';
+  it('held_offline 的那一行标「先下架（待填价）」，后端那句提示照常列；别的行没有', async () => {
+    const job = doneJob();
+    job.settings.status = 1;
+    const e5 = job.items.find((it) => it.name === '十堰 E5')!;
+    e5.held_offline = true;
+    e5.warnings = [...e5.warnings, HELD];
+    const p = await open(job);
+    const row = rowOf('十堰 E5', p.el)!;
+    const tag = row.querySelector('.ubp-held');
+    expect(text(tag!).trim()).toBe('先下架（待填价）');
+    expect(tag!.classList.contains('el-tag--warning')).toBe(true);
+    expect(text(row)).toContain(HELD);
+    expect(rowOf('香港 A', p.el)!.querySelector('.ubp-held')).toBeNull();
+    expect(p.el.querySelectorAll('.ubp-held')).toHaveLength(1);
+    p.unmount();
+  });
+
+  it('老后端（没有 held_offline）：不标', async () => {
+    const job = doneJob();
+    job.settings.status = 1;
+    const p = await open(job);
+    expect(p.el.querySelectorAll('.ubp-held')).toHaveLength(0);
+    p.unmount();
+  });
+
+  it('确认导入：有要先填价格的，写明其中几个会先建为「下架」，不再只说导入后是「上架」', async () => {
+    const job = doneJob();
+    job.settings.status = 1;
+    job.items.find((it) => it.name === '十堰 E5')!.held_offline = true;
+    const p = await open(job);
+    confirm.mockRejectedValueOnce('cancel');
+    importButton(p.el)!.click();
+    await tick();
+    const asked = String(confirm.mock.calls[0]![0]);
+    expect(asked).toContain(
+      '新建的商品导入后是「上架」，但其中 1 个需先填价格才能上架，会先建为「下架」。',
+    );
+    expect(asked).not.toContain('新建的商品导入后是「上架」。');
+    p.unmount();
+  });
+
+  it('确认导入：选上架、没有要先填价格的（或老后端）：照旧写导入后是「上架」', async () => {
+    const job = doneJob();
+    job.settings.status = 1;
+    const p = await open(job);
+    confirm.mockRejectedValueOnce('cancel');
+    importButton(p.el)!.click();
+    await tick();
+    const asked = String(confirm.mock.calls[0]![0]);
+    expect(asked).toContain('新建的商品导入后是「上架」。');
+    expect(asked).not.toContain('先建为「下架」');
+    p.unmount();
+  });
+});

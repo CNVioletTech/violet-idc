@@ -47,16 +47,23 @@ func TestRestoreAfterOverduePaidUnsuspendsUpstream(t *testing.T) {
 		_, _ = globals.DB.Pool.Exec(ctx, `DELETE FROM tenants WHERE id = $1`, tenant)
 		_, _ = globals.DB.Pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, uid)
 	}()
-	inst := func(name string, status int16, billingStatus string) int64 {
+	// 欠费是账单逾期引起的（起因 invoice）；暂停的带欠费暂停标记（overdue_check 第 2 步写的）。
+	// legacy：没有暂停标记、没记起因的老暂停（2.6.0.0 以前停的），结清后不自动解封（R2j）
+	inst := func(name string, status int16, billingStatus string, legacy ...bool) int64 {
 		t.Helper()
 		var suspendedAt any
+		extra := `{"overdue_since": "2026-01-01T00:00:00Z", "overdue_causes": {"invoice": true}}`
 		if status == 2 {
 			suspendedAt = time.Now()
+			extra = `{"overdue_since": "2026-01-01T00:00:00Z", "overdue_causes": {"invoice": true}, "suspension": {"code": "overdue"}}`
+		}
+		if len(legacy) > 0 && legacy[0] {
+			extra = `{"overdue_since": "2026-01-01T00:00:00Z"}`
 		}
 		id := one(`INSERT INTO service_instances (tenant_id, product_id, name, specs, status, billing_type, billing_cycle,
 		                   billing_status, current_price, extra, suspended_at)
-			VALUES ($1, $2, $3, '{}'::jsonb, $4, 'prepaid', 'monthly', $5, 0, '{"overdue_since": "2026-01-01T00:00:00Z"}'::jsonb, $6)
-			RETURNING id`, tenant, pid, name, status, billingStatus, suspendedAt)
+			VALUES ($1, $2, $3, '{}'::jsonb, $4, 'prepaid', 'monthly', $5, 0, $7::jsonb, $6)
+			RETURNING id`, tenant, pid, name, status, billingStatus, suspendedAt, extra)
 		if _, err := globals.DB.Pool.Exec(ctx, `INSERT INTO service_instance_hosts (service_instance_id, provisioner, endpoint_id, external_id, provision_status)
 			VALUES ($1, $2, 0, $3, 'active')`, id, gone, "ext-"+name); err != nil {
 			t.Fatal(err)
@@ -66,6 +73,7 @@ func TestRestoreAfterOverduePaidUnsuspendsUpstream(t *testing.T) {
 	suspended := inst("suspended", 2, "grace_period") // 欠费暂停中
 	overdueOnly := inst("overdue-only", 1, "overdue") // 欠费但还没被暂停
 	metered := inst("metered", 2, "grace_period")     // 按量实时扣费路径
+	legacy := inst("legacy", 2, "grace_period", true) // 没有暂停标记的老暂停
 
 	status := func(id int64) int16 {
 		var st int16
@@ -88,6 +96,9 @@ func TestRestoreAfterOverduePaidUnsuspendsUpstream(t *testing.T) {
 	}
 	if n, _, _ := unsuspendTask(overdueOnly); n != 0 {
 		t.Errorf("没被暂停过的实例不应去上游解除暂停，得到 %d 条任务", n)
+	}
+	if n, _, _ := unsuspendTask(legacy); status(legacy) != 2 || n != 0 {
+		t.Errorf("没有暂停标记的老暂停（可能是流量超额或管理员停的）结清后不应自动解封：status=%d 解除暂停任务 %d 条", status(legacy), n)
 	}
 
 	// 按量实时扣费成功后的单实例恢复

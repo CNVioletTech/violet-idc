@@ -718,6 +718,9 @@ func RegisterCommonRoutes(r *server.Hertz) {
 		middleware.AdminJWTAuth(),
 		approval_service.LegacyGuard(approval_service.TypeOfflinePayment, entity.ApprovalActionApprove),
 		payment_service.AdminConfirmPayment)
+	// 后台「退回多收的钱」：对记成「没算进订单」的收款（重复收款等）代客户发起整笔退款，进「退款审批」（2.6.3.1）。
+	// 权限沿用「退款-通过」（middleware.adminAuthorityAliases），角色里不多一项。
+	r.POST("/api/v1/admin/payments/:id/duplicate-refund", middleware.AdminJWTAuth(), payment_service.AdminRefundDuplicatePayment)
 
 	// 商业版独有的路由（社区版构建里是空函数），见 pro_routes.go / editions.md
 	registerProCommonRoutes(r)

@@ -42,15 +42,29 @@
           <span v-else style="color: var(--el-text-color-placeholder)">-</span>
         </template>
         <template #status="{ row }">
-          <el-tag
-            size="small"
-            :type="(PAYMENT_STATUS[row.status]?.type as any) || 'info'"
-          >
-            {{ PAYMENT_STATUS[row.status]?.text || row.status }}
-          </el-tag>
+          <!-- 两个标签放不下时折到下一行，不出省略号（英文「没算进订单」很长，标签里也能折行） -->
+          <span class="pay-status">
+            <el-tag
+              size="small"
+              :type="(PAYMENT_STATUS[row.status]?.type as any) || 'info'"
+            >
+              {{ PAYMENT_STATUS[row.status]?.text || row.status }}
+            </el-tag>
+            <!-- 2.6.3.1：钱收到了但没算进订单、要退给客户（admin/unapplied-payment.ts）；停上去看后端写的备注 -->
+            <el-tag
+              v-if="isUnappliedPayment(row)"
+              class="pay-unapplied"
+              size="small"
+              type="danger"
+              effect="plain"
+              :title="row.remark || ''"
+            >
+              {{ $t(UNAPPLIED_TAG) }}
+            </el-tag>
+          </span>
         </template>
         <template #action="{ row }">
-          <template v-if="row.status === 0 && isManual(row)">
+          <template v-if="canConfirm(row)">
             <el-link
               v-if="voucherOf(row)"
               type="primary"
@@ -68,21 +82,96 @@
               >{{ $t('确认收款') }}</el-link
             >
           </template>
+          <!-- 2.6.3.1：收到了、没算进订单的钱，管理员代客户发起退款（admin/duplicate-refund.ts）。
+               显不显示看后端算好的 duplicate_refundable；权限是「退款审批 › 通过」加「支付记录 › 查看」 -->
+          <el-link
+            v-else-if="row.duplicate_refundable === true && canDupRefund"
+            type="danger"
+            :underline="false"
+            @click="openDupRefund(row)"
+            >{{ $t(DUPLICATE_REFUND_TITLE) }}</el-link
+          >
           <span v-else style="color: var(--el-text-color-placeholder)">-</span>
         </template>
       </kit-pro-table>
     </kit-card>
 
-    <!-- 线下收款确认（对公转账 / USDT） -->
+    <!-- 退回多收的钱：退可退余额（后端算，列表里拿不到已退多少），金额不让填；提交后到「审批中心」审，不自动审批 -->
+    <kit-modal
+      v-model="dupVisible"
+      :title="$t(DUPLICATE_REFUND_TITLE)"
+      width="480px"
+    >
+      <div class="dup-refund">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          :title="$t(DUPLICATE_REFUND_NOTE)"
+        />
+        <el-form label-width="96px" @submit.prevent>
+          <el-form-item :label="$t('支付单号')">
+            <span>{{ dupRow?.payment_no }}</span>
+          </el-form-item>
+          <el-form-item :label="$t('支付单金额')">
+            <span>{{ curSymbol }}{{ fmtMoney(dupRow?.amount) }}</span>
+          </el-form-item>
+          <el-form-item :label="$t('退款金额')">
+            <div>
+              <b style="color: var(--el-color-danger)">{{ $t(DUPLICATE_REFUND_AMOUNT_TEXT) }}</b>
+              <div style="font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary)">
+                {{ $t('没退过的退整张单，客户先退过一部分的只退剩下的') }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="dupRow?.remark" :label="$t('支付单备注')">
+            <span style="word-break: break-all">{{ dupRow.remark }}</span>
+          </el-form-item>
+          <el-form-item :label="$t('退款方式')">
+            <div>
+              <el-radio-group v-model="dupForm.refund_method">
+                <el-radio v-if="!dupBalanceOnly" value="original">{{ $t('原路退回') }}</el-radio>
+                <el-radio value="balance">{{ $t('退到客户余额') }}</el-radio>
+              </el-radio-group>
+              <div v-if="dupBalanceOnly" style="font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary)">
+                {{ $t(DUPLICATE_REFUND_FOREIGN_NOTE) }}
+              </div>
+            </div>
+          </el-form-item>
+          <el-form-item :label="$t('退款原因')">
+            <el-input
+              v-model="dupForm.reason"
+              type="textarea"
+              :rows="2"
+              maxlength="200"
+              :placeholder="$t('选填，客户在自己的退款记录里看得到')"
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="dupVisible = false">{{ $t('取消') }}</el-button>
+        <el-button type="primary" :loading="dupSubmitting" @click="submitDupRefund">{{
+          $t('提交退款申请')
+        }}</el-button>
+      </template>
+    </kit-modal>
+
+    <!-- 人工确认收款：待支付的线下单（对公转账 / USDT），已关闭的订单支付单（不论渠道） -->
     <kit-modal v-model="confirmVisible" :title="$t('确认收款')" width="440px">
       <el-alert
         type="warning"
         :closable="false"
         style="margin-bottom: 12px"
         :title="
-          $t(
-            '确认后立即视为已支付：订单将标记已付并触发自动开通，请先核对银行流水/链上交易'
-          )
+          current?.status === PAY_CLOSED
+            ? $t(
+                '这张支付单已关闭。确认后按收到这笔钱处理：订单还差这么多就算进订单并自动开通，否则记成「没算进订单」，需要退给客户。请先核对支付渠道后台或银行流水，确认钱确实到了。'
+              )
+            : $t(
+                '确认后立即视为已支付：订单将标记已付并触发自动开通，请先核对银行流水/链上交易'
+              )
         "
       />
       <div style="margin-bottom: 10px">
@@ -93,10 +182,15 @@
         >
       </div>
       <el-form label-width="90px">
-        <el-form-item :label="$t('交易号')"
+        <!-- 网关渠道（支付宝、微信……）的单没有银行流水 / 链上哈希，填的是渠道那边的交易号 -->
+        <el-form-item :label="current && !isManual(current) ? $t('渠道交易号') : $t('交易号')"
           ><el-input
             v-model="confirmForm.trade_no"
-            :placeholder="$t('银行流水号 / 链上哈希')"
+            :placeholder="
+              current && !isManual(current)
+                ? $t('支付渠道后台里对应的交易号')
+                : $t('银行流水号 / 链上哈希')
+            "
         /></el-form-item>
         <el-form-item :label="$t('备注')"
           ><el-input
@@ -117,19 +211,30 @@
 <script setup lang="ts">
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   loadCurrencies();
-  import { ref, reactive, computed } from 'vue';
-  import { useI18n } from '#/admin/kit';
+  import { ref, reactive, computed, unref } from 'vue';
+  import { hasPermission, useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
   import { showApprovalHint } from '#/admin/approval-hint';
+  import { isUnappliedPayment, UNAPPLIED_TAG } from '#/admin/unapplied-payment';
+  import {
+    DUPLICATE_REFUND_AMOUNT_TEXT,
+    DUPLICATE_REFUND_FOREIGN_NOTE,
+    DUPLICATE_REFUND_NOTE,
+    DUPLICATE_REFUND_TITLE,
+    duplicateRefundFailure,
+    showDuplicateRefundDone
+  } from '#/admin/duplicate-refund';
   import type {
     Columns,
     DatasourceFunction
   } from '#/admin/kit';
   import {
+    adminRefundDuplicatePayment,
     listAdminPayments,
     fmtMoney,
     fmtTime,
-    PAYMENT_STATUS
+    PAYMENT_STATUS,
+    type DuplicateRefundMethod
   } from '@/api/smart/finance';
   import request from '@/utils/request';
   import { safeUrl } from '@/utils/markdown';
@@ -159,6 +264,22 @@
   const methodOf = (row: any) =>
     t(PAY_METHOD[methodKey(row)] || '') || methodKey(row) || '-';
   const isManual = (row: any) => MANUAL_METHODS.includes(methodKey(row));
+  /** 支付单状态：0 待支付、3 已关闭（PAYMENT_STATUS） */
+  const PAY_PENDING = 0;
+  const PAY_CLOSED = 3;
+  /**
+   * 能不能点「确认收款」，跟后端 ConfirmPaymentReceived（POST /v1/admin/payments/:id/confirm）走：
+   *  - 待支付的线下单（对公转账 / USDT / 银行转账）：和原来一样。待支付的网关单后端也收，但页面不放开
+   *    （客户可能正在付，有网关回调）；
+   *  - 已关闭的订单支付单，不论渠道（2.6.3.1）：客户转了账又换了别的渠道、超时取消……单子关了钱却到了，
+   *    后端好几条提醒都叫管理员到这里对这张单点「确认收款」。算不算进订单由后端定（订单还差这么多就入账，
+   *    否则记成没算进订单、提醒退款）。
+   *    关联订单（payments.related_type = 'order'）看列表里的 order_id：后端只在 related_type 是 order 时
+   *    填它（refund_mapper.go fillPaymentRelatedOne），充值、账单的支付单是 0。
+   */
+  const canConfirm = (row: any) =>
+    (row.status === PAY_PENDING && isManual(row)) ||
+    (row.status === PAY_CLOSED && Number(row.order_id) > 0);
   /**
    * 用户上传的付款凭证。凭证在库里确实存放于 callback_data.voucher_url，
    * 但接口不返回 callback_data，后端已把它摊平成顶层 voucher_url 一并返回。
@@ -170,6 +291,53 @@
     if (!u) return '';
     const safe = safeUrl(u);
     return /^https?:\/\//i.test(safe) ? safe : '';
+  };
+
+  // ==================== 退回多收的钱 ====================
+  /** 「退款审批 › 通过」之外还得能看支付记录（只勾前一个的角色调支付记录接口都是 30004） */
+  const canDupRefund = hasPermission(['admin:refunds::approve:post', 'admin:payments:get']);
+  const dupVisible = ref(false);
+  const dupSubmitting = ref(false);
+  const dupRow = ref<any>(null);
+  /** 外币收款：原路退回会少退，后端只认退到余额（列表上的标记，或提交时后端回了 60846） */
+  const dupBalanceOnly = ref(false);
+  const dupForm = reactive<{ reason: string; refund_method: DuplicateRefundMethod }>({
+    reason: '',
+    refund_method: 'original'
+  });
+  const setDupBalanceOnly = (on: boolean) => {
+    dupBalanceOnly.value = on;
+    dupForm.refund_method = on ? 'balance' : 'original';
+  };
+  const openDupRefund = (row: any) => {
+    dupRow.value = row;
+    dupForm.reason = '';
+    setDupBalanceOnly(row.duplicate_refund_balance_only === true);
+    dupVisible.value = true;
+  };
+  const submitDupRefund = async () => {
+    if (!dupRow.value || dupSubmitting.value) return;
+    dupSubmitting.value = true;
+    try {
+      const r = await adminRefundDuplicatePayment(dupRow.value.id, { ...dupForm });
+      dupVisible.value = false;
+      // 客户先退过一部分的只退剩下的：实际退多少以回包为准
+      showDuplicateRefundDone(r, r.amount ? `${unref(curSymbol)}${fmtMoney(r.amount)}` : '');
+      tableRef.value?.reload?.();
+    } catch (e: unknown) {
+      // 还有在审的 / 已经退完 / 不是多收的钱 / 单子不在了：这一行的按钮过时了，关掉弹窗、刷新
+      const f = duplicateRefundFailure(e);
+      if (f.type === 'warning') KitMessage.warning(f.text);
+      else KitMessage.error(f.text);
+      // 外币收款选了原路退回：弹窗不关，改成只能退到余额
+      if (f.balanceOnly) setDupBalanceOnly(true);
+      if (f.reload) {
+        dupVisible.value = false;
+        tableRef.value?.reload?.();
+      }
+    } finally {
+      dupSubmitting.value = false;
+    }
   };
 
   const confirmVisible = ref(false);
@@ -236,7 +404,10 @@
       columnKey: 'status',
       label: t('状态'),
       slot: 'status',
-      width: 90,
+      // 「没算进订单」的标签排在状态后面：最小宽度留够「成功」加这个标签放一行（1440 宽的窗口里各列都只有
+      // 最小宽度，表格横着滚）；放不下（英文）时折行，不出省略号，不然只看得到「成功 …」
+      minWidth: 170,
+      showOverflowTooltip: false,
       align: 'center'
     },
     {
@@ -254,7 +425,7 @@
     {
       columnKey: 'action',
       label: t('操作'),
-      width: 130,
+      width: 140,
       align: 'center',
       slot: 'action'
     }
@@ -276,3 +447,23 @@
     reload();
   };
 </script>
+
+<style scoped>
+  /* 状态那一格：「成功」和「没算进订单」并排，放不下就折到下一行 */
+  .pay-status {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+  }
+
+  /* 英文「Not counted toward the order」比一列宽：标签里折行，整句都看得到 */
+  .pay-unapplied {
+    height: auto;
+    min-height: 20px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+</style>

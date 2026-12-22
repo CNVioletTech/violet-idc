@@ -140,12 +140,9 @@ func New(opts Options) (*Application, error) {
 	webassets.SetRootFile(wechatMPVerifyFile)
 	webassets.LogStartup()
 
-	// RBAC 数据卫生：清掉 menus 的历史垃圾（重复权限点、别的项目的演示菜单），
-	// 并把 roles.menu 快照收敛成「已授权集合」——旧写法留下的 checked=false
-	// 残留会让鉴权侧把未授权的权限点也算数。
-	admin_role_service.EnsureRBACHygiene(context.Background(), runtime.DB.Pool)
-	// 新版本新增的接口权限点补进库（在线更新不跑 seed，见函数注释）
-	admin_role_service.EnsureAuthorityPoints(context.Background(), runtime.DB.Pool)
+	// RBAC 启动三步（顺序在函数里写死）：数据卫生（清掉 menus 的历史垃圾、把 roles.menu 快照收敛成「已授权集合」）
+	// → 新版本新增的接口权限点补进库（在线更新不跑 seed）→ 超管权限快照和存活权限点对齐。
+	admin_role_service.EnsureRBACAtStartup(context.Background(), runtime.DB.Pool)
 
 	// 出厂币种：表空着的话后台汇率页一个币种都选不了。只有 CNY 默认启用。
 	currencycfg.EnsureCurrencyDefaults(context.Background(), runtime.DB.Pool)

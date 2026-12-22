@@ -94,10 +94,48 @@ func RemoteStatus(ctx context.Context, c *app.RequestContext) {
 		respondErr(ctx, c, ret)
 		return
 	}
+	metrics := st.Metrics
+	if !service_instance_service.IsAdminOps(ctx) {
+		metrics = customerMetrics(metrics)
+	}
 	utils.Ok(ctx, c, code.Success, map[string]any{
 		"status":  st.Status,
-		"metrics": st.Metrics,
+		"metrics": metrics,
 	})
+}
+
+// customerMetrics 客户端、开放接口回给客户的远端指标：只留 customerMetricKeys 里的键（2.6.3.1 C9）。
+// 转售渠道在 metrics 里放了我们在上游那一单的到期时间、上游状态（zjmf / 老魔方财务的 upstream_status、
+// upstream_due_time，通用上游的 upstream_expires_at）、计费状态（PVE 云的 billing_state），那不是客户的，客户看了会
+// 拿上游到期去对自己的到期。renew-04 只剥 upstream_ 开头的键，第三方 HTTP 驱动回什么键都原样给客户，换个键名就漏，
+// 现在改成白名单。管理端照旧全给。Smart 对接 Smart 读的是对方的实例详情，不走这个接口，不影响下级站。
+func customerMetrics(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		if customerMetricKeys[k] {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// customerMetricKeys 远端指标里能给客户看的键：机器自己的用量、运行 / 电源状态、正在执行的任务、SSL 证书状态。
+// 内置渠道回的都在这里（魔方云实时数据、PVE / PVE 云、老魔方财务的电源态、SSL 证书）；第三方 HTTP 驱动按
+// 「监控历史」那一组通用名（provisioner-http-driver.md）。新渠道要给客户看新键，在这里加。
+var customerMetricKeys = map[string]bool{
+	// 用量
+	"cpu_usage": true, "memory_usage": true, "memory_total": true, "memory_usable": true, "uptime": true,
+	"current_in_bw": true, "current_out_bw": true, "current_read_byte": true, "current_write_byte": true,
+	"cpu": true, "mem": true, "maxmem": true, "netin": true, "netout": true, "diskread": true, "diskwrite": true,
+	"mem_usage": true, "mem_used": true, "mem_total": true, "disk_usage": true, "disk_used": true, "disk_total": true,
+	"disk_read": true, "disk_write": true, "net_in": true, "net_out": true,
+	// 运行 / 电源状态、正在执行的任务
+	"power_status": true, "qmpstatus": true, "vm_status": true, "task": true, "task_name": true,
+	// SSL 证书（证书本身的状态、域名、到期）
+	"ssl_status": true, "domains": true, "expires_at": true,
 }
 
 // ==================== 快照 ====================

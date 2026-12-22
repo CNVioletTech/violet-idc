@@ -48,6 +48,14 @@ const (
 	// 重试用尽（解除暂停是第一次失败就报：客户付了钱、机器还停着）。续费同步、变配仍记在
 	// ScenarioProvisionFailed 下，不改原有标签。
 	ScenarioRemoteSyncFailed = "remote_sync_failed"
+	// ScenarioDuplicatePayment 一笔收到的订单款没算进订单（2.6.3.1）：订单已经被别的支付单付清（重复收款），
+	// 或订单已取消、金额对不上、券核销不了。钱已经记成收到（支付单置成功、标 extra.duplicate_of / duplicate_reason），
+	// 要管理员核对后退款。同时发运营提醒 pay.duplicate（见 order_service.AfterGatewayMoney）。
+	ScenarioDuplicatePayment = "duplicate_payment"
+	// ScenarioRenewOverdueKept 客户付了钱（续费单、自动续费、付清账单），这台的欠费没清、或暂停没自动解除，要人工核对
+	// （2.6.3.1 第二轮复核 R2c、R2j）：升级前标的欠费没记起因、分不清是不是账单 / 用量引起的；没有暂停标记的老暂停
+	// （2.6.0.0 以前停的，可能是流量超额或管理员停的）。
+	ScenarioRenewOverdueKept = "renew_overdue_kept"
 )
 
 var failures = promauto.NewCounterVec(prometheus.CounterOpts{

@@ -2,7 +2,7 @@ import { requestClient } from '#/api/request';
 
 /**
  * 业务线（GET /v1/product-lines，访客也能调）。
- * 接口约定：smart/reports/ndy-upstream-2026-12-01/API.md 第 1.1 节（项目 23 起侧栏按业务分）。
+ * 项目 23 起侧栏按业务分，字段见下面各类型的注释。
  *
  * 业务线分三种：
  *  - 内置线（type=builtin）：key 就是面板种类 vm / dedicated / baremetal / ssl / generic；

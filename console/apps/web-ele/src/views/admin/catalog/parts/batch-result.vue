@@ -29,6 +29,8 @@ import {
 
 import { KitCard, t } from '#/admin/kit';
 import {
+  heldOffline,
+  heldOfflineCount,
   jobCounts,
   manualPriceLines,
   needsManualPrice,
@@ -82,6 +84,19 @@ const removed = computed(() => props.job.removed_empty ?? []);
 const statusText = computed(() =>
   t(PRODUCT_STATUS[props.job.settings?.status] ?? '下架'),
 );
+/** 设置是上架、但要先填价格，先按下架建的有几个（product-3） */
+const held = computed(() => heldOfflineCount(props.job));
+/** 设置是上架时「已经上架」的那句：先按下架建的不算在里面 */
+const onlineNote = computed(() => {
+  if (props.job.settings?.status !== 1) return '';
+  if (held.value <= 0) return t('新建的商品已经是「上架」，客户现在就能买。');
+  const online = counts.value.created - held.value;
+  return online > 0
+    ? t('新建的商品里有 {v1} 个已「上架」，客户现在就能买。', {
+        v1: online,
+      })
+    : '';
+});
 
 const filter = ref<'all' | BatchAction>('all');
 const FILTERS: BatchAction[] = [
@@ -211,14 +226,25 @@ function goProducts() {
             {{ t('失败') }} <b>{{ counts.failed }}</b>
           </span>
         </div>
-        <p v-if="counts.created > 0" class="ubr-note">
+        <p
+          v-if="
+            counts.created > 0 && (job.settings?.status !== 1 || onlineNote)
+          "
+          class="ubr-note"
+        >
           {{
             job.settings?.status === 1
-              ? t('新建的商品已经是「上架」，客户现在就能买。')
+              ? onlineNote
               : t(
                   '新建的商品现在是「{v1}」，客户看不到。点进去看过价格、规格和描述，再到商品列表里上架。',
                   { v1: statusText },
                 )
+          }}
+        </p>
+        <!-- 设置是上架、但要先填价格的：后端先按下架建了（product-3） -->
+        <p v-if="held > 0" class="ubr-held-note">
+          {{
+            t('{v1} 个商品需先填价格才能上架，已先建为「下架」。', { v1: held })
           }}
         </p>
         <p v-if="manualCount > 0" class="ubr-manual-note">
@@ -299,6 +325,16 @@ function goProducts() {
               :type="ACTION[row.action]?.type ?? 'info'"
             >
               {{ t(ACTION[row.action]?.text ?? row.action) }}
+            </ElTag>
+            <!-- 设置是上架、这个商品要先填价格：实际按下架建了（后端 held_offline） -->
+            <ElTag
+              v-if="row.action === 'created' && heldOffline(row)"
+              class="ubr-gap ubr-held"
+              disable-transitions
+              size="small"
+              type="warning"
+            >
+              {{ t('先下架（待填价）') }}
             </ElTag>
             <div
               v-if="row.reason"
@@ -580,6 +616,12 @@ p.ubr-sub {
 .ubr-manual-cycles {
   margin-left: 4px;
   color: var(--el-text-color-secondary);
+}
+
+.ubr-held-note {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--el-color-warning-dark-2);
 }
 
 .ubr-manual-note {

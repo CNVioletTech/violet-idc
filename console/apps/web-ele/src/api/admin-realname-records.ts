@@ -4,7 +4,7 @@ import { call } from '#/api/admin-delivery';
 
 /**
  * 「实名认证 › 全部记录」（2.6.0.0 需求表 #12 第 3 条）：所有租户的实名状态，能按状态、关键词、类型筛。
- * 照 smart 仓库 reports/v2.6.0.0/v26-realname/接口约定.md 的 F2 节写，字段名与后端一致。
+ * 接口见后端 docs/realname-frontend-api.md 第 6 节，字段名与后端一致。
  *
  * 只给 views/admin/customer/realname-records.vue 用。
  */

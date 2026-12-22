@@ -122,18 +122,22 @@ func ConfirmPaymentReceived(ctx context.Context, id, operatorID int64, tradeNo, 
 	if id <= 0 {
 		return code.PaymentModNotFound
 	}
-	var paymentNo, method string
+	var paymentNo, method, relatedType string
 	var status int16
 	if err := globals.DB.Pool.QueryRow(ctx,
-		`SELECT payment_no, payment_method, status FROM payments WHERE id = $1`, id).
-		Scan(&paymentNo, &method, &status); err != nil {
+		`SELECT payment_no, payment_method, status, COALESCE(related_type, '') FROM payments WHERE id = $1`, id).
+		Scan(&paymentNo, &method, &status, &relatedType); err != nil {
 		return code.PaymentModNotFound
 	}
 	if status == 1 {
 		// 幂等：不重复入账，但要让点第二次的人看到"已确认"而不是又一次"成功"
 		return code.PaymentModAlreadyConfirmed
 	}
-	if status != 0 {
+	// 已关闭的订单支付单也能确认（2.6.3.1 A1，复核 P2-1 起不论为什么关的）：客户线下转了账又去点了别的渠道，
+	// 对公转账单被关掉了，财务看到钱到了还得能入账。算不算进订单由 handleGatewayPaid → ApplyGatewayMoneyTx 定
+	// （订单还差这么多就入账，否则记成没算进订单、提醒退款），和补单、回调一个口径。
+	closedOrder := status == paymentStatusClosed && relatedType == "order"
+	if status != 0 && !closedOrder {
 		return code.PaymentModInvalidStatus
 	}
 
@@ -152,8 +156,12 @@ func ConfirmPaymentReceived(ctx context.Context, id, operatorID int64, tradeNo, 
 		if operatorID > 0 {
 			remark += "（操作人 " + strconv.FormatInt(operatorID, 10) + "）"
 		}
+		// 标了重复收款的单（入账时发现订单已被别的单付清）保留原来的备注，确认人的备注接在后面，
+		// 后台支付记录里还看得到「重复收款，待退款」
 		if _, err := globals.DB.Pool.Exec(ctx,
-			`UPDATE payments SET remark = $2, updated_at = NOW() WHERE id = $1`,
+			`UPDATE payments SET remark = CASE WHEN COALESCE(extra, '{}'::jsonb) ? 'duplicate_of'
+			                                   THEN COALESCE(remark, '') || ' ' || $2 ELSE $2 END,
+			        updated_at = NOW() WHERE id = $1`,
 			id, remark); err != nil {
 			hlog.CtxWarnf(ctx, "AdminConfirmPayment: write remark failed id=%d: %v", id, err)
 		}

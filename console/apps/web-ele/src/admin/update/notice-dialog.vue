@@ -13,7 +13,7 @@ import { skippedVersions } from './release-notes';
 import ReleaseNotes from './release-notes.vue';
 
 /**
- * 「新版本发布」弹窗，样式照主人给的截图（reports/update-notice-2026-12/样式参考-主人给的截图.png）：
+ * 「新版本发布」弹窗，样式照定下来的参考截图：
  * 左上喇叭 + 标题 + 副标题，右上关闭；浅蓝信息条：当前版本 → 最新版本、新版本发布时间、右边升级图标；
  * 「更新内容」四块（release-notes.vue）；底部「稍后处理」「查看完整更新日志」「立即升级」。
  *

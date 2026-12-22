@@ -638,6 +638,7 @@
     type BatchKind,
     type PickedProduct
   } from '#/admin/product-ops';
+  import { splitMarkupWarnings } from '#/admin/follow-markup';
   import {
     batchDeleteProducts,
     batchSetProductStatus,
@@ -1237,7 +1238,8 @@
       const lines = changes.slice(0, 30).map(describeChange);
       if (changes.length > 30)
         lines.push(t('…共 {n} 处变化', { n: changes.length }));
-      const warnings: string[] = d?.warnings || [];
+      // 后端的提醒：「售价为负，已按 0 处理」的写进去就是 0 元在卖，排最前、标红（R5，口径同改加价规则）
+      const { zeroed, others } = splitMarkupWarnings(d?.warnings);
       // 上游组合规则的变化（null = 这次没读到规则，原有规则不动）
       const ruleDiff = d?.rules;
       const ruleLines: string[] = ruleDiff
@@ -1261,8 +1263,17 @@
         ruleLines.length
           ? `<div style="margin:8px 0 4px">${escapeHtml(t('组合规则有 {n} 处变化：', { n: ruleLines.length }))}</div><div style="max-height:200px;overflow:auto;font-size:13px">${ruleLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>`
           : '',
-        warnings.length
-          ? `<div style="margin-top:8px;color:var(--el-color-warning)">${warnings.map((w) => `<div>${escapeHtml(String(w))}</div>`).join('')}</div>`
+        zeroed.length || others.length
+          ? `<div style="margin-top:8px">${[
+              ...zeroed.map(
+                (w) =>
+                  `<div class="is-zeroed" style="color:var(--el-color-danger);font-weight:600">${escapeHtml(w)}</div>`
+              ),
+              ...others.map(
+                (w) =>
+                  `<div style="color:var(--el-color-warning)">${escapeHtml(w)}</div>`
+              )
+            ].join('')}</div>`
           : ''
       ].join('');
       await ElMessageBox.confirm(html, t('同步上游'), {
@@ -1324,11 +1335,45 @@
     markupSaving.value = true;
     adminSetProductMarkup(markupRow.value.id, { ...markupForm })
       .then((r: any) => {
-        KitMessage.success(
-          t('已重算：{n} 处价格更新', { n: (r?.changes || []).length })
-        );
+        const msg = t('已重算：{n} 处价格更新', {
+          n: (r?.changes || []).length
+        });
         markupVisible.value = false;
         reload();
+        // 后端的提醒（售价为负已按 0 处理、某个周期跳过了……）不能吞：有就弹框列出来（R5）。
+        // 价格这时已经按新规则写进去了，按 0 处理的那几个周期现在是 0 元在卖，排最前、标红
+        const { zeroed, others } = splitMarkupWarnings(r?.warnings);
+        if (!zeroed.length && !others.length) {
+          KitMessage.success(msg);
+          return;
+        }
+        const li = (w: string, bad: boolean) =>
+          bad
+            ? `<li class="is-zeroed" style="color:var(--el-color-danger);font-weight:600">${escapeHtml(w)}</li>`
+            : `<li>${escapeHtml(w)}</li>`;
+        ElMessageBox.alert(
+          [
+            `<div style="line-height:1.7">${escapeHtml(msg)}</div>`,
+            zeroed.length
+              ? `<div style="margin-top:8px;color:var(--el-color-danger);font-weight:600">${escapeHtml(
+                  t(
+                    '按当前加价规则，有 {n} 个周期算出负价，已按 0 元处理，当前正以 0 元售卖。请修改加价规则后重新保存。',
+                    { n: zeroed.length }
+                  )
+                )}</div>`
+              : '',
+            `<ul style="margin:8px 0 0;padding-left:18px;line-height:1.7">${[
+              ...zeroed.map((w) => li(w, true)),
+              ...others.map((w) => li(w, false))
+            ].join('')}</ul>`
+          ].join(''),
+          t('加价规则'),
+          {
+            confirmButtonText: t('知道了'),
+            dangerouslyUseHTMLString: true,
+            type: zeroed.length ? 'error' : 'warning'
+          }
+        ).catch(() => {});
       })
       .catch((e: Error) => KitMessage.error(e.message))
       .finally(() => (markupSaving.value = false));

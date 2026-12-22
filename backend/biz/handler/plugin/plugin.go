@@ -399,11 +399,22 @@ func SaveConfig(ctx context.Context, c *app.RequestContext) {
 	// 出站地址（base_url / api_url）改了，库里的密钥就不能沿用：密钥回传掩码、或者干脆没传而库里存着的，
 	// 要求重新填写，什么都不改（cr-1210 sec-05，与接入点安全检查第 4 条同一条规则）。否则把易支付 base_url
 	// 换成别人的服务器、密钥留掩码，之后一次查单就会带着库里的商户 key 去连新地址。只按地址类的键判断：
-	// 改开关、商户号之类不逼着重填密钥。地址类的键：出站地址 base_url / api_url，再加邮件插件的 SMTP 主机 host
-	// （改了主机、密码留掩码，下一封通知邮件就拿库里的 SMTP 密码去登录新主机；全库只有邮件插件用这个键，没有默认值）。
-	for _, uk := range append(netguard.PluginURLKeys(), "host") {
+	// 改开关、商户号之类不逼着重填密钥。地址类的键见 netguard.PluginAddressKeys：出站地址 base_url / api_url，
+	// 邮件插件的 SMTP 主机 host，西部数码的接口地址 api_base、实名资料上传地址 upload_url。
+	// 比的是「实际生效的地址」：库里没存（一直用默认值）时按插件声明的默认值比，前端把默认值原样回填不算改了地址。
+	defaults := map[string]string{}
+	for _, f := range p.Manifest().ConfigSchema {
+		defaults[f.Key] = f.Default
+	}
+	effective := func(k, v string) string {
+		if v = strings.TrimSpace(v); v == "" {
+			return strings.TrimSpace(defaults[k])
+		}
+		return v
+	}
+	for _, uk := range netguard.PluginAddressKeys() {
 		v, sent := body.Config[uk]
-		if !sent || strings.TrimSpace(v) == strings.TrimSpace(old[uk]) {
+		if !sent || effective(uk, v) == effective(uk, old[uk]) {
 			continue
 		}
 		var reenter []string

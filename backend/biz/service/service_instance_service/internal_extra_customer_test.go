@@ -34,7 +34,8 @@ const internalExtraJSON = `{
   "terminate_failed": true, "terminate_failed_at": "2026-12-01T10:00:00+08:00",
   "source": "mofang3", "source_id": 451, "source_status": "Active", "first_payment": "10.00",
   "overdue_since": "2026-12-01T10:00:00+08:00", "hourly_spent": {"2026-12": "1.00"}, "traffic_over_month": "2026-11",
-  "suspension": {"code": "admin", "at": "2026-12-01T10:00:00+08:00"}
+  "suspension": {"code": "admin", "at": "2026-12-01T10:00:00+08:00"}, "overdue_causes": {"invoice": true},
+  "legacy_suspend": true, "overdue_retain_from": "2026-12-01T10:00:00+08:00"
 }`
 
 func TestInstanceInternalExtraHiddenFromCustomer(t *testing.T) {
@@ -46,7 +47,7 @@ func TestInstanceInternalExtraHiddenFromCustomer(t *testing.T) {
 
 	hidden := []string{"upstream_token", "raw", "suspend_reason", "suspend_type", "module", "endpoint_id", "last_renew",
 		"terminate_error", "reinstall_failed_reason", "reinstall_mark_failed", "reinstall_mark_failed_at",
-		"reinstall_mark_failed_what", "reinstall_mark_failed_reason"}
+		"reinstall_mark_failed_what", "reinstall_mark_failed_reason", "overdue_causes", "legacy_suspend", "overdue_retain_from"}
 	kept := []string{"provisioner", "external_id", "access", "custom_fields", "pending_specs", "pending_price", "pending_since",
 		"reinstalling_at", "reinstall_failed", "reinstall_failed_at", "terminate_failed", "terminate_failed_at",
 		"source", "source_id", "source_status", "first_payment", "overdue_since", "hourly_spent", "traffic_over_month", "suspension"}

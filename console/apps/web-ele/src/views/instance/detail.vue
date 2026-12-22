@@ -94,7 +94,7 @@ import SystemTab from './parts/system-tab.vue';
 import TransferDialog from './parts/transfer-dialog.vue';
 
 /**
- * 实例详情。对应原型 reports/console-instance-2026-11.prototype.html 第二屏。
+ * 实例详情。对应 2026-11 实例页原型的第二屏。
  *
  * 已接通：概览、监控、快照与备份、网络与防火墙、系统（重装 / 光驱 / 救援）、操作记录，
  * 以及开关机、重启、硬关机、硬重启、远程登录、在线连接、插件自定义动作、查看 / 重置密码、自动续费开关。

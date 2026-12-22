@@ -5,7 +5,9 @@ import (
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/suspendreason"
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +42,8 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	defer release()
 	// 带了弹窗里看到的到期日：和库里当前的按秒比较，不一致就拒绝（renew-02）。上一次其实已经续上了
 	// （504 以后才做完）、管理员没刷新又点一次，这里拦住。拿到防重键以后再读，读到的是上一次做完以后的值。
+	// 比对通过的这个到期日原样交给 repo 做条件更新（E9）：比对完、写库之前别的续费 / 到期处理改了到期日的，同样拒绝。
+	var expect *time.Time
 	if hasExpected {
 		cur := s.service_instanceRepo.FindByID(ctx, req.Id)
 		if cur == nil {
@@ -50,6 +54,8 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 			return &resp, code.AdminRenewExpiryChanged
 		}
 		existing = cur
+		at := time.Time(cur.ExpiresAt)
+		expect = &at
 	}
 
 	periods := int32(1)
@@ -63,23 +69,51 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	}
 
 	cycle := adminRenewCycle(req.BillingCycle, string(existing.BillingCycle))
-	ok := s.service_instanceRepo.AdminRenewServiceInstance(ctx, req.Id, cycle, periods, reason)
-	if !ok {
-		hlog.CtxErrorf(ctx, "admin renew ServiceInstance failed, id=%v", req.Id)
+	out, err := s.service_instanceRepo.AdminRenewServiceInstance(ctx, req.Id, cycle, periods, reason, expect)
+	switch {
+	case errors.Is(err, repo.ErrRenewExpiryChanged):
+		hlog.CtxWarnf(ctx, "admin renew si=%d: 比对完弹窗里的到期日以后、写库之前，到期日已被别的续费 / 到期处理改过，拒绝", req.Id)
+		return &resp, code.AdminRenewExpiryChanged
+	case errors.Is(err, repo.ErrRenewTerminated):
+		return &resp, code.ServiceInstanceTerminated
+	case errors.Is(err, repo.ErrRenewNotFound):
+		return &resp, code.ServiceInstanceNotFound
+	case err != nil:
+		hlog.CtxErrorf(ctx, "admin renew ServiceInstance failed, id=%v: %v", req.Id, err)
 		return &resp, code.RenewFailed
 	}
 
 	// 到期实例已被 billing_cycle_check 停机，续费把 status 改回 1 之后
-	// 还要通知远端解封，否则控制台显示运行中、机器仍停着。
-	if existing.Status == repo.ServiceInstanceStatusExpired {
+	// 还要通知远端解封，否则控制台显示运行中、机器仍停着。按这次续费实际写进去的结果判断（E3）。
+	// 管理员暂停期间到期的，续费后回到「已暂停」、不解封（E6，见 repo renewExtend），回包带 admin_suspend_kept 给前端提示。
+	if out.Resumed() {
 		SyncRemoteByID(ctx, req.Id, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerAdmin, Actor: adminTaskActor(c)})
+	}
+	if out.KeptAdminSuspend() {
+		hlog.CtxInfof(ctx, "admin renew si=%d: 管理员暂停的实例续费后仍是「已暂停」（续费前 status=%d），不去上游解除暂停", req.Id, out.PrevStatus)
+		noteAdminSuspendKept(ctx)
 	}
 	// 转售上游那一份也按同样的周期和期数续上：不管是线下收了钱还是送时长，上游不续，到期照样停机。
 	// 会花上游余额；不需要续费同步的渠道直接算做完。失败落任务重试，响应带 notice。
 	SyncRemoteByID(ctx, req.Id, SyncRequest{Verb: VerbRenew, Trigger: TriggerAdmin, BillingCycle: cycle,
-		Periods: int(periods), PrevExpires: time.Time(existing.ExpiresAt), Actor: adminTaskActor(c)})
+		Periods: int(periods), PrevExpires: out.PrevExpires, Actor: adminTaskActor(c)})
 
 	return &resp, code.Success
+}
+
+// RenewKeepsAdminSuspend 后台续费以后会不会仍停在「已暂停」（E6，给续费弹窗提示用）：实例是已过期或已暂停、
+// 暂停标记是管理员暂停（extra.suspension.code=admin）。和 repo.renewExtend 同一条规则：管理员暂停期间到期的，
+// 续费只延长到期日、回到「已暂停」，不去上游解除暂停；本来就是已暂停的，续费不动状态。
+// 只看管理端出口给的 status 和 extra（管理端不去 extra 里的键），不另读库。
+func RenewKeepsAdminSuspend(info *service_instance.ServiceInstanceInfo) bool {
+	if info == nil {
+		return false
+	}
+	if info.Status != int32(repo.ServiceInstanceStatusExpired) && info.Status != int32(repo.ServiceInstanceStatusSuspended) {
+		return false
+	}
+	s := info.GetExtra().GetFields()[suspendreason.ExtraKey].GetStructValue()
+	return s.GetFields()["code"].GetStringValue() == suspendreason.CodeAdmin
 }
 
 // adminRenewGuardTTL 手工续费防重键的有效期：一次请求最多当场同步两次上游（解除暂停 + 续费同步，各 inlineSyncTimeout），

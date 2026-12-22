@@ -5,7 +5,7 @@ import type { ScanGuide, ScanResult } from '#/console/pay-action';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { findOrderByNo, getOrder } from '#/api/billing';
 import {
@@ -35,6 +35,11 @@ import {
   payClient,
   takeOAuthReturn,
 } from '#/console/pay-client';
+import {
+  isOrderAlreadyPaid,
+  isOrderPayFailed,
+  prevPaymentPending,
+} from '#/console/pay-pending';
 import { appUrl } from '#/utils/app-url';
 import { isMobileDevice, isWechatBrowser, payScene } from '#/utils/device';
 import OpenInBrowser from '#/views/billing/parts/open-in-browser.vue';
@@ -76,6 +81,8 @@ const busy = ref(false);
 const result = ref<'' | 'manual'>('');
 const instructions = ref('');
 const paymentNo = ref('');
+/** 出码 / 微信收银台时显示的应付：付款接口回包的 amount（订单金额可能刚被调过）；空 = 用订单上的 */
+const dueAmount = ref('');
 /**
  * 正在扫码付款：二维码里的内容、这笔支付单的单号，加上标题和说明；空 = 还在选支付方式。
  * openUrl：支付宝的码在手机上能直接点开时，点开的地址（「打开支付宝付款」）；不能点开是空的
@@ -111,9 +118,9 @@ async function loadRejected() {
   }
 }
 
-/** 开通结果页的地址；via 是这次用的支付方式，结果页上写出来 */
+/** 开通结果页的地址；via 是这次用的支付方式，结果页上写出来（不知道是哪种就不带） */
 const resultPath = (via: string) =>
-  `/pay/${encodeURIComponent(orderNo.value)}/result?via=${encodeURIComponent(via)}`;
+  `/pay/${encodeURIComponent(orderNo.value)}/result${via ? `?via=${encodeURIComponent(via)}` : ''}`;
 
 const payable = computed(() => Number(order.value?.payable_amount ?? 0));
 const enough = computed(() => balance.value >= payable.value);
@@ -162,6 +169,8 @@ async function pay(oauthCode = '') {
     return;
   }
   busy.value = true;
+  /** 上一笔还在确认中、客户点了「继续用原来的方式」：选回的那个渠道，付款按钮放开以后接着付 */
+  let retryWith = '';
   try {
     // 在线支付付完由渠道跳回开通结果页（以前跳回订单列表，看不到开通进度）
     const back = appUrl(resultPath(method.value));
@@ -172,6 +181,7 @@ async function pay(oauthCode = '') {
       back,
       payClient({ method: method.value }, oauthCode),
     );
+    dueAmount.value = r.amount ?? '';
     const step = payStep(r);
     switch (step.kind) {
       case 'broken': {
@@ -230,15 +240,76 @@ async function pay(oauthCode = '') {
         break;
       }
       default: {
-        router.replace(resultPath(method.value));
+        // 付清了：结果页写真正付清的方式（换渠道时查到上一笔已付，是原来那个渠道，不是这次点的）
+        router.replace(resultPath(r.pay_method || method.value));
       }
     }
   } catch (error) {
-    // 平时失败原因已由请求层提示；带着授权码的那一次由这里提示（多半是授权码过期，再点一次就好）
-    if (oauthCode) ElMessage.error(oauthFailText(error, t));
+    const pending = prevPaymentPending(
+      error,
+      usable.value.map((m) => m.name),
+    );
+    if (pending) {
+      // 换了付款方式，上一笔还在确认中（60712）：后端什么都没动，问客户是用回原来的方式还是稍后再试
+      retryWith = await askPrevPending(pending.message, pending.retryWith);
+    } else if (isOrderAlreadyPaid(error)) {
+      // 点支付的同时订单被付清了（110007）：不是出错，去开通结果页看
+      ElMessage.info(
+        (error as Error).message || t('这张订单已经付过了，正在打开开通结果'),
+      );
+      router.replace(resultPath(''));
+    } else {
+      // 平时失败原因已由请求层提示；带着授权码的那一次由这里提示（多半是授权码过期，再点一次就好）
+      if (oauthCode) ElMessage.error(oauthFailText(error, t));
+      // 支付订单失败（60710，含「订单待付金额刚刚变了」）：重新取一次订单和余额，让客户看清再点，不自动重付
+      if (isOrderPayFailed(error)) await refreshOrder();
+    }
   } finally {
     busy.value = false;
   }
+  if (retryWith) {
+    method.value = retryWith;
+    await pay();
+  }
+}
+
+/** 重新取订单、余额、付款方式，选着的方式还能用就留着（订单已经付了的话 load 会送去开通结果页） */
+async function refreshOrder() {
+  const keep = method.value;
+  await load();
+  const ok =
+    keep === 'balance'
+      ? enough.value
+      : usable.value.some((m) => m.name === keep);
+  if (ok) method.value = keep;
+}
+
+/**
+ * 上一笔付款还在确认中（60712）的弹框。原来的渠道还能选就给「继续用原来的方式」「稍后再试」，写后端那句话；
+ * 不能选（被停了、这台设备上用不了、后端没说是哪个）只给「稍后再试」，用页面自己的话：
+ * 后端那句是通用的「…或继续用原来的方式付款」，这一版没有这个按钮，不能叫客户这么做。
+ * 返回要选回的渠道；空 = 稍后再试
+ */
+async function askPrevPending(message: string, prev: string): Promise<string> {
+  const title = t('付款提示');
+  if (!prev) {
+    await ElMessageBox.alert(t('上一笔付款还在确认中，请稍后再试'), title, {
+      confirmButtonText: t('稍后再试'),
+      type: 'warning',
+    }).catch(() => {});
+    return '';
+  }
+  const text =
+    message || t('上一笔付款还在确认中，请稍后再试，或继续用原来的方式付款');
+  return ElMessageBox.confirm(text, title, {
+    cancelButtonText: t('稍后再试'),
+    confirmButtonText: t('继续用原来的方式'),
+    distinguishCancelAndClose: true,
+    type: 'warning',
+  }).then(
+    () => prev,
+    () => '',
+  );
 }
 
 /**
@@ -314,7 +385,7 @@ onMounted(async () => {
       <section v-else-if="order && scan" class="sc-card py-card">
         <div class="py-amount">
           <span class="sc-muted">{{ t('应付金额') }}</span>
-          <b>¥{{ money(order.payable_amount) }}</b>
+          <b>¥{{ money(dueAmount || order.payable_amount) }}</b>
           <span class="sc-muted sc-small">
             {{ t('订单号') }} <span class="sc-mono">{{ order.order_no }}</span>
             <template v-if="scan.paymentNo">
@@ -358,7 +429,7 @@ onMounted(async () => {
       <section v-else-if="order && wxpay" class="sc-card py-card">
         <div class="py-amount">
           <span class="sc-muted">{{ t('应付金额') }}</span>
-          <b>¥{{ money(order.payable_amount) }}</b>
+          <b>¥{{ money(dueAmount || order.payable_amount) }}</b>
           <span class="sc-muted sc-small">
             {{ t('订单号') }} <span class="sc-mono">{{ order.order_no }}</span>
             <template v-if="wxpay.paymentNo">

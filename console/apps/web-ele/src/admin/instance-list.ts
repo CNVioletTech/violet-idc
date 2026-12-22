@@ -2,7 +2,7 @@ import { t } from '#/admin/kit/i18n';
 
 /**
  * 后台实例列表 / 订单列表在 2.6.0.0 加的几样东西用的小工具（需求表 #10 上游到期、#11 用户 ID、按商品筛）。
- * 字段和口径照后端的接口约定（reports/v2.6.0.0/v26-instances/接口约定.md）：
+ * 字段和口径照后端的接口说明（docs/delivery-frontend-api.md 第 4.9、4.10 节）：
  *  - 实例（列表和详情）多 5 个字段：upstream_expire_at 上游到期、upstream_expire_read_at 读取时间、
  *    upstream_expire_source 从哪读到的、upstream_no_expiry 上游不按到期管、upstream_first 上游先到期；
  *  - 「上游先到期」由后端算（读到过上游到期、实例没终止、本地到期比上游晚 1 分钟以上），页面只认 upstream_first，

@@ -236,6 +236,21 @@ export async function getRefundMethod(
   return d?.list?.find((r) => r.refund_no === no)?.refund_method ?? '';
 }
 
+/**
+ * 按支付单号取一张后台支付记录（GET /v1/admin/payments?payment_no=，「支付记录-查看」权限）。
+ * 审批中心看退款时用：原支付单是不是「没算进订单的收款」（admin/unapplied-payment.ts）。查不到返回 null
+ */
+export async function findAdminPayment(
+  paymentNo: string,
+): Promise<null | { extra?: unknown; payment_no: string; remark?: string }> {
+  const d = await call<{
+    list?: { extra?: unknown; payment_no: string; remark?: string }[];
+  }>('get', '/v1/admin/payments', {
+    params: { limit: 1, page: 1, payment_no: paymentNo },
+  });
+  return d?.list?.find((p) => p.payment_no === paymentNo) ?? null;
+}
+
 // ==================== 对账 ====================
 
 export interface ReconcileCheck {

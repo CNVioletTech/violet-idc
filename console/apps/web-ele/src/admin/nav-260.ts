@@ -440,11 +440,17 @@ interface Target {
  * 旧地址的跳转规则：地址上的 ?tab= 指的页签有对应的页面就去那一页，不然去候选里的第一个。
  * 原来地址上的其它参数、# 后面的部分照带（客户分组页的「查看客户」是 ?group_id=…）；
  * tab 本身不带过去——拆开以后一页就是一个页签。
+ * 只认对照表自己的键：?tab=constructor、?tab=__proto__ 这类对象自带的名字当成不认识，
+ * 不然取到的是函数、对象，跳转直接失败，主区空白。
  */
 export function movedRedirect(moved: MovedMeta) {
   return (target: Target) => {
     const { tab, ...rest } = (target.query ?? {}) as Record<string, unknown>;
-    const byTab = moved.tabs?.[String(tab ?? '')];
+    const key = String(tab ?? '');
+    const byTab =
+      moved.tabs && Object.hasOwn(moved.tabs, key)
+        ? moved.tabs[key]
+        : undefined;
     return {
       hash: target.hash ?? '',
       path: byTab ?? moved.to[0]!,

@@ -194,6 +194,7 @@
   import AdminAdjustOrderModal from '@/components/smart/AdminAdjustOrderModal.vue';
   import TenantCell from '@/components/smart/TenantCell.vue';
   import { digitsOnly } from '#/admin/instance-list';
+  import { orderPayCheckFailed } from '#/admin/order-pay-check';
 
   defineOptions({ name: 'FinanceOrders' });
 
@@ -364,7 +365,11 @@
         KitMessage.success(t('已取消'));
         reloadKeepPage();
       })
-      .catch((e: Error) => KitMessage.error(e.message || t('取消失败')));
+      .catch((e: Error) => {
+        // 2.6.3.1：其实已经付了（110007）/ 付款还在确认中（60712），见 admin/order-pay-check.ts
+        if (orderPayCheckFailed(e, reloadKeepPage)) return;
+        KitMessage.error(e.message || t('取消失败'));
+      });
   };
 
   // ==================== 代客下单 / 改价 / 余额扣款 ====================
@@ -398,6 +403,8 @@
       })
       .catch((e: any) => {
         if (e === 'cancel' || e === 'close') return;
+        // 2.6.3.1：已经付了（110007）/ 别的渠道还在确认中（60712）/ 待付金额刚变了（60710），见 admin/order-pay-check.ts
+        if (orderPayCheckFailed(e, reloadKeepPage)) return;
         KitMessage.error(e?.message || t('扣款失败'));
       });
   };

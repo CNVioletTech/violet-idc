@@ -54,6 +54,14 @@ type pvecloudPlugin struct {
 
 func init() { plugin.Register(&pvecloudPlugin{}) }
 
+// ProvisionRetrySafe 实现 plugin.RetrySafety（2.6.3.1 R2h）：开通先按实例编号在归属用户名下查同名实例（查不了直接报错），
+// 命中就接着用、密码拿回或重设（R3-2，见 resumeExisting）；创建带 Idempotency-Key=smart-provision-<实例编号>，
+// 同一个 key 上游只建一台。
+func (*pvecloudPlugin) ProvisionRetrySafe() bool { return true }
+
+// ChangePlanRetrySafe 实现 plugin.RetrySafety：变配 PUT /instances/{id}，CPU、内存、磁盘、带宽都是绝对值，再做一遍结果一样。
+func (*pvecloudPlugin) ChangePlanRetrySafe() bool { return true }
+
 // WithConfig 实现 plugin.Configurable：返回绑定接入点配置的独立副本。
 func (*pvecloudPlugin) WithConfig(cfg map[string]string) plugin.Plugin {
 	return &pvecloudPlugin{cfgOverride: cfg}
@@ -406,8 +414,8 @@ func (p *pvecloudPlugin) imageByID(ctx context.Context, id string) *pvImage {
 
 // Provision POST /api/v1/instances。
 //
-// 幂等：先按 name=InstanceNo 在归属用户名下查（GET /users/{uid}/instances），命中直接返回；
-// 再带 Idempotency-Key=smart-<InstanceNo> 创建。创建返回 422（同 key 不同请求，比如上次
+// 幂等：先按 name=InstanceNo 在归属用户名下查（GET /users/{uid}/instances），命中接着用（resumeExisting）；
+// 再带 Idempotency-Key=smart-provision-<InstanceNo> 创建。创建返回 422（同 key 不同请求，比如上次
 // 成功了但本地没记下来、这次密码不同）时再查一遍名字兜底。
 func (p *pvecloudPlugin) Provision(ctx context.Context, req plugin.ProvisionRequest) (*plugin.ProvisionResult, error) {
 	cfg := p.cfg()
@@ -442,11 +450,11 @@ func (p *pvecloudPlugin) Provision(ctx context.Context, req plugin.ProvisionRequ
 		return nil, err
 	}
 
-	// 幂等：已存在同名实例直接返回
+	// 幂等：已存在同名实例（上一次建出来了、结果没写回）接着用，不再创建；密码按 resumeExisting 拿回或重设
 	if inst, err := p.findByName(ctx, uid, req.InstanceNo); err != nil {
 		return nil, err
 	} else if inst != nil {
-		return p.resultFromExisting(ctx, inst, req), nil
+		return p.resumeExisting(ctx, inst, req)
 	}
 
 	password := strings.TrimSpace(anyToStr(req.Specs["password"]))
@@ -522,7 +530,7 @@ func (p *pvecloudPlugin) Provision(ctx context.Context, req plugin.ProvisionRequ
 		if pvErrStatus(err) == http.StatusUnprocessableEntity {
 			// 同 Idempotency-Key 不同请求：上次多半已经建出来了，按名字再找一次
 			if inst, ferr := p.findByName(ctx, uid, req.InstanceNo); ferr == nil && inst != nil {
-				return p.resultFromExisting(ctx, inst, req), nil
+				return p.resumeExisting(ctx, inst, req)
 			}
 		}
 		return nil, err
@@ -553,6 +561,50 @@ func (p *pvecloudPlugin) Provision(ctx context.Context, req plugin.ProvisionRequ
 		access[plugin.AccessOSName] = osName
 	}
 	return &plugin.ProvisionResult{ExternalID: cr.InstanceID, AccessInfo: access, Status: "provisioning"}, nil
+}
+
+// resumeExisting 开通重试找到了上一次建出来的同名实例（2.6.3.1 R3-2）：接着用，并保证客户拿到的密码就是机器上的。
+//
+// 以前直接返回能拿到的接入信息：上一次随机生成的密码只在那一次的内存里，上游列表又不一定回密码，客户拿到的是
+// 没有密码的机器。现在按这个顺序：
+//   - 客户下单时自己填了密码：上一次就是用它建的，原样返回；
+//   - 上游详情回了这台的密码：用上游的；
+//   - 都没有：重设一次密码（POST reset-password），返回新密码，状态改成「开通中」、任务号换成改密任务，
+//     平台等改密任务做完才算开通完成（失败照常报错重试）；
+//   - 还在创建中（改不了密）：报错，等下次重试。
+func (p *pvecloudPlugin) resumeExisting(ctx context.Context, inst *pvInstance, req plugin.ProvisionRequest) (*plugin.ProvisionResult, error) {
+	if full, err := p.instance(ctx, inst.ID); err == nil && full != nil {
+		inst = full // 详情比列表全（列表不一定带密码）
+	}
+	res := p.resultFromExisting(ctx, inst, req)
+	if pw := strings.TrimSpace(anyToStr(req.Specs["password"])); pw != "" {
+		res.AccessInfo[plugin.AccessPassword] = pw
+		return res, nil
+	}
+	if pw := strings.TrimSpace(anyToStr(res.AccessInfo[plugin.AccessPassword])); pw != "" && strings.Trim(pw, "*") != "" {
+		return res, nil
+	}
+	delete(res.AccessInfo, plugin.AccessPassword)
+	if st := strings.ToLower(strings.TrimSpace(inst.Status)); st == "creating" || st == "" {
+		return nil, fmt.Errorf("pvecloud provision: 上一次建的实例 %s 还在创建中，初始密码没拿回来，等创建完再重设密码（下次重试）", inst.ID)
+	}
+	if err := pvecloudCheckID(inst.ID); err != nil {
+		return nil, err
+	}
+	password := pvecloudPassword()
+	var r struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := p.postInto(ctx, http.MethodPost, "/api/v1/instances/"+inst.ID+"/reset-password", map[string]any{"password": password}, "", &r); err != nil {
+		return nil, fmt.Errorf("pvecloud provision: 上一次建的实例 %s 的初始密码没拿回来，重设密码失败: %w", inst.ID, err)
+	}
+	res.AccessInfo[plugin.AccessPassword] = password
+	res.Status = "provisioning"
+	delete(res.AccessInfo, "taskid")
+	if r.TaskID != "" {
+		res.AccessInfo["taskid"] = r.TaskID
+	}
+	return res, nil
 }
 
 // resultFromExisting 幂等命中已有实例：回它的 id 与能拿到的接入信息。

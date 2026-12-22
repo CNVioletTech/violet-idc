@@ -18,7 +18,7 @@ import { heroArt, productIcon } from './parts/art';
 import { OFF_SALE_TEXT, useConfigure } from './use-configure';
 
 /**
- * 访客看到的选购页（官网版式）。对应原型 reports/storefront-2026-11.prototype.html?page=buy：
+ * 访客看到的选购页（官网版式）。对应 2026-11 官网原型的选购页：
  * 头图、商品切换栏、配置面板、吸顶的配置清单、产品优势、规格与价格、常见问题、手机底部购买条。
  *
  * 选配、组合规则联动、试算、加车的逻辑和控制台里的配置页是同一份（use-configure.ts）。
@@ -875,7 +875,7 @@ onMounted(() => {
 
 <style scoped>
 /*
- * 版式（头图、切换栏、配置面板、吸顶清单、手机底部购买条）沿用原型 reports/storefront-2026-11.prototype.html?page=buy。
+ * 版式（头图、切换栏、配置面板、吸顶清单、手机底部购买条）沿用 2026-11 官网原型的选购页。
  * 2026-12 换样子：圆角、底色、选中的样子改成和登录后的配置页（configure.vue）一路——直角、白底细线、
  * 不铺渐变和彩色淡底、选中只描主色边。--g-* 变量由外壳 layouts/guest.vue 提供（那里已换成样稿的中性灰）。
  */

@@ -522,6 +522,12 @@ func GetDetail(ctx context.Context, c *app.RequestContext, bizType string, id in
 		hlog.CtxErrorf(ctx, "approval detail %s %d: %v", k.Type, id, err)
 		d.Biz = map[string]any{}
 	}
+	if k.Type == TypeRefund {
+		// 后台「退回多收的钱」允许发起人自己审批（很多站只有一个超管），详情告诉前端「发起人就是你」，前端据此提示
+		// （2.6.3.1 第四轮复核 四-P2-4）。客户自己申请的退款单 initiated_by_admin 是 0，这里恒为 false。
+		by := bizInt64(d.Biz["initiated_by_admin"])
+		d.Biz["initiated_by_me"] = by > 0 && by == a.AdminID
+	}
 	recs, _ := listRecords(ctx, RecordsReq{Types: []string{k.Type}, BizId: id, Limit: 200, Asc: true}, []*Kind{k})
 	if recs != nil {
 		d.Records = recs.List
@@ -742,4 +748,23 @@ func listRecords(ctx context.Context, req RecordsReq, visible []*Kind) (*Records
 		resp.List = append(resp.List, r)
 	}
 	return resp, nil
+}
+
+// bizInt64 单据详情（JSON 解出来的 map）里的整数字段：数字可能是 float64、json.Number 或字符串。
+func bizInt64(v any) int64 {
+	switch x := v.(type) {
+	case float64:
+		return int64(x)
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	case interface{ Int64() (int64, error) }:
+		n, _ := x.Int64()
+		return n
+	case string:
+		n, _ := strconv.ParseInt(x, 10, 64)
+		return n
+	}
+	return 0
 }

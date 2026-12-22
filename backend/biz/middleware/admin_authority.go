@@ -58,6 +58,8 @@ var adminAuthorityAliases = map[string]string{
 	"admin:service-instances::suspend-reason:put": "admin:service-instances::suspend:post",
 	// 实名状态的手工变更记录（2.6.0.0）：能看客户详情就能看，角色里不多一项（设置本身是独立权限点）
 	"admin:tenants::real-name-status:logs:get": "admin:tenants::get",
+	// 后台「退回多收的钱」（2.6.3.1）：代客户发起一笔退款、进退款审批；能审批退款就能发起，老站升级后不用再去勾新权限
+	"admin:payments::duplicate-refund:post": "admin:refunds::approve:post",
 }
 
 // CanonicalAuthority 权限点归一：别名换成它沿用的旧权限点，其余原样。

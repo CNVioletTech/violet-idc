@@ -25,7 +25,11 @@ func TestRequeueRecoveredChannelTasks(t *testing.T) {
 		inst[i] = f.buyActive(pid)
 	}
 	f.exec(`UPDATE provisioner_endpoints SET enabled = false, updated_at = NOW() WHERE id = $1`, ep)
-	setLocal := func(id int64, st int16) { f.exec(`UPDATE service_instances SET status = $2 WHERE id = $1`, id, st) }
+	// 置成暂停时顺带标欠费（这里的暂停都按欠费暂停发，欠费结清了的欠费暂停会按过时作废，R2d）
+	setLocal := func(id int64, st int16) {
+		f.exec(`UPDATE service_instances SET status = $2::smallint,
+		        billing_status = CASE WHEN $2::smallint = 2 THEN 'overdue' ELSE billing_status END WHERE id = $1`, id, st)
+	}
 	// manual 把任务直接推到「待人工」（省掉 1.5 小时的退避）
 	manual := func(id int64) {
 		f.exec(`UPDATE provision_tasks SET attempts = max_attempts, finished_at = NOW() WHERE id = $1`, id)
@@ -228,13 +232,16 @@ func TestRequeueSkipsTasksSentUpstream(t *testing.T) {
 		}
 		return o.TaskID
 	}
-	// sent：当场发到上游，上游报错，落成重试任务（记下 upstream_called）
+	// sent：当场发到上游，上游报错，记下 upstream_called、直接待人工（A2）
 	syncFakeFail.Store(true)
 	tSent := plan(sent)
 	syncFakeFail.Store(false)
-	// 之后接入点被停用：sent 的重试、unsent 的当场同步都是「开通渠道不可用」
+	if tk := f.task(tSent); tk.Attempts != tk.MaxAttempts || anyToMap(tk.Result)["upstream_called"] != true {
+		t.Fatalf("前置条件：当场发到上游失败的变配应直接待人工，得到 %d/%d %v", tk.Attempts, tk.MaxAttempts, tk.Result)
+	}
+	// 之后接入点被停用，管理员手动重试 sent（upstream_called 留着）、unsent 当场同步：都是「开通渠道不可用」
 	f.exec(`UPDATE provisioner_endpoints SET enabled = false, updated_at = NOW() WHERE id = $1`, ep)
-	f.exec(`UPDATE provision_tasks SET next_run_at = NOW() WHERE id = $1`, tSent)
+	f.exec(`UPDATE provision_tasks SET attempts = 0, finished_at = NULL, next_run_at = NOW() WHERE id = $1`, tSent)
 	f.runTaskNow(tSent)
 	tUnsent := plan(unsent)
 	for _, id := range []int64{tSent, tUnsent} { // 重试用尽转待人工（省掉 1.5 小时的退避）
@@ -272,7 +279,7 @@ func TestRequeueLeavesExecutionToRunner(t *testing.T) {
 	f.exec(`UPDATE provisioner_endpoints SET enabled = false, updated_at = NOW() WHERE id = $1`, ep)
 	var ids []int64
 	for _, si := range sis { // 欠费暂停：渠道用不了，落成任务，重试用尽转待人工
-		f.exec(`UPDATE service_instances SET status = $2 WHERE id = $1`, si.Id, repo.ServiceInstanceStatusSuspended)
+		f.exec(`UPDATE service_instances SET status = $2, billing_status = 'overdue' WHERE id = $1`, si.Id, repo.ServiceInstanceStatusSuspended)
 		o := SyncRemote(ctx, loadInstanceAnyState(ctx, si.Id), SyncRequest{Verb: VerbSuspend, Trigger: TriggerOverdue})
 		if o.TaskID == 0 {
 			t.Fatalf("暂停应落任务: %+v", o)

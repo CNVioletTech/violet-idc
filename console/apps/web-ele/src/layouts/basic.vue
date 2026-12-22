@@ -32,7 +32,7 @@ import GlobalSearch from './widgets/global-search.vue';
 import ProductSwitcher from './widgets/product-switcher.vue';
 
 /**
- * 控制台外壳：顶栏 + 双列侧栏。对应原型 reports/console-2026-11.prototype.html。
+ * 控制台外壳：顶栏 + 双列侧栏。对应 2026-11 的控制台原型。
  * 顶栏左边：站点名、当前所在的产品线、全局搜索（实例、订单、工单……，见 widgets/global-search.vue）；
  * 右边：费用 / 工单快捷入口、购物车（带件数）、用户名和头像菜单。
  * 九宫格（全部产品与服务）从窄侧栏底下的「全部」和搜索下拉里进。

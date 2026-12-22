@@ -41,11 +41,25 @@ import (
 
 const (
 	taskDefaultMaxAttempts = 5
-	taskExecTimeout        = 10 * time.Minute
 	taskPollInterval       = 30 * time.Second
 	taskPollTimeout        = 30 * time.Minute
 	taskClaimBatch         = 20
 )
+
+// taskExecTimeout 一条任务调上游的时间上限（executeTask）。变量只为测试能改短。
+var taskExecTimeout = 10 * time.Minute
+
+// taskWritebackTimeout 调完上游以后写库（写主机行、激活实例、记任务结果）的时间上限（E7）。
+// 执行上限 10 分钟 + 这 30 秒，仍在执行器回收「执行中」的阈值（执行上限 + 2 分钟）之内。
+var taskWritebackTimeout = 30 * time.Second
+
+// writebackCtx 调完上游以后写库用的 ctx（E7）：和执行上限脱钩，另给 taskWritebackTimeout。
+// 以前写库也用调上游的那个 ctx：上游正好在执行上限边上回来，写主机行、激活实例、记任务结果全都因为 ctx 已过期
+// 写不进去，任务停在「执行中」，12 分钟后被当成进程死了放回队列再做一遍——通用上游的开通是「下单 + 付款」，
+// 再做一遍就在上游多开一台；上游一直慢的话每 12 分钟重来一次，失败次数不加、也不告警。
+func writebackCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), taskWritebackTimeout)
+}
 
 // taskBackoff 第 n 次失败后的等待。
 func taskBackoff(attempt int) time.Duration {
@@ -207,6 +221,7 @@ func claimTask(ctx context.Context, id int64) *entity.ProvisionTask {
 	tasks, err := claimTx(ctx, `
 		UPDATE provision_tasks
 		   SET status = 'running', locked_by = $2, locked_at = NOW(),
+		       result = COALESCE(result, '{}'::jsonb) || jsonb_build_object('claim_token', md5($2::varchar)),
 		       started_at = COALESCE(started_at, NOW()), updated_at = NOW()
 		 WHERE id = $1
 		   AND status IN ('queued', 'failed', 'polling')
@@ -243,6 +258,7 @@ func RunProvisionTasks(ctx context.Context) int {
 		     FOR UPDATE SKIP LOCKED)
 		UPDATE provision_tasks t
 		   SET status = 'running', locked_by = $1, locked_at = NOW(),
+		       result = COALESCE(t.result, '{}'::jsonb) || jsonb_build_object('claim_token', md5($1::varchar)),
 		       started_at = COALESCE(t.started_at, NOW()), updated_at = NOW()
 		  FROM due WHERE t.id = due.id
 		RETURNING t.*`, newClaimToken())
@@ -250,13 +266,8 @@ func RunProvisionTasks(ctx context.Context) int {
 		hlog.CtxErrorf(ctx, "task runner: claim batch: %v", err)
 		return 0
 	}
-	// 顺带回收：running 超过执行上限仍未结束的（进程中途死了），放回队列
-	if _, err := globals.DB.Pool.Exec(ctx, `
-		UPDATE provision_tasks SET status = 'queued', locked_by = '', updated_at = NOW()
-		 WHERE status = 'running' AND locked_at < NOW() - make_interval(mins => $1)`,
-		int(taskExecTimeout.Minutes())+2); err != nil {
-		hlog.CtxWarnf(ctx, "task runner: requeue stale running: %v", err)
-	}
+	// 顺带回收：running 超过执行上限仍未结束的（进程中途死了、写回失败），放回队列
+	reclaimStaleRunning(ctx)
 	for i := range tasks {
 		executeTask(ctx, &tasks[i])
 	}
@@ -282,37 +293,53 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		return
 	}
 
-	var (
-		result map[string]any
-		err    error
-		poll   bool
-	)
-	switch t.Verb {
-	case entity.TaskVerbProvision:
-		result, poll, err = runProvisionTask(ctx, si, t)
-	case entity.TaskVerbSync:
-		err = SyncHost(ctx, si)
-	case entity.TaskVerbChangePlan:
-		// 规则 3 的另一半：同一台机器有更新、没作废的变配，就作废自己——新的那条已经带着这次的规格
-		// （排队时合并过）。否则旧变配在新变配之后才执行（例如它当时正在跑、后来失败重试），
-		// 会把上游改回旧规格（复查 S1）。
+	// 规则 3 的另一半：同一台机器有更新、没作废的变配，就作废自己——新的那条已经带着这次的规格
+	// （排队时合并过）。否则旧变配在新变配之后才执行（例如它当时正在跑、后来失败重试），
+	// 会把上游改回旧规格（复查 S1）。
+	if t.Verb == entity.TaskVerbChangePlan {
 		if newer := supersededChangePlan(ctx, t); newer > 0 {
 			finishTask(ctx, t, entity.TaskStatusCancelled, map[string]any{"superseded_by": newer},
 				fmt.Sprintf("被之后的变配任务 #%d 取代（它已带上这次的规格）", newer))
 			return
 		}
+	}
+
+	var (
+		result map[string]any
+		err    error
+		poll   bool
+		safe   bool // 渠道声明了这次的开通 / 变配能安全重试（R2h）
+	)
+	if t.Verb == entity.TaskVerbProvision || t.Verb == entity.TaskVerbChangePlan {
+		safe = retrySafeFor(ctx, si, t.Verb)
+		// 升级前失败过的不幂等任务（R2e）：老版本不记有没有发到上游，不能安全重试的渠道不再自动重做，直接转待人工
+		if !safe && legacyUntrackedAttempt(t) {
+			err = fmt.Errorf("%w：%s（上一次失败：%s）", plugin.ErrNeedsManual, legacyUntrackedManualNote, t.LastError)
+		} else if !markExecStarted(ctx, t, safe) {
+			return
+		}
+	}
+	switch {
+	case err != nil:
+		// 上面已经决定不执行（R2e）
+	case t.Verb == entity.TaskVerbProvision:
+		result, poll, err = runProvisionTask(ctx, si, t, safe)
+	case t.Verb == entity.TaskVerbSync:
+		err = SyncHost(ctx, si)
+	case t.Verb == entity.TaskVerbChangePlan:
 		specs, _ := anyToMap(t.Request)["specs"].(map[string]any)
 		err = DispatchProvisioner(ctx, si, VerbChangePlan, "", specs)
-	case entity.TaskVerbSuspend, entity.TaskVerbUnsuspend:
-		// 规则 1：本地已经不想要这个动作了（暂停排着队时客户付清了 / 解除暂停排着队时又被停了）就作废
-		if why := staleIntent(si, t.Verb); why != "" {
+	case t.Verb == entity.TaskVerbSuspend, t.Verb == entity.TaskVerbUnsuspend:
+		// 规则 1：本地已经不想要这个动作了（暂停排着队时客户付清了 / 解除暂停排着队时又被停了 /
+		// 欠费暂停排着队时欠费已经结清了）就作废
+		if why := staleIntent(si, t.Verb, requestString(t, "trigger")); why != "" {
 			finishTask(ctx, t, entity.TaskStatusCancelled, nil, why)
 			return
 		}
-		err = DispatchProvisioner(ctx, si, t.Verb, requestString(t, "reason"), nil)
-	case entity.TaskVerbTerminate:
-		err = DispatchProvisioner(ctx, si, VerbTerminate, requestString(t, "reason"), nil)
-	case entity.TaskVerbRenew:
+		err = DispatchProvisioner(ctx, si, t.Verb, upstreamReasonOf(t), nil)
+	case t.Verb == entity.TaskVerbTerminate:
+		err = DispatchProvisioner(ctx, si, VerbTerminate, upstreamReasonOf(t), nil)
+	case t.Verb == entity.TaskVerbRenew:
 		periods := int(anyToInt64(anyToMap(t.Request)["periods"]))
 		if periods <= 0 {
 			periods = 1
@@ -326,10 +353,28 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	default:
 		err = fmt.Errorf("unknown verb %q", t.Verb)
 	}
-	// 生命周期任务记下「真发到过上游」：暂停 / 解除暂停的抵消规则要用（只写 true，不会被后面的失败盖掉）
-	if lifecycleVerb(t.Verb) && err != nil && !notSentUpstream(err) {
-		result = map[string]any{"upstream_called": true}
+	// 记下「真发到过上游」（只写 true，不会被后面的失败盖掉）：暂停 / 解除暂停的抵消规则、渠道恢复后的自动重排要用。
+	// 开通也记（E2）：通用上游的开通是「下单 + 付款」，上游报错或超时时其实可能已经开出来了，不能再被自动重排下第二单。
+	// 开通失败时 result 是 nil（成功才有），这里直接给一份。
+	// 这条任务从第 1 次执行起就由记 upstream_called 的版本经手（B1）：自动重排据此区分「确实没发到过上游」和
+	// 「升级前失败过、发没发过不知道」。只在第 1 次失败时记——升级前失败过的老任务之后再失败也不会补上。
+	if err != nil && t.Attempts == 0 {
+		result = map[string]any{"upstream_tracked": true}
 	}
+	if (lifecycleVerb(t.Verb) || t.Verb == entity.TaskVerbProvision) && err != nil && !notSentUpstream(err) {
+		if result == nil {
+			result = map[string]any{}
+		}
+		result["upstream_called"] = true
+		// 插件留下了能查回这一单的凭据（上游订单号……）：记进任务，重试时只查回、不重新下单（A2）
+		var refErr *plugin.ProvisionRefError
+		if errors.As(err, &refErr) && len(refErr.Ref) > 0 {
+			result["provision_ref"] = refErr.Ref
+		}
+	}
+	// 上游那一步已经做完（成功、失败或到点），下面全是写库：用不跟执行上限一起到点的 ctx（E7）
+	wctx, wcancel := writebackCtx(ctx)
+	defer wcancel()
 
 	// 轮询超时按一次失败计：走下面的失败分支（次数 +1、照常退避、用尽转待人工且只告警一次）。
 	// 以前这里 finishTask(failed) 不加次数、next_run_at 仍是 30 秒后，执行器每轮都重新认领、
@@ -342,18 +387,18 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	switch {
 	case err == nil && poll:
 		// 渠道异步执行中：不计失败次数，固定间隔再来
-		if tag, e := globals.DB.Pool.Exec(ctx, `
+		if tag, e := globals.DB.Pool.Exec(wctx, `
 			UPDATE provision_tasks SET status = 'polling', next_run_at = NOW() + make_interval(secs => $2),
 			       result = COALESCE(result,'{}'::jsonb) || $3::jsonb, locked_by = '', updated_at = NOW()
 			 WHERE id = $1 AND status = 'running' AND locked_by = $4`, t.Id, int(taskPollInterval.Seconds()), jsonOrEmpty(result), t.LockedBy); e != nil {
-			hlog.CtxWarnf(ctx, "task %d: mark polling: %v", t.Id, e)
+			hlog.CtxWarnf(wctx, "task %d: mark polling: %v", t.Id, e)
 		} else if tag.RowsAffected() != 1 {
-			hlog.CtxWarnf(ctx, "task %d: mark polling: 认领已失效，结果没写回", t.Id)
+			hlog.CtxWarnf(wctx, "task %d: mark polling: 认领已失效，结果没写回", t.Id)
 		}
 	case err == nil:
-		finishTask(ctx, t, entity.TaskStatusSucceeded, result, "")
+		finishTask(wctx, t, entity.TaskStatusSucceeded, result, "")
 		if t.Verb == entity.TaskVerbTerminate {
-			TerminateResolved(ctx, si.Id)
+			TerminateResolved(wctx, si.Id)
 		}
 	default:
 		attempts := t.Attempts + 1
@@ -361,42 +406,144 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		if errors.Is(err, plugin.ErrNeedsManual) && attempts < t.MaxAttempts {
 			attempts = t.MaxAttempts
 		}
+		// 不幂等的动作发到过上游（A2）：还没进入轮询的开通（通用上游是「下单 + 付款」）、变配（转售渠道是「下升配单 +
+		// 付款」）这一次已经发出去了、没拿到结果，上游可能已经办成了。以前照常按 1/5/15/60 分钟退避重试，重试又下一单、
+		// 再付一次款。现在不再自动重做，直接转待人工并告警；插件留下了查回凭据的开通（provision_ref）除外——重试只查回。
+		// 已经有更新的变配排着的也除外：新的那条带着这次的规格、按上游当时的配置去改，这次办没办成都不影响结果，
+		// 这条下次执行时按「被取代」作废（见上面 supersededChangePlan）。
+		// 渠道声明了能安全重试的也除外（R2h）：重做能认出上一次已经建的 / 只是再设一遍同样的规格，照常退避重试。
+		sentNonIdempotent := result["upstream_called"] == true && nonIdempotentAttempt(t) && result["provision_ref"] == nil && !safe
+		if sentNonIdempotent && t.Verb == entity.TaskVerbChangePlan && supersededChangePlan(wctx, t) > 0 {
+			sentNonIdempotent = false
+		}
+		if sentNonIdempotent && attempts < t.MaxAttempts {
+			attempts = t.MaxAttempts
+			err = fmt.Errorf("%s: %w", sentUpstreamManualNote, err)
+		}
 		final := attempts >= t.MaxAttempts
 		next := time.Now().Add(taskBackoff(attempts))
 		// result 只合并不覆盖：轮询超时时要留下本轮的查询时间，phase / external_id 保持原样
-		if tag, e := globals.DB.Pool.Exec(ctx, `
+		if tag, e := globals.DB.Pool.Exec(wctx, `
 			UPDATE provision_tasks
 			   SET status = 'failed', attempts = $2, last_error = $3, next_run_at = $4,
 			       finished_at = CASE WHEN $5 THEN NOW() ELSE NULL END,
 			       result = COALESCE(result,'{}'::jsonb) || $6::jsonb, locked_by = '', updated_at = NOW()
 			 WHERE id = $1 AND status = 'running' AND locked_by = $7`, t.Id, attempts, truncateErr(err.Error()), next, final, jsonOrEmpty(result), t.LockedBy); e != nil {
-			hlog.CtxWarnf(ctx, "task %d: mark failed: %v", t.Id, e)
+			hlog.CtxWarnf(wctx, "task %d: mark failed: %v", t.Id, e)
 		} else if tag.RowsAffected() != 1 {
 			// 认领已失效（被回收后由别的执行者接手）：结果以接手的那次为准，这里不再记次数、不告警
-			hlog.CtxWarnf(ctx, "task %d (%s si=%d): 认领已失效，这次的失败没写回: %v", t.Id, t.Verb, si.Id, err)
+			hlog.CtxWarnf(wctx, "task %d (%s si=%d): 认领已失效，这次的失败没写回: %v", t.Id, t.Verb, si.Id, err)
 			return
 		}
-		hlog.CtxErrorf(ctx, "task %d (%s si=%d) attempt %d/%d failed: %v", t.Id, t.Verb, si.Id, attempts, t.MaxAttempts, err)
+		hlog.CtxErrorf(wctx, "task %d (%s si=%d) attempt %d/%d failed: %v", t.Id, t.Verb, si.Id, attempts, t.MaxAttempts, err)
 		switch t.Verb {
 		case entity.TaskVerbProvision:
-			setHostProvision(ctx, si.Id, entity.ProvisionStatusFailed, err.Error())
+			setHostProvision(wctx, si.Id, entity.ProvisionStatusFailed, err.Error())
 			if final {
-				onProvisionFinalFailure(ctx, si, t, err.Error())
+				onProvisionFinalFailure(wctx, si, t, err.Error())
 			}
 		default:
 			if t.Verb == entity.TaskVerbTerminate {
-				markTerminateFailed(ctx, si.Id, err)
+				markTerminateFailed(wctx, si.Id, err)
 			}
 			// 五个生命周期动作重试用尽都要有人知道（以前只有续费同步、变配会报）
 			if final && lifecycleVerb(t.Verb) {
-				alertFinalFailure(ctx, si, t, err)
+				alertFinalFailure(wctx, si, t, err)
 			} else if attempts == 1 && lifecycleVerb(t.Verb) {
 				// 排队异步做的任务（结清后解除暂停、后台改配置……）第一次失败：与当场失败同一口径，
 				// 解除暂停、变配、续费同步马上告警。当场失败落的任务从第 1 次开始，走不到这里，不会重复报。
-				alertInlineFailure(ctx, si, syncRequestOf(t), t.Id, err)
+				alertInlineFailure(wctx, si, syncRequestOf(t), t.Id, err)
 			}
 		}
 	}
+}
+
+// sentUpstreamManualNote 不幂等的动作发到过上游、没拿到结果，转待人工时写进 last_error / 告警的说明（A2）。
+const sentUpstreamManualNote = "已发到上游但没拿到结果，上游可能已经办成，不自动重试，请到上游核对后再手动重试或关闭"
+
+// errReclaimedInFlight 回收「执行中」的不幂等任务时写进 last_error / 告警的原因（A2）。
+const errReclaimedInFlight = "执行中断（服务重启或结果没保存），可能已发到上游，上游可能已经办成，不自动重试，请到上游核对后再手动重试或关闭"
+
+// reclaimStaleRunning 回收执行超时的「执行中」任务（进程中途死了、写回失败）。
+//
+// 大多数放回队列重做；不幂等、而且可能执行到一半的开通 / 变配，可能已经在上游下了单、付了款——以前也放回队列，
+// 重做又下一单（复核 A2、边角 #6）。现在直接转待人工（记 upstream_called、次数拉满）并告警。「可能执行到一半」：
+//   - 这次认领开始执行过（result.exec_token 是这次的令牌，见 markExecStarted）；
+//   - 或者不是新版本执行器认领的（result.claim_token 不是这次的令牌，R2f / R2g）：升级那一刻老进程正在执行的任务
+//     （老版本不记 exec_token，执行没执行不知道），当场同步的占位任务（落占位以后马上就去上游）。
+//
+// 新版本执行器整批认领、还没轮到执行的照旧放回队列。留下了查回凭据的开通（provision_ref）照旧放回队列：重做只查回。
+// 这次是按「渠道能安全重试」执行的（result.retry_safe，R2h）也放回队列；老进程认领的没记过这个，一律按不能处理。
+func reclaimStaleRunning(ctx context.Context) {
+	rows, err := globals.DB.Pool.Query(ctx, `
+		UPDATE provision_tasks SET
+		       status = CASE WHEN `+inFlightNonIdempotentSQL+` THEN 'failed' ELSE 'queued' END,
+		       attempts = CASE WHEN `+inFlightNonIdempotentSQL+` THEN GREATEST(attempts + 1, max_attempts) ELSE attempts END,
+		       last_error = CASE WHEN `+inFlightNonIdempotentSQL+` THEN $2 ELSE last_error END,
+		       finished_at = CASE WHEN `+inFlightNonIdempotentSQL+` THEN NOW() ELSE finished_at END,
+		       result = CASE WHEN `+inFlightNonIdempotentSQL+`
+		                     THEN COALESCE(result, '{}'::jsonb) || '{"upstream_called": true}'::jsonb ELSE result END,
+		       locked_by = '', updated_at = NOW()
+		 WHERE status = 'running' AND locked_at < NOW() - make_interval(mins => $1)
+		RETURNING id, service_instance_id, verb, order_id, status = 'failed'`,
+		int(taskExecTimeout.Minutes())+2, errReclaimedInFlight)
+	if err != nil {
+		hlog.CtxWarnf(ctx, "task runner: requeue stale running: %v", err)
+		return
+	}
+	var manual []entity.ProvisionTask
+	for rows.Next() {
+		var (
+			t      entity.ProvisionTask
+			failed bool
+		)
+		if err := rows.Scan(&t.Id, &t.ServiceInstanceId, &t.Verb, &t.OrderId, &failed); err == nil && failed {
+			manual = append(manual, t)
+		}
+	}
+	rows.Close()
+	for i := range manual {
+		t := &manual[i]
+		si := loadInstanceAnyState(ctx, t.ServiceInstanceId)
+		if si == nil {
+			continue
+		}
+		hlog.CtxErrorf(ctx, "task %d (%s si=%d): %s", t.Id, t.Verb, si.Id, errReclaimedInFlight)
+		if t.Verb == entity.TaskVerbProvision {
+			setHostProvision(ctx, si.Id, entity.ProvisionStatusFailed, errReclaimedInFlight)
+			onProvisionFinalFailure(ctx, si, t, errReclaimedInFlight)
+		} else {
+			alertFinalFailure(ctx, si, t, errors.New(errReclaimedInFlight))
+		}
+	}
+}
+
+// inFlightNonIdempotentSQL 回收时用：这条「执行中」的任务是不幂等的开通 / 变配，渠道没声明能安全重试，
+// 而且这次认领可能已经开始执行（见 reclaimStaleRunning）。
+const inFlightNonIdempotentSQL = `(locked_by <> ''
+	  AND (COALESCE(result->>'exec_token', '') = md5(locked_by) OR COALESCE(result->>'claim_token', '') <> md5(locked_by))
+	  AND COALESCE(result->>'retry_safe', '') <> 'true'
+	  AND ` + nonIdempotentTaskSQL + `)`
+
+// nonIdempotentTaskSQL 这条任务下一次执行在上游是不是不幂等的（A2 / B1 / C7，和 nonIdempotentAttempt 同一口径）：
+// 变配；开通——轮询中、而且有机器号的只查进度，留下了查回凭据的只查回，其余都是重新下单。
+// 不带表别名，调用处按需要套（requeue 那边是 t.）。
+const nonIdempotentTaskSQL = `(verb = 'changeplan' OR (verb = 'provision' AND result->'provision_ref' IS NULL
+	  AND NOT (COALESCE(result->>'phase', '') = 'polling' AND COALESCE(result->>'external_id', '') <> '')))`
+
+// nonIdempotentAttempt 这条任务这一次做的动作在上游是不是不幂等的（A2、E1 同一分类）：还没进入轮询的开通、变配。
+// 轮询中的开通只查进度；暂停、解除暂停、退订在上游只是置状态 / 释放；续费同步重试前先读上游到期日、只补差，都算幂等。
+// 轮询中但没有机器号的开通不算轮询（C7）：runProvisionTask 不会去查进度，以前会重新下单，现在转待人工。
+func nonIdempotentAttempt(t *entity.ProvisionTask) bool {
+	switch t.Verb {
+	case entity.TaskVerbChangePlan:
+		return true
+	case entity.TaskVerbProvision:
+		prev := anyToMap(t.Result)
+		ext, _ := prev["external_id"].(string)
+		return prev["phase"] != "polling" || ext == ""
+	}
+	return false
 }
 
 // resetPollingWindowSQL 手动重试时用的 result 表达式：还在轮询阶段的任务重新给一个 30 分钟的轮询窗口
@@ -465,6 +612,8 @@ func finishTask(ctx context.Context, t *entity.ProvisionTask, status string, res
 // 又被别的一轮认领执行；这时库里的 locked_by 已不是这次认领的令牌，续不上就不执行——
 // 以前照样执行，续费同步两边并发、上游被续两期，开通在通用上游开出第二台。
 // 续上以后回收阈值从开始执行算起，「执行上限 10 分钟 < 回收阈值 12 分钟」才成立。
+//
+// 开通 / 变配真要发到上游之前另记 exec_token（markExecStarted）。
 func renewTaskLease(ctx context.Context, t *entity.ProvisionTask) bool {
 	tag, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE provision_tasks SET locked_at = NOW(), updated_at = NOW()
@@ -511,15 +660,22 @@ func loadInstanceAnyState(ctx context.Context, id int64) *entity.ServiceInstance
 
 // runProvisionTask 执行开通：调渠道 → 写主机行 → 激活实例。
 // 返回 poll=true 表示渠道异步执行中，任务应进入 polling。
-func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity.ProvisionTask) (map[string]any, bool, error) {
+// safe：渠道声明了开通能安全重试（R2h），见 retrySafeFor。
+func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity.ProvisionTask, safe bool) (map[string]any, bool, error) {
 	// polling 阶段：上一轮已把渠道资源建出来（result.phase=polling），这轮只查进度
 	if prev := anyToMap(t.Result); prev["phase"] == "polling" {
 		if ext, _ := prev["external_id"].(string); ext != "" {
 			return pollProvision(ctx, si, t, ext)
 		}
+		// 上一次上游回了「开通中」却没给机器号（C7）：上游那边多半已经在开了，查不了进度，也不能重新下单。
+		// 渠道声明了开通能安全重试的（按实例编号认得出上一次建的）照常再调一次开通，拿回机器号（R2h）
+		if anyToMap(prev["provision_ref"]) == nil && !safe {
+			return nil, false, fmt.Errorf("%w：上一次开通时，上游返回「开通中」却没有机器号，查不了进度，请到上游核对", plugin.ErrNeedsManual)
+		}
 	}
 	setHostProvision(ctx, si.Id, entity.ProvisionStatusProvisioning, "")
-	res, ptype, endpointID, skipped, err := provisionRemote(ctx, si, t.OrderId)
+	// 上一次开通已经在上游下了单、留下了凭据（result.provision_ref，A2）：只按凭据查回，不重新下单
+	res, ptype, endpointID, skipped, err := provisionRemote(ctx, si, t.OrderId, anyToMap(anyToMap(t.Result)["provision_ref"]))
 	if err != nil {
 		return nil, false, err
 	}
@@ -533,27 +689,31 @@ func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity
 		setHostProvision(ctx, si.Id, entity.ProvisionStatusNone, "无开通渠道，等待手工激活")
 		return map[string]any{"skipped": true}, false, nil
 	}
+	// 已经在上游开出来了，下面是收尾：写库用不跟执行上限一起到点的 ctx（E7）。上游可能正好在执行上限边上才回，
+	// 这时还用原来的 ctx，主机行、激活全都写不进去，任务停在「执行中」被回收、再去上游开一台。
+	wctx, wcancel := writebackCtx(ctx)
+	defer wcancel()
 	result := map[string]any{
 		"external_id": res.ExternalID,
 		"status":      res.Status,
-		"access":      protectAccessInfo(ctx, plugin.NormalizeAccess(res.AccessInfo)),
+		"access":      protectAccessInfo(wctx, plugin.NormalizeAccess(res.AccessInfo)),
 	}
-	RecordUpstreamExpiry(ctx, si.Id, res.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
-	pp, _ := globals.ProvisionerPluginForExisting(ctx, ptype, endpointID) // 已经发到上游了，后面是收尾
+	RecordUpstreamExpiry(wctx, si.Id, res.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
+	pp, _ := globals.ProvisionerPluginForExisting(wctx, ptype, endpointID) // 已经发到上游了，后面是收尾
 	_, canPoll := pp.(plugin.ProvisionPoller)
 	if res.Status == "provisioning" && canPoll {
-		writeHostFromProvision(ctx, si, ptype, endpointID, res, entity.ProvisionStatusProvisioning)
+		writeHostFromProvision(wctx, si, ptype, endpointID, res, entity.ProvisionStatusProvisioning)
 		result["phase"] = "polling"
 		result["polling_since"] = time.Now().Format(time.RFC3339Nano)
 		return result, true, nil
 	}
-	writeHostFromProvision(ctx, si, ptype, endpointID, res, entity.ProvisionStatusActive)
-	activateInstance(ctx, si, t.OrderId, "purchase")
-	// 尽力补一次主机信息（PVE 开通时没有 IP）
+	writeHostFromProvision(wctx, si, ptype, endpointID, res, entity.ProvisionStatusActive)
+	activateInstance(wctx, si, t.OrderId, "purchase")
+	// 尽力补一次主机信息（PVE 开通时没有 IP）：这是再调一次上游，用原来的 ctx（已经到点就不补了）
 	if d, ok := pp.(plugin.InstanceDescriber); ok {
 		if info, e := d.Describe(ctx, plugin.ResourceRef{InstanceID: si.Id, InstanceNo: InstanceNoOf(si), ExternalID: res.ExternalID}); e == nil && info != nil {
-			applyInfoToHost(ctx, si.Id, info)
-			RecordUpstreamExpiry(ctx, si.Id, info.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
+			applyInfoToHost(wctx, si.Id, info)
+			RecordUpstreamExpiry(wctx, si.Id, info.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
 		}
 	}
 	return result, false, nil
@@ -586,12 +746,15 @@ func pollProvision(ctx context.Context, si *entity.ServiceInstance, t *entity.Pr
 	if !done {
 		return map[string]any{"phase": "polling", "polled_at": time.Now().Format(time.RFC3339)}, true, nil
 	}
-	setHostProvision(ctx, si.Id, entity.ProvisionStatusActive, "")
+	// 上游开好了，下面是收尾写库：用不跟执行上限一起到点的 ctx（E7）
+	wctx, wcancel := writebackCtx(ctx)
+	defer wcancel()
+	setHostProvision(wctx, si.Id, entity.ProvisionStatusActive, "")
 	if info != nil {
-		applyInfoToHost(ctx, si.Id, info)
-		RecordUpstreamExpiry(ctx, si.Id, info.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
+		applyInfoToHost(wctx, si.Id, info)
+		RecordUpstreamExpiry(wctx, si.Id, info.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
 	}
-	activateInstance(ctx, si, t.OrderId, "purchase")
+	activateInstance(wctx, si, t.OrderId, "purchase")
 	return map[string]any{"phase": "done", "ready": true}, false, nil
 }
 

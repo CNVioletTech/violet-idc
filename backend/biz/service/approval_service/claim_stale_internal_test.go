@@ -28,8 +28,11 @@ func TestStaleFinishLeavesOthersAlone(t *testing.T) {
 		return nil
 	})
 	done := make(chan *Fail, 1)
+	// asSuper 里库中没有超管角色时会 t.Skipf：只能在测试主 goroutine 里调，别的 goroutine 里 Skip 只退出那个 goroutine，
+	// done 永远等不到，整包卡到超时（第四轮复核顺带发现）。先在这里取好再交给 goroutine。
+	c911 := asSuper(t, 911)
 	go func() {
-		_, f := Approve(context.Background(), asSuper(t, 911), d.k.Type, d.id, ActionInput{})
+		_, f := Approve(context.Background(), c911, d.k.Type, d.id, ActionInput{})
 		done <- f
 	}()
 	for i := 0; i < 100 && d.progress(t) != "pending:true:911"; i++ {
@@ -78,8 +81,9 @@ func TestStaleFinishKeepsOthersClaim(t *testing.T) {
 		INSERT INTO approval_progress (biz_type, biz_id, steps, allow_same_approver, current_step, status, started_at, created_at, updated_at)
 		VALUES ($1, $2, '[{"name":"审核","role_ids":[]}]'::jsonb, true, 1, 'pending', NOW(), NOW(), NOW())`, d.k.Type, d.id)
 	first, second := make(chan *Fail, 1), make(chan *Fail, 1)
+	c921, c922 := asSuper(t, 921), asSuper(t, 922) // 在主 goroutine 里取（见上一条用例的说明）
 	go func() {
-		_, f := Approve(context.Background(), asSuper(t, 921), d.k.Type, d.id, ActionInput{})
+		_, f := Approve(context.Background(), c921, d.k.Type, d.id, ActionInput{})
 		first <- f
 	}()
 	for i := 0; i < 100 && d.progress(t) != "pending:true:921"; i++ {
@@ -88,7 +92,7 @@ func TestStaleFinishKeepsOthersClaim(t *testing.T) {
 	_, _ = globals.DB.Pool.Exec(context.Background(), `
 		UPDATE approval_progress SET executing_since = executing_since - interval '11 minutes' WHERE biz_type = $1 AND biz_id = $2`, d.k.Type, d.id)
 	go func() {
-		_, f := Approve(context.Background(), asSuper(t, 922), d.k.Type, d.id, ActionInput{})
+		_, f := Approve(context.Background(), c922, d.k.Type, d.id, ActionInput{})
 		second <- f
 	}()
 	for i := 0; i < 100 && d.progress(t) != "pending:true:922"; i++ {

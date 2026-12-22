@@ -11,7 +11,7 @@ import { linkParts, parseReleaseNotes, skippedVersions } from './release-notes';
  *  - 块标题固定四种：【新增功能】【问题修复】【优化】【升级注意事项】，条目以「数字. 」开头；
  *  - 第一条「—— 以下是」分隔线之前是这一版的，之后是历史（每条分隔线起一段）；
  *  - 认不出来（老格式，比如 2.5.0.2 的【2.5.0.2 新增】）就整段原文，不能报错、不能空白。
- * 样例是 2.5.0.3 线上发布记录里的原文（reports/release-2.5.0.3/NOTES-2.5.0.3-*.v2.txt）。
+ * 样例是 2.5.0.3 线上发布记录里的原文，存在同目录 release-notes-samples/ 下。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sample = (name: string) =>
@@ -135,7 +135,7 @@ describe('更新说明按四块解析', () => {
   });
 
   it('顿号后面紧跟数字的条目（「3、2.6 新增…」「4、8 个菜单名…」）照样是一条；只有半角点后面紧跟数字的（2.5.0.3）不算', () => {
-    // 2.6.0.1 发版原稿（reports/release-2.6.0.1/NOTES-2.6.0.1-pro.head.txt）就是这样写的
+    // 2.6.0.1 发版原稿就是这样写的
     const draft = [
       '【新增功能】',
       '1、管理后台菜单改回左侧一列。',

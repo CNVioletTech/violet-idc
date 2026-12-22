@@ -395,6 +395,10 @@ func (p alipayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.Pay
 		return nil, fmt.Errorf("alipay trade query: %w", err)
 	}
 	if rsp.IsFailure() {
+		if rsp.SubCode == "ACQ.TRADE_NOT_EXIST" {
+			// 交易不存在：客户没打开过付款页 / 没扫过码，这笔一定没付（换渠道时可以放心关，2.6.3.1 A1）
+			return nil, fmt.Errorf("%w: alipay %s %s", plugin.ErrTradeNotExist, rsp.SubCode, rsp.SubMsg)
+		}
 		return nil, fmt.Errorf("alipay trade query failed: %s %s", rsp.SubCode, rsp.SubMsg)
 	}
 	return &plugin.PaymentQueryResult{

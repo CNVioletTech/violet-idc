@@ -29,20 +29,36 @@ import (
 //   - 否则 res 为渠道结果，ptype/endpointID 为实际使用的渠道与接入点（供落主机行）。
 //
 // 本函数**不**写库、不改实例状态——落主机行与激活由任务运行器（provision_task.go）负责。
-func provisionRemote(ctx context.Context, si *entity.ServiceInstance, orderID int64) (res *plugin.ProvisionResult, ptype string, endpointID int64, skipped bool, err error) {
+//
+// ref 非空（上一次开通已经发到上游、留下了凭据，见 plugin.ProvisionRefError，A2）：不再调 Provision 重新下单，
+// 只按凭据查回（plugin.ProvisionResumer）；渠道不支持查回的，返回包着 ErrNeedsManual 的错误转待人工。
+func provisionRemote(ctx context.Context, si *entity.ServiceInstance, orderID int64, ref map[string]any) (res *plugin.ProvisionResult, ptype string, endpointID int64, skipped bool, err error) {
 	ptype, _, endpointID = productProvisioner(ctx, si.ProductId)
 	if ptype == "" || ptype == "manual" {
 		return nil, ptype, endpointID, true, nil
 	}
 	pp, perr := globals.ProvisionerForEndpoint(ctx, ptype, endpointID)
 	if perr != nil {
-		// 配了渠道却用不了：按开通失败处理（任务退避重试，用尽转待人工），不激活实例
+		// 配了渠道却用不了：按开通失败处理（任务退避重试，用尽转待人工），不激活实例。
+		// 读接入点失败（库抖动）也包成 errChannelLookup，和 DispatchProvisioner 一样算「没发到上游」（E2：开通会记 upstream_called）
+		if !errors.Is(perr, globals.ErrProvisionerUnavailable) {
+			perr = fmt.Errorf("%w：%v", errChannelLookup, perr)
+		}
 		hlog.CtxWarnf(ctx, "provision: instance %d 的开通渠道不可用 (provisioner=%q endpoint=%d): %v", si.Id, ptype, endpointID, perr)
 		return nil, ptype, endpointID, false, perr
 	}
 	req := provisionRequestOf(ctx, si) // Extra 已含商品开通参数（provParams 同源）
 	req.OrderID = orderID
-	res, err = pp.Provision(ctx, req)
+	if len(ref) > 0 {
+		if rp, ok := pp.(plugin.ProvisionResumer); ok {
+			hlog.CtxInfof(ctx, "provision: instance %d 上一次开通已发到上游（%v），这次只按凭据查回，不重新下单", si.Id, ref)
+			res, err = rp.ResumeProvision(ctx, req, ref)
+		} else {
+			err = fmt.Errorf("%w：上一次开通已发到上游（%v），该上游不支持按凭据查询结果，不自动重试", plugin.ErrNeedsManual, ref)
+		}
+	} else {
+		res, err = pp.Provision(ctx, req)
+	}
 	if err != nil {
 		hlog.CtxErrorf(ctx, "provision: provisioner %q failed for instance %d: %v", ptype, si.Id, err)
 		return nil, ptype, endpointID, false, err
@@ -51,15 +67,18 @@ func provisionRemote(ctx context.Context, si *entity.ServiceInstance, orderID in
 		return nil, ptype, endpointID, false, fmt.Errorf("provisioner %q returned empty result", ptype)
 	}
 	res.AccessInfo = plugin.NormalizeAccess(res.AccessInfo)
+	// 上游已经开出来了：记机器号用不跟执行上限一起到点的 ctx（E7，见 writebackCtx）
+	wctx, wcancel := writebackCtx(ctx)
+	defer wcancel()
 	// 兼容：extra 里继续保留一份渠道三元组 + 加密后的 access（一个发布周期后移除），
 	// 让还没升级的读取路径（用户端详情的 revealedExtra）照常工作。
 	extraRaw, _ := sonic.Marshal(map[string]any{
 		"provisioner": ptype,
 		"endpoint_id": endpointID,
 		"external_id": res.ExternalID,
-		"access":      protectAccessInfo(ctx, res.AccessInfo),
+		"access":      protectAccessInfo(wctx, res.AccessInfo),
 	})
-	if _, e := globals.DB.Pool.Exec(ctx,
+	if _, e := globals.DB.Pool.Exec(wctx,
 		`UPDATE service_instances
 		    SET identifier = CASE WHEN COALESCE(identifier, '') LIKE 'INS%' THEN identifier ELSE $1 END,
 		        extra = COALESCE(extra, '{}'::jsonb) || $2::jsonb,
@@ -322,8 +341,11 @@ func noteRenewOutcome(ctx context.Context, siID int64, out *plugin.RenewOutcome)
 	if out == nil {
 		return
 	}
-	// 续费同步前读到的上游到期（续了的话是续之后的）记下来给后台「上游到期」列（2.6.0.0 #10）
-	recordRenewOutcomeExpiry(ctx, siID, out)
+	// 续费同步前读到的上游到期（续了的话是续之后的）记下来给后台「上游到期」列（2.6.0.0 #10）。
+	// 上游已经回来了，写库用不跟执行上限一起到点的 ctx（E7）
+	wctx, wcancel := writebackCtx(ctx)
+	defer wcancel()
+	recordRenewOutcomeExpiry(wctx, siID, out)
 	switch {
 	case out.NoExpiry:
 		hlog.CtxInfof(ctx, "renew sync: instance %d 的上游不按到期管，不用续", siID)

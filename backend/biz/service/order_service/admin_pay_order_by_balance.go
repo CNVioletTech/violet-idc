@@ -58,21 +58,32 @@ func (s *OrderService) AdminPayOrderByBalance(ctx context.Context, c *app.Reques
 		return nil, code.OrderAlreadyPaid
 	}
 
+	// 客户在别的渠道上还开着待支付单：扣款以后会把它关掉，先问它的网关（2.6.3.1 A1）。
+	// 已付就当场入账、不扣余额（回订单已支付）；查不清不扣，回 code.OrderPrevPaymentPending。
+	if rc, blocked := s.otherChannelBlocks(ctx, current.Id); blocked {
+		hlog.CtxWarnf(ctx, "AdminPayOrderByBalance: admin=%d order_no=%s 别的渠道的待支付单没问清 / 已付，不扣款 code=%d", adminID, current.OrderNo, rc)
+		return nil, rc
+	}
+
 	paymentNo := fmt.Sprintf("PAY%d", time.Now().UnixNano())
 	payRemark := "管理员余额扣款 " + label
 	if remark != "" {
 		payRemark += "：" + remark
 	}
-	if rc := s.payByBalance(ctx, balancePayment{
+	// 扣多少以锁内还差的为准：和上面读到的不一样（客户刚在别的页面冻了余额、订单被改价）就不扣，回「金额变了、请刷新」（第二轮复核 P1-3）
+	if rc, changed := s.payByBalance(ctx, balancePayment{
 		orderID: current.Id, tenantID: current.TenantId, amount: amountStr,
 		paymentNo: paymentNo, payMethod: "balance",
 		couponID: int64(current.CouponId), discount: string(current.DiscountAmount),
 		operatorID: adminID, remark: payRemark,
 	}); rc != code.OrderSuccess {
 		hlog.CtxWarnf(ctx, "AdminPayOrderByBalance: admin=%d order_no=%s code=%d", adminID, current.OrderNo, rc)
+		if changed {
+			return nil, respondAmountChanged(ctx, c)
+		}
 		return nil, rc
 	}
-	// 组合支付先抵扣后又由后台付清：给差额开的网关单还挂着，关掉，否则同一单收两次
+	// 组合支付先抵扣后又由后台付清：给差额开的网关单还挂着，关掉，否则同一单收两次（关之前上面已经问过网关）
 	s.closeOtherPendingPayments(ctx, current.Id, paymentNo)
 	s.afterOrderPaid(ctx, current, "balance")
 	appendAdminNotes(ctx, current.Id, note+" "+amountStr)

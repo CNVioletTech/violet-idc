@@ -2,7 +2,7 @@ import { call } from '#/api/admin-delivery';
 
 /**
  * 后台手工设置租户的实名状态（2.6.0.0 需求表 #12 第 1 条）。
- * 照 smart 仓库 reports/v2.6.0.0/v26-realname/接口约定.md 的 A、B 两节写，字段名与后端一致。
+ * 接口见后端 docs/realname-frontend-api.md 第 1、2 节，字段名与后端一致。
  *
  * 状态取值（tenants.real_name_status）：0 未实名 / 1 已实名 / 2 审核中 / 3 认证失败；手工只能设成 0 或 1。
  * 设置时后端在同一个事务里改状态、记一条变更记录、记一条操作日志（module=realname）；

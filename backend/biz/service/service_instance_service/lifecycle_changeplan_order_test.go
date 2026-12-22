@@ -77,8 +77,12 @@ func TestReviewChangePlanRunningOldRetriesAfterNewer(t *testing.T) {
 	if a.TaskID == 0 {
 		t.Fatalf("A 应落任务: %+v", a)
 	}
-	// A 的重试开始执行，上游很慢（阻塞在 ChangePlan 里）
-	f.exec(`UPDATE provision_tasks SET next_run_at = NOW() WHERE id = $1`, a.TaskID)
+	// 发到过上游的变配失败直接待人工（2.6.3.1 A2）。这里模拟管理员核对后手动重试（直接改库、不经 kickTask，
+	// 由测试控制执行时机）：A 的重试开始执行，上游很慢（阻塞在 ChangePlan 里）
+	if tk := f.task(a.TaskID); tk.Attempts != tk.MaxAttempts {
+		t.Fatalf("前置条件：A 当场发到上游失败应直接待人工，得到 %d/%d", tk.Attempts, tk.MaxAttempts)
+	}
+	f.exec(`UPDATE provision_tasks SET attempts = 0, finished_at = NULL, next_run_at = NOW() WHERE id = $1`, a.TaskID)
 	rvBlocking.Store(true)
 	done := make(chan struct{})
 	go func() { defer close(done); f.runTaskNow(a.TaskID) }()
