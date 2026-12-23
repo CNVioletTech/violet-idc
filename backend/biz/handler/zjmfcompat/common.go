@@ -294,7 +294,7 @@ func Auth() app.HandlerFunc {
 			c.Abort()
 			return
 		}
-		// 密钥可能已被吊销 / 代理商被停用：每次都核一遍
+		// 密钥可能已被吊销、代理商被停用、账号被禁用：每次都核一遍
 		if !keyStillValid(ctx, id.APIKeyID, id.TenantID) {
 			failStatus(c, 401, "api_key_revoked", nil)
 			c.Abort()
@@ -322,11 +322,31 @@ func keyStillValid(ctx context.Context, apiKeyID, tenantID int64) bool {
 		return false
 	}
 	var keyCode string
+	var ownerState int16
 	err := globals.DB.Pool.QueryRow(ctx, `
-		SELECT ak.key_id FROM api_keys ak
+		SELECT ak.key_id, u.status FROM api_keys ak
+		JOIN tenants t ON t.id = ak.tenant_id AND t.deleted_at IS NULL
+		JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL
 		JOIN resellers r ON r.tenant_id = ak.tenant_id AND r.status = 2
-		WHERE ak.id = $1 AND ak.tenant_id = $2 AND ak.status = 1`, apiKeyID, tenantID).Scan(&keyCode)
-	return err == nil && !middleware.ApiKeyRestricted(ctx, apiKeyID, keyCode)
+		WHERE ak.id = $1 AND ak.tenant_id = $2 AND ak.status = 1`, apiKeyID, tenantID).Scan(&keyCode, &ownerState)
+	if err != nil {
+		return false
+	}
+	if _, blocked := middleware.BlockedLoginStatus(ownerState); blocked {
+		return false
+	}
+	return !middleware.ApiKeyRestricted(ctx, apiKeyID, keyCode)
+}
+
+// refuseSpend 冻结 / 注销的租户不能产生新消费（续费、下单、付款），拦下时已经回好包。
+// 查询、暂停恢复、退订、放弃未付订单不调它：和网站一样，能读、能减少支出、不能多花钱。
+func refuseSpend(ctx context.Context, c *app.RequestContext) bool {
+	rc := middleware.TenantSpendBlock(ctx, c, ident(c).TenantID)
+	if rc == 0 {
+		return false
+	}
+	failCode(ctx, c, rc)
+	return true
 }
 
 // ---- 周期 ----
@@ -553,37 +573,6 @@ type cartItem struct {
 	Qty              int            `json:"qty"`
 	ConfigOptions    map[string]any `json:"config_options"`
 	SelfDefinedField map[string]any `json:"self_defined_field"`
-}
-
-func cartKey(apiKeyID int64) string { return "zjmf:cart:" + strconv.FormatInt(apiKeyID, 10) }
-
-func saveCart(ctx context.Context, apiKeyID int64, item *cartItem) error {
-	if globals.CacheClient == nil {
-		return errors.New("cache unavailable")
-	}
-	raw, _ := sonic.Marshal(item)
-	return globals.CacheClient.Set(ctx, cartKey(apiKeyID), string(raw), cartTTL)
-}
-
-func loadCart(ctx context.Context, apiKeyID int64) *cartItem {
-	if globals.CacheClient == nil {
-		return nil
-	}
-	raw, err := globals.CacheClient.Get(ctx, cartKey(apiKeyID))
-	if err != nil || raw == "" {
-		return nil
-	}
-	var item cartItem
-	if sonic.Unmarshal([]byte(raw), &item) != nil {
-		return nil
-	}
-	return &item
-}
-
-func clearCart(ctx context.Context, apiKeyID int64) {
-	if globals.CacheClient != nil {
-		_ = globals.CacheClient.Del(ctx, cartKey(apiKeyID))
-	}
 }
 
 // moduleName / moduleVer 回给下游的 reserver 模块名与版本。

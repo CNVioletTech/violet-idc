@@ -37,7 +37,7 @@ func (s *OrderService) AdminCancelOrder(ctx context.Context, c *app.RequestConte
 
 	// 与用户端同一入口：取消订单必须同事务关闭 pending 支付单，
 	// 否则订单取消后网关回调仍会把钱收进来（详见 cancelOrderWithPayments）。
-	if !cancelOrderWithPayments(ctx, current.Id) {
+	if !cancelOrderWithPayments(ctx, current.Id, true) {
 		return resp, code.OrderInvalidStatus
 	}
 

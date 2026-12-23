@@ -77,9 +77,10 @@ func ConfigureBillingEvents(runtime *Runtime) *BillingEvents {
 	}
 
 	// provision_task_requeue: 每 10 分钟看一遍「开通渠道不可用」而转待人工的任务，渠道恢复了就自动重排一次
-	// （7 天内、没被关闭的；续费同步除外，见 service_instance_service/provision_task_requeue.go）。
+	// （7 天内、没被关闭的；续费同步除外，见 service_instance_service/provision_task_requeue.go）；
+	// 再给转了待人工的「新购补足期数」「过户改归属」发运营提醒（upstream_notice.go）。
 	if err := runtime.CronScheduler.AddJob("provision_task_requeue", "30 */10 * * * *", func() {
-		if n := service_instance_service.RequeueRecoveredChannelTasks(context.Background()); n > 0 {
+		if n := service_instance_service.RequeueAndNoticeTasks(context.Background()); n > 0 {
 			hlog.Infof("provision_task_requeue: requeued %d tasks", n)
 		}
 	}); err != nil {

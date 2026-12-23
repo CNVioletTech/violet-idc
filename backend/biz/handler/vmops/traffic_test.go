@@ -2,7 +2,7 @@ package vmops
 
 // 2.6.1 #110 B5：GET /:id/traffic + /capabilities 的 traffic。
 //   - 现查型渠道（TrafficUsageSource，老财务）：source=upstream，已用 / 额度 / 剩余 / 百分比 + 按天；
-//   - 上报型渠道（TrafficReporter，魔方云）：有采样 → source=metrics（额度取 specs.traffic_quota_gb，没有按天）；
+//   - 上报型渠道（TrafficReporter）：有采样 → source=metrics（额度取 specs.traffic_quota_gb，没有按天）；
 //     没采样但配了额度 → source=quota_only，used_gb / remaining_gb / used_percent 为 null（字段照出）；
 //     两样都没有 → traffic=false、接口 68226；
 //   - 只报带宽的渠道（Proxmox / pvecloud）：traffic=false；
@@ -152,7 +152,7 @@ func TestTrafficEndpoint(t *testing.T) {
 		t.Fatalf("区间倒了应 10003: %v", m)
 	}
 
-	// 上报型（魔方云）：配了额度、没采样 → quota_only，已用等为 null
+	// 上报型：配了额度、没采样 → quota_only，已用等为 null
 	tid2, sid2 := pluginInstance(t, "futrafficrep", `{"traffic_quota_gb": "500"}`)
 	if caps(tid2, sid2)["traffic"] != true {
 		t.Fatal("上报型配了额度 traffic 应为 true")

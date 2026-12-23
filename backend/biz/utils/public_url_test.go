@@ -128,3 +128,18 @@ func TestPaymentNotifyURL_DomainMismatchLogsOnce(t *testing.T) {
 		t.Fatalf("域名一致不该告警：%s", buf.String())
 	}
 }
+
+func TestPaymentReturnURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://a.example/console/pay/1/result":    "https://a.example/console/pay/1/result",
+		" https://a.example/market?mk_return=back ": "https://a.example/market?mk_return=back",
+		"http://a.example/p?a=1&b=2":                "http://a.example/p?a=1%26b=2",
+		"https://a.example/&x=1":                    "https://a.example/%26x=1",
+		"":                                          "", "/console/pay": "", "javascript:alert(1)": "", "https:///x": "", "https://a.example/a b": "", "https://a.example/\x00": "", "https://a.example/付款": "",
+		"https://a.example/" + strings.Repeat("a", 1100): "",
+	} {
+		if got := PaymentReturnURL(in); got != want {
+			t.Errorf("PaymentReturnURL(%q) = %q，应是 %q", in, got, want)
+		}
+	}
+}

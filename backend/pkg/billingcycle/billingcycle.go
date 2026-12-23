@@ -35,6 +35,15 @@ func Normalize(name string) string {
 	return aliases[strings.ToLower(strings.TrimSpace(name))]
 }
 
+// OneOff 一次性、免费这类不按期付钱的周期（自建的 one_time，迁移来的 onetime、free）。
+func OneOff(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "onetime", "one_time", "one-time", "once", "一次性", "free", "免费":
+		return true
+	}
+	return false
+}
+
 // Add 以 base 为起点叠加 periods 个周期（periods <= 0 按 1 期）。
 //
 // 先过 Normalize；认不出时按原样（小写、去空白）再判一次：biennially / triennially / daily 没有整型编号，不进别名表

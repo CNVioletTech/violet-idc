@@ -56,6 +56,9 @@ const (
 	// （2.6.3.1 第二轮复核 R2c、R2j）：升级前标的欠费没记起因、分不清是不是账单 / 用量引起的；没有暂停标记的老暂停
 	// （2.6.0.0 以前停的，可能是流量超额或管理员停的）。
 	ScenarioRenewOverdueKept = "renew_overdue_kept"
+	// ScenarioUpstreamExpiresFirst 上游那台机器 7 天内到期（或已经到期），本地还没到：到期后上游会停机，客户付的钱没用完
+	// （#124 exec-17）。每天检查一次，合成一条；要站长到上游续费或核对。
+	ScenarioUpstreamExpiresFirst = "upstream_expires_first"
 )
 
 var failures = promauto.NewCounterVec(prometheus.CounterOpts{

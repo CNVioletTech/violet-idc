@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import type { SpecStart } from './change-specs';
+
 import type { DowngradeQuote, UpgradeQuote } from '#/api/billing';
 import type { Instance } from '#/api/instance';
 import type { SpecTemplate } from '#/api/shop';
@@ -12,12 +14,27 @@ import {
   downgradeInstance,
   previewDowngrade,
   previewUpgrade,
+  UPGRADE_NEEDS_RENEW,
+  UPGRADE_NEEDS_SUPPORT,
   upgradeInstance,
 } from '#/api/billing';
 import { getInstanceProduct, money } from '#/api/shop';
 import { t } from '#/console/i18n';
 import { changeBlockOf } from '#/console/route-text';
 import { fmtDate } from '#/views/instance/parts/shared';
+
+import {
+  canUnset,
+  maxOf,
+  minOf,
+  settleSpecs,
+  specChanged,
+  specNote,
+  specPayload,
+  specValueText,
+  startSpecs,
+  stepOf,
+} from './change-specs';
 
 /**
  * 升配 / 降配弹窗。规格项来自商品的规格模板，初始值是实例现在的规格。
@@ -37,23 +54,28 @@ import { fmtDate } from '#/views/instance/parts/shared';
  * 老客户照样能给自己的实例升级降级——以前这里取的是公开的商品详情，下架 / 已删除的查不到，弹窗就只剩一句
  * 「没有可以调整的规格」。由线路决定的规格（hidden_specs）也从这个接口来。商品已经不卖了的在弹窗里说一声；
  * 真取不到（实例不存在等）时把后端的原因写在弹窗里。
+ *
+ * 客户没动过的规格一项都不改：机器上的老取值不在选项里也原样交回去，机器上没有的不替客户加，见 change-specs.ts。
+ * 机器已到期（60529）、到期日太远（60530）不能自助升配：写后端那句话，旁边给「去续费」「联系客服」。
  */
 const props = defineProps<{
   instance: Instance | null;
   mode: 'downgrade' | 'upgrade';
 }>();
-const emit = defineEmits<{ done: [] }>();
+const emit = defineEmits<{ done: []; renew: [] }>();
 const open = defineModel<boolean>({ default: false });
 const router = useRouter();
 
 const loading = ref(false);
 const templates = ref<SpecTemplate[]>([]);
 const specs = reactive<Record<string, number | string>>({});
-const original = ref<Record<string, number | string>>({});
+const start = ref<SpecStart>(startSpecs([], null));
 const up = ref<null | UpgradeQuote>(null);
 const down = ref<DowngradeQuote | null>(null);
 const quoting = ref(false);
 const error = ref('');
+/** 试算失败的业务码：认得的旁边给一个能做的事（去续费、联系客服） */
+const errorCode = ref(0);
 /** 被线路拦下（所在线路关了升级、改了线路决定的规格、老实例改规格等于换到买不了的线路）：后端的话 + 说明 */
 const blockedBy = ref<null | { hint: string; message: string }>(null);
 /** 实例归没归线路：没归的老实例被拦下时，说明的是「改这一项等于换线路」 */
@@ -69,29 +91,65 @@ let seq = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 const isUp = computed(() => props.mode === 'upgrade');
-const num = (v: unknown, d: number) => {
-  const n = Number(v);
-  return v === '' || v === null || v === undefined || Number.isNaN(n) ? d : n;
-};
-const minOf = (sp: SpecTemplate) => num(sp.min_value, 1);
-const maxOf = (sp: SpecTemplate) => num(sp.max_value, 0);
-const stepOf = (sp: SpecTemplate) => Math.max(num(sp.step, 1), 1);
-
-const visible = computed(() =>
-  templates.value.filter((sp) =>
-    Object.entries(sp.when ?? {}).every(
-      ([k, v]) => String(specs[k] ?? '') === String(v),
-    ),
-  ),
-);
+/** 现在显示着的规格（条件引用的规格自己也藏着时跟着一起藏），见 settleSpecs */
+const visible = ref<SpecTemplate[]>([]);
 const changed = computed(() =>
-  visible.value.some(
-    (sp) => String(specs[sp.code]) !== String(original.value[sp.code]),
-  ),
+  visible.value.some((sp) => specChanged(sp, specs, start.value)),
 );
+/** 预付费的写上补到哪天；一次性、按量的到期日不代表付到了哪天，不写 */
+const paidUntil = computed(() =>
+  props.instance?.billing_type === 1 ? fmtDate(props.instance.expire_at) : '',
+);
+const ticketTo = computed(() => ({
+  path: '/support/tickets',
+  query: {
+    new: '1',
+    title: t('升级配置：{name}', {
+      name: props.instance?.name || props.instance?.instance_no || '',
+    }),
+  },
+}));
+/** 一项规格下面的说明 */
+function noteText(sp: SpecTemplate) {
+  const was = specValueText(sp, start.value.values[sp.code]);
+  switch (specNote(sp, specs, start.value)) {
+    case 'absent': {
+      return t('这台机器上没有这一项，不选就不加');
+    }
+    case 'changed': {
+      return t('原来是 {value}', { value: was });
+    }
+    case 'offered-no-more': {
+      return t('现在是 {value}，已经不在可选范围里；不改就保持原样', {
+        value: was,
+      });
+    }
+    case 'old-format': {
+      return t('现在是 {value}；不改就保持原样', { value: was });
+    }
+    case 'revealed': {
+      return t('改了其他选项后新增的必选项，请选择');
+    }
+    default: {
+      return '';
+    }
+  }
+}
 /** 由线路决定的规格：值是实例现在的，不能改 */
 const locked = (sp: SpecTemplate) => lockedSpecs.value.has(sp.code);
 
+function pick(code: string, v: number | string) {
+  specs[code] = v;
+  visible.value = settleSpecs(templates.value, specs, start.value);
+}
+/** 点一档。机器上本来没有的那几项，再点一次选中的就退回不加 */
+function pickOption(sp: SpecTemplate, v: string) {
+  pick(sp.code, canUnset(sp, start.value) && specs[sp.code] === v ? '' : v);
+}
+function typeNumber(sp: SpecTemplate, raw: string) {
+  if (raw.trim() === '' && canUnset(sp, start.value)) pick(sp.code, '');
+  else setNumber(sp, Number(raw));
+}
 function setNumber(sp: SpecTemplate, raw: number) {
   const min = minOf(sp);
   const max = maxOf(sp);
@@ -99,11 +157,14 @@ function setNumber(sp: SpecTemplate, raw: number) {
   let v = Math.round((raw - min) / step) * step + min;
   if (Number.isNaN(v) || v < min) v = min;
   if (max > 0 && v > max) v = max;
-  specs[sp.code] = v;
+  pick(sp.code, v);
 }
 
-const payload = () =>
-  Object.fromEntries(visible.value.map((sp) => [sp.code, specs[sp.code]]));
+const payload = () => specPayload(visible.value, specs);
+function toRenew() {
+  open.value = false;
+  emit('renew');
+}
 
 async function requote() {
   if (!props.instance || !changed.value) {
@@ -132,6 +193,7 @@ async function requote() {
     up.value = null;
     down.value = null;
     blockedBy.value = changeBlockOf(error_, assigned.value, t);
+    errorCode.value = Number(error_?.code) || 0;
     error.value = blockedBy.value
       ? blockedBy.value.message
       : error_?.message || t('这个配置暂时算不出价格');
@@ -165,21 +227,12 @@ watch(open, async (v) => {
     lockedSpecs.value = new Set(p.hidden_specs);
     offSale.value = p.product_deleted || !p.product_on_sale;
     templates.value = p.spec_templates;
-    const cur = (props.instance.specs ?? {}) as Record<string, unknown>;
-    for (const sp of p.spec_templates) {
-      const now = cur[sp.code];
-      if (sp.options?.length) {
-        const s = String(now ?? sp.default_value ?? '');
-        specs[sp.code] = sp.options.some((o) => String(o.value) === s)
-          ? s
-          : String(sp.options[0]!.value);
-      } else {
-        specs[sp.code] = num(now, num(sp.default_value, minOf(sp)));
-      }
-    }
-    original.value = { ...specs };
+    start.value = startSpecs(p.spec_templates, props.instance.specs);
+    Object.assign(specs, start.value.values);
+    visible.value = settleSpecs(templates.value, specs, start.value);
   } catch (error_: any) {
     templates.value = [];
+    visible.value = [];
     loadError.value = error_?.message || t('商品信息暂时取不到，请稍后再试');
   } finally {
     loading.value = false;
@@ -230,7 +283,7 @@ async function submit() {
         }}
         {{
           isUp
-            ? t('升配按当前周期剩余时间补差价，付款后生效。')
+            ? t('升配按到期前剩余的时间补差价，付款后生效。')
             : t('降配不退款，下个计费周期开始时生效。')
         }}
       </p>
@@ -244,11 +297,7 @@ async function submit() {
           <div>
             <!-- 由线路决定的规格：只显示，不让改（换线路这一期不做） -->
             <div v-if="locked(sp)" class="cg-locked">
-              {{
-                sp.options?.find(
-                  (o) => String(o.value) === String(specs[sp.code]),
-                )?.label ?? `${specs[sp.code] ?? ''} ${sp.unit || ''}`
-              }}
+              {{ specValueText(sp, specs[sp.code]) || '-' }}
               <span class="sc-muted sc-small">{{
                 t('由所在线路决定，不能在这里改')
               }}</span>
@@ -259,7 +308,7 @@ async function submit() {
                 :key="o.id"
                 :class="{ on: String(specs[sp.code]) === String(o.value) }"
                 type="button"
-                @click="specs[sp.code] = String(o.value)"
+                @click="pickOption(sp, String(o.value))"
               >
                 {{ o.label }}
               </button>
@@ -271,10 +320,7 @@ async function submit() {
                 inputmode="numeric"
                 :value="specs[sp.code]"
                 @change="
-                  setNumber(
-                    sp,
-                    Number(($event.target as HTMLInputElement).value),
-                  )
+                  typeNumber(sp, ($event.target as HTMLInputElement).value)
                 "
               />
               <span class="sc-muted">{{ sp.unit }}</span>
@@ -289,18 +335,8 @@ async function submit() {
                 }}
               </span>
             </template>
-            <div
-              v-if="String(specs[sp.code]) !== String(original[sp.code])"
-              class="sc-small cg-was"
-            >
-              {{
-                t('原来是 {value}', {
-                  value:
-                    sp.options?.find(
-                      (o) => String(o.value) === String(original[sp.code]),
-                    )?.label ?? `${original[sp.code]} ${sp.unit || ''}`,
-                })
-              }}
+            <div v-if="noteText(sp)" class="sc-small cg-was">
+              {{ noteText(sp) }}
             </div>
           </div>
         </div>
@@ -320,18 +356,40 @@ async function submit() {
           <b>{{ blockedBy.message }}</b>
           <p>{{ blockedBy.hint }}</p>
         </div>
-        <p v-else-if="error" class="cg-err">{{ error }}</p>
+        <div v-else-if="error" class="cg-err" role="alert">
+          <p>{{ error }}</p>
+          <button
+            v-if="errorCode === UPGRADE_NEEDS_RENEW"
+            class="sc-btn sc-btn--sm"
+            type="button"
+            @click="toRenew"
+          >
+            {{ t('去续费') }}
+          </button>
+          <RouterLink
+            v-else-if="errorCode === UPGRADE_NEEDS_SUPPORT"
+            class="sc-btn sc-btn--sm"
+            :to="ticketTo"
+            @click="open = false"
+          >
+            {{ t('联系客服') }}
+          </RouterLink>
+        </div>
         <template v-else-if="isUp && up">
           <div class="cg-kv">
-            <span>{{ t('原配置本周期') }}</span
+            <span>{{ t('原配置每周期') }}</span
             ><span>¥{{ money(up.old_period_total) }}</span>
           </div>
           <div class="cg-kv">
-            <span>{{ t('新配置本周期') }}</span
+            <span>{{ t('新配置每周期') }}</span
             ><span>¥{{ money(up.new_period_total) }}</span>
           </div>
           <div class="cg-kv cg-total">
-            <span>{{ t('需补差价') }}</span
+            <span
+              >{{ t('到期前需补差价')
+              }}<small v-if="paidUntil" class="cg-until">{{
+                t('到 {date} 到期', { date: paidUntil })
+              }}</small></span
             ><b>¥{{ money(up.difference) }}</b>
           </div>
         </template>
@@ -341,7 +399,7 @@ async function submit() {
             ><span>¥{{ money(down.current_cycle_price) }}</span>
           </div>
           <div class="cg-kv">
-            <span>{{ t('降配后每周期') }}</span
+            <span>{{ t('下个周期起每期') }}</span
             ><span>¥{{ money(down.next_cycle_price) }}</span>
           </div>
           <div class="cg-kv">
@@ -453,6 +511,21 @@ async function submit() {
 
 .cg-err {
   color: var(--sc-warn, #d46b08);
+}
+
+div.cg-err {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  padding: 16px 0;
+  text-align: center;
+}
+
+.cg-until {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
 }
 
 .cg-kv {

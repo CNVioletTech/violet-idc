@@ -13,6 +13,10 @@ import (
 func (s *AdminRoleService) CreateRole(ctx context.Context, c *app.RequestContext, req *admin_role.CreateRoleReq) (*admin_role.CommonResp, int) {
 	var resp admin_role.CommonResp
 
+	if isReservedRoleCode(req.RoleCode) {
+		return nil, code.SuperAdminCodeReserved
+	}
+
 	// Convert request to entity
 	entityData := utils.Copy[entity.Role](req)
 

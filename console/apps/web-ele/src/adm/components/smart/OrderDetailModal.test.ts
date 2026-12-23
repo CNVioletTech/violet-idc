@@ -158,3 +158,24 @@ describe('后台订单详情：提示线下付款被驳回', () => {
     unmount();
   });
 });
+
+describe('后台订单详情：客户传过付款凭证、在等财务确认', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('写明订单最多保留到什么时候；没在等的不写', async () => {
+    const extra = {
+      expires_at: '2020-01-01T00:00:00+08:00',
+      voucher_hold_until: '2099-01-08T00:00:00+08:00'
+    };
+    let unmount = await mountModal({ ...ORDER, extra });
+    expect(text(document.body.querySelector('.od-hold'))).toMatch(
+      /^已提交付款凭证，等待财务确认，订单最多保留到 2099-01-0\d/
+    );
+    unmount();
+    unmount = await mountModal({ ...ORDER, extra: { expires_at: extra.expires_at } });
+    expect(document.body.querySelector('.od-hold')).toBeNull();
+    unmount();
+  });
+});

@@ -97,7 +97,7 @@ func (p *proxmoxPlugin) EnterRescue(ctx context.Context, ref plugin.ResourceRef)
 	if err != nil {
 		return "", err
 	}
-	if err := p.AttachISO(ctx, ref, iso); err != nil {
+	if err := p.mountISO(ctx, ref, iso); err != nil {
 		return "", err
 	}
 	bootOrder := "order=" + p.isoDrive() + ";" + orDefault(p.cfg()["disk_device"], "scsi0")

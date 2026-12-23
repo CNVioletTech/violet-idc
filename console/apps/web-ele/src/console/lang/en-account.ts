@@ -395,6 +395,8 @@ const en: Record<string, string> = {
     'On. Your balance will be charged before expiry.',
   '之后的续费按上面的价格从你的账户支付。':
     'Future renewals are paid from your account at the price above.',
+  '接受后机器会关机重启一次，内网 IP 可能会变，通常几分钟内完成。确定现在接受吗？':
+    'Once you accept, the instance will shut down and restart once and its private IP may change. This usually takes a few minutes. Accept now?',
   再想想: 'Not now',
   现在还不能接受: 'Cannot accept yet',
   '这次过户还在，等上面的问题处理好之后可以再点接受。':

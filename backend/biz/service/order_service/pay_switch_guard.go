@@ -8,7 +8,9 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/notify_service"
+	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
@@ -456,6 +458,10 @@ func (s *OrderService) lockOrderForGatewayPay(ctx context.Context, orderID int64
 	case expired:
 		return code.OrderExpired
 	}
+	// 续费单、升配单：机器和开单时不一样了的，不建单、不发码（service_instance_service/change_guard.go）
+	if rc := service_instance_service.CheckChangeOrder(ctx, tx, orderID); rc != code.Success {
+		return rc
+	}
 	if insert != nil {
 		if err := insert(tx, money.Normalize(remaining)); err != nil {
 			hlog.CtxErrorf(ctx, "PayOrder: 建支付单失败 order_id=%d: %v", orderID, err)
@@ -550,7 +556,7 @@ func (s *OrderService) finishIssuedPayment(ctx context.Context, orderID int64, p
 	if _, err := tx.Exec(ctx, `
 		UPDATE payments
 		SET status = $3, remark = COALESCE(NULLIF(remark, ''), '') || $4::text, updated_at = NOW()
-		WHERE related_type = 'order' AND related_id = $1 AND payment_no <> $2 AND status = 0`,
+		WHERE related_type = 'order' AND related_id = $1 AND payment_no <> $2 AND status = 0 AND NOT `+repo.VoucherWaitingPaymentSQL("payments"),
 		orderID, paymentNo, paymentStatusClosed, RemarkClosedSwitch); err != nil {
 		hlog.CtxWarnf(ctx, "PayOrder: 关本单其余待支付单失败 order_id=%d: %v", orderID, err)
 		return issueOK, ""

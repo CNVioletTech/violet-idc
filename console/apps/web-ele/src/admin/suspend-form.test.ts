@@ -16,6 +16,7 @@ import {
   reasonBody,
   reasonLength,
   suspendBody,
+  suspendedByDownstream,
 } from './suspend-form';
 
 describe('暂停弹窗的两栏 → 请求体', () => {
@@ -126,5 +127,24 @@ describe('管理员自己写的那段说明（实例 extra.suspension.text）', 
   it('形状不对（不是字符串）：当没写过', () => {
     expect(customReasonOf({ extra: { suspension: { text: 123 } } })).toBe('');
     expect(customReasonOf({ extra: { suspension: 'x' } })).toBe('');
+  });
+});
+
+describe('是不是代理商自己停着的（extra.suspension.code = downstream）', () => {
+  const extra = { suspension: { code: 'downstream' } };
+  it('已暂停、原因是下游请求的：是', () => {
+    expect(suspendedByDownstream({ extra, status: 2 })).toBe(true);
+  });
+  it('已经不在暂停中、别的原因停的、没有记录的：不是', () => {
+    expect(suspendedByDownstream({ extra, status: 1 })).toBe(false);
+    expect(suspendedByDownstream({ extra, status: 3 })).toBe(false);
+    expect(
+      suspendedByDownstream({
+        extra: { suspension: { code: 'admin' } },
+        status: 2,
+      }),
+    ).toBe(false);
+    expect(suspendedByDownstream({ extra: null, status: 2 })).toBe(false);
+    expect(suspendedByDownstream(null)).toBe(false);
   });
 });

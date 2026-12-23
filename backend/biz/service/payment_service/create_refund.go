@@ -43,10 +43,8 @@ func (s *PaymentService) CreateRefund(ctx context.Context, c *app.RequestContext
 	// 任意字符串直通会污染 refunds.remark，进而影响审批时的退款去向判定。
 	method := req.GetRefundMethod()
 	switch method {
-	case "", "original":
-		method = "original"
-	case "balance":
-		// ok
+	case "", "original", "balance":
+		// 不传：渠道会自动打款的原路退回，不会的退到余额（repo.defaultRefundMethod）
 	default:
 		return resp, code.RefundAmountInvalid
 	}

@@ -138,4 +138,28 @@ func TestTrafficQuotaMofangAlertOnlyAndFreshness(t *testing.T) {
 	if s := get(mfOldLimit, "mf-old-limit"); s.month != "" || s.done != "" || s.tasks != 0 {
 		t.Errorf("上月记了 limit 的魔方云实例：月初应只清标记、不发解除限速，得到 %+v", s)
 	}
+
+	// 下一轮：已经提醒过的本月不再发第二条；上一条超了、最近一条没查到已用（记 0）的不发，下一条查到了再发
+	missed := inst("missed", "mofang", "alert", `{}`, 130, time.Hour)
+	addSample := func(id int64, usedGB float64, age time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `INSERT INTO instance_metrics (service_instance_id, tenant_id, traffic_used_gb, granularity, collected_at)
+			VALUES ($1, $2, $3, 'raw', NOW() - make_interval(secs => $4))`, id, tenant, usedGB, age.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addSample(missed, 0, 10*time.Minute)
+	addSample(mfAlert, 140, 5*time.Minute)
+	runTrafficQuotaCheck(ctx, &config.BillingConfig{})
+	if s := get(mfAlert, "mf-alert"); strings.Count(s.msg, "已发送提醒") != 1 {
+		t.Errorf("本月已提醒过的不该再发：%q", s.msg)
+	}
+	if s := get(missed, "missed"); s.month != "" || s.msg != "" {
+		t.Errorf("最近一条没查到已用流量的不该提醒：%+v", s)
+	}
+	addSample(missed, 131, time.Minute)
+	runTrafficQuotaCheck(ctx, &config.BillingConfig{})
+	if s := get(missed, "missed"); s.month != month || strings.Count(s.msg, "已发送提醒") != 1 {
+		t.Errorf("下一轮查到了应提醒一条：%+v", s)
+	}
 }

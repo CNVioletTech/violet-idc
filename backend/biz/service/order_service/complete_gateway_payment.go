@@ -6,8 +6,10 @@ import (
 
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/notify_service"
+	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
+	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -56,7 +58,27 @@ const (
 	DupReasonOrderClosed    = "order_closed"    // 订单已取消 / 已退款 / 已关闭
 	DupReasonAmountMismatch = "amount_mismatch" // 金额既不是订单还差的，也不是整单应付
 	DupReasonCouponFailed   = "coupon_failed"   // 订单用的优惠券核销不了（已过期 / 被别的订单用掉）
+	// DupReasonInstanceChanged 续费单、升配单开好以后机器变了（升了配、续了费、已到期……），不能再按旧价办
+	DupReasonInstanceChanged = "instance_changed"
 )
+
+// changeRefused 续费单、升配单付款前核对没过（值是错误码，见 service_instance_service.CheckChangeOrder）。
+type changeRefused int
+
+func (r changeRefused) Error() string {
+	return fmt.Sprintf("change order refused, code=%d", int(r))
+}
+
+// whyInstanceChanged 机器变了、这笔钱没算进订单的原因（写进支付单备注和运营提醒）。
+func whyInstanceChanged(rc int) string {
+	switch rc {
+	case code.UpgradeNeedsRenew:
+		return "升配单付款时机器已经到期"
+	case code.UpgradeNotAllowed, code.ServiceInstanceTerminated, code.ServiceInstanceNotFound:
+		return "付款时机器已经停用或终止"
+	}
+	return "这张单开好以后机器的配置、价格或到期日变了，不能再按原价办"
+}
 
 // GatewayMoney 收到的一笔订单款：落在哪张支付单上、哪个渠道、多少（本位币）。
 type GatewayMoney struct {
@@ -85,6 +107,7 @@ type GatewayDisposition struct {
 // （加锁顺序与取消 / 超时 / 改价 / 组合支付回退一致：payments → orders → asset_accounts）：
 //   - 订单已付清：重复收款，不算进订单；
 //   - 订单已取消 / 已退款 / 已关闭：不算进订单（钱该退给客户）；
+//   - 续费单、升配单开好以后机器变了的：不算进订单（按旧价办就少收了）；
 //   - 订单待支付、金额正好是还差的：入账（核销券 + 置已支付），本单其余待支付单关掉；
 //   - 订单待支付、先冻了一部分余额（组合支付）、金额正好是整单应付：客户在整单金额的旧单上付了全款，
 //     冻结的余额退回去，订单由这笔付清（原来 30+88>88 被当成超收拒掉，订单卡死、余额冻住）；
@@ -112,6 +135,17 @@ func ApplyGatewayMoneyTx(ctx context.Context, tx pgx.Tx, m GatewayMoney) (*Gatew
 		return d, markUnapplied(ctx, tx, m, d, DupReasonOrderPaid, "")
 	case status != orderStatusPending:
 		return d, markUnapplied(ctx, tx, m, d, DupReasonOrderClosed, "订单"+orderStatusWord(status))
+	}
+	// 续费单、升配单：码发出去以后机器变了的（service_instance_service/change_guard.go），按旧价办就少收了，不算进订单。
+	// 没查成的整个回滚，等渠道重推
+	switch rc := service_instance_service.CheckChangeOrder(ctx, tx, m.OrderID); rc {
+	case code.Success:
+	case code.SystemError:
+		return nil, fmt.Errorf("order %d check change items failed", m.OrderID)
+	default:
+		return d, markUnapplied(ctx, tx, m, d, DupReasonInstanceChanged, whyInstanceChanged(rc))
+	}
+	switch {
 	case money.Cmp(amount, remaining) == 0:
 		return d, applyToOrder(ctx, tx, m, d, couponID, discount, false)
 	case money.IsPositive(paid) && money.Cmp(amount, payable) == 0:
@@ -333,6 +367,9 @@ func markPaidWithCoupon(ctx context.Context, orderID, couponID int64,
 	}
 	if status != orderStatusPending {
 		return false, fmt.Errorf("order %d invalid status %d for gateway payment", orderID, status)
+	}
+	if rc := service_instance_service.CheckChangeOrder(ctx, tx, orderID); rc != code.Success {
+		return false, changeRefused(rc)
 	}
 
 	if couponID > 0 {

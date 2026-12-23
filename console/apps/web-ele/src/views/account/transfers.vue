@@ -647,6 +647,17 @@ onMounted(() => {
         <p class="sc-muted sc-small">
           {{ t('之后的续费按上面的价格从你的账户支付。') }}
         </p>
+        <p
+          v-if="confirming.may_restart"
+          class="sc-alert sc-alert--warn tr-restart"
+          role="note"
+        >
+          {{
+            t(
+              '接受后机器会关机重启一次，内网 IP 可能会变，通常几分钟内完成。确定现在接受吗？',
+            )
+          }}
+        </p>
         <div class="fm-foot">
           <button class="sc-btn" type="button" @click="confirmOpen = false">
             {{ t('再想想') }}
@@ -751,6 +762,10 @@ onMounted(() => {
   text-align: center;
   background: #ff4d4f;
   border-radius: 9px;
+}
+
+.tr-restart {
+  margin-top: 12px;
 }
 
 .tr-cards {

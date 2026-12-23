@@ -111,7 +111,12 @@
           <el-divider direction="vertical" />
           <el-popconfirm
             v-if="row.status !== 2"
-            :title="$t('确认冻结该租户？')"
+            :title="
+              $t(
+                '冻结后，这个客户不能再下单、续费、付款，但还能登录、充值，机器也不会停。如果他还有下游客户，下游的机器同样不会停，但续不了费。确定要冻结吗？'
+              )
+            "
+            :width="280"
             @confirm="doFreeze(row, true)"
           >
             <template #reference

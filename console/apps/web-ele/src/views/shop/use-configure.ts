@@ -43,6 +43,7 @@ import {
   OTHER_FAMILY,
   worthGrouping,
 } from '#/utils/os-family';
+import { selectionOf, toRuleSpecs, visibleMap } from '#/utils/spec-rules';
 import { useSpecRules } from '#/utils/use-spec-rules';
 
 /**
@@ -352,18 +353,14 @@ export function useConfigure() {
   const stepOf = (t: SpecTemplate) => Math.max(num(t.step, 1), 1);
 
   /**
-   * 显示条件满足的规格才出现，也只有它们参与算价和下单。
+   * 显示条件满足的规格才出现，也只有它们参与算价和下单。条件引用的规格自己也藏着时，跟着一起藏（visibleMap）。
    * 勾了线路的商品：由线路决定的规格（hidden_specs）不出现、也不提交，后端按所选线路注入。
    */
-  const visibleSpecs = computed(() =>
-    (product.value?.spec_templates ?? []).filter(
-      (t) =>
-        !hiddenSpecs.value.has(t.code) &&
-        Object.entries(t.when ?? {}).every(
-          ([k, v]) => String(specs[k] ?? '') === String(v),
-        ),
-    ),
-  );
+  const visibleSpecs = computed(() => {
+    const list = product.value?.spec_templates ?? [];
+    const shown = visibleMap(toRuleSpecs(list), selectionOf(specs));
+    return list.filter((t) => !hiddenSpecs.value.has(t.code) && shown[t.code]);
+  });
 
   /**
    * 组合规则（后台给商品配的「CPU 为 4 核时内存只能选 4 GB、8 GB」这类限制）：

@@ -96,6 +96,10 @@ HTTP 非 2xx 也当失败。插件应是无状态的：不要把 `config` 存下
 | `/payment/query`（能力 `query`） | `out_trade_no` | `paid, gateway_trade_no, total_amount` |
 | `/payment/verify-amount`（能力 `verify_amount`） | `out_trade_no, local_amount, notified_amount` | 空；不通过回非零 code |
 
+`return_url` 是客户端传来的，主程序清洗过再给插件：只会是空串或 http / https 的完整地址，`&` 已经换成 `%26`。
+
+没声明 `refund` 的渠道：退款默认退到客户余额；管理员仍选原路退回时，主程序只登记退款单，并提示管理员自己打款。
+
 回调链路：网关 → 主程序 `/api/v1/payments/<你的 name>/notify` → 原样转给 `/payment/verify-callback`
 验签并解析 → 主程序核金额、入账、应答网关。你的服务不需要公网回调地址。
 `notify_url` 由主程序按配置文件里的本站域名（`APP_LICENSE_DOMAIN`）拼出来；拼不出来时主程序不会调

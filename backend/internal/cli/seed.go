@@ -93,11 +93,6 @@ func Seed(demo, iKnow bool) int {
 			fmt.Println("  注意:   这段密码只显示这一次，请立即保存并在首次登录后修改")
 		}
 		fmt.Println("  数据:   无商品、无租户、无订单 —— 全部在后台配置")
-		// backend.env 模板里 APP_SECURITY_SUPER_ADMIN_ROLE_ID 是注释掉的，说明写着
-		// "首次 seed 会打印出来"，但这条提示原先只在非 minimal 分支有，
-		// 而 remote-deploy.sh 的 SEED=1 走的正是 --minimal —— 部署者永远看不到它。
-		// 留空不影响使用（超管靠 role 的菜单快照拿到全部权限点），但对不上文档会让人以为漏配了。
-		fmt.Printf("  可选:   配置文件设置 APP_SECURITY_SUPER_ADMIN_ROLE_ID=%d 可让该角色绕过细粒度权限校验（留空亦可正常使用）\n", roleID)
 		fmt.Println("========================================")
 		return 0
 	}
@@ -112,7 +107,6 @@ func Seed(demo, iKnow bool) int {
 	fmt.Println("========================================")
 	fmt.Println("种子数据就绪：")
 	fmt.Printf("  管理端: %s / %s (super_admin, role_id=%d)\n", adminUsername, pw, roleID)
-	fmt.Printf("  提示:   .env 设置 APP_SECURITY_SUPER_ADMIN_ROLE_ID=%d 可让该角色绕过细粒度权限校验\n", roleID)
 	fmt.Printf("  用户端: %s / %s (演示租户, 现金余额 1000, 赠送 50)\n", demoUsername, demoPassword)
 	fmt.Printf("  商品:   云服务器 ECS-Demo (product_id=%d, 预付费月付 99 起, 含按量计价项与阶梯)\n", productID)
 	fmt.Println("  优惠券: WELCOME10 (满100减10) / DISC90 (9折)")

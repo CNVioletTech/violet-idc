@@ -43,7 +43,8 @@
 | ResetPassword / Rescue | `PUT clouds/{id}/password` / `POST clouds/{id}/rescue` · `DELETE .../rescue` |
 | IP | 只读列表（详情 `data.ip[]`）；按数量加减 IP 与「绑定某个 IP」语义不符，Attach/Detach 不支持 |
 | MetricsHistory | `statistics`（CPU/内存/网络曲线） |
-| BatchMetrics（定时采集） | `GET clouds?page=N&per_page=500` 翻页到 `meta.total`（最多 40 页）；取 cpu / 内存 / 带宽 / `traffic_used`（按 GB）/ `traffic_percent` |
+| BatchMetrics（定时采集） | `GET clouds?page=N&per_page=500` 翻页到 `meta.total`（最多 40 页）；取 cpu / 内存 / 带宽。**不取列表里的 `traffic_used` / `traffic_percent`**（真机上给 0，官方模块也不读） |
+| TrafficUsage（已用流量） | `GET net_info?host_id={id}`：已用 = `info.30_day` 的字节数 ÷ 1024³（`meta.traffic_type` 1 取 `accept`、2 取 `send`、其它取 `total`）；额度 = `traffic_quota` + `tmp_traffic` + 流量包 `total_size`，`traffic_quota` 为 0 是不限。实例详情现查；定时采集只对配了 `traffic_quota_gb` 的运行中实例逐台查 |
 
 ## 自定义动作（`CustomActionProvider`，`mofang_actions.go`）
 
@@ -69,4 +70,6 @@
 - 映射存 `provisioner_accounts`（tenant_id × plugin × endpoint_key，endpoint_key 为 base_url 去协议），同一插件接两套魔方云各自一个账号。
 - 开通流程：查映射 → `GET v1/user?search=` 精确匹配用户名/邮箱 → 没有则 `POST v1/user` → `POST v1/clouds` 时 `client=用户ID`。查/建失败直接报错，不退回管理员名下。
 - 实例页自定义动作「登录魔方云面板」（客户端 / 管理端都可用）：`POST v1/user/:id/login` 取 token，打开 `customer_panel_url`（留空按接口地址推导 `https://<域名>/user/`）+ `?token=`；魔方云客户端 SPA 读到 URL 里的 `token=` 即免密登录。
+- 实例过户以后到魔方云改归属（`plugin.OwnerChanger`，流程同 PVE Cloud，见 `provisioner-pvecloud.md`「实例过户」）：
+  `PUT v1/clouds/{id}/users {uid, vpc_ips}` → `GET v1/tasks/{taskid}`（0、1 进行中，2 成功）；接口照官方 V10 对接模块的产品转移写，**未联调**。
 - 线上只做过只读验证（用户搜索、给已有用户签 token）；创建用户走的是 APIDOC 的 `POST v1/user`，开关打开后首个新客户下单时验证。

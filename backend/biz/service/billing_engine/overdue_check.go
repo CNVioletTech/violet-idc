@@ -65,14 +65,16 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 			applyLateFee(ctx, ds, inv.id, inv.amount)
 		}
 		// 逾期租户的实例进入欠费状态（记录 overdue_since 供后续推进）。起因记 invoice（R2c，见 repo.OverdueCauseSetSQL）：
-		// 客户只付了某台的续费单不清，付清账单才清。一句改好几台：先按 id 排序锁住再改（第四轮复核 P2①，见 restoreOverdueInstances）
+		// 客户只付了某台的续费单不清，付清账单才清。下游对接系统自己停着的一样标：
+		// 每张账单只在这一刻标一次，这时候漏掉，机器恢复运行以后就不会再因为它进欠费。
+		// 一句改好几台：先按 id 排序锁住再改（第四轮复核 P2①，见 restoreOverdueInstances）
 		for tenantID := range overdueTenants {
 			if err := retryTxConflict(ctx, fmt.Sprintf("tenant=%d 标欠费", tenantID), func() error {
 				_, err := globals.DB.Pool.Exec(ctx, `
 				WITH lk AS MATERIALIZED (
-				    SELECT id FROM service_instances
-				     WHERE tenant_id = $1 AND deleted_at IS NULL AND status = 1 AND billing_status = 'normal'
-				     ORDER BY id
+				    SELECT s.id FROM service_instances s
+				     WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND (s.status = 1 OR `+repo.DownstreamHeldSQL("s")+`) AND s.billing_status = 'normal'
+				     ORDER BY s.id
 				     FOR UPDATE)
 				UPDATE service_instances si
 				SET billing_status = 'overdue',
@@ -80,7 +82,7 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 					                      COALESCE(extra->'overdue_since', to_jsonb(NOW())))`, repo.OverdueCauseInvoice)+`,
 				    updated_at = NOW()
 				FROM lk
-				WHERE si.id = lk.id AND si.deleted_at IS NULL AND si.status = 1 AND si.billing_status = 'normal'`, tenantID)
+				WHERE si.id = lk.id AND si.deleted_at IS NULL AND (si.status = 1 OR `+repo.DownstreamHeldSQL("si")+`) AND si.billing_status = 'normal'`, tenantID)
 				return err
 			}); err != nil {
 				hlog.CtxErrorf(ctx, "overdue_check: mark tenant=%d instances overdue failed: %v", tenantID, err)
@@ -90,37 +92,42 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 
 	// ---- 2. 宽限期结束 → 暂停 ----
 	// 给客户看的暂停原因（#100，extra.suspension）和状态同一句写，结清恢复时一起清（invoice_auto_pay.go）
+	// 下游对接系统自己停着的：标记换成欠费（下游那一份记在 covered 里，结清后回到下游自己的暂停，见 repo/downstream_suspend.go），
+	// 保留期从这一刻算；机器本来就停着，不用再去上游停一次
 	// 一句停好几台：先按 id 排序锁住再改（第四轮复核 P2①：以前顺序不固定，撞上付清账单后的恢复会互相死锁），
 	// 撞上死锁 / 串行化失败整句重做。读完、确认整句成功了才发事件、去上游停机（以前边读边发，读到一半报错的也发了）
 	graceCutoff := now.Add(-time.Duration(ds.GraceDays) * 24 * time.Hour)
-	type suspendedRow struct{ id, tenant, product int64 }
+	type suspendedRow struct {
+		id, tenant, product int64
+		held                bool // 下游自己早就停着的
+	}
 	var sus []suspendedRow
 	err = retryTxConflict(ctx, "欠费暂停", func() error {
 		sus = sus[:0]
 		rows, err := globals.DB.Pool.Query(ctx, `
 		WITH lk AS MATERIALIZED (
-		    SELECT id FROM service_instances
-		     WHERE deleted_at IS NULL AND status = 1
-		       AND billing_status IN ('overdue', 'grace_period')
-		       AND (extra->>'overdue_since')::timestamptz < $1
-		     ORDER BY id
+		    SELECT s.id, `+repo.DownstreamHeldSQL("s")+` AS held FROM service_instances s
+		     WHERE s.deleted_at IS NULL AND (s.status = 1 OR `+repo.DownstreamHeldSQL("s")+`)
+		       AND s.billing_status IN ('overdue', 'grace_period')
+		       AND (s.extra->>'overdue_since')::timestamptz < $1
+		     ORDER BY s.id
 		     FOR UPDATE)
 		UPDATE service_instances si
 		SET status = 2, suspended_at = NOW(), billing_status = 'grace_period',
-		    extra = jsonb_set(COALESCE(si.extra, '{}'::jsonb), ARRAY[$2::text], $3::jsonb),
+		    extra = `+repo.CoverSuspensionSQL("si", "$2::jsonb")+`,
 		    updated_at = NOW()
 		FROM lk
-		WHERE si.id = lk.id AND si.deleted_at IS NULL AND si.status = 1
+		WHERE si.id = lk.id AND si.deleted_at IS NULL AND (si.status = 1 OR `+repo.DownstreamHeldSQL("si")+`)
 		  AND si.billing_status IN ('overdue', 'grace_period')
 		  AND (si.extra->>'overdue_since')::timestamptz < $1
-		RETURNING si.id, si.tenant_id, si.product_id`, graceCutoff, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeOverdue, ""))
+		RETURNING si.id, si.tenant_id, si.product_id, lk.held`, graceCutoff, suspendreason.JSON(suspendreason.CodeOverdue, ""))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var x suspendedRow
-			if rows.Scan(&x.id, &x.tenant, &x.product) == nil {
+			if rows.Scan(&x.id, &x.tenant, &x.product, &x.held) == nil {
 				sus = append(sus, x)
 			}
 		}
@@ -131,7 +138,9 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 	} else {
 		suspended := make([]int64, 0, len(sus))
 		for _, x := range sus {
-			suspended = append(suspended, x.id)
+			if !x.held {
+				suspended = append(suspended, x.id)
+			}
 			publishBillingEvent(ctx, mq.SubjectServiceSuspended, map[string]any{
 				"service_instance_id": x.id, "tenant_id": x.tenant, "product_id": x.product,
 				"reason": "overdue",

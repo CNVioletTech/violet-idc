@@ -41,6 +41,7 @@
   import { useI18n } from '#/admin/kit';
   import { locale } from '#/admin/kit/i18n';
   import { KitMessage } from '#/admin/kit';
+  import { lockedRoles } from '@/utils/role-scope';
   import type { FormInstance, FormRules } from 'element-plus';
   import type { Columns, DatasourceFunction } from '#/admin/kit';
   import { listAdmins, createAdmin, updateAdmin, deleteAdmin, listRoles, ACCOUNT_STATUS, ACCOUNT_STATUS_OPTIONS } from '@/api/smart/admin-system';
@@ -93,5 +94,14 @@
   const rvis = ref(false); const rsv = ref(false); const newPwd = ref(''); const rRow = ref<any>(null);
   const openReset = (row: any) => { rRow.value = row; newPwd.value = ''; rvis.value = true; };
   const submitReset = () => { if (newPwd.value.length < 8 || !PWD_RE.test(newPwd.value)) { KitMessage.error(tr('密码至少 8 位，且需同时包含字母和数字')); return; } rsv.value = true; updateAdmin(rRow.value.userId, { password: newPwd.value }).then(() => { KitMessage.success(tr('已重置')); rvis.value = false; }).catch((e: Error) => KitMessage.error(e.message)).finally(() => (rsv.value = false)); };
-  onMounted(() => listRoles({ page: 1, limit: 100 }).then((d) => (roles.value = d.list)).catch(() => {}));
+  // 权限比自己大的角色不列：后端不让把人换过去（30074）。自己所在的角色可以给别人
+  onMounted(async () => {
+    try {
+      const { list } = await listRoles({ page: 1, limit: 100 });
+      const locked = await lockedRoles(list);
+      roles.value = list.filter((r: any) => locked.get(r.roleId) !== 'beyond');
+    } catch {
+      /* 角色取不到：下拉是空的 */
+    }
+  });
 </script>

@@ -144,17 +144,14 @@ func validateChangeSpecs(ctx context.Context, productID int64, plan *entity.Pric
 		hlog.CtxWarnf(ctx, "change specs rejected: no spec definition for product_id=%d", productID)
 		return code.VMSpecsNotConfigurable
 	}
-	// 显示条件不满足的规格当没提交（与新购同一裁决），条件按合并后的完整配置算
 	existing, _ := current.(map[string]any)
-	merged := map[string]any{}
-	for k, v := range existing {
-		merged[k] = v
+	planID := int64(0)
+	if plan != nil {
+		planID = plan.Id
 	}
-	for k, v := range specs.AsMap() {
-		merged[k] = v
-	}
-	for code := range specrules.InactiveCodes(ctx, productID, merged) {
-		delete(specs.GetFields(), code)
+	// 显示条件不满足的规格当没提交（与新购同一裁决），条件按合并后的完整配置算
+	if _, vc := specrules.ArrangeChange(ctx, productID, planID, existing, specs); vc != code.Success {
+		return vc
 	}
 	for key := range specs.GetFields() {
 		// _ 前缀是服务端自用的内部键（开通渠道回写的中间态等）。
@@ -199,9 +196,11 @@ func validateChangeSpecs(ctx context.Context, productID int64, plan *entity.Pric
 // 会让订单里凭空多出增值服务（开通时照发货、但一分钱没收），
 // 伪造的 _domain_id 能把机器开到没买的资源域上。
 //
-// 与变配的唯一差别是空 specs 的处理：新购允许什么都不选（纯基础价方案的商品
-// 既没有 pricing_items 也没有 spec_templates，本来就没有可选项），此时放行；
+// 与变配的差别是没提交的规格：新购允许什么都不选（纯基础价方案的商品本来就没有可选项），
+// 但要收费的、必填的规格没交时要补上默认值，补不了就拒（specrules.PreparePurchase）；
 // 一旦提交了任何业务键，就必须全部落在白名单里，取不到规格定义时一律拒绝。
+//
+// 返回 Success 时 specs 已经是规范写法，**调用方必须拿这一份去计价和落快照**。
 func ValidatePurchaseSpecs(ctx context.Context, productID int64, plan *entity.PricingPlan, specs map[string]any) int {
 	for key := range specs {
 		if strings.HasPrefix(key, "_") {
@@ -220,12 +219,20 @@ func ValidatePurchaseSpecs(ctx context.Context, productID int64, plan *entity.Pr
 			return code.InvalidSpecs
 		}
 	}
+	// 要收费的、必填的规格没交：补上默认值再往下走（补不了的拒单）。同样要放在「空 specs 放行」之前，
+	// 整个不带规格的单子也按默认值计价。
+	// 显示条件不满足的规格（比如没选中的线路对应的带宽档）也在这里当没提交：
+	// 不然算价重复收费、开通时几份带宽随机发一份给上游。
+	planID := int64(0)
+	if plan != nil {
+		planID = plan.Id
+	}
+	if vc := specrules.PreparePurchase(ctx, productID, planID, specs); vc != code.Success {
+		return vc
+	}
 	if len(specs) == 0 {
 		return code.Success
 	}
-	// 显示条件不满足的规格（比如没选中的线路对应的带宽档）当没提交：
-	// 不然算价重复收费、开通时几份带宽随机发一份给上游。
-	specrules.Prune(ctx, productID, specs)
 	allowed := allowedSpecCodes(ctx, productID, plan)
 	if len(allowed) == 0 {
 		hlog.CtxWarnf(ctx, "purchase specs rejected: no spec definition for product_id=%d", productID)
@@ -243,5 +250,10 @@ func ValidatePurchaseSpecs(ctx context.Context, productID int64, plan *entity.Pr
 	}
 	// 键都合法之后再看值：是不是可选档位、在不在范围里，以及商品的组合规则
 	// （「CPU 为 4核 时内存只能选 4GB、8GB」）。具体哪里不对记进 errdetail，客户能直接看到。
-	return specrules.CheckPurchase(ctx, productID, specs)
+	if vc := specrules.CheckPurchase(ctx, productID, specs); vc != code.Success {
+		return vc
+	}
+	// 校验认数字比较宽（带一点误差、认 6.4e1 这种写法），放行以后统一成规范写法，
+	// 计价、快照、开通都用这一份，免得几处各读各的。
+	return specrules.NormalizeValues(ctx, productID, planID, specs)
 }

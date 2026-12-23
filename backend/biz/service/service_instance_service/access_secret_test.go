@@ -4,7 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"Printf/backend_template/biz/service/specrules"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/code"
 
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -112,11 +114,11 @@ func TestMergeInstanceSpecs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造提交规格失败: %v", err)
 	}
-	merged, err := mergeInstanceSpecs(cur, submitted)
-	if err != nil {
-		t.Fatalf("合并失败: %v", err)
+	merged, rc := specrules.ArrangeChange(context.Background(), 0, 0, cur, submitted)
+	if rc != code.Success {
+		t.Fatalf("合并失败: code=%d", rc)
 	}
-	got := merged.AsMap()
+	got := merged.Specs
 	want := map[string]any{"cpu": 2.0, "memory_gb": 4.0, "disk_gb": 40.0}
 	for k, v := range want {
 		if got[k] != v {
@@ -128,11 +130,11 @@ func TestMergeInstanceSpecs(t *testing.T) {
 	}
 
 	// 现状取不到时退化成只用提交值，不能把变配整个卡死
-	merged, err = mergeInstanceSpecs("not a map", submitted)
-	if err != nil {
-		t.Fatalf("退化路径出错: %v", err)
+	merged, rc = specrules.ArrangeChange(context.Background(), 0, 0, nil, submitted)
+	if rc != code.Success {
+		t.Fatalf("退化路径出错: code=%d", rc)
 	}
-	if got := merged.AsMap(); len(got) != 1 || got["memory_gb"] != 4.0 {
+	if got := merged.Specs; len(got) != 1 || got["memory_gb"] != 4.0 {
 		t.Errorf("退化路径结果异常: %v", got)
 	}
 }

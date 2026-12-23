@@ -2,6 +2,7 @@ package zjmfcompat
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -15,8 +16,6 @@ import (
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"google.golang.org/protobuf/types/known/structpb"
 )
-
-func probeKey(apiKeyID int64) string { return "zjmf:probe:" + strconv.FormatInt(apiKeyID, 10) }
 
 // downstreamParams 下游报身份用的四个参数（魔方正式字段名 downstream_*；也认不带前缀的写法）。
 func downstreamParams(f map[string]any) map[string]any {
@@ -36,14 +35,6 @@ func downstreamParams(f map[string]any) map[string]any {
 	return out
 }
 
-func saveProbe(ctx context.Context, apiKeyID int64, probe map[string]any) {
-	if globals.CacheClient == nil {
-		return
-	}
-	raw, _ := sonic.Marshal(probe)
-	_ = globals.CacheClient.Set(ctx, probeKey(apiKeyID), string(raw), cartTTL)
-}
-
 // findDownstreamOrder 按下游报的 token + 主机 id 找之前下过的首购单。
 func findDownstreamOrder(ctx context.Context, tenantID int64, token, hostID string) (oid int64, status int16, found bool) {
 	if token == "" || hostID == "" {
@@ -55,45 +46,54 @@ func findDownstreamOrder(ctx context.Context, tenantID int64, token, hostID stri
 	return oid, status, err == nil
 }
 
+// beginCart 清购物车（两种协议面共用）：这台主机已经下过单就回那张单；没有就占位，等着加购和结算。
+// 占不到位时已经回好失败包，ok = false。
+func beginCart(ctx context.Context, c *app.RequestContext, face string) (oid int64, status int16, found, ok bool) {
+	id := ident(c)
+	probe := downstreamParams(form(c))
+	token, host := str(probe, "downstream_token"), str(probe, "downstream_host_id")
+	if len(probe) > 0 {
+		probe["type"] = face
+	}
+	// 下过单的不用占位，也别去动别的主机正在用的购物车
+	if oid, status, found = findDownstreamOrder(ctx, id.TenantID, token, host); found && blocksReorder(status) {
+		return oid, status, true, true
+	}
+	slot, err := openCart(ctx, id.APIKeyID, probe)
+	if err != nil {
+		hlog.CtxWarnf(ctx, "zjmfcompat: clear cart api_key=%d host=%q: %v", id.APIKeyID, host, err)
+		fail(c, err.Error())
+		return 0, 0, false, false
+	}
+	// 等的时候，这台主机的上一次可能刚结算完
+	if oid, status, found = findDownstreamOrder(ctx, id.TenantID, token, host); found && blocksReorder(status) {
+		leaveCart(ctx, id.APIKeyID, slot.N)
+		return oid, status, true, true
+	}
+	return 0, 0, false, true
+}
+
+// blocksReorder 这台主机的上一张首购单还算数（没付或已付），不能再下一张。
+func blocksReorder(status int16) bool { return status == orderUnpaid || status == orderPaid }
+
 // CartClear DELETE /zjmf/console/v1/cart
 //
 // 下游开通前先调它清空购物车，顺带把自己的身份（downstream_url / downstream_token /
 // downstream_host_id / downstream_client_id）报过来——记下来，结算时挂到订单 extra.zjmf 上。
+// 同一把密钥一次只让一台走完「清 → 加 → 结」，见 cart_slot.go。
 // 同一台下游主机重复开通时按魔方的约定回：未付订单 → data.order_id（下游直接去付款）；
 // 已付 → 400「订单已开通,请勿重新开通」。
 func CartClear(ctx context.Context, c *app.RequestContext) {
-	id := ident(c)
-	f := form(c)
-	clearCart(ctx, id.APIKeyID)
-	probe := downstreamParams(f)
-	if len(probe) > 0 {
-		probe["type"] = "default"
-		saveProbe(ctx, id.APIKeyID, probe)
+	oid, status, found, ok := beginCart(ctx, c, "default")
+	switch {
+	case !ok:
+	case found && status == orderUnpaid:
+		okMsg(c, "clear_cart_success", map[string]any{"order_id": oid})
+	case found:
+		failStatus(c, 400, "订单已开通,请勿重新开通", nil)
+	default:
+		okMsg(c, "clear_cart_success", nil)
 	}
-	if oid, status, found := findDownstreamOrder(ctx, id.TenantID, str(probe, "downstream_token"), str(probe, "downstream_host_id")); found {
-		switch status {
-		case orderUnpaid:
-			okMsg(c, "clear_cart_success", map[string]any{"order_id": oid})
-			return
-		case orderPaid:
-			failStatus(c, 400, "订单已开通,请勿重新开通", nil)
-			return
-		}
-	}
-	okMsg(c, "clear_cart_success", nil)
-}
-
-func loadProbe(ctx context.Context, apiKeyID int64) map[string]any {
-	if globals.CacheClient == nil {
-		return nil
-	}
-	raw, err := globals.CacheClient.Get(ctx, probeKey(apiKeyID))
-	if err != nil || raw == "" {
-		return nil
-	}
-	var m map[string]any
-	_ = sonic.Unmarshal([]byte(raw), &m)
-	return m
 }
 
 // CartAdd POST /zjmf/console/v1/cart  表单 product_id / qty / config_options[...] / self_defined_field[...]
@@ -103,6 +103,7 @@ func CartAdd(ctx context.Context, c *app.RequestContext) {
 	pid := num(f, "product_id")
 	p := loadProduct(ctx, pid)
 	if p == nil {
+		rejectCart(ctx, id.APIKeyID)
 		fail(c, "product_not_found")
 		return
 	}
@@ -116,26 +117,69 @@ func CartAdd(ctx context.Context, c *app.RequestContext) {
 		cycle = p.firstCycle()
 	}
 	if cycleCode(cycle) == 0 {
+		rejectCart(ctx, id.APIKeyID)
 		fail(c, "cycle_not_supported")
 		return
 	}
 	cfg["cycle"] = cycle
 	item := &cartItem{ProductID: pid, Qty: qty, ConfigOptions: cfg, SelfDefinedField: sub(f, "self_defined_field")}
-	if err := saveCart(ctx, id.APIKeyID, item); err != nil {
-		hlog.CtxErrorf(ctx, "zjmfcompat: save cart: %v", err)
-		fail(c, "cart_unavailable")
+	if _, err := addToCart(ctx, id.APIKeyID, item); err != nil {
+		fail(c, err.Error())
 		return
 	}
 	ok(c, map[string]any{"cart_id": 1, "product_id": pid, "qty": qty})
 }
 
 // settleCart 购物车 → 本平台订单（两种协议面共用），并把下游身份挂到 orders.extra.zjmf。
-func settleCart(ctx context.Context, c *app.RequestContext, face string) (*order.CreateOrderResp, int) {
-	id := ident(c)
-	item := loadCart(ctx, id.APIKeyID)
-	if item == nil {
-		return nil, code.OrderNotFound
+// 没成时已经回好失败包，返回 nil。
+func settleCart(ctx context.Context, c *app.RequestContext, face string) *order.CreateOrderResp {
+	if refuseSpend(ctx, c) {
+		return nil
 	}
+	id := ident(c)
+	f := form(c)
+	now := downstreamParams(f) // 结算时会再报一次身份
+	slot, item, err := takeCart(ctx, id.APIKeyID, now, cartPos(f))
+	if err != nil {
+		hlog.CtxWarnf(ctx, "zjmfcompat: settle cart api_key=%d host=%q: %v", id.APIKeyID, str(now, "downstream_host_id"), err)
+		if errors.Is(err, errCartEmpty) {
+			failCode(ctx, c, code.OrderNotFound)
+		} else {
+			fail(c, err.Error())
+		}
+		return nil
+	}
+	resp, rc := orderFromCart(ctx, c, face, item, slot.Downstream, now)
+	if rc != code.OrderSuccess {
+		putBackCart(ctx, id.APIKeyID, slot.N)
+		failCode(ctx, c, rc)
+		return nil
+	}
+	closeCart(ctx, id.APIKeyID, slot.N)
+	return resp
+}
+
+// cartPos 老财务的下游结算时带回来的购物车位置（pos[0]），就是加购时给它的 data.i。
+// 有的下游不管加购回了什么都写死 0（「就一件，取第一件」），当没带。
+func cartPos(f map[string]any) string {
+	p := str(f, "pos")
+	switch v := f["pos"].(type) {
+	case []any:
+		if len(v) > 0 {
+			p = str(map[string]any{"0": v[0]}, "0")
+		}
+	case map[string]any:
+		p = str(v, "0")
+	}
+	if p == "0" {
+		return ""
+	}
+	return p
+}
+
+// orderFromCart 按购物车里的商品建订单。reported 是清购物车时报的身份，now 是结算时报的。
+func orderFromCart(ctx context.Context, c *app.RequestContext, face string, item *cartItem, reported, now map[string]any) (*order.CreateOrderResp, int) {
+	id := ident(c)
 	p := loadProduct(ctx, item.ProductID)
 	if p == nil {
 		return nil, code.ProductNotFound
@@ -168,12 +212,11 @@ func settleCart(ctx context.Context, c *app.RequestContext, face string) (*order
 	if len(item.SelfDefinedField) > 0 {
 		setOrderCustomFields(ctx, id.TenantID, resp.OrderId, item.SelfDefinedField)
 	}
-	ds := loadProbe(ctx, id.APIKeyID)
-	if ds == nil {
-		ds = map[string]any{}
-	}
-	for k, v := range downstreamParams(form(c)) { // 结算时也会再报一次
-		ds[k] = v
+	ds := map[string]any{}
+	for _, m := range []map[string]any{reported, now} {
+		for k, v := range m {
+			ds[k] = v
+		}
 	}
 	if len(ds) > 0 {
 		if _, has := ds["type"]; !has {
@@ -182,10 +225,6 @@ func settleCart(ctx context.Context, c *app.RequestContext, face string) (*order
 		extra["downstream"] = ds
 	}
 	setOrderZJMF(ctx, id.TenantID, resp.OrderId, extra)
-	clearCart(ctx, id.APIKeyID)
-	if globals.CacheClient != nil {
-		_ = globals.CacheClient.Del(ctx, probeKey(id.APIKeyID))
-	}
 	return resp, code.OrderSuccess
 }
 
@@ -193,9 +232,8 @@ func settleCart(ctx context.Context, c *app.RequestContext, face string) (*order
 //
 // host_ids 返回的是订单 id（见包注释）。
 func CartSettle(ctx context.Context, c *app.RequestContext) {
-	resp, rc := settleCart(ctx, c, "default")
-	if rc != code.OrderSuccess {
-		failCode(ctx, c, rc)
+	resp := settleCart(ctx, c, "default")
+	if resp == nil {
 		return
 	}
 	ok(c, map[string]any{
@@ -246,6 +284,9 @@ func Pay(ctx context.Context, c *app.RequestContext) {
 		return
 	case orderCancelled, orderRefunded, orderClosed:
 		fail(c, "order_cancelled")
+		return
+	}
+	if refuseSpend(ctx, c) { // 放在「已付」之后：付过的单下游重试仍回已付
 		return
 	}
 	resp, rc := order_service.Get().PayOrder(ctx, c, &order.PayOrderReq{Id: oid, PayMethod: "balance"})

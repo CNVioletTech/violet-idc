@@ -73,6 +73,9 @@ vi.mock('element-plus', async (orig) => ({
     prompt: (...a: unknown[]) => h0.prompt(...a),
   },
 }));
+/** 当前登录的人在租户里的角色 */
+let myRole = 'owner';
+vi.mock('#/api/account', () => ({ getMyRole: async () => myRole }));
 vi.mock('#/api/instance', () => ({
   getCapabilities: async () => h0.caps,
   getConsoleUrl: async () => '',
@@ -199,6 +202,7 @@ const menuItem = (name: string) =>
 
 beforeEach(() => {
   document.body.innerHTML = '';
+  myRole = 'owner';
   h0.instance = { ...INST };
   h0.host = { ...HOST };
   h0.caps = { console: true, power: true, power_hard: true };
@@ -1798,5 +1802,39 @@ describe('操作记录里的救援分进入 / 退出（走查第二轮）', () =
       (tr) => text(tr.children[1]!),
     );
     expect(rows).toEqual(['退出救援系统', '进入救援系统', '救援系统']);
+  });
+});
+
+describe('只读、财务子账号看不了密码，也不能远程登录', () => {
+  const byText = (name: string) =>
+    [...document.querySelectorAll('button')].find((b) => text(b) === name);
+
+  it.each(['readonly', 'finance'])(
+    '%s：密码那一格写明找主账号，远程登录置灰',
+    async (role) => {
+      myRole = role;
+      h0.host = { ...HOST, has_password: true, power_status: 'running' };
+      await mount();
+      expect(text()).toContain('当前角色不能查看密码，请联系主账号');
+      expect(byText('显示')).toBeUndefined();
+      const btn = byText('远程登录')!;
+      expect(btn.disabled).toBe(true);
+      expect(btn.title).toBe('当前角色不能远程登录，请联系主账号');
+      unmount?.();
+      await mount(ListPage);
+      expect(byText('远程登录')!.disabled).toBe(true);
+    },
+  );
+
+  it.each(['owner', 'admin'])('%s：和原来一样', async (role) => {
+    myRole = role;
+    h0.host = { ...HOST, has_password: true, power_status: 'running' };
+    await mount();
+    expect(text()).not.toContain('当前角色不能');
+    expect(byText('显示')).toBeTruthy();
+    expect(byText('远程登录')!.disabled).toBe(false);
+    unmount?.();
+    await mount(ListPage);
+    expect(byText('远程登录')!.disabled).toBe(false);
   });
 });

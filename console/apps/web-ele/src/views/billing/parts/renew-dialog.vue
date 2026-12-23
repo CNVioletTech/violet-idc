@@ -11,7 +11,7 @@ import { previewRenew, renewInstance } from '#/api/billing';
 import { money } from '#/api/shop';
 import { t } from '#/console/i18n';
 import { routeBlockOf } from '#/console/route-text';
-import { fmtDate } from '#/views/instance/parts/shared';
+import { fmtDate, hasPendingDowngrade } from '#/views/instance/parts/shared';
 
 /**
  * 续费弹窗：选续多久 → 看到价格和续费后的到期日 → 生成订单去付款。
@@ -168,6 +168,13 @@ async function submit() {
         </div>
         <p v-else-if="error" class="rn-err">{{ error }}</p>
       </div>
+      <p v-if="hasPendingDowngrade(instance)" class="sc-muted sc-small rn-note">
+        {{
+          t(
+            '已预约降配：续费的部分按降配后的配置和价格算；已经付过的时间照旧用现在的配置。',
+          )
+        }}
+      </p>
 
       <div class="rn-foot">
         <button class="sc-btn" type="button" @click="open = false">
@@ -292,6 +299,10 @@ async function submit() {
   padding: 40px 0;
   color: var(--sc-warn, #d46b08);
   text-align: center;
+}
+
+.rn-note {
+  margin-top: 12px;
 }
 
 .rn-foot {

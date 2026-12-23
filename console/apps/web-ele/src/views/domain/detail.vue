@@ -22,6 +22,7 @@ import {
 import { money } from '#/api/shop';
 import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
+import { useSecretAccess } from '#/console/secret-access';
 import { useTabPage } from '#/console/tab-cache';
 import Pager from '#/views/billing/parts/pager.vue';
 import { usePaged } from '#/views/billing/parts/use-paged';
@@ -323,6 +324,8 @@ async function toggleLock() {
   }
 }
 
+/** 只读、财务子账号看不了转移码 */
+const canSecret = useSecretAccess();
 async function showCode() {
   if (!dom.value) return;
   codeBusy.value = true;
@@ -979,11 +982,13 @@ onDeactivated(() => {
                   <b>{{ t('把域名转到别的注册商时要用') }}</b>
                   <p class="sc-muted sc-small">
                     {{
-                      dom.locked
-                        ? t(
-                            '每次现向注册商取，平台不保存。域名锁定着，先解锁才能取。',
-                          )
-                        : t('每次现向注册商取，平台不保存。')
+                      !canSecret
+                        ? t('当前角色不能查看转移码，请联系主账号')
+                        : dom.locked
+                          ? t(
+                              '每次现向注册商取，平台不保存。域名锁定着，先解锁才能取。',
+                            )
+                          : t('每次现向注册商取，平台不保存。')
                     }}
                   </p>
                 </template>
@@ -999,7 +1004,7 @@ onDeactivated(() => {
               <button
                 v-else
                 class="sc-btn"
-                :disabled="codeBusy || !usable || dom.locked"
+                :disabled="codeBusy || !canSecret || !usable || dom.locked"
                 type="button"
                 @click="showCode"
               >

@@ -313,11 +313,17 @@ func Transfer(ctx context.Context, c *app.RequestContext) {
 		utils.Error(ctx, c, code.InvalidRequest)
 		return
 	}
-	if ret := service_instance_service.AdminTransfer(ctx, si, b.TenantId); ret != code.Success {
+	notice, ret := service_instance_service.AdminTransfer(ctx, si, b.TenantId, adminActor(c))
+	if ret != code.Success {
 		respondErr(ctx, c, ret)
 		return
 	}
-	utils.Ok(ctx, c, code.Success, nil)
+	if notice == nil {
+		utils.Ok(ctx, c, code.Success, nil)
+		return
+	}
+	// 本站已经转过去了，上游的归属由后台任务接着改：和暂停 / 恢复同一种提示
+	utils.Ok(ctx, c, code.Success, map[string]any{"notice": notice})
 }
 
 // Related GET /:id/related —— 关联订单 / 首单摘要

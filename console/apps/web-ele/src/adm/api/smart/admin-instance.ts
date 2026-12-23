@@ -6,6 +6,7 @@
 import request from '@/utils/request';
 import type { ApiResult } from '@/api';
 import { pageList, getDetail } from '@/api/smart/finance';
+import type { SyncNoticeLike } from '#/admin/sync-notice';
 
 const base = (id: number) => `/v1/admin/service-instances/${id}`;
 
@@ -180,8 +181,12 @@ export const adminChangeInstanceSpecs = (
   );
 
 /** 转移到另一租户 */
+/** 过户以后可能要到上游改归属的渠道：PVE 云、魔方云（机器开在客户自己的上游用户名下） */
+export const transferMayRestart = (provisioner?: string) =>
+  ['mofang', 'pvecloud'].includes(provisioner ?? '');
+/** 要到上游改归属时回包带 notice（verb = transfer，后台任务正在改），见 admin/sync-notice.ts */
 export const adminTransferInstance = (id: number, tenantId: number) =>
-  unwrap<unknown>(
+  unwrap<null | { notice?: SyncNoticeLike }>(
     request.post(`${base(id)}/transfer`, { tenant_id: tenantId })
   );
 
@@ -243,5 +248,6 @@ export const TASK_VERB_TEXT: Record<string, string> = {
   changeplan: '变配同步',
   suspend: '暂停',
   unsuspend: '恢复',
-  terminate: '终止'
+  terminate: '终止',
+  transfer: '过户改归属'
 };

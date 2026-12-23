@@ -189,38 +189,44 @@ func restoreOverdueOnce(ctx context.Context, cond string, arg any) (resumed, leg
 		           (COALESCE((si.extra->'`+repo.OverdueCausesKey+`') ? '`+repo.OverdueCauseRenew+`', false)
 		            OR (si.extra->'`+repo.OverdueCausesKey+`' IS NULL AND si.billing_type = 'prepaid'
 		                AND si.expires_at IS NOT NULL AND si.expires_at <= NOW())) AS keep,
-		           COALESCE(si.extra->$2::text->>'code', '') AS code
+		           COALESCE(si.extra->$2::text->>'code', '') AS code, `+repo.CoveredSuspensionSQL("si")+` AS covered
 		      FROM service_instances si
 		     WHERE `+cond+` AND si.deleted_at IS NULL
 		       AND si.billing_status IN ('overdue', 'grace_period')
 		     ORDER BY si.id
 		     FOR UPDATE),
 		act AS (
-		    SELECT id, status, keep, code, (NOT keep AND status = 2 AND code = $3::text) AS resume FROM prev)
+		    SELECT id, status, keep, code, covered,
+		           (NOT keep AND status = 2 AND code = $3::text AND covered IS NULL) AS resume,
+		           (NOT keep AND status = 2 AND code = $3::text AND covered IS NOT NULL) AS uncover FROM prev)
 		UPDATE service_instances s
 		SET billing_status = CASE WHEN act.keep THEN s.billing_status ELSE 'normal' END,
 		    status = CASE WHEN act.resume THEN 1 ELSE s.status END,
 		    suspended_at = CASE WHEN act.resume THEN NULL ELSE s.suspended_at END,
+		    next_billing_at = CASE WHEN act.resume THEN `+repo.HourlyResumeBillingAtSQL("s")+` ELSE s.next_billing_at END,
 		    extra = CASE WHEN act.keep
 		                 THEN jsonb_set(COALESCE(s.extra, '{}'::jsonb), '{`+repo.OverdueCausesKey+`}', '{"`+repo.OverdueCauseRenew+`": true}'::jsonb)
 		                 WHEN act.resume
 		                 THEN COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+repo.OverdueCausesKey+`', '`+repo.OverdueRetainFromKey+`', $2::text]
+		                 WHEN act.uncover
+		                 THEN jsonb_set(COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+repo.OverdueCausesKey+`', '`+repo.OverdueRetainFromKey+`'],
+		                                ARRAY[$2::text], act.covered)
 		                 ELSE COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+repo.OverdueCausesKey+`', '`+repo.OverdueRetainFromKey+`'] END,
 		    updated_at = NOW()
 		FROM act WHERE s.id = act.id
-		RETURNING s.id, act.status, act.keep, act.resume, act.code`, arg, suspendreason.ExtraKey, suspendreason.CodeOverdue)
+		RETURNING s.id, act.status, act.keep, act.resume, act.uncover, act.code`, arg, suspendreason.ExtraKey, suspendreason.CodeOverdue)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			id           int64
-			prev         int16
-			keep, resume bool
-			code         string
+			id                    int64
+			prev                  int16
+			keep, resume, uncover bool
+			code                  string
 		)
-		if rows.Scan(&id, &prev, &keep, &resume, &code) != nil {
+		if rows.Scan(&id, &prev, &keep, &resume, &uncover, &code) != nil {
 			continue
 		}
 		switch {
@@ -228,6 +234,8 @@ func restoreOverdueOnce(ctx context.Context, cond string, arg any) (resumed, leg
 			hlog.CtxInfof(ctx, "billing engine: si=%d 账单已结清，但欠费是该实例到期未续费引起的，续费后才恢复，这次不清", id)
 		case resume:
 			resumed = append(resumed, id)
+		case uncover:
+			hlog.CtxInfof(ctx, "billing engine: si=%d 欠费已清，欠费暂停之前下游对接系统就停着它，回到下游自己的暂停", id)
 		case prev == 2 && code == "":
 			legacy = append(legacy, id)
 		case prev == 2:

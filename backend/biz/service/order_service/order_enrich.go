@@ -30,6 +30,7 @@ func enrichOrderInfo(ctx context.Context, orderRepo repo.OrderRepo, info *order.
 	applyOrderItem(info, orderRepo.FindItemsByOrderId(ctx, info.Id))
 	applyExtSummaries(ctx, []*order.OrderInfo{info}) // 纯非商品订单（域名等）的展示名
 	applyOrderPlacements(ctx, []*order.OrderInfo{info})
+	applyVoucherHold(ctx, []*order.OrderInfo{info})
 }
 
 // enrichOrderInfos 批量补齐一整页订单的商品与规格，语义与 enrichOrderInfo 逐行调用完全一致。
@@ -64,6 +65,7 @@ func enrichOrderInfos(ctx context.Context, orderRepo repo.OrderRepo, infos []*or
 	}
 	applyExtSummaries(ctx, infos) // 纯非商品订单（域名等）的展示名
 	applyOrderPlacements(ctx, infos)
+	applyVoucherHold(ctx, infos)
 }
 
 // applyOrderPlacements 订单上显示地域 / 可用区 / 线路（第三步一期）：首条明细快照里的 _domain_id / _route_id

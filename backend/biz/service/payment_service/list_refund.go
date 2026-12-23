@@ -31,7 +31,7 @@ func (s *PaymentService) ListRefund(ctx context.Context, c *app.RequestContext, 
 		return resp, code.RefundSuccess
 	}
 	resp.List = utils.ArrCopyPtr[payment.RefundInfo](result.List)
-	enrichRefundInfos(resp.List, result.List)
+	enrichRefundInfos(utils.RequestLang(ctx, c), resp.List, result.List)
 	enrichRefundIdentities(ctx, resp.List)
 	for _, info := range resp.List {
 		trimClientRefundExtra(info)
@@ -43,7 +43,8 @@ func (s *PaymentService) ListRefund(ctx context.Context, c *app.RequestContext, 
 // clientRefundExtraKeys 客户端退款记录的 extra 只留这几项。refunds.extra 里还有后台用的东西——
 // 后台「退回多收的钱」记的发起管理员 initiated_by_admin / initiated_for（第四轮复核 四-P2-1）等——不给客户看。
 // 前端读的是顶层 refund_method，extra 里留一份同名的只为兼容老前端。
-var clientRefundExtraKeys = map[string]bool{"refund_method": true}
+// manual_payout：这笔由站点人工打款，页面不能写成「已退到原支付账户」。
+var clientRefundExtraKeys = map[string]bool{"refund_method": true, "manual_payout": true}
 
 // trimClientRefundExtra 按白名单裁掉客户端退款记录 extra 里的其它键；裁完是空的就整个去掉。
 func trimClientRefundExtra(info *payment.RefundInfo) {

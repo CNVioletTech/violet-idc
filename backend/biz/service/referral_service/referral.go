@@ -380,8 +380,7 @@ func ReverseByOrder(ctx context.Context, orderID int64, reason string) {
 // ReverseByOrderRatio 按比例冲回佣金：ratio = 本次退款额 / 订单支付额，取值 (0,1]。
 //
 // 为什么要按比例（而不是"只在全额退款时才冲"）：
-// 原实现无金额参数，按 order_id 一律冲回**整笔**佣金，而调用点还排在
-// `if !rc.refundedAll { return }` 守卫之前——退 1 元也把 100 元订单的
+// 原实现无金额参数，按 order_id 一律冲回**整笔**佣金，部分退款也会调到这里——退 1 元也把 100 元订单的
 // 10 元佣金整个扣回去，推广人余额直接被扣成负数。
 // 反过来若改成"移到守卫之后、只在全额退款时冲"，则退 99.99% 的单一分佣金都不冲，
 // 那本身就是一条套利通道（下单 → 记佣 → 退掉 99.99% → 佣金原样留着）。
@@ -400,6 +399,20 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 	if one := decimal.NewFromInt(1); ratio.GreaterThan(one) {
 		ratio = one
 	}
+	// 组合支付的两笔同时通过退款、或正好赶上结算时，读到的数已经被别人改了：重读再冲，不能就这么漏掉这一笔。
+	for range reverseMaxTries {
+		if !reverseOnce(ctx, orderID, reason, ratio) {
+			return
+		}
+	}
+	hlog.CtxErrorf(ctx, "[ALERT] referral reverse: 订单 %d 的佣金试了 %d 次都赶上别人在改，这次没冲（%s），请人工核对", orderID, reverseMaxTries, reason)
+}
+
+// reverseMaxTries 冲佣金撞上并发时最多试几次。
+const reverseMaxTries = 5
+
+// reverseOnce 冲一次。回 true = 读完以后这笔佣金被别人改了、什么都没动，要重读再来。
+func reverseOnce(ctx context.Context, orderID int64, reason string, ratio decimal.Decimal) (again bool) {
 	var id, userID int64
 	var status int16
 	var curAmt, no, orderAmt, rateStr string
@@ -409,11 +422,11 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 		FROM referral_commissions WHERE order_id = $1 AND status IN (1,2)`, orderID).
 		Scan(&id, &userID, &status, &curAmt, &no, &orderAmt, &rateStr)
 	if err != nil {
-		return // 无佣金
+		return false // 无佣金
 	}
 	cur := money.Parse(curAmt)
 	if !cur.IsPositive() {
-		return // 已经冲干净了
+		return false // 已经冲干净了
 	}
 	// 原始佣金；order_amount/rate 缺失（历史数据）时回落当前 amount
 	origComm := money.Parse(orderAmt).Mul(money.Parse(rateStr)).Round(2)
@@ -425,7 +438,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 		rev = cur // 冲回额永远不超过还挂着的佣金
 	}
 	if !rev.IsPositive() {
-		return
+		return false
 	}
 	remain := cur.Sub(rev)
 
@@ -443,22 +456,26 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 			SET amount = $2::numeric, status = $3, remark = $4, updated_at = NOW()
 			WHERE id = $1 AND status = 1 AND amount = $5::numeric`,
 			id, money.Format(remain), nextStatus, mark+reason, curAmt)
-		if err != nil || tag.RowsAffected() != 1 {
-			return
+		if err != nil {
+			hlog.CtxErrorf(ctx, "[ALERT] referral reverse: 佣金 %s（订单 %d）没冲成: %v", no, orderID, err)
+			return false
+		}
+		if tag.RowsAffected() != 1 {
+			return true
 		}
 		hlog.CtxInfof(ctx, "referral reverse: pending commission %s -%s (remain %s, order %d)",
 			no, money.Format(rev), money.Format(remain), orderID)
-		return
+		return false
 	}
 
 	// 已结算：钱已经进了推广人的现金账户，要负向冲回。
 	tenantID := middleware.EnsureTenantForUser(ctx, userID, "")
 	if tenantID <= 0 {
-		return
+		return false
 	}
 	tx, err := globals.DB.Pool.Begin(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var accountID int64
@@ -466,7 +483,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 	if err = tx.QueryRow(ctx,
 		`SELECT id, balance FROM asset_accounts WHERE tenant_id = $1 AND type = 'cash' ORDER BY priority DESC, id LIMIT 1 FOR UPDATE`,
 		tenantID).Scan(&accountID, &balanceBefore); err != nil {
-		return
+		return false
 	}
 	// 冲回下限：不得把可提现余额冲成负数。
 	//
@@ -490,7 +507,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 		if _, err = tx.Exec(ctx,
 			`UPDATE asset_accounts SET balance = balance - $1::numeric, updated_at = NOW() WHERE id = $2`,
 			amtStr, accountID); err != nil {
-			return
+			return false
 		}
 		if _, err = tx.Exec(ctx, `
 			INSERT INTO asset_transactions
@@ -498,7 +515,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 			VALUES ($1, 'commission', $2::numeric * -1, $3, $3::numeric - $2::numeric, 'commission', $4, $5, 0, NOW())`,
 			accountID, amtStr, balanceBefore, id, "推广佣金冲回 "+no+": "+reason); err != nil {
 			hlog.CtxWarnf(ctx, "referral reverse: insert tx failed commission=%d: %v", id, err)
-			return
+			return false
 		}
 		// 冲回是平台把已付出的佣金收回来，记正数。金额记**实际扣到的**那部分，
 		// 不是应冲额——账实一致优先于"账面看起来冲干净了"。
@@ -512,7 +529,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 			Description:    "推广佣金冲回 " + no + ": " + reason,
 		}); err != nil {
 			hlog.CtxWarnf(ctx, "referral reverse: insert transaction_record failed commission=%d: %v", id, err)
-			return
+			return false
 		}
 	}
 
@@ -532,11 +549,16 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 		SET amount = $2::numeric, status = $3, remark = $4, updated_at = NOW()
 		WHERE id = $1 AND status = 2 AND amount = $5::numeric`,
 		id, money.Format(remain), nextStatus, mark, curAmt)
-	if err != nil || tag.RowsAffected() != 1 {
-		return
+	if err != nil {
+		hlog.CtxErrorf(ctx, "[ALERT] referral reverse: 佣金 %s（订单 %d）没冲成: %v", no, orderID, err)
+		return false
 	}
-	if tx.Commit(ctx) != nil {
-		return
+	if tag.RowsAffected() != 1 {
+		return true // 余额那边的改动随事务回滚
+	}
+	if err := tx.Commit(ctx); err != nil {
+		hlog.CtxErrorf(ctx, "[ALERT] referral reverse: 佣金 %s（订单 %d）没冲成: %v", no, orderID, err)
+		return false
 	}
 	if short.IsPositive() {
 		alert.Moneyf(ctx, alert.ScenarioCommissionReverseShort,
@@ -545,6 +567,7 @@ func ReverseByOrderRatio(ctx context.Context, orderID int64, reason string, rati
 	}
 	hlog.CtxInfof(ctx, "referral reverse: settled commission %s -%s (remain %s, order %d)",
 		no, money.Format(actual), money.Format(remain), orderID)
+	return false
 }
 
 // isMissingUniqueIndex 判断错误是否为 PostgreSQL 42P10

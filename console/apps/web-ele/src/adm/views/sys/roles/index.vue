@@ -4,11 +4,15 @@
       <kit-pro-table ref="t" row-key="roleId" :columns="columns" :datasource="ds" :show-overflow-tooltip="true" :tools="['size']" cache-key="Roles">
         <template #toolbar><el-button type="success" @click="openEdit()">{{ $t('新建角色') }}</el-button></template>
         <template #action="{ row }">
-          <el-link type="primary" :underline="false" @click="openEdit(row)">{{ $t('编辑') }}</el-link>
-          <el-divider direction="vertical" />
-          <el-link type="warning" :underline="false" @click="openPerm(row)">{{ $t('分配权限') }}</el-link>
-          <el-divider direction="vertical" />
-          <el-popconfirm :title="$t('确认删除？')" @confirm="rm(row)"><template #reference><el-link type="danger" :underline="false">{{ $t('删除') }}</el-link></template></el-popconfirm>
+          <!-- 自己所在的角色、权限比自己大的角色：不给编辑、分配权限、删除（超管不限） -->
+          <kit-text v-if="locked.has(row.roleId)" tag="span" type="placeholder" size="xs">{{ roleLockText(locked.get(row.roleId)) }}</kit-text>
+          <template v-else>
+            <el-link type="primary" :underline="false" @click="openEdit(row)">{{ $t('编辑') }}</el-link>
+            <el-divider direction="vertical" />
+            <el-link type="warning" :underline="false" @click="openPerm(row)">{{ $t('分配权限') }}</el-link>
+            <el-divider direction="vertical" />
+            <el-popconfirm :title="$t('确认删除？')" @confirm="rm(row)"><template #reference><el-link type="danger" :underline="false">{{ $t('删除') }}</el-link></template></el-popconfirm>
+          </template>
         </template>
       </kit-pro-table>
     </kit-card>
@@ -28,6 +32,7 @@
   import { useI18n } from '#/admin/kit';
   import { locale } from '#/admin/kit/i18n';
   import { KitMessage } from '#/admin/kit';
+  import { lockedRoles, roleLockText, type RoleLock } from '@/utils/role-scope';
   import type { FormInstance, FormRules } from 'element-plus';
   import type { Columns, DatasourceFunction } from '#/admin/kit';
   import { listRoles, createRole, updateRole, deleteRole } from '@/api/smart/admin-system';
@@ -50,7 +55,9 @@
     // 英文下三个动作（Edit / Reset password / Delete 这类）210 宽放不下会折成两行，放宽
     { columnKey: 'action', label: tr('操作'), width: locale.value === 'en' ? 290 : 210, align: 'center', slot: 'action' }
   ]);
-  const ds: DatasourceFunction = async ({ page, limit }) => { try { return await listRoles({ page, limit }); } catch (e: any) { KitMessage.error(e.message); return { list: [], count: 0 }; } };
+  /** 当前管理员动不了的角色（见 utils/role-scope.ts） */
+  const locked = ref(new Map<number, RoleLock>());
+  const ds: DatasourceFunction = async ({ page, limit }) => { try { const d = await listRoles({ page, limit }); locked.value = await lockedRoles(d.list); return d; } catch (e: any) { KitMessage.error(e.message); return { list: [], count: 0 }; } };
   const reload = () => t.value?.reload?.({ page: 1 });
   const openEdit = (row?: any) => { if (row) Object.assign(f, { roleId: row.roleId, roleCode: row.roleCode, roleName: row.roleName, comments: row.comments || '' }); else Object.assign(f, { roleId: 0, roleCode: '', roleName: '', comments: '' }); vis.value = true; };
   const submit = () => fr.value?.validate?.((v) => { if (!v) return; sv.value = true; const b = { roleCode: f.roleCode, roleName: f.roleName, comments: f.comments || undefined }; (f.roleId ? updateRole(f.roleId, b) : createRole(b)).then(() => { KitMessage.success(tr('已保存')); vis.value = false; reload(); }).catch((e: Error) => KitMessage.error(e.message)).finally(() => (sv.value = false)); });

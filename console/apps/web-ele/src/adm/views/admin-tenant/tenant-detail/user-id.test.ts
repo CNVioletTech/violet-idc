@@ -210,3 +210,21 @@ describe('用户详情页（租户详情）：头上的用户 ID', () => {
     unmount();
   });
 });
+
+describe('用户详情页（租户详情）：冻结前先说后果', () => {
+  it('点冻结弹出来的话写明下游续不了费，点确定才真的冻结', async () => {
+    const unmount = await mountPage();
+    const btn = [...document.body.querySelectorAll<HTMLElement>('button')].find(
+      (b) => text(b) === '按钮:冻结'
+    )!;
+    btn.click();
+    await tick(300);
+    const pop = document.body.querySelector('.el-popconfirm')!;
+    expect(text(pop)).toContain('下游的机器同样不会停，但续不了费');
+    expect(request.post).not.toHaveBeenCalled();
+    pop.querySelector<HTMLElement>('.el-button--primary')!.click();
+    await tick();
+    expect(request.post.mock.calls[0]![0]).toBe('/v1/admin/tenants/3/freeze');
+    unmount();
+  });
+});

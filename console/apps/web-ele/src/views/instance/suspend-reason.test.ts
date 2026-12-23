@@ -37,6 +37,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '7' }, query: {} }),
   useRouter: () => ({ push: vi.fn() }),
 }));
+vi.mock('#/api/account', () => ({ getMyRole: async () => 'owner' }));
 vi.mock('#/api/instance', () => ({
   getCapabilities: async () => ({ console: true, power: true }),
   getConsoleUrl: async () => '',

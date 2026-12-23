@@ -37,7 +37,7 @@ func RetryTaskByID(ctx context.Context, taskID int64, actor TaskActor) error {
 	err := globals.DB.Pool.QueryRow(ctx, `
 		UPDATE provision_tasks t
 		   SET status = 'queued', attempts = 0, next_run_at = NOW(), last_error = '', finished_at = NULL,
-		       result = `+resetPollingWindowSQL+`,
+		       result = (`+resetPollingWindowSQL+`) - '`+taskOpsNoticedKey+`',
 		       actor_type = $2, actor_id = $3, updated_at = NOW()
 		 WHERE t.id = $1 AND t.status = 'failed'
 		   AND NOT (t.verb = 'provision' AND EXISTS (

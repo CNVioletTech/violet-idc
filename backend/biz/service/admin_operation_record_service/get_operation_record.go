@@ -15,6 +15,7 @@ func (s *AdminOperationRecordService) GetOperationRecord(ctx context.Context, c 
 		return nil, code.RecordNotFound
 	}
 
+	maskStoredRecord(result)
 	info := utils.Copy[admin_operation_record.OperationRecordInfo](result)
 	fillOperationRecordTimes(info, result)
 	enrichOperationRecordOperators(ctx, []*admin_operation_record.OperationRecordInfo{info})

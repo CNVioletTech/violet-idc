@@ -122,7 +122,7 @@ func TestCombinedPay_HoldCompleteAndRelease(t *testing.T) {
 	if part, _, rc := s.holdBalanceForOrder(ctx, o2.Id, tenantID, "PAYT2B"); rc != code.OrderSuccess || part != "20.00" {
 		t.Fatalf("hold2: %s %d", part, rc)
 	}
-	if !cancelOrderWithPayments(ctx, o2.Id) {
+	if !cancelOrderWithPayments(ctx, o2.Id, false) {
 		t.Fatal("cancel failed")
 	}
 	if b := balanceOf(); b != "20" && b != "20.00" && b != "20.0000" {
@@ -287,7 +287,7 @@ func TestCancel_RefusedWhenGatewaySettled(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE payments SET status = 1, paid_at = NOW() WHERE payment_no = 'PAYCS'`); err != nil {
 		t.Fatal(err)
 	}
-	if cancelOrderWithPayments(ctx, o.Id) {
+	if cancelOrderWithPayments(ctx, o.Id, false) {
 		t.Fatal("已有网关收款成功的订单不应能取消")
 	}
 	if _, err := f.pool.Exec(ctx, `UPDATE orders SET expires_at = NOW() - interval '1 minute' WHERE id = $1`, o.Id); err != nil {
@@ -329,7 +329,7 @@ func TestRelease_UsesConvertedPaidAmount(t *testing.T) {
 	if _, err := f.pool.Exec(ctx, `UPDATE orders SET payable_amount = 12.60, paid_amount = 4.20 WHERE id = $1`, o.Id); err != nil {
 		t.Fatal(err)
 	}
-	if !cancelOrderWithPayments(ctx, o.Id) {
+	if !cancelOrderWithPayments(ctx, o.Id, false) {
 		t.Fatal("cancel failed")
 	}
 	if b := f.balance(ctx); money.Cmp(b, "4.2") != 0 {

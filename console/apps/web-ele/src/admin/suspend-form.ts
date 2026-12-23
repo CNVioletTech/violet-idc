@@ -82,3 +82,16 @@ export function customReasonOf(instance?: null | { extra?: unknown }): string {
     suspension && typeof suspension === 'object' ? suspension.text : '';
   return typeof text === 'string' ? text.trim() : '';
 }
+
+/**
+ * 是不是下游（代理商）自己停着的：已暂停，暂停原因的代码是 downstream（对接系统请求暂停）。
+ * 这种代理商自己能恢复；后台再点一次「暂停」，标记换成平台停的，他就恢复不了了。
+ */
+export function suspendedByDownstream(
+  instance?: null | { extra?: unknown; status?: number },
+): boolean {
+  return (
+    Number(instance?.status) === 2 &&
+    (instance?.extra as any)?.suspension?.code === 'downstream'
+  );
+}

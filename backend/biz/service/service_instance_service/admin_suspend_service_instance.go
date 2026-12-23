@@ -3,6 +3,7 @@ package service_instance_service
 import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/suspendreason"
 	"context"
@@ -44,6 +45,9 @@ func upstreamReasonOf(t *entity.ProvisionTask) string {
 // 两份原因分开存：reason 是管理员内部备注（去首尾空白后照旧写进 admin_notes，只在管理端看到；全是空白当没传）；customer_reason 是后台暂停弹窗里
 // 「给客户看的说明」（选填，最多 200 字），记进 extra.suspension（见 pkg/suspendreason），不填客户看到通用文案
 // 「管理员已暂停这台实例，请联系客服」。客户端、开放接口的实例返回里是 suspend_reason。
+//
+// 已经被下游对接系统自己停着的也能封停：标记换成管理员的，下游就恢复不了了（见 repo/downstream_suspend.go）。
+// 别的原因已经暂停的照旧回 ServiceInstanceSuspended。
 func (s *ServiceInstanceService) AdminSuspendServiceInstance(ctx context.Context, c *app.RequestContext, req *service_instance.AdminActionServiceInstanceReq) (*service_instance.CommonResp, int) {
 	customer := strings.TrimSpace(req.GetCustomerReason())
 	if utf8.RuneCountInString(customer) > suspendreason.MaxTextLen {
@@ -56,12 +60,39 @@ func (s *ServiceInstanceService) AdminSuspendServiceInstance(ctx context.Context
 // SuspendForDownstream 下游对接系统（魔方兼容接口：主机暂停、财务 provision suspend）请求暂停。
 // 和管理端暂停走同一条路径；note 照旧写进管理员内部备注，客户看到的是「你的对接系统请求暂停了这台实例」，
 // 对接系统带了原因就接在后面（那是下游自己系统里的原因，下游就是这个客户自己）。
+// 只对运行中的生效；已过期的本来就停着，回 ServiceInstanceSuspended、什么都不改：
+// 过期停机不归下游管，续费以后才恢复。
 func (s *ServiceInstanceService) SuspendForDownstream(ctx context.Context, c *app.RequestContext, id int64, note, downstreamReason string) (*service_instance.CommonResp, int) {
 	text := ""
 	if r := strings.TrimSpace(downstreamReason); r != "" {
 		text = suspendreason.TextDownstream + "：" + r
 	}
 	return s.suspendInstance(ctx, c, id, note, suspendreason.CodeDownstream, text)
+}
+
+// UnsuspendForDownstream 下游对接系统请求恢复：只恢复它自己停的、账单正常的（repo.DownstreamUnsuspendServiceInstance）。
+// 平台停的（管理员封停、欠费、流量超额、迁移来的、没记原因的老暂停）和已过期的回 ServiceInstanceForbidden，
+// 要在平台这边处理（联系客服、付清账单、续费）。已经是运行中的回成功。
+func (s *ServiceInstanceService) UnsuspendForDownstream(ctx context.Context, c *app.RequestContext, id int64) (*service_instance.CommonResp, int) {
+	var resp service_instance.CommonResp
+
+	if !s.service_instanceRepo.DownstreamUnsuspendServiceInstance(ctx, id) {
+		cur := s.service_instanceRepo.FindByID(ctx, id)
+		switch {
+		case cur == nil:
+			return &resp, code.ServiceInstanceNotFound
+		case cur.Status == repo.ServiceInstanceStatusTerminated:
+			return &resp, code.ServiceInstanceTerminated
+		case cur.Status == repo.ServiceInstanceStatusActive:
+			return &resp, code.Success
+		}
+		hlog.CtxInfof(ctx, "downstream unsuspend refused: instance %d status=%d billing=%s", id, cur.Status, cur.BillingStatus)
+		return &resp, code.ServiceInstanceForbidden
+	}
+	if si := s.service_instanceRepo.FindByID(ctx, id); si != nil {
+		SyncRemote(ctx, si, SyncRequest{Verb: VerbUnsuspend, Trigger: TriggerAdmin, Actor: adminTaskActor(c)})
+	}
+	return &resp, code.Success
 }
 
 func (s *ServiceInstanceService) suspendInstance(ctx context.Context, c *app.RequestContext, id int64, note, reasonCode, customerText string) (*service_instance.CommonResp, int) {
@@ -75,11 +106,20 @@ func (s *ServiceInstanceService) suspendInstance(ctx context.Context, c *app.Req
 	if existing.Status == 4 { // terminated
 		return &resp, code.ServiceInstanceTerminated
 	}
-	if existing.Status == 2 { // already suspended
-		return &resp, code.ServiceInstanceSuspended
+	marker := suspendreason.JSON(reasonCode, customerText)
+	var ok bool
+	if reasonCode == suspendreason.CodeDownstream {
+		if existing.Status == repo.ServiceInstanceStatusSuspended || existing.Status == repo.ServiceInstanceStatusExpired {
+			return &resp, code.ServiceInstanceSuspended
+		}
+		ok = s.service_instanceRepo.DownstreamSuspendServiceInstance(ctx, id, note, marker)
+	} else {
+		// 下游自己停着的可以盖掉；其余已经暂停的照旧不重复暂停
+		if existing.Status == repo.ServiceInstanceStatusSuspended && suspendreason.Code(existing.Extra) != suspendreason.CodeDownstream {
+			return &resp, code.ServiceInstanceSuspended
+		}
+		ok = s.service_instanceRepo.AdminSuspendServiceInstance(ctx, id, note, marker)
 	}
-
-	ok := s.service_instanceRepo.AdminSuspendServiceInstance(ctx, id, note, suspendreason.JSON(reasonCode, customerText))
 	if !ok {
 		hlog.CtxErrorf(ctx, "suspend ServiceInstance failed, id=%v", id)
 		return &resp, code.SuspendFailed

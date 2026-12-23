@@ -199,6 +199,8 @@ const en: Record<string, string> = {
     'Needed to transfer the domain to another registrar',
   '每次现向注册商取，平台不保存。域名锁定着，先解锁才能取。':
     'Fetched from the registrar each time; we do not store it. The domain is locked; unlock it first.',
+  '当前角色不能查看转移码，请联系主账号':
+    'Your role cannot view the auth code. Ask the account owner.',
   '每次现向注册商取，平台不保存。':
     'Fetched from the registrar each time; we do not store it.',
   已复制转移码: 'Auth code copied',

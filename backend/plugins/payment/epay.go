@@ -72,6 +72,12 @@ func (p epayPlugin) cfg() map[string]string {
 
 // EpaySign 计算易支付 MD5 签名（导出供回调 handler 与测试使用）。
 func EpaySign(params map[string]string, key string) string {
+	sum := md5.Sum([]byte(epaySignBase(params) + key)) //nolint:gosec
+	return hex.EncodeToString(sum[:])
+}
+
+// epaySignBase 待签名串：非空参数按名字排序，拼成 k=v&k=v（协议规定不转义）。
+func epaySignBase(params map[string]string) string {
 	keys := make([]string, 0, len(params))
 	for k, v := range params {
 		if k == "sign" || k == "sign_type" || v == "" {
@@ -89,9 +95,7 @@ func EpaySign(params map[string]string, key string) string {
 		sb.WriteByte('=')
 		sb.WriteString(params[k])
 	}
-	sb.WriteString(key)
-	sum := md5.Sum([]byte(sb.String())) //nolint:gosec
-	return hex.EncodeToString(sum[:])
+	return sb.String()
 }
 
 func (p epayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentRequest) (*plugin.PaymentResult, error) {
@@ -121,7 +125,7 @@ func (p epayPlugin) CreatePayment(ctx context.Context, req plugin.PaymentRequest
 		"money":        amount,
 	}
 	if req.ReturnURL != "" {
-		params["return_url"] = req.ReturnURL
+		params["return_url"] = strings.ReplaceAll(req.ReturnURL, "&", "%26")
 	}
 	params["sign"] = EpaySign(params, c["key"])
 	params["sign_type"] = "MD5"
@@ -161,6 +165,14 @@ func (p epayPlugin) VerifyCallback(ctx context.Context, cb plugin.CallbackData) 
 	if subtle.ConstantTimeCompare([]byte(EpaySign(params, key)), []byte(strings.ToLower(sign))) != 1 {
 		return nil, errors.New("epay: 回调验签失败")
 	}
+	// 支付通知里没有 notify_url。查整个待签名串，不要改成只查参数名
+	if strings.Contains(epaySignBase(params), "notify_url=") {
+		return nil, errors.New("epay: 不是支付通知，拒绝回调")
+	}
+	// 易支付的通知都带自己的交易号；没有就没法对账，也不是正常的通知
+	if strings.TrimSpace(params["trade_no"]) == "" {
+		return nil, errors.New("epay: 回调缺少 trade_no")
+	}
 	// pid 归属校验：与微信/支付宝同口径，防串号配置。
 	// 回调不带 pid 同样拒绝——"没带就跳过校验"等于把校验交给攻击方决定。
 	if params["pid"] == "" {
@@ -197,6 +209,9 @@ func (epayPlugin) Refund(ctx context.Context, req plugin.RefundRequest) (string,
 		req.RefundNo, req.OutTradeNo, req.Amount)
 	return "epay-" + req.RefundNo, nil
 }
+
+// RefundIsManual 钱要到易支付后台 / 原渠道人工打款（见 plugin.ManualRefund）。
+func (epayPlugin) RefundIsManual() bool { return true }
 
 // Query 主动查单：GET {base}/api.php?act=order&pid=&key=&out_trade_no=
 func (p epayPlugin) Query(ctx context.Context, outTradeNo string) (*plugin.PaymentQueryResult, error) {

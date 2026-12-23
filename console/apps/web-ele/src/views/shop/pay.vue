@@ -17,7 +17,7 @@ import {
   payUsable,
 } from '#/api/shop';
 import { t } from '#/console/i18n';
-import { iconUrl } from '#/console/lines';
+import { iconUrl, instancePath } from '#/console/lines';
 import { offlineRejectedText } from '#/console/offline-rejected';
 import {
   alipayAppLink,
@@ -37,11 +37,15 @@ import {
 } from '#/console/pay-client';
 import {
   isOrderAlreadyPaid,
+  isOrderBusy,
+  isOrderDead,
   isOrderPayFailed,
   prevPaymentPending,
 } from '#/console/pay-pending';
+import { voucherHold } from '#/console/voucher-hold';
 import { appUrl } from '#/utils/app-url';
 import { isMobileDevice, isWechatBrowser, payScene } from '#/utils/device';
+import { askCancelOrder } from '#/views/billing/parts/cancel-order';
 import OpenInBrowser from '#/views/billing/parts/open-in-browser.vue';
 import ScanBox from '#/views/billing/parts/scan-box.vue';
 import VoucherBox from '#/views/billing/parts/voucher-box.vue';
@@ -66,6 +70,9 @@ import WxpayBox from '#/views/billing/parts/wxpay-box.vue';
  * 这一次后端回 jsapi：把调起参数交给微信收银台（微信收银台框），微信回「成功」只写「确认中」，查到订单付了才去开通结果页。
  * 在微信里选支付宝、站长没签当面付：微信会拦支付宝的页面。后端回 open_in_browser（不建支付单），
  * 页面盖一层提示让客户点右上角在浏览器打开；后端回的还是要跳的支付宝地址时（没升级的后端）页面自己拦下来，同样处理。
+ *
+ * 续费单、升配单开好以后机器变了（60713 等）：这张单再也付不了，写后端那句话，只留「取消订单」和「回到机器详情」。
+ * 传过付款凭证、在等财务确认的（console/voucher-hold.ts）：写最多留到什么时候；过了付款时限不能再发起付款，收起支付方式。
  */
 const route = useRoute();
 const router = useRouter();
@@ -122,6 +129,26 @@ async function loadRejected() {
 const resultPath = (via: string) =>
   `/pay/${encodeURIComponent(orderNo.value)}/result${via ? `?via=${encodeURIComponent(via)}` : ''}`;
 
+/** 这张单付不了了（机器变了、终止了）：后端的话；空 = 没有 */
+const deadNote = ref('');
+/** 现在付不了、等一会儿还能付（同一台机器的另一张单没办完、机器停着）：后端的话，付款按钮照样能点 */
+const busyNote = ref('');
+const hold = computed(() => voucherHold(order.value, t));
+/** 还能不能在这里付款 */
+const canPay = computed(() => !deadNote.value && hold.value?.payable !== false);
+/** 续费单、升配单是哪台机器；新购的没有 */
+const machinePath = computed(() =>
+  order.value?.service_instance_id
+    ? instancePath(order.value.service_instance_id)
+    : '',
+);
+async function cancel() {
+  if (!order.value) return;
+  const r = await askCancelOrder(order.value);
+  if (r === 'cancelled') router.replace(machinePath.value || '/billing/orders');
+  else if (r === 'paid') await refreshOrder();
+}
+
 const payable = computed(() => Number(order.value?.payable_amount ?? 0));
 const enough = computed(() => balance.value >= payable.value);
 /** 在线、线下方式里，这台设备上能用的那些 */
@@ -169,6 +196,7 @@ async function pay(oauthCode = '') {
     return;
   }
   busy.value = true;
+  busyNote.value = '';
   /** 上一笔还在确认中、客户点了「继续用原来的方式」：选回的那个渠道，付款按钮放开以后接着付 */
   let retryWith = '';
   try {
@@ -258,6 +286,13 @@ async function pay(oauthCode = '') {
         (error as Error).message || t('这张订单已经付过了，正在打开开通结果'),
       );
       router.replace(resultPath(''));
+    } else if (isOrderDead(error)) {
+      deadNote.value =
+        (error as Error).message || t('这张订单不能再付款了，请取消后重新下单');
+    } else if (isOrderBusy(error)) {
+      busyNote.value =
+        (error as Error).message ||
+        t('这台机器的另一张订单还在处理，请过一两分钟再付');
     } else {
       // 平时失败原因已由请求层提示；带着授权码的那一次由这里提示（多半是授权码过期，再点一次就好）
       if (oauthCode) ElMessage.error(oauthFailText(error, t));
@@ -478,57 +513,92 @@ onMounted(async () => {
           </span>
         </div>
 
-        <h2>{{ t('支付方式') }}</h2>
-        <div class="py-methods" role="radiogroup">
-          <button
-            :aria-checked="method === 'balance'"
-            class="py-method"
-            :class="{ on: method === 'balance', dim: !enough }"
-            role="radio"
-            type="button"
-            @click="method = 'balance'"
-          >
-            <b>{{ t('余额支付') }}</b>
-            <span class="sc-small" :class="enough ? 'sc-muted' : 'py-warn'">
-              {{ t('可用 ¥{amount}', { amount: money(balance) })
-              }}<template v-if="!enough"
-                >{{ t('，')
-                }}{{
-                  t('还差 ¥{amount}', { amount: money(payable - balance) })
-                }}</template
-              >
-            </span>
-          </button>
-          <button
-            v-for="m in methods"
-            :key="m.name"
-            :aria-checked="method === m.name"
-            :aria-disabled="!payUsable(m)"
-            class="py-method"
-            :class="{ on: method === m.name, off: !payUsable(m) }"
-            :disabled="!payUsable(m)"
-            role="radio"
-            type="button"
-            @click="method = m.name"
-          >
-            <b>{{ m.title || m.name }}</b>
-            <span v-if="payUsable(m)" class="sc-small sc-muted">
-              {{ methodNote(m) }}
-            </span>
-            <span v-else class="sc-small py-why">
-              {{ m.hint || t('这台设备上不能用这种支付方式') }}
-            </span>
-          </button>
-        </div>
-        <p v-if="!enough && method === 'balance'" class="py-warn sc-small">
-          {{ t('余额不够。可以')
-          }}<RouterLink to="/billing/recharge">{{ t('先充值') }}</RouterLink
-          ><template v-if="usable.length > 0"
-            >{{ t('，') }}{{ t('或者换一种支付方式') }}</template
-          >{{ t('。') }}
+        <p
+          v-if="deadNote"
+          class="sc-alert sc-alert--err py-note-bar"
+          role="alert"
+        >
+          {{ deadNote }}
+        </p>
+        <p v-else-if="hold" class="sc-alert py-note-bar" role="note">
+          {{ hold.text }}
         </p>
 
-        <div class="py-row py-foot">
+        <template v-if="canPay">
+          <h2>{{ t('支付方式') }}</h2>
+          <div class="py-methods" role="radiogroup">
+            <button
+              :aria-checked="method === 'balance'"
+              class="py-method"
+              :class="{ on: method === 'balance', dim: !enough }"
+              role="radio"
+              type="button"
+              @click="method = 'balance'"
+            >
+              <b>{{ t('余额支付') }}</b>
+              <span class="sc-small" :class="enough ? 'sc-muted' : 'py-warn'">
+                {{ t('可用 ¥{amount}', { amount: money(balance) })
+                }}<template v-if="!enough"
+                  >{{ t('，')
+                  }}{{
+                    t('还差 ¥{amount}', { amount: money(payable - balance) })
+                  }}</template
+                >
+              </span>
+            </button>
+            <button
+              v-for="m in methods"
+              :key="m.name"
+              :aria-checked="method === m.name"
+              :aria-disabled="!payUsable(m)"
+              class="py-method"
+              :class="{ on: method === m.name, off: !payUsable(m) }"
+              :disabled="!payUsable(m)"
+              role="radio"
+              type="button"
+              @click="method = m.name"
+            >
+              <b>{{ m.title || m.name }}</b>
+              <span v-if="payUsable(m)" class="sc-small sc-muted">
+                {{ methodNote(m) }}
+              </span>
+              <span v-else class="sc-small py-why">
+                {{ m.hint || t('这台设备上不能用这种支付方式') }}
+              </span>
+            </button>
+          </div>
+          <p v-if="!enough && method === 'balance'" class="py-warn sc-small">
+            {{ t('余额不够。可以')
+            }}<RouterLink to="/billing/recharge">{{ t('先充值') }}</RouterLink
+            ><template v-if="usable.length > 0"
+              >{{ t('，') }}{{ t('或者换一种支付方式') }}</template
+            >{{ t('。') }}
+          </p>
+          <p
+            v-if="busyNote"
+            class="sc-alert sc-alert--warn py-note-bar"
+            role="alert"
+          >
+            {{ busyNote }}
+          </p>
+        </template>
+
+        <div v-if="!canPay" class="py-row py-foot">
+          <button class="sc-btn py-big" type="button" @click="cancel">
+            {{ t('取消订单') }}
+          </button>
+          <RouterLink
+            v-if="machinePath"
+            class="sc-btn py-big"
+            :to="machinePath"
+          >
+            {{ t('回到机器详情') }}
+          </RouterLink>
+          <RouterLink v-else class="sc-btn py-big" to="/billing/orders">
+            {{ t('查看我的订单') }}
+          </RouterLink>
+        </div>
+        <div v-else class="py-row py-foot">
           <button
             class="sc-btn sc-btn--pri py-big"
             :disabled="busy || (method === 'balance' && !enough)"
@@ -687,6 +757,11 @@ onMounted(async () => {
   background: var(--sc-err-bg);
   border: 1px solid var(--sc-err-bd);
   border-radius: var(--sc-radius);
+}
+
+.py-note-bar {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
 }
 
 .py-warn {

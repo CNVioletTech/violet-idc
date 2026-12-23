@@ -68,7 +68,7 @@ func autoRenewWriteTx(ctx context.Context, tx pgx.Tx, siID, tenantID int64, expi
 
 	var out autoRenewOutcome
 	newStatus, newBS := st, bs
-	resume, markOverdueSuspend := false, false
+	resume, markOverdueSuspend, uncover := false, false, false
 	switch {
 	case st == 3:
 		switch {
@@ -82,6 +82,8 @@ func autoRenewWriteTx(ctx context.Context, tx pgx.Tx, siID, tenantID int64, expi
 		default:
 			newStatus, resume = 1, true
 		}
+	case st == 2 && overdue && clear && code == suspendreason.CodeOverdue && repo.SuspensionCovered(extra):
+		uncover = true // 欠费暂停之前下游自己就停着的：回到下游自己的暂停（和客户续费单同一口径）
 	case st == 2 && overdue && clear && code == suspendreason.CodeOverdue:
 		newStatus, resume = 1, true
 	case st == 2 && overdue && clear && code == "":
@@ -108,6 +110,9 @@ func autoRenewWriteTx(ctx context.Context, tx pgx.Tx, siID, tenantID int64, expi
 	if resume {
 		extraExpr = `(` + extraExpr + ` - ` + arg(suspendreason.ExtraKey) + `::text)`
 	}
+	if uncover {
+		extraExpr = repo.UncoverSuspensionSQL(extraExpr)
+	}
 	if markOverdueSuspend {
 		extraExpr = `jsonb_set(` + extraExpr + `, ARRAY[` + arg(suspendreason.ExtraKey) + `::text], ` +
 			arg(suspendreason.JSON(suspendreason.CodeOverdue, "")) + `::jsonb)`
@@ -116,11 +121,11 @@ func autoRenewWriteTx(ctx context.Context, tx pgx.Tx, siID, tenantID int64, expi
 		// 已过期、欠费没清、回到已暂停：保留期从这一刻算（R3-4，同客户续费单）
 		extraExpr = `jsonb_set(` + extraExpr + `, '{` + repo.OverdueRetainFromKey + `}', to_jsonb(NOW()))`
 	}
-	// 提前续、又有降配暂存的（#116 R5）：记下 extra.pending_defer = {原到期时间, 这份暂存的 pending_since}，
-	// 原到期时间过了由每分钟这一轮应用（applyDeferredPendingSpecs）。
-	extraExpr += ` || CASE WHEN ` + arg(early) + `::boolean AND extra ? 'pending_specs'
-	                 THEN jsonb_build_object('pending_defer', jsonb_build_object('at', ` + arg(expiresAt) + `::timestamptz, 'since', extra->'pending_since'))
-	                 ELSE '{}'::jsonb END`
+	// 提前续、又有降配暂存的（#116 R5）：记下 extra.pending_defer，原到期时间过了由每分钟这一轮应用
+	// （applyDeferredPendingSpecs）。
+	if early {
+		extraExpr += repo.DeferPendingSQL(arg(expiresAt))
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE service_instances
 		SET expires_at = $2, next_billing_at = $2,

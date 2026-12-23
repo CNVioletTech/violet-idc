@@ -3,8 +3,6 @@ package middleware
 import (
 	"context"
 
-	"Printf/backend_template/internal/globals"
-
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
@@ -18,9 +16,6 @@ func AdminCan(ctx context.Context, c *app.RequestContext, authority string) bool
 	identity, ok := GetAdminFromContext(c)
 	if !ok || identity == nil || identity.AdminID <= 0 {
 		return false
-	}
-	if globals.Cfg != nil && identity.RoleID == globals.Cfg.Security.SuperAdminRoleID {
-		return true
 	}
 	if isSuperAdminRole(ctx, identity.RoleID) {
 		return true

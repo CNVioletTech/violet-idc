@@ -67,18 +67,20 @@ func ApiKeyAuth() app.HandlerFunc {
 			username   string
 			rateLimit  int32
 			isReseller bool
+			ownerGone  bool
+			ownerState int16
 		)
 		// 代理商身份改成 LEFT JOIN：非代理商租户的密钥（客户访问密钥，商业版）
 		// 是否放行交给 openAPIKeyGuard 判；没装这道钩子时仍然只认已审核代理商。
 		err = globals.DB.Pool.QueryRow(ctx, `
 			SELECT ak.id, ak.tenant_id, ak.secret, t.user_id, COALESCE(u.username, ''), ak.rate_limit,
-			       r.tenant_id IS NOT NULL
+			       r.tenant_id IS NOT NULL, (u.id IS NULL OR u.deleted_at IS NOT NULL), COALESCE(u.status, 0)
 			FROM api_keys ak
 			JOIN tenants t ON t.id = ak.tenant_id AND t.deleted_at IS NULL
 			LEFT JOIN resellers r ON r.tenant_id = ak.tenant_id AND r.status = 2
 			LEFT JOIN users u ON u.id = t.user_id
 			WHERE ak.key_id = $1 AND ak.status = 1`, keyID).
-			Scan(&apiKeyID, &tenantID, &secret, &userID, &username, &rateLimit, &isReseller)
+			Scan(&apiKeyID, &tenantID, &secret, &userID, &username, &rateLimit, &isReseller, &ownerGone, &ownerState)
 		// 没装策略钩子时：控制台访问密钥（ck_）没人校验它的范围和来源 IP，整体拒绝
 		if err != nil || (openAPIKeyGuard == nil && (!isReseller || strings.HasPrefix(keyID, ConsoleKeyPrefix))) {
 			abortOpenAPI(c, 401, "invalid api key or reseller not approved")
@@ -106,6 +108,13 @@ func ApiKeyAuth() app.HandlerFunc {
 		// 验签失败的请求不设这两个值——调用方还没被证明是这把密钥的持有者。
 		c.Set(CtxKeyApiKeyID, apiKeyID)
 		c.Set(CtxKeyApiKeyCode, keyID)
+
+		// 账号被禁用 / 锁定 / 注销后，网站登录和令牌都不能用了，密钥也一样。放在验签之后：
+		// 没证明自己持有密钥的人，不该看得出账号状态。
+		if _, blocked := BlockedLoginStatus(ownerState); blocked || ownerGone {
+			abortOpenAPI(c, 401, "account disabled")
+			return
+		}
 
 		// 限流放在验签之后：验签本身很便宜（一次 HMAC），
 		// 而放在验签之前会让伪造签名的请求也能消耗合法密钥的配额。

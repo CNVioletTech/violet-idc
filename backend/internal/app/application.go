@@ -169,6 +169,10 @@ func New(opts Options) (*Application, error) {
 	// 空系统首次启动：建超管账号并把登录信息打出来。放在入口码之后，
 	// 好把「账号 + 密码 + 入口码」凑成一段完整的、能照着做的提示。
 	firstRun(context.Background(), runtime.DB.Pool, runtime.Config, entryCode)
+
+	// 旧版本按角色编号认超管，编号落在普通角色上的站要提醒站长；一个真超管都没有的也提醒。只提醒，不改权限。
+	// 放在 firstRun 之后：全新安装的超管账号是那一步才建的
+	admin_role_service.WarnNumberedSuperAdmin(context.Background(), runtime.DB.Pool, runtime.Config.Security.LegacySuperAdminRoleID)
 	// 最低充值金额进「系统配置」，老站在线更新上来也能看到这一项
 	asset_service.EnsureRechargeConfig(context.Background())
 

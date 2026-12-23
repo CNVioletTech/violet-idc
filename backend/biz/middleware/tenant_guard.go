@@ -53,40 +53,43 @@ func TenantActive() app.HandlerFunc {
 			c.Next(ctx)
 			return
 		}
-		if globals.DB == nil || globals.DB.Pool == nil {
-			c.Next(ctx)
-			return
-		}
-
-		var status int16
-		err := globals.DB.Pool.QueryRow(ctx,
-			`SELECT status FROM tenants WHERE id = $1 AND deleted_at IS NULL`, tenantID).Scan(&status)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			// 租户在本次请求期间被删/软删：不能再放行写操作
-			utils.Error(ctx, c, code.TenantNotFound)
+		if rc := TenantSpendBlock(ctx, c, tenantID); rc != 0 {
+			utils.Error(ctx, c, rc)
 			c.Abort()
 			return
-		case err != nil:
-			// 数据库抖动不该让全站下不了单；放行并告警，读写路径本身还有租户过滤兜底
-			hlog.CtxErrorf(ctx, "TenantActive: 查租户状态失败 tenant_id=%d: %v", tenantID, err)
-			c.Next(ctx)
-			return
 		}
-
-		switch status {
-		case tenantStatusFrozen:
-			hlog.CtxWarnf(ctx, "TenantActive: 冻结租户 %d 尝试写操作 %s %s",
-				tenantID, c.Request.Method(), c.Request.Path())
-			utils.Error(ctx, c, code.TenantFrozen)
-			c.Abort()
-		case tenantStatusCanceled:
-			utils.Error(ctx, c, code.TenantClosed)
-			c.Abort()
-		default: // tenantStatusNormal / tenantStatusOverdue 及未知取值一律放行
-			c.Next(ctx)
-		}
+		c.Next(ctx)
 	}
+}
+
+// TenantSpendBlock 这个租户现在能不能产生新消费：能 → 0；不能 → 该回给对方的业务码。
+//
+// TenantActive 和魔方供货接口（biz/handler/zjmfcompat）共用这一份判断：后者的回包格式不一样
+// （{status, msg}），不能直接套中间件。
+func TenantSpendBlock(ctx context.Context, c *app.RequestContext, tenantID int64) int {
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return 0
+	}
+	var status int16
+	err := globals.DB.Pool.QueryRow(ctx,
+		`SELECT status FROM tenants WHERE id = $1 AND deleted_at IS NULL`, tenantID).Scan(&status)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return code.TenantNotFound // 租户在本次请求期间被删/软删：不能再放行写操作
+	case err != nil:
+		// 数据库抖动不该让全站下不了单；放行并告警，读写路径本身还有租户过滤兜底
+		hlog.CtxErrorf(ctx, "TenantActive: 查租户状态失败 tenant_id=%d: %v", tenantID, err)
+		return 0
+	}
+	switch status {
+	case tenantStatusFrozen:
+		hlog.CtxWarnf(ctx, "TenantActive: 冻结租户 %d 尝试写操作 %s %s",
+			tenantID, c.Request.Method(), c.Request.Path())
+		return code.TenantFrozen
+	case tenantStatusCanceled:
+		return code.TenantClosed
+	}
+	return 0 // tenantStatusNormal / tenantStatusOverdue 及未知取值一律放行
 }
 
 // MustTenantID 从请求上下文取 TenantResolver 注入的租户 ID。

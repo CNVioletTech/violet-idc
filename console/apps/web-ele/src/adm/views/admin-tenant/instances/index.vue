@@ -237,16 +237,21 @@
         </template>
         <template #action="{ row }">
           <!-- 暂停走弹窗（#100）：内部备注和给客户看的说明分开填，都可以不填 -->
+          <!-- 代理商自己停着的（已暂停）也给「暂停」：改成平台暂停，他就不能自己恢复 -->
           <el-link
-            v-if="row.status === 1"
+            v-if="row.status === 1 || (canSuspend && suspendedByDownstream(row))"
             v-permission="'admin:service-instances::suspend:post'"
             type="warning"
             :underline="false"
             @click="openSuspend(row)"
             >{{ $t('暂停') }}</el-link
           >
+          <el-divider
+            v-if="canSuspend && suspendedByDownstream(row)"
+            direction="vertical"
+          />
           <el-link
-            v-else-if="row.status === 2"
+            v-if="row.status === 2"
             v-permission="'admin:service-instances::unsuspend:post'"
             type="success"
             :underline="false"
@@ -398,7 +403,9 @@
   import { useRoute, useRouter } from 'vue-router';
   import { listRoutes, type Route } from '#/api/admin-routes';
   import { KitMessage } from '#/admin/kit';
+  import { suspendedByDownstream } from '#/admin/suspend-form';
   import { showSyncResult } from '#/admin/sync-notice';
+  import { showUnsuspendResult } from '#/admin/unsuspend-result';
   import {
     RENEW_KEEPS_SUSPEND_TIP,
     renewKeepsAdminSuspend,
@@ -700,8 +707,8 @@
 
   const doUnsuspend = (r: any) =>
     adminUnsuspendInstance(r.id)
-      .then((notice) => {
-        showSyncResult(notice, t('已恢复'));
+      .then((r) => {
+        showUnsuspendResult(r);
         reload();
       })
       .catch((e: Error) => KitMessage.error(e.message));

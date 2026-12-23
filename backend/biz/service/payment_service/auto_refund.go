@@ -9,6 +9,7 @@ import (
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/i18n"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -91,6 +92,7 @@ func RefundOrderPartToBalance(ctx context.Context, orderID int64, amount, reason
 	left := want
 	res := &AutoRefundResult{}
 	refunded := decimal.Zero
+	var lastID int64
 	pr := repo.NewPaymentRepo()
 	for _, p := range pays {
 		if !left.IsPositive() {
@@ -110,12 +112,12 @@ func RefundOrderPartToBalance(ctx context.Context, orderID int64, amount, reason
 			return res, fmt.Errorf("auto refund: 退款单 %s 入账失败 code=%d", rf.RefundNo, rc2)
 		}
 		res.RefundNos = append(res.RefundNos, rf.RefundNo)
-		refunded = refunded.Add(take)
+		refunded, lastID = refunded.Add(take), rf.Id
 		left = left.Sub(take)
 	}
 	res.Amount = money.Format(refunded)
 	if refunded.IsPositive() {
-		applyPartialRefundSideEffects(ctx, orderID, refunded, strings.Join(res.RefundNos, ","))
+		applyPartialRefundSideEffects(ctx, orderID, refunded, strings.Join(res.RefundNos, ","), lastID)
 	}
 	if left.IsPositive() {
 		// 钱不够退：订单的可退余额不足（已被人工退过一部分）。退了多少如实返回，剩下的交人工。
@@ -127,38 +129,26 @@ func RefundOrderPartToBalance(ctx context.Context, orderID int64, amount, reason
 	return res, nil
 }
 
-// applyPartialRefundSideEffects 部分退款的账实联动，按**订单**口径（不是按单张支付单）：
+// applyPartialRefundSideEffects 系统自动退款以后的账实联动，和人工审批同一套口径（refund_order.go）：
 //
 //   - 会员累计消费按实退额冲减；
+//   - 整张订单都退完了，订单才置「已退款」、新购的机器才终止；
 //   - 推广佣金按「实退 / 订单实付」的比例冲回；
-//   - 整张订单的成功退款累计 ≥ 订单实付时，订单才置「已退款」。
-//
-// 不复用 applyRefundSideEffects：那里按单张支付单判「全额退完」，组合支付（余额 + 网关两张支付单）的订单
-// 只要余额那张被退完，就会把整张订单置成已退款——而订单里别的域名 / 商品明明已经交付了。
-func applyPartialRefundSideEffects(ctx context.Context, orderID int64, refunded decimal.Decimal, refundNos string) {
+//   - 有要管理员自己处理的事（机器没终止之类），记在最后一张退款单上并发运营提醒。
+func applyPartialRefundSideEffects(ctx context.Context, orderID int64, refunded decimal.Decimal, refundNos string, lastRefundID int64) {
+	// 会员累计先冲：订单那边处理出错时也不能漏
 	var tenantID int64
-	var paid, refundedAll string
-	if err := globals.DB.Pool.QueryRow(ctx, `
-		SELECT o.tenant_id, COALESCE(o.paid_amount, 0)::numeric::text,
-		       COALESCE((SELECT SUM(r.amount) FROM refunds r JOIN payments p ON p.id = r.payment_id
-		                 WHERE p.related_type = 'order' AND p.related_id = o.id AND r.status = $2
-		                   AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of')), 0)::numeric::text
-		FROM orders o WHERE o.id = $1`, orderID, refundStatusSuccessValue).Scan(&tenantID, &paid, &refundedAll); err != nil {
-		hlog.CtxErrorf(ctx, "auto refund: order %d 读取联动上下文失败: %v", orderID, err)
+	if err := globals.DB.Pool.QueryRow(ctx, `SELECT tenant_id FROM orders WHERE id = $1`, orderID).Scan(&tenantID); err != nil {
+		hlog.CtxErrorf(ctx, "[ALERT] auto refund: 订单 %d 的会员累计没冲成，请人工核对: %v", orderID, err)
+	} else {
+		deductMemberSpent(ctx, tenantID, money.Format(refunded)) // 商业版功能，见 commercial_pro.go
+	}
+	p := settleOrderRefund(ctx, orderID, "auto refund "+refundNos, true)
+	if p == nil {
 		return
 	}
-	deductMemberSpent(ctx, tenantID, money.Format(refunded)) // 商业版功能，见 commercial_pro.go
-	if p := money.Parse(paid); p.IsPositive() {
-		ratio := refunded.Div(p)
-		if one := decimal.NewFromInt(1); ratio.GreaterThan(one) {
-			ratio = one
-		}
+	if ratio := p.ratio(refunded); ratio.IsPositive() {
 		reverseReferralByOrderRatio(ctx, orderID, "自动退款 "+refundNos, ratio)
 	}
-	if money.Cmp(refundedAll, paid) >= 0 && money.IsPositive(paid) {
-		if _, err := globals.DB.Pool.Exec(ctx,
-			`UPDATE orders SET status = $2, updated_at = NOW() WHERE id = $1 AND status = 1`, orderID, orderStatusRefunded); err != nil {
-			hlog.CtxErrorf(ctx, "[ALERT] auto refund: 订单 %d 置已退款失败: %v", orderID, err)
-		}
-	}
+	settleRefundNotices(ctx, i18n.Default, lastRefundID, p.notices)
 }

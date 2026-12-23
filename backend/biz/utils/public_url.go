@@ -44,6 +44,21 @@ func requestScheme(c *app.RequestContext) string {
 	return scheme
 }
 
+// PaymentReturnURL 付完款浏览器跳回来的地址（客户端传的），交给支付插件之前先清洗：只收 http / https 的完整地址，
+// 只收可见的 ASCII 字符（浏览器地址栏里的本来就是），& 换成 %26。不合格的当没传，不影响付款，只是付完不自动跳回来。
+// 自带前端传的地址最多一个参数，不受影响。
+func PaymentReturnURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 1024 || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return strings.ReplaceAll(raw, "&", "%26")
+}
+
 // PaymentNotifyURL 支付网关异步回调地址：{协议}://{本站域名}/api/v1/payments/{method}/notify。
 //
 // 路由见 internal/app/common_routes.go 的 payments/*/notify 一组。作为**兜底**

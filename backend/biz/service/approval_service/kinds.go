@@ -68,6 +68,7 @@ func init() {
 				  'initiated_by_admin_name', COALESCE((SELECT a.username FROM admins a WHERE a.id = (r.extra->>'initiated_by_admin')::bigint), ''))::text
 				FROM refunds r LEFT JOIN payments p ON p.id = r.payment_id WHERE r.id = $1`, id)
 		},
+		notices: payment_service.RefundNotices,
 		execApprove: func(ctx context.Context, c *app.RequestContext, id int64, in ActionInput) *Fail {
 			// 这一步的意见只进审批记录，不当备注传给原逻辑：refunds.remark 客户端能看到（复查建议 3）
 			req := &payment.AdminApproveRefundReq{Id: id}

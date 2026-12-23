@@ -7,6 +7,7 @@ import (
 
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/service/payment_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -275,6 +276,8 @@ type ActionResult struct {
 	NextStep     int    `json:"next_step,omitempty"`
 	NextStepName string `json:"next_step_name,omitempty"`
 	Status       string `json:"status"` // 单据的统一状态
+	// Notices 原动作执行完了、还要审批人自己处理的事（现在只有退款有，例如渠道不会自动打款）
+	Notices []payment_service.RefundNotice `json:"notices,omitempty"`
 }
 
 // Approve 审批中心「通过」：中间步骤只流转到下一步；最后一步执行原来那段逻辑。
@@ -367,6 +370,8 @@ func act(ctx context.Context, c *app.RequestContext, bizType string, id int64, i
 		Finished: true, Status: StatusApproved}
 	if action == entity.ApprovalActionReject {
 		res.Status = StatusRejected
+	} else if k.notices != nil {
+		res.Notices = k.notices(ctx, utils.RequestLang(ctx, c), id)
 	}
 	return res, nil
 }

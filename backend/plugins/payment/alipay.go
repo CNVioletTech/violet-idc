@@ -4,6 +4,7 @@ package payment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -335,6 +336,10 @@ func (p alipayPlugin) VerifyCallback(ctx context.Context, cb plugin.CallbackData
 		for _, v := range vs {
 			values.Add(k, v)
 		}
+	}
+	// 后台只支持「支付宝公钥」模式，这种模式的通知不带证书号
+	if _, ok := values["alipay_cert_sn"]; ok {
+		return nil, errors.New("alipay: 通知里带了证书号，当前是公钥模式，拒绝回调")
 	}
 	n, err := c.DecodeNotification(ctx, values)
 	if err != nil {

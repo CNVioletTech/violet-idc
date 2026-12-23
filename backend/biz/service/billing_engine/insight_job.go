@@ -7,6 +7,8 @@ import (
 
 	"Printf/backend_template/biz/service/metrics_service"
 	"Printf/backend_template/internal/config"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
 // runMetricsCollect 每小时采集实例利用率（provisioner 插件批量拉取）。流量配额检查也读这份数据。
@@ -27,4 +29,11 @@ func runMetricsRollup(ctx context.Context, _ *config.BillingConfig) {
 // 转售来的实例尤其明显——规格、电源、IP 全在上游那边。每 10 分钟挑一批最久没同步的刷。
 func runHostSync(ctx context.Context, _ *config.BillingConfig) {
 	service_instance_service.AutoSyncHosts(ctx, 30*time.Minute, 50)
+}
+
+// runUpstreamExpiryCheck 上游机器 7 天内到期、本地还没到期的，合成一条告警，没提醒过的发运营提醒（#124 exec-17）。
+func runUpstreamExpiryCheck(ctx context.Context, _ *config.BillingConfig) {
+	if n := len(service_instance_service.CheckUpstreamExpiringSoon(ctx)); n > 0 {
+		hlog.CtxInfof(ctx, "upstream_expiry_check: %d 台上游先到期", n)
+	}
 }

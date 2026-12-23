@@ -553,7 +553,7 @@ func FinanceGetTotal(ctx context.Context, c *app.RequestContext) {
 	for k, v := range sub(f, "configoption") {
 		specs[k] = v
 	}
-	final, _ := quote(ctx, c, p, cycle, specs, qty)
+	final, _ := purchaseQuote(ctx, c, p, cycle, specs, qty)
 	child := []map[string]any{}
 	for _, t := range loadSpecs(ctx, p.ID) {
 		if v := str(specs, t.Code); v != "" {
@@ -584,30 +584,21 @@ func FinanceGetTotal(ctx context.Context, c *app.RequestContext) {
 //
 // 幂等探针：同一台下游主机再来 → 未付：200 + hostid + invoiceid（下游直接付）；已付：400「订单已开通」+ hostid + domainstatus。
 func FinanceCartClear(ctx context.Context, c *app.RequestContext) {
-	id := ident(c)
-	f := form(c)
-	clearCart(ctx, id.APIKeyID)
-	probe := downstreamParams(f)
-	if len(probe) > 0 {
-		probe["type"] = "finance"
-		saveProbe(ctx, id.APIKeyID, probe)
-	}
-	if oid, status, found := findDownstreamOrder(ctx, id.TenantID, str(probe, "downstream_token"), str(probe, "downstream_host_id")); found {
-		switch status {
-		case orderUnpaid:
-			finOK(c, map[string]any{"hostid": oid, "invoiceid": oid})
-			return
-		case orderPaid:
-			h, _ := resolveHost(ctx, id.TenantID, oid)
-			ds := "Pending"
-			if h != nil {
-				ds = h.mfStatus()
-			}
-			finStatus(c, 400, "订单已开通,请勿重新开通", map[string]any{"hostid": oid, "domainstatus": ds})
-			return
+	oid, status, found, ok := beginCart(ctx, c, "finance")
+	switch {
+	case !ok:
+	case found && status == orderUnpaid:
+		finOK(c, map[string]any{"hostid": oid, "invoiceid": oid})
+	case found:
+		h, _ := resolveHost(ctx, ident(c).TenantID, oid)
+		ds := "Pending"
+		if h != nil {
+			ds = h.mfStatus()
 		}
+		finStatus(c, 400, "订单已开通,请勿重新开通", map[string]any{"hostid": oid, "domainstatus": ds})
+	default:
+		finOK(c, nil)
 	}
-	finOK(c, nil)
 }
 
 // FinanceAddToShop POST /zjmf/cart/add_to_shop {pid, billingcycle, host, password, currencyid, qty, configoption[], customfield[]}
@@ -617,6 +608,7 @@ func FinanceAddToShop(ctx context.Context, c *app.RequestContext) {
 	pid := num(f, "pid")
 	p := loadProduct(ctx, pid)
 	if p == nil {
+		rejectCart(ctx, id.APIKeyID)
 		fail(c, "product_not_found")
 		return
 	}
@@ -625,6 +617,7 @@ func FinanceAddToShop(ctx context.Context, c *app.RequestContext) {
 		cycle = p.firstCycle()
 	}
 	if cycleCode(cycle) == 0 {
+		rejectCart(ctx, id.APIKeyID)
 		fail(c, "cycle_not_supported")
 		return
 	}
@@ -647,21 +640,21 @@ func FinanceAddToShop(ctx context.Context, c *app.RequestContext) {
 	}
 	delete(sdf, "password")
 	item := &cartItem{ProductID: pid, Qty: qty, ConfigOptions: cfg, SelfDefinedField: sdf}
-	if err := saveCart(ctx, id.APIKeyID, item); err != nil {
-		hlog.CtxErrorf(ctx, "zjmfcompat: save cart: %v", err)
-		fail(c, "cart_unavailable")
+	n, err := addToCart(ctx, id.APIKeyID, item)
+	if err != nil {
+		fail(c, err.Error())
 		return
 	}
-	finOK(c, nil)
+	i, _ := strconv.ParseInt(n, 10, 64)
+	finOK(c, map[string]any{"data": map[string]any{"i": i}}) // 购物车位置：较新的下游结算时用 pos[] 带回来
 }
 
 // FinanceSettle POST /zjmf/cart/settle {downstream_*}
 //
 // 有金额 → {status:200, data:{hostid:[订单 id], invoiceid:订单 id}}；0 元 → 直接付掉，{status:1001, data:{hostid:[...]}}
 func FinanceSettle(ctx context.Context, c *app.RequestContext) {
-	resp, rc := settleCart(ctx, c, "finance")
-	if rc != code.OrderSuccess {
-		failCode(ctx, c, rc)
+	resp := settleCart(ctx, c, "finance")
+	if resp == nil {
 		return
 	}
 	if money.Cmp(resp.PayableAmount, "0") <= 0 {
@@ -725,6 +718,9 @@ func applyCredit(ctx context.Context, c *app.RequestContext, f map[string]any, u
 		fail(c, "order_cancelled")
 		return
 	}
+	if refuseSpend(ctx, c) {
+		return
+	}
 	resp, rc := order_service.Get().PayOrder(ctx, c, &order.PayOrderReq{Id: oid, PayMethod: "balance"})
 	if rc != code.OrderSuccess || resp == nil || resp.PayStatus != "paid" {
 		hlog.CtxWarnf(ctx, "zjmfcompat: finance apply_credit order=%d tenant=%d rc=%d", oid, id.TenantID, rc)
@@ -759,8 +755,8 @@ func FinanceProvision(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	case "unsuspend":
-		if rc := unsuspendHost(ctx, c, h, reason); rc != code.Success {
-			failCode(ctx, c, rc)
+		if rc := unsuspendHost(ctx, c, h); rc != code.Success {
+			failUnsuspend(ctx, c, rc)
 			return
 		}
 	default:
@@ -800,7 +796,7 @@ func FinanceHostCancel(ctx context.Context, c *app.RequestContext) {
 func FinanceHostRenew(ctx context.Context, c *app.RequestContext) {
 	f := form(c)
 	h := mustHost(ctx, c, num(f, "hostid"))
-	if h == nil || !requireInstance(c, h) {
+	if h == nil || !requireInstance(c, h) || refuseSpend(ctx, c) {
 		return
 	}
 	cycle := financeCycleToLocal(str(f, "billingcycles"))

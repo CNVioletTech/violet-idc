@@ -78,40 +78,50 @@ func (p *pvecloudPlugin) customerUserID(ctx context.Context, tenantID int64) (st
 	if uid := lookupProvisionerAccountStr(ctx, tenantID, pvecloudName, p.endpointKey()); uid != "" {
 		return uid, nil
 	}
-	extID := strconv.FormatInt(tenantID, 10)
-	uid, username, err := p.findUserByExternal(ctx, extID)
+	u, err := p.externalUser(ctx, strconv.FormatInt(tenantID, 10))
 	if err != nil {
 		return "", err
 	}
-	if uid == "" {
-		contact, err := loadCustomerContact(ctx, tenantID)
-		if err != nil {
-			return "", err
-		}
-		username = upstreamUsername(contact, tenantID)
-		uid, err = p.createUser(ctx, username, contact, extID)
-		if err != nil {
-			return "", err
-		}
+	if u.ID == "" {
+		return p.createCustomerUser(ctx, tenantID)
+	}
+	saveProvisionerAccountStr(ctx, tenantID, pvecloudName, p.endpointKey(), u.ID, u.Username)
+	return u.ID, nil
+}
+
+// createCustomerUser 给租户新建 PVE Cloud 用户并记下映射。
+func (p *pvecloudPlugin) createCustomerUser(ctx context.Context, tenantID int64) (string, error) {
+	contact, err := loadCustomerContact(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	username := upstreamUsername(contact, tenantID)
+	uid, err := p.createUser(ctx, username, contact, strconv.FormatInt(tenantID, 10))
+	if err != nil {
+		return "", err
 	}
 	saveProvisionerAccountStr(ctx, tenantID, pvecloudName, p.endpointKey(), uid, username)
 	return uid, nil
 }
 
-// findUserByExternal GET /users/by-external；404 视为不存在。
-func (p *pvecloudPlugin) findUserByExternal(ctx context.Context, extID string) (uid, username string, err error) {
-	var u struct {
-		ID       string `json:"id"`
-		Username string `json:"username"`
-	}
+// pvUser GET /users/by-external。TenantID 是 PVE Cloud 自己的租户，实例的归属按它算。
+type pvUser struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	TenantID string `json:"tenantId"`
+}
+
+// externalUser GET /users/by-external；404 视为不存在（ID 为空）。
+func (p *pvecloudPlugin) externalUser(ctx context.Context, extID string) (pvUser, error) {
+	var u pvUser
 	q := url.Values{"source": {pvecloudExternalSource}, "id": {extID}}
 	if err := p.get(ctx, "/api/v1/users/by-external?"+q.Encode(), &u); err != nil {
 		if pvErrStatus(err) == http.StatusNotFound {
-			return "", "", nil
+			return pvUser{}, nil
 		}
-		return "", "", fmt.Errorf("pvecloud: 查询客户用户失败: %w", err)
+		return pvUser{}, fmt.Errorf("pvecloud: 查询客户用户失败: %w", err)
 	}
-	return u.ID, u.Username, nil
+	return u, nil
 }
 
 // createUser POST /users；密码随机、不落库也不告诉客户（客户只走 SSO）。
@@ -135,8 +145,8 @@ func (p *pvecloudPlugin) createUser(ctx context.Context, username string, c *cus
 	}
 	if err := p.postInto(ctx, http.MethodPost, "/api/v1/users", body, "", &cr); err != nil {
 		// 用户名撞车（运营手工建过、或上次建了没绑上）：再按外部身份找一次
-		if uid, _, ferr := p.findUserByExternal(ctx, extID); ferr == nil && uid != "" {
-			return uid, nil
+		if u, ferr := p.externalUser(ctx, extID); ferr == nil && u.ID != "" {
+			return u.ID, nil
 		}
 		return "", fmt.Errorf("pvecloud: 创建客户用户失败: %w", err)
 	}

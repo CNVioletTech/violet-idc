@@ -25,6 +25,8 @@ import (
 type CheckResult struct {
 	Transferable bool  `json:"transferable"`
 	Reasons      []int `json:"reasons"`
+	// MayRestart 过户时上游要跟着改归属：机器会关机重启一次，内网 IP 也可能变。页面要在发起前写明
+	MayRestart bool `json:"may_restart"`
 }
 
 // Check 这台实例现在能不能过户（不落库）。
@@ -48,6 +50,7 @@ func Check(ctx context.Context, a Actor, siID int64) (*CheckResult, int) {
 		res.Reasons = append(res.Reasons, code.TransferForbidden)
 	}
 	res.Transferable = len(res.Reasons) == 0
+	res.MayRestart = service_instance_service.PlanOwnerChange(ctx, si.ID).Needed
 	return res, code.Success
 }
 
@@ -331,12 +334,19 @@ func Accept(ctx context.Context, a Actor, id int64) (*View, int, []int) {
 		return nil, code.TransferIdentityMissing, nil
 	}
 	var (
-		done    *entity.InstanceTransfer
-		reasons []int
-		voided  []int64
+		done      *entity.InstanceTransfer
+		reasons   []int
+		voided    []int64
+		ownerTask int64
 	)
 	closedOther := false
 	result := code.Success
+	// 要不要到上游改归属：读主机行和接入点配置，放在事务外面
+	var siID int64
+	if err := globals.DB.Pool.QueryRow(ctx, `SELECT service_instance_id FROM instance_transfers WHERE id = $1`, id).Scan(&siID); err != nil {
+		hlog.CtxWarnf(ctx, "transfer: accept id=%d: load instance id: %v", id, err)
+	}
+	ownerPlan := service_instance_service.PlanOwnerChange(ctx, siID)
 	err := postgres.Tx(globals.DB.Pool, ctx, func(tx pgx.Tx) error {
 		t, ret := partyAction(ctx, tx, a, id, "to")
 		if ret == code.TransferExpired {
@@ -402,6 +412,10 @@ func Accept(ctx context.Context, a Actor, id int64) (*View, int, []int) {
 		if _, err := tx.Exec(ctx, `UPDATE optimization_advices SET tenant_id = $2, updated_at = NOW() WHERE service_instance_id = $1`, si.ID, t.ToTenantId); err != nil {
 			return err
 		}
+		// 机器开在客户自己的上游用户名下的：同一个事务里落任务，提交后到上游改归属
+		if ownerTask, err = ownerPlan.EnqueueTx(ctx, tx, si.ID, t.FromTenantId, t.ToTenantId, service_instance_service.TaskActor{Type: entity.ActorUser, ID: a.UserID}); err != nil {
+			return err
+		}
 		// ③ 关单
 		raw, _ := sonic.MarshalString(voidedOrEmpty(voided))
 		rows, err = tx.Query(ctx, `
@@ -430,6 +444,7 @@ func Accept(ctx context.Context, a Actor, id int64) (*View, int, []int) {
 	if result != code.Success {
 		return nil, result, reasons
 	}
+	service_instance_service.KickTask(ownerTask)
 	// 留痕：A 侧记"已转出"（操作人记系统，不把 B 的名字写进 A 的记录），B 侧记"已转入"
 	logAction(ctx, done, done.FromTenantId, logActor{Type: entity.ActorSystem}, "transfer.out",
 		map[string]any{"transfer_no": done.TransferNo, "voided_invoice_ids": voidedOrEmpty(voided)})

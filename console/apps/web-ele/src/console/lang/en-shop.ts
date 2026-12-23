@@ -385,6 +385,11 @@ const en: Record<string, string> = {
   '它可能已经付过、已取消，或者超时关闭了。':
     'It may have been paid, cancelled, or closed after timing out.',
   查看我的订单: 'View my orders',
+  回到机器详情: 'Back to the instance',
+  '这张订单不能再付款了，请取消后重新下单':
+    'This order can no longer be paid. Cancel it and place a new one.',
+  '这台机器的另一张订单还在处理，请过一两分钟再付':
+    'Another order for this instance is still being processed. Try again in a minute or two.',
   // 2.6.3.1 A1、A2：换了付款方式，上一笔还在确认中（60712）；点支付时订单已经付清（110007）
   付款提示: 'Payment notice',
   '上一笔付款还在确认中，请稍后再试，或继续用原来的方式付款':

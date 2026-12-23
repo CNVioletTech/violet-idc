@@ -12,6 +12,14 @@
 
 admin.ListAdminReq.Email | TODO: 存量缺口，admins.email 有唯一索引不在 AdminFindListReq 里，需走 FindByEmail 单条查询再与其它条件交叉校验；前端 sys/admins 无搜索框，暂无 UI 调用方
 admin.ListAdminReq.Username | TODO: 存量缺口，同 Email（uk_admins_username），需走 FindByUsername；前端 sys/admins 无搜索框，暂无 UI 调用方
+admin.UpdateAdminReq.Avatar | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），头像收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.Birthday | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），生日收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.IdCard | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），身份证号收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.Introduction | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），简介收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.Phone | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），手机号收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.RealName | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），姓名收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.Sex | TODO: 存量缺口，管理员管理接口一直是白名单更新（账号、邮箱、昵称、组织、角色、状态、密码），性别收了不保存；要支持就得在 repo.AdminManageUpdate 里加这一列
+admin.UpdateAdminReq.TenantId | 不接受修改：管理员归属哪个租户不能从管理员管理接口改，白名单更新里故意不收
 admin_log.ListLogReq.Id | TODO: 存量缺口，LogFindListReq 无同名字段；且 ListLog 未在 biz/router 注册、logs 表也不存在，接口不可达，无 UI 调用方
 admin_log.ListLogReq.RequestId | TODO: 存量缺口，同 Id，接口未注册路由且 logs 表不存在，无 UI 调用方
 admin_user.ListAdminUserReq.Username | TODO: 存量缺口，ListAdminUser 未在 biz/router 注册（/v1/admin/users 走的是已修好的 user.ListUser），死代码，无 UI 调用方

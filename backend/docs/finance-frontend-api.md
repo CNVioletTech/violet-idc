@@ -165,7 +165,7 @@
 
 | type | 字段 |
 |---|---|
-| `refund` | `refund_no` `payment_id` `order_id` `amount` `reason` `status` `remark` `gateway_refund_id` `approved_by` `approved_at` `completed_at` `created_at`；原支付单 `payment_no` `payment_method` `payment_type` `payment_amount` `payment_related_type` `payment_related_id`；`refund_method`（2.6.0.0 起，见下）；`initiated_by_admin` `initiated_by_admin_name` `initiated_by_me`（2.6.3.1 起，见下） |
+| `refund` | `refund_no` `payment_id` `order_id` `amount` `reason` `status` `remark` `gateway_refund_id` `approved_by` `approved_at` `completed_at` `created_at`；原支付单 `payment_no` `payment_method` `payment_type` `payment_amount` `payment_related_type` `payment_related_id`；`refund_method`（2.6.0.0 起，见下）；`initiated_by_admin` `initiated_by_admin_name` `initiated_by_me`（2.6.3.1 起，见下）；`notices`（见下「退款的提示」） |
 | `withdrawal` | `withdraw_no` `asset_account_id` `account_type` `account_name` `amount` `method` `account_holder` `account_no` `status` `remark` `approved_by` `approved_at` `review_note` `payout_ref` `created_at` |
 | `offline_payment` | `payment_no` `type`（`pay` 订单 / `recharge` 充值） `payment_method`（`offline` / `usdt`） `amount` `currency` `foreign_amount` `related_type` `related_id` `order_no` `status` `remark` `gateway_transaction_id` `voucher_url` `voucher_note`（客户上传的水单） `paid_at` `created_at` |
 | `fapiao` | `request_no` `invoice_id` `invoice_no` `fapiao_type`（1 电子普票，其余纸质） `amount` `title_snapshot`（抬头快照对象） `status` `reject_reason` `file_url` `express_company` `express_no` `remark` `issued_at` `created_at` |
@@ -181,6 +181,32 @@
 （`POST /api/v1/admin/payments/:id/duplicate-refund`）代客户发起的退款单，是发起的管理员 ID 和用户名；客户自己申请的是 `0` / `""`。
 `initiated_by_me`：发起人就是当前看详情的管理员时为 `true`（其余 `false`）。允许发起人自己审批（只有一个管理员的站也能退），
 前端可以据此在通过按钮旁提示「这张是你自己发起的」；发起和审批在操作日志里各有一条。
+
+**退款的提示 `notices`**：退款通过以后还要管理员自己处理的事，数组，没有就是 `[]`。每条
+`{"key": "manual_payout", "message": "…", "vars": {…}}`：`key` 给前端认，`message` 是按请求语言拼好的话，直接显示就行。
+还没审的单子给的是预告（现在通过会怎样；`manual_payout` 会写明通过之前先不要打款），审过的给通过时记下的。同一份提示还在：审批结果的 `notices`（2.3）、
+退款列表 / 详情的 `extra.notices`、运营提醒。
+
+| key | 什么时候有 | vars |
+|---|---|---|
+| `manual_payout` | 选的是原路退回，但渠道没有退款接口（对公转账、USDT、易支付、没声明 `refund` 的外部插件）：系统只登记，钱要管理员自己打给客户 | `channel` 渠道名（插件标题，中文；`message` 里的已按请求语言换好）、`method` 渠道代码、`amount` 金额 |
+| `balance_unsure` | 余额付的，但扣款流水没有或对不上（很早的老数据），查不到当初扣的是赠送还是现金：先整笔退到客户的赠送余额（不能提现），请管理员核对后调账。通过以后才有，没有预告 | `amount` 金额 |
+| `order_partial` | 组合支付（余额 + 渠道）只退完了其中一笔：不算全额退款，订单、机器、优惠券都不动。只是说明，不发运营提醒 | `paid` 订单实付、`refunded` 退完这笔一共退了多少 |
+| `renew_kept` | 退的是续费单：机器不终止，到期日不往回减 | `instance` 机器、`expires` 现在的到期日 |
+| `renew_upstream_pending` | 同上，而且客户约过降配、上游还没续满：到时系统会自动去上游续，不想续要先改到期日 | 多一个 `held_from` 上游只续到哪天 |
+| `spec_kept` | 退的是升降配单：机器不终止，规格不改回去 | `instance` |
+| `instance_transferred` | 新购单退了，但机器已经过户给别的客户：不动 | `instance` |
+| `instance_kept` | 新购单退了，但机器后来续过费、升过配、付过账单（没退的）：不终止 | `instance`、`orders` 那几张订单号（到期自动续费的写「自动续费」，账单写「账单 + 账单号」，最多列最近 3 张） |
+| `instance_unpaid` | 退的是续费 / 升降配单，而新购单早就退了、也没有别的有效订单：机器还在运行，该不该停由管理员定 | `instance` |
+| `coupon_returned` | 全额退款，用掉的优惠券退回给客户。说明，不发运营提醒（下面一条也是） | `code` 券码 |
+| `coupon_expired` | 全额退款，但优惠券已经过期，不退 | `code` |
+
+**什么时候算全额退款**（#124）：这张订单各支付单已退的合计达到订单实付才算，订单变「已退款」。组合支付只退一笔不算。
+只有新购单全额退款才终止机器；审批通过、审批中心、系统自动退款（域名、邮箱没办成）是同一个判断。
+推广佣金按「这次退的 / 订单实付」的比例冲回。用掉的优惠券没过期就退回来（变回可用，客户的券列表里能看到）；
+部分退款不退券。每张订单各退一次：退回的券又用在别的订单上，那张也全额退款、券没过期就再退回来。
+
+客户申请退款（`POST /api/v1/refunds`）时，订单的机器已经过户给别的客户的回 **60848**，不建退款单。
 
 ### 2.3 通过 `POST /api/v1/admin/approvals/:type/:id/approve`
 
@@ -208,6 +234,7 @@
 ```
 
 `finished=true` 表示原动作已执行（`status` 变成 `approved`）；`false` 表示只是流转到 `next_step`。
+退款最后一步通过时可能带 `notices`（见 2.2「退款的提示」）：要显示给审批人看，不能只弹「已通过」。
 
 **按旧数据审（73015）**：对话框打开着的时候，单据可能已经变了——别人审过了前一步，或者管理员改了流程（还没开始审的单据
 按当前配置算总步数）。审批人看到的是「这一步通过后还要第 2 步审，钱和单据都还不动」，实际提交的却可能是最后一步，
@@ -274,7 +301,17 @@
 由「订单超时」定时任务（`order_timeout`）自动关闭（状态 3，和超时关闭同一句；`remark` 追加「[N 天内没有上传付款凭证，自动关闭]」，
 不写 `reject_reason`，客户端照旧显示「已关闭」）。N 是系统配置 `billing.offline_recharge_expire_days`（「系统配置 → 计费催收 →
 线下充值单超时(天)」，出厂 7，填 0 = 不自动关，即以前的行为）。传了凭证的、审批已经开始的一律不动，等财务通过或驳回；
-订单的付款单不在此列（随订单超时取消一起关，原来就有）。关掉以后 USDT 监听真到账了照常入账；对公转账事后才转账的，要客户重新发起或财务调账。
+订单的付款单不在此列（随订单超时取消一起关；传过凭证的见下一段）。关掉以后 USDT 监听真到账了照常入账；对公转账事后才转账的，要客户重新发起或财务调账。
+
+**订单传过付款凭证，到付款时限先不取消**（#124）：对公转账 / USDT 的订单，客户传过付款凭证、或审批中心已经开始审的，过了付款时限
+（`extra.expires_at`）不会自动取消，订单仍是待支付（`status=0`），**最多再留 7 天**。提前结束的办法：财务通过（照常入账开通）、
+财务驳回（订单在下一轮「订单超时」任务里取消，约 10 分钟内）、客户或管理员取消订单。到了上限还没人处理，订单自动取消、支付单关闭、
+冻结的余额退回、优惠券可以再用。等确认期间优惠券仍算被这张订单占用。过了付款时限还留着、以及到上限取消时，各发一次运营提醒（事件 `pay.duplicate`）。
+
+- 订单详情、列表（客户端和管理端）：在等确认的订单 `extra.voucher_hold_until` 是最多留到什么时候（RFC3339）；没有这个字段 = 没在等。
+  有它时不要再按 `extra.expires_at` 显示倒计时或「已超时」，改成「已提交付款凭证，等待财务确认，订单最多保留到 {时间}」。
+- 客户传凭证接口成功时 `data.hold_until` 是同一个时间；充值单没有（`data` 仍为空）。
+- 过了付款时限的订单不能再发起新的付款（照旧回「订单已过期」），只能等财务确认，或取消后重新下单。
 
 **客户换付款凭证**（客户控制台 `POST /api/v1/payments/:paymentNo/voucher`，安全检查第 7 条）：线下入款在审批中心**开始审以后**
 （有了审批进度，比如两步配置里第 1 步已经审过），客户再上传或更换付款凭证会回 **66603**「这笔付款已经在审核中，不能再更换付款凭证；
@@ -367,6 +404,11 @@
 以前这个字段一直是空的，退款方式只在 `remark` 里，审批或驳回时会被备注覆盖；现在申请时另存了一份，审批、驳回都不动它。
 `remark` 的用法不变（审批后是审批备注，驳回后是驳回原因，`reject_reason` 照旧从这里来）。
 这次改动之前就已经审批或驳回的老退款单，退款方式已经被覆盖、没有回填，`refund_method` 为空串，页面显示「—」即可。
+
+申请退款、「退回多收的钱」不传 `refund_method` 时：渠道会自动打款的（支付宝、微信……）默认 `original`；不会自动打款的
+（对公转账、USDT、易支付、没声明 `refund` 的外部插件）默认 `balance`。充值单除外，充值退款只能是把钱退出去，默认 `original`。
+不会自动打款的渠道明确选了 `original`：`POST /api/v1/admin/refunds/:id/approve` 回**成功码 60847**（不是 60830），
+退款单 `extra.manual_payout=true`（客户端列表也有这个键）。看到它，页面不能写成「已退到原支付账户」。
 
 ## 5. 对账
 

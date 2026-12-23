@@ -16,6 +16,15 @@
       :title="rejected.title"
       :description="rejected.detail"
     />
+    <!-- 客户传过付款凭证、在等财务确认：订单先留着，最多留到什么时候 -->
+    <el-alert
+      v-if="order && hold"
+      class="od-hold"
+      :closable="false"
+      show-icon
+      type="info"
+      :title="hold.text"
+    />
     <el-descriptions v-if="order" :column="2" border size="small">
       <el-descriptions-item label="订单号" :span="2">{{
         order.order_no
@@ -148,6 +157,7 @@
   } from '@/utils/spec-label';
   import { getLoginMode } from '@/utils/login-mode';
   import { useI18n } from '#/admin/kit';
+  import { voucherHold } from '#/console/voucher-hold';
 
   const { t } = useI18n();
 
@@ -200,6 +210,9 @@
         .join('　')
     };
   });
+
+  /** 传过付款凭证、在等财务确认的（extra.voucher_hold_until 有值） */
+  const hold = computed(() => voucherHold(props.order, t));
 
   const BILLING_TYPE: Record<number, string> = {
     1: '包周期',
@@ -255,6 +268,7 @@
 </script>
 
 <style lang="scss" scoped>
+  .od-hold,
   .od-rejected {
     margin-bottom: 12px;
   }

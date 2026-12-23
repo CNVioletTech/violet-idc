@@ -50,6 +50,7 @@ var successCodes = map[int]struct{}{
 	ReferralSuccess:               {},
 	ResellerSuccess:               {},
 	RefundSuccess:                 {},
+	RefundManualPayout:            {}, // 退款已通过，只是钱要管理员自己打
 	RegisterSuccess:               {},
 	ResourceSuccess:               {},
 	SMSSendSuccess:                {},

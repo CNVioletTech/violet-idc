@@ -17,6 +17,7 @@
   import { ref, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { operationParamsText } from '#/admin/operation-params';
   import type {
     Columns,
     DatasourceFunction
@@ -42,6 +43,12 @@
       formatter: (r: any) => r.module || '-'
     },
     { prop: 'description', label: tr('操作'), minWidth: 160 },
+    {
+      prop: 'params',
+      label: tr('请求内容'),
+      minWidth: 200,
+      formatter: (r: any) => operationParamsText(r.params)
+    },
     { prop: 'requestMethod', label: tr('方法'), width: 80, align: 'center' },
     { prop: 'ip', label: 'IP', width: 130 },
     { prop: 'spendTime', label: tr('耗时(ms)'), width: 90, align: 'right' },

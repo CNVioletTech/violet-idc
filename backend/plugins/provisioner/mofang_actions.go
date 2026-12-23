@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,7 @@ const (
 	mfActSGEnsure      = "security_group_ensure"
 	mfActSGRules       = "security_group_rules"
 	mfActReleaseTasks  = "task_status"
-	mfActPanelLogin    = "panel_login"
+	mfActPanelLogin    = plugin.ActionPanelLogin
 	mfActionGroupNet   = "网络"
 	mfActionGroupQuota = "流量"
 	mfActionGroupSG    = "安全组"
@@ -134,11 +135,10 @@ func (p *mofangPlugin) RunAction(ctx context.Context, ref plugin.ResourceRef, ke
 		return &plugin.ActionResult{Message: fmt.Sprintf("已新增 %dGB 流量包", size)}, nil
 
 	case mfActNatList:
-		data, err := p.getJSON(ctx, "v1/clouds/"+ref.ExternalID+"/nat_acl")
+		list, err := p.natRules(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
-		list := extractList(data)
 		lines := make([]string, 0, len(list))
 		for _, it := range list {
 			lines = append(lines, fmt.Sprintf("#%s %s 外部 %s → 内部 %s %s", anyToStr(it["id"]), anyToStr(it["protocol"]),
@@ -167,6 +167,14 @@ func (p *mofangPlugin) RunAction(ctx context.Context, ref plugin.ResourceRef, ke
 		aclID := paramInt(params, "acl_id")
 		if aclID <= 0 {
 			return nil, fmt.Errorf("转发 ID 非法")
+		}
+		// 转发编号是魔方云全站统一编号，删之前先核对在这台机器自己的列表里；列表读不出来按拒绝处理
+		list, err := p.natRules(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(list, func(it map[string]any) bool { return int(anyToFloat(it["id"])) == aclID }) {
+			return nil, fmt.Errorf("转发 #%d 不存在或不属于该实例", aclID)
 		}
 		data, status, err := p.httpDo(ctx, http.MethodDelete,
 			"v1/nat_acl/"+strconv.Itoa(aclID)+"?hostid="+ref.ExternalID, nil)
@@ -286,4 +294,13 @@ func mfExpire(v any) string {
 		return "不过期"
 	}
 	return time.Unix(ts, 0).Format("2006-01-02")
+}
+
+// natRules 这台机器自己的 NAT 转发列表。
+func (p *mofangPlugin) natRules(ctx context.Context, ref plugin.ResourceRef) ([]map[string]any, error) {
+	data, err := p.getJSON(ctx, "v1/clouds/"+ref.ExternalID+"/nat_acl?per_page=999")
+	if err != nil {
+		return nil, err
+	}
+	return extractList(data), nil
 }

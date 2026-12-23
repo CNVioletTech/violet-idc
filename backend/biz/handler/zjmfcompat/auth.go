@@ -39,20 +39,26 @@ func authenticate(ctx context.Context, username, password string) (identity, boo
 		return id, false
 	}
 	// 用户名三种都认：登录名 / 邮箱 / 手机；也认 API 密钥的 Key ID（很多人会把 Key ID 当账号填）
+	var ownerState int16
 	err := globals.DB.Pool.QueryRow(ctx, `
-		SELECT ak.id, ak.key_id, ak.tenant_id, u.id, u.username
+		SELECT ak.id, ak.key_id, ak.tenant_id, u.id, u.username, u.status
 		  FROM api_keys ak
 		  JOIN tenants t ON t.id = ak.tenant_id AND t.deleted_at IS NULL
-		  JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL AND u.status <> 0
+		  JOIN users u ON u.id = t.user_id AND u.deleted_at IS NULL
 		  JOIN resellers r ON r.tenant_id = t.id AND r.status = 2
 		 WHERE ak.status = 1 AND ak.secret = $2
 		   AND (ak.key_id = $1 OR u.username = $1 OR (u.email <> '' AND u.email = $1) OR (u.phone <> '' AND u.phone = $1))
 		 ORDER BY ak.id DESC LIMIT 1`, strings.TrimSpace(username), password).
-		Scan(&id.APIKeyID, &id.KeyCode, &id.TenantID, &id.UserID, &id.Username)
+		Scan(&id.APIKeyID, &id.KeyCode, &id.TenantID, &id.UserID, &id.Username, &ownerState)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "zjmfcompat: auth failed for %q: %s（收到的密码 %d 位%s）", username, authFailureHint(ctx, strings.TrimSpace(username)),
 			len(password), passwordShapeHint(password))
 		return id, false
+	}
+	// 和网站登录同一把尺子：只拦管理员禁用 / 锁定的，状态是 0 的老账号照常放行
+	if reason, blocked := middleware.BlockedLoginStatus(ownerState); blocked {
+		hlog.CtxWarnf(ctx, "zjmfcompat: auth refused for %q: 账号已停用（%s）", username, reason)
+		return identity{}, false
 	}
 	// 带权限范围 / 来源 IP 限制的访问密钥不能当魔方供货口令用：这条路拿不到逐请求的范围校验
 	if middleware.ApiKeyRestricted(ctx, id.APIKeyID, id.KeyCode) {

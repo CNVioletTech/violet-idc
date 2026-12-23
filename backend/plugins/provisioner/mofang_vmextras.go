@@ -36,11 +36,6 @@ var _ plugin.MetricsHistorySource = (*mofangPlugin)(nil)
 var _ plugin.FirewallOperator = (*mofangPlugin)(nil)
 var _ plugin.PasswordResetter = (*mofangPlugin)(nil)
 var _ plugin.RescueOperator = (*mofangPlugin)(nil)
-var _ plugin.TrafficReporter = (*mofangPlugin)(nil)
-
-// ReportsTrafficUsed 实现 plugin.TrafficReporter：BatchMetrics 从 clouds 列表的 traffic_used 填了本周期已用流量
-// （2.6.1 #110 B5：实例详情的流量用量取最近一次采样）。
-func (p *mofangPlugin) ReportsTrafficUsed() bool { return true }
 
 // errMofangUnsupported 平台会把这类错误呈现为"该渠道不支持此功能"。
 var errMofangUnsupported = errors.New("mofang: 该渠道暂不支持此操作")

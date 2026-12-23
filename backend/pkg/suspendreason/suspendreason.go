@@ -101,6 +101,14 @@ func Text(status int16, billingStatus string, extra any) string {
 	return TextUnknown
 }
 
+// Code extra.suspension.code；没有暂停标记是空串。
+func Code(extra any) string {
+	m, _ := extra.(map[string]any)
+	s, _ := m[ExtraKey].(map[string]any)
+	c, _ := s["code"].(string)
+	return c
+}
+
 // InferCode 没记 extra.suspension 的暂停实例（本功能上线前就暂停的）按现有标记推断原因分类：
 // billing_status 是 overdue / grace_period 的是欠费，extra.traffic_over_action_done = suspend 的是流量超额，推断不出返回空串。
 func InferCode(billingStatus string, extra any) string {

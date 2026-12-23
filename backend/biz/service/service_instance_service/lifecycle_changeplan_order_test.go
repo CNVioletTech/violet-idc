@@ -44,7 +44,9 @@ func (*rvFake) Terminate(context.Context, plugin.ResourceRef, string) error { re
 func (*rvFake) ChangePlan(_ context.Context, _ plugin.ResourceRef, specs map[string]any) error {
 	rvCalls.Add(1)
 	if rvBlocking.Load() {
-		if err := <-rvBlock; err != nil {
+		err := <-rvBlock
+		rvBlocking.Store(false) // 只拦到这里：排在后面的任务可能马上被后台协程执行，不能也卡住
+		if err != nil {
 			return err
 		}
 	} else if rvFail.Load() {
@@ -102,7 +104,6 @@ func TestReviewChangePlanRunningOldRetriesAfterNewer(t *testing.T) {
 	// A 的这次上游调用失败
 	rvBlock <- errors.New("上游超时（复查）")
 	<-done
-	rvBlocking.Store(false)
 
 	// B 排队时应把正在执行的 A 的规格并进来（同一项以 B 为准）
 	specs, _ := anyToMap(f.task(b.TaskID).Request)["specs"].(map[string]any)
@@ -110,9 +111,12 @@ func TestReviewChangePlanRunningOldRetriesAfterNewer(t *testing.T) {
 		t.Fatalf("B 应带上 A 的规格（cpu 以 B 为准）: %v", specs)
 	}
 
-	// 照 cron 的顺序：B 先到期先执行（入队时 A 还在跑，B 被「同一台机器不并发」挡着，还在排队），
-	// A 退避到期后再执行
-	f.runTaskNow(b.TaskID)
+	// 照 cron 的顺序：B 先到期先执行，A 退避到期后再执行。B 排队时系统就另起协程去执行它：来得早，A 还在跑，
+	// 被「同一台机器不并发」挡回，由这里执行；来得晚，A 一结束就先抢到了，等它办完
+	if claimed := claimTask(ctx, b.TaskID); claimed != nil {
+		executeTask(ctx, claimed)
+	}
+	waitSettled(f, b.TaskID)
 	if tb := f.task(b.TaskID); tb.Status != entity.TaskStatusSucceeded {
 		t.Fatalf("B 应执行成功: %s %s", tb.Status, tb.LastError)
 	}

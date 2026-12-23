@@ -11,6 +11,8 @@ func TestIsSensitiveReadMatchesSegments(t *testing.T) {
 		"/api/v1/vm-ops/12/console/token",
 		"/api/v1/vm-ops/12/ssl/certificate",
 		"/api/v1/vm-ops/12/ssl/download",
+		"/api/v1/service-instances/12/credentials",
+		"/api/v1/domains/12/auth-code",
 	}
 	for _, p := range sensitive {
 		if !isSensitiveRead(p) {
@@ -22,6 +24,7 @@ func TestIsSensitiveReadMatchesSegments(t *testing.T) {
 		"/api/v1/vm-ops/12/console-history",
 		"/api/v1/vm-ops/12/ssl/certificates-summary",
 		"/api/v1/orders",
+		"/api/v1/domains/12",
 	}
 	for _, p := range benign {
 		if isSensitiveRead(p) {

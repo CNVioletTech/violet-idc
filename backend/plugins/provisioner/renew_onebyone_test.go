@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -200,4 +202,64 @@ func TestFinance_RenewOneByOne(t *testing.T) {
 			}
 		}
 	}
+}
+
+// 三种转售上游都在下续费单之前问一遍本地还要不要续（RenewTarget.StillWanted）：说不用了就不再下单、不再付款。
+// 没设这个回调的照样续满，由上面的用例守着。
+func TestRenewStopsWhenNoLongerWanted(t *testing.T) {
+	shortReplayWindow(t)
+	ctx := context.Background()
+	start := time.Date(2027, 1, 10, 14, 30, 0, 0, cstZone)
+	target := func(stopAt int) plugin.RenewTarget {
+		asked := 0
+		return plugin.RenewTarget{Until: start.AddDate(0, 6, 0), LocalFrom: start, BillingCycle: "monthly", Periods: 6,
+			Params: map[string]any{"billing_type": "1", "billing_cycle": "1"},
+			StillWanted: func(context.Context) (string, error) {
+				if asked++; asked == stopAt {
+					return "机器已经终止", nil
+				}
+				return "", nil
+			}}
+	}
+	check := func(t *testing.T, renew func(plugin.RenewTarget) (*plugin.RenewOutcome, error), renewed func() int, stopAt, want int) {
+		t.Helper()
+		out, err := renew(target(stopAt))
+		if err != nil || out.Stopped == "" || out.Periods != want || renewed() != want {
+			t.Fatalf("应续 %d 期后停下：上游续了 %d 期 out=%+v err=%v", want, renewed(), out, err)
+		}
+		if out, err = renew(target(0)); err != nil || out.Stopped != "" || renewed() != 6 { // 对照：一直要续，补到 6 期
+			t.Fatalf("应补满 6 期：上游续了 %d 期 out=%+v err=%v", renewed(), out, err)
+		}
+	}
+	t.Run("魔方 V10", func(t *testing.T) {
+		f, srv := newFakeZJMF(t)
+		f.renewCalendar = true
+		p := (&zjmfPlugin{}).WithConfig(zjmfTestConfig(srv.URL, false)).(*zjmfPlugin)
+		if _, err := p.Provision(ctx, zjmfTestRequest("INS-ZJMF-STOP")); err != nil {
+			t.Fatal(err)
+		}
+		h := f.hosts[456]
+		h.due = start.Unix()
+		check(t, func(tg plugin.RenewTarget) (*plugin.RenewOutcome, error) {
+			return p.RenewUntil(ctx, plugin.ResourceRef{ExternalID: "456"}, tg)
+		}, func() int { return h.renewed }, 3, 2)
+	})
+	t.Run("老魔方财务", func(t *testing.T) {
+		f, srv := newFakeFinance(t)
+		h := &ffHost{id: 321, status: "Active", paid: true, due: start}
+		f.hosts[h.id] = h
+		p := (&mofangFinancePlugin{}).WithConfig(financeTestConfig(srv.URL, false)).(*mofangFinancePlugin)
+		check(t, func(tg plugin.RenewTarget) (*plugin.RenewOutcome, error) {
+			return p.RenewUntil(ctx, plugin.ResourceRef{ExternalID: "321"}, tg)
+		}, func() int { return h.renewed }, 3, 2)
+	})
+	t.Run("Smart 对接 Smart（一单带几期，下单前问一次）", func(t *testing.T) {
+		f := &fakeUpstreamRenew{expire: start, upMonths: 1, pendingPeriods: map[int64]int{}}
+		srv := httptest.NewServer(http.HandlerFunc(f.handler))
+		t.Cleanup(srv.Close)
+		p := newTestUpstream(srv.URL)
+		check(t, func(tg plugin.RenewTarget) (*plugin.RenewOutcome, error) {
+			return p.RenewUntil(ctx, plugin.ResourceRef{ExternalID: "501"}, tg)
+		}, func() int { return f.renewedPeriods }, 1, 0)
+	})
 }

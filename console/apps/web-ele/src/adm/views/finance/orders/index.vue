@@ -93,6 +93,14 @@
           >
             {{ $t(fulfillmentOf(row)!.text) }}
           </el-tag>
+          <!-- 客户传过付款凭证、在等财务确认：过了付款时限也先留着 -->
+          <div
+            v-if="voucherHold(row)"
+            class="ord-hold"
+            :title="voucherHold(row, t)!.text"
+          >
+            {{ $t('凭证待确认') }}
+          </div>
         </template>
         <template #payable="{ row }">
           <span class="ord-payable" :class="{ 'is-due': row.status === 0 }">{{
@@ -135,7 +143,14 @@
             </span>
             <el-divider direction="vertical" />
             <el-popconfirm
-              :title="$t('取消后该订单不可恢复，确认取消？')"
+              :title="
+                voucherHold(row)
+                  ? $t(
+                      '客户已提交付款凭证，请先核对钱到没到。取消后订单不可恢复，支付单会一起关闭，确认取消？'
+                    )
+                  : $t('取消后该订单不可恢复，确认取消？')
+              "
+              :width="voucherHold(row) ? 280 : 150"
               @confirm="cancelOrder(row)"
             >
               <template #reference>
@@ -172,6 +187,7 @@
   import { listPublicCurrencies, type CurrencyRow } from '@/api/smart/currency';
   import { curSymbol, loadCurrencies } from '@/utils/currency';
   import { KitMessage } from '#/admin/kit';
+  import { voucherHold } from '#/console/voucher-hold';
   import { ElMessageBox } from 'element-plus';
   import type {
     Columns,
@@ -294,7 +310,7 @@
       columnKey: 'status',
       label: t('状态'),
       slot: 'status',
-      width: 90,
+      width: 100,
       align: 'center'
     },
     {
@@ -423,6 +439,13 @@
       font-weight: 600;
       color: var(--el-color-danger);
     }
+  }
+
+  .ord-hold {
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-color-warning);
   }
 
   // 原币是次要信息：客户实付看这里，记账仍以上面的人民币为准

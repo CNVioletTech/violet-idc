@@ -272,6 +272,89 @@ describe('后台实例详情：暂停改成弹窗', () => {
     expect(showSyncResult).toHaveBeenCalledWith(undefined, '已恢复');
     unmount();
   });
+
+  it('代理商自己停着的：「暂停」「解除暂停」都有，再暂停就是改成平台暂停', async () => {
+    instance = {
+      ...INST,
+      extra: { suspension: { code: 'downstream' } },
+      status: 2
+    };
+    const unmount = await mountPage();
+    expect(cmd('解除暂停')).toBeTruthy();
+    cmd('暂停')!.click();
+    await tick();
+    expect(text(modal())).toContain(
+      '现在是代理商自己停的，确认后改为平台暂停，代理商不能自己恢复。'
+    );
+    button('确认暂停').click();
+    await tick();
+    expect(posted()).toEqual([['/v1/admin/service-instances/7/suspend', {}]]);
+    unmount();
+  });
+});
+
+describe('后台实例详情：转移租户', () => {
+  const RESTART = '这台机器可能会重启一次，内网 IP 可能会变。';
+  let provisioner = '';
+  beforeEach(() => {
+    request.get.mockImplementation(async (url: string) => {
+      if (url === '/v1/admin/service-instances/7') return ok({ ...instance });
+      if (url === '/v1/admin/service-instances/7/host')
+        return ok({ provisioner });
+      return ok({});
+    });
+  });
+  async function openTransfer() {
+    const unmount = await mountPage();
+    ([...document.body.querySelectorAll('button')].find(
+      (b) => text(b) === '转移租户'
+    ) as HTMLButtonElement).click();
+    await tick();
+    return unmount;
+  }
+
+  it.each(['pvecloud', 'mofang'])('渠道是 %s：确认弹窗写明可能会重启、内网 IP 可能会变', async (p) => {
+    provisioner = p;
+    const unmount = await openTransfer();
+    expect(text(modal())).toContain(RESTART);
+    unmount();
+  });
+
+  it('别的渠道：不写', async () => {
+    provisioner = 'proxmox';
+    const unmount = await openTransfer();
+    expect(text(modal()!.querySelector('h3'))).toBe('转移租户');
+    expect(text(modal())).not.toContain(RESTART);
+    unmount();
+  });
+
+  it('转移成功：把回包里的 notice 交给提示（要到上游改归属的有，别的没有）', async () => {
+    provisioner = 'pvecloud';
+    const notice = {
+      reason: '',
+      remote_sync: 'queued',
+      task_id: 123,
+      verb: 'transfer',
+      verb_label: '过户改归属'
+    };
+    for (const data of [{ notice }, null]) {
+      showSyncResult.mockClear();
+      request.post.mockResolvedValue(ok(data));
+      const unmount = await openTransfer();
+      const input = modal()!.querySelector('input') as HTMLInputElement;
+      input.value = '3';
+      input.dispatchEvent(new Event('change'));
+      await tick();
+      button('确认转移').click();
+      await tick();
+      expect(posted().at(-1)).toEqual([
+        '/v1/admin/service-instances/7/transfer',
+        { tenant_id: 3 }
+      ]);
+      expect(showSyncResult).toHaveBeenCalledWith(data?.notice, '已转移');
+      unmount();
+    }
+  });
 });
 
 describe('后台实例详情：已暂停时写出客户看到的暂停原因', () => {

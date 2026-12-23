@@ -226,6 +226,50 @@ describe('订单管理：线下付款被驳回的订单写明原因', () => {
   });
 });
 
+describe('订单管理：传过付款凭证、在等财务确认的订单', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    query = {};
+    details = {};
+    get.mockClear();
+  });
+  const HOLD = '2099-01-08T00:00:00+08:00';
+  const row = (i: number) =>
+    text(document.body.querySelectorAll('tbody tr:not(.pg-note-row)')[i]);
+
+  it('写最多保留到什么时候；过了付款时限的不给「去支付」，「取消」留着', async () => {
+    list = [
+      order(1, 0, {
+        extra: {
+          expires_at: '2099-01-01T00:00:00+08:00',
+          voucher_hold_until: HOLD,
+        },
+      }),
+      order(2, 0, {
+        extra: {
+          expires_at: '2020-01-01T00:00:00+08:00',
+          voucher_hold_until: HOLD,
+        },
+      }),
+      order(3, 0, { extra: { expires_at: '2020-01-01T00:00:00+08:00' } }),
+      order(4, 1, { extra: { voucher_hold_until: HOLD } }),
+    ];
+    const off = await mount();
+    const holds = [...document.body.querySelectorAll('.pg-hold')].map((n) =>
+      text(n),
+    );
+    expect(holds).toHaveLength(2);
+    expect(holds[0]).toMatch(
+      /^已提交付款凭证，等待财务确认，订单最多保留到 2099-01-0\d/,
+    );
+    expect(row(0)).toContain('去支付');
+    expect(row(1)).not.toContain('去支付');
+    expect(row(1)).toContain('取消');
+    expect(row(2)).toContain('去支付');
+    off();
+  });
+});
+
 describe('订单管理：取消订单时后端先去查付款（2.6.3.1 路 1 付款约定 1.5）', () => {
   const PENDING = '上一笔付款还在确认中，请稍后再试，或继续用原来的方式付款';
   const fail = (code: number, message: string, data?: unknown) =>
@@ -244,6 +288,33 @@ describe('订单管理：取消订单时后端先去查付款（2.6.3.1 路 1 �
     post.mockReset();
     post.mockResolvedValue({});
     for (const f of Object.values(ui)) f.mockClear();
+  });
+
+  it('传过付款凭证、在等财务确认的：确认框先说钱已经转出就别取消；没传过的还是原来那句', async () => {
+    list = [
+      {
+        ...order(1, 0),
+        extra: { voucher_hold_until: '2099-01-08T00:00:00+08:00' },
+      },
+    ];
+    let unmount = await mount();
+    cancelButton().click();
+    await tick();
+    expect(ui.confirm.mock.calls[0]![0]).toMatch(
+      /已经提交过付款凭证。钱已经转出的话，请不要取消，.*要联系客服退回。$/,
+    );
+    expect(ui.confirm.mock.calls[0]![2]).toMatchObject({ autofocus: false });
+    unmount();
+
+    document.body.innerHTML = '';
+    list = [order(1, 0)];
+    unmount = await mount();
+    cancelButton().click();
+    await tick();
+    expect(ui.confirm.mock.calls[1]![0]).toMatch(
+      /？取消后不能恢复，要买得重新下单。$/,
+    );
+    unmount();
   });
 
   it('请求带上 silentCodes：60712、110007 由页面自己提示，请求层不另弹红字', async () => {

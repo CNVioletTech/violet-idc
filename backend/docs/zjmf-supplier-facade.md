@@ -41,6 +41,10 @@
   `JWT_PAYLOAD`（hertz-contrib/jwt 的 `MapClaims`，含 `user_id/username`）、`tenant_id`、
   `open_api_key_id`、`open_api_key_code`，再套 `middleware.ApiCallLog()`。
   每次请求都会重查 `api_keys.status=1` 且 `resellers.status=2`——吊销密钥即刻生效（对方拿到 401 后会重登一次，再失败就报错）。
+  同时重查代理商的账号：被禁用 / 锁定 / 注销后登不进来，已发出的 JWT 也马上失效（口径与网站登录一致，见 `middleware.BlockedLoginStatus`）。
+  他下游客户的机器不会因此停机，但续不了费。
+- **租户被冻结 / 注销**：结算、付款、续费回 `status:400`（「租户已被冻结」/「租户已注销」），不建单、不扣款；
+  查询、暂停恢复自己停的机器、放弃未付订单、退订照常；冻结前已付的单重试仍回已付。判断与开放供货 API 共用 `middleware.TenantSpendBlock`。
 - **主机 id = 本平台首购订单 id。** 魔方要求「结算」那一步就返回 `host_ids`，而本平台的实例是
   支付后才建出来的，所以以首购订单 id 充当对方眼中的主机 id；`host/{hid}` 系列接口都按订单
   反查 `order_items.service_instance_id`。实例还没建出来时状态回 `Pending`，软删的实例回 `Deleted`。
@@ -57,18 +61,27 @@
 | `GET /api/v1/product/{id}` · `/resource`（无鉴权） | 产品详情；`resource` 固定回 `idcsmart_common 2.1.0`（对方自带的「通用产品」模块，版本不高于它就不会来要 zip） |
 | `GET .../reidcsmart_common/product/{id}/configoption`、`GET /console/v1/product/{id}/config_option` | `spec_templates` → `configoptions`（有选项的是 dropdown，数值型是 quantity）；`pricing_plans` → `custom_cycles`（id 就用本平台周期名 `monthly/quarterly/...`） |
 | `POST .../configoption/calculate`、`POST /console/v1/product/{id}/config_option` | `pricing_service.CalculatePrice`（自动套代理折扣）；回 `price/price_total/renew_price/base_price/billing_cycle/duration/preview[]` |
-| `DELETE /console/v1/cart` | 清购物车 + 记下下游身份 + 重复开通判定 |
-| `POST /console/v1/cart` → `POST /console/v1/cart/settle` | 购物车存缓存（按 API 密钥，1h）；结算 = `order_service.CreateOrder`，回 `order_id/amount/host_ids[订单 id]` |
+| `DELETE /console/v1/cart` | 重复开通判定 + 占位（换上空购物车、记下下游身份）；前面有别的主机在开就等，最多 15 秒 |
+| `POST /console/v1/cart` → `POST /console/v1/cart/settle` | 加进占着位的购物车（已有别的商品就拒绝，不覆盖）；结算先核对下游主机是不是占位的那台，再 `order_service.CreateOrder`，回 `order_id/amount/host_ids[订单 id]` |
 | `POST /console/v1/pay {id,gateway=credit}` | `order_service.PayOrder(balance)`；成功回 `code:"Paid"`；已付订单幂等 |
 | `POST /console/v1/credit {id,use=1}` | 同上（魔方续费/升级流程先 credit 再 pay，两步都接） |
 | `GET /console/v1/credit` | 余额（魔方下游代码不调，给人看的） |
 | `GET /console/v1/order/{id}` | 订单 + `items[].host_id`（探针发现未付订单时找回主机用） |
 | `GET /console/v1/host[?client_notes=]` · `host/{hid}` · `host/{hid}/ip` · `PUT host/{hid}/notes` | 主机列表 / 详情（`data.host` 字段名照魔方）/ IP（`dedicate_ip` + 逗号分隔 `assign_ip`）/ 备注写 `orders.extra.zjmf.notes` |
-| `POST host/{hid}/module/suspend` · `/module/unsuspend`（不带 `module/` 也接） | `AdminSuspend/UnsuspendServiceInstance`（先校验订单属于该租户）；已是目标状态 → 200 |
+| `POST host/{hid}/module/suspend` · `/module/unsuspend`（不带 `module/` 也接） | `SuspendForDownstream` / `UnsuspendForDownstream`（先校验订单属于该租户）；已是目标状态 → 200。恢复只解下游自己停的、账单正常的；平台停的（管理员封停、欠费、流量超额、没记原因的老暂停）和已过期的 → 400 `cannot_unsuspend_from_upstream`，要在平台这边处理 |
 | `POST /console/v1/refund {host_id}` | `DeleteServiceInstance`（本平台正常删除流程）；已删 → 400「主机已退订」（魔方下游按「已」字判成功） |
 | `GET /console/v1/refund?host_id=` | 退订页配置项，回空数组 |
 | `GET host/{hid}/renew` | 各周期续费价目（`data.host[]`，按实例当前规格算价） |
 | `POST host/{hid}/renew {billing_cycle=月付}` | `RenewServiceInstance` → 续费订单，回 `code:"Unpaid"` + `data.id`，对方接着 credit/pay |
+
+**购物车一次只给一台用**（`cart_slot.go`）：开一台要「清 → 加 → 结」三步，加购那步不带下游主机编号，
+同一把密钥同时开几台就会串。所以清购物车时占位，结算完让出来：
+
+- 后来的等前一台，最多 15 秒，等不到回 400「同一把密钥正在开通另一台主机，请稍后重试」，由下游的任务重试；
+  两步之间断了超过 30 秒就让给别人。同一台主机自己重来不用等（上一次正在结算的除外）。
+- 结算的主机不是占位的那台、`pos` 对不上：400「购物车里不是这台主机的商品，请重新开通」。
+- 不报 `downstream_host_id` 的照常能单独下单，但彼此分不清是不是同一台，一律按不同的排队。
+- 占位和购物车都在缓存里，多副本部署必须用 Redis（`APP_CACHE_DRIVER=redis`），内存缓存只适合单副本。
 
 统一信封 `{status,msg,data}`，业务失败也是 HTTP 200 + `status:400`（魔方把非 200 当网络异常），
 鉴权失败 `status:401`。表单按 PHP 方括号嵌套解析（`config_options[cycle]=monthly`），也接 JSON。
@@ -84,10 +97,10 @@
 | `GET /cart/set_config {pid, billingcycle}` | `option[]`（只有带选项的规格，`option_type:1`，`sub[].id` = 选项值）+ `product.cycle[]`（各周期 `product_price/setup_fee/duration`） |
 | `POST /cart/get_total {pid, billingcycle, qty, configoption}` | `products.sale_total / sale_signal_price / signal_price / product_sale_setup_fee / product_sale_price / billingcycle_zh / duration / child[]` |
 | `POST /cart/clear {downstream_url, downstream_token, downstream_id}` | 探针：未付 → `200 + hostid + invoiceid`；已付 → `400「订单已开通」+ hostid + domainstatus` |
-| `POST /cart/add_to_shop {pid, billingcycle, host, password, qty, configoption[], customfield[]}` | 购物车（`configoption.host/password` 不当规格，记到自定义字段） |
+| `POST /cart/add_to_shop {pid, billingcycle, host, password, qty, configoption[], customfield[]}` | 购物车，回 `data.i`（位置，较新的下游结算时用 `pos[]` 带回来核对）（`configoption.host/password` 不当规格，记到自定义字段） |
 | `POST /cart/settle` | 建订单：有金额 → `200 + data{hostid:[订单 id], invoiceid:订单 id}`；0 元直接付掉 → **1001** |
 | `POST /apply_credit {invoiceid, use_credit}` · `/apply_credit_limit` | `use_credit=1` 余额付（本平台余额账户自带信用额度）→ **1001** + `data.hostid`；`use_credit=0` = 下游放弃 → 取消未付订单 |
-| `POST /provision/default {id, func: suspend/unsuspend, reason}` | 暂停 / 恢复 |
+| `POST /provision/default {id, func: suspend/unsuspend, reason}` | 暂停 / 恢复（恢复的限制同上） |
 | `POST /host/cancel {id, type, reason}` | 删实例 |
 | `POST /host/renew {billingcycles, hostid}` → `GET /host/renewpage?hostid=` | 续费订单 `data.invoiceid`（随后 `apply_credit`）/ 各周期 `cycle[{billingcycle, amount, duration}]` |
 | `GET /host/header?host_id=` | `data.host_data{domainstatus, dedicatedip, assignedips[], domain, nextduedate}` |

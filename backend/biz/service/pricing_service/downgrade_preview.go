@@ -3,7 +3,8 @@ package pricing_service
 import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/hertz/pricing"
-	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/renewal_policy"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
@@ -13,7 +14,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
-// DowngradePreview 降配预览（不退差，下周期生效）架构 §5.3
+// DowngradePreview 降配预览（不退差，下周期生效）架构 §5.3。下周期价就是降完以后续一期实收的价：降配后的单价
+// 和降配落库时算的是同一套（QuoteDowngrade），方案有续费价的按续费价，和续费同一个判定（renewal_policy）。
 func (s *PricingService) DowngradePreview(ctx context.Context, c *app.RequestContext, req *pricing.DowngradePreviewReq) (*pricing.DowngradePreviewResp, int) {
 	resp := &pricing.DowngradePreviewResp{Currency: currency.Base()}
 
@@ -23,38 +25,30 @@ func (s *PricingService) DowngradePreview(ctx context.Context, c *app.RequestCon
 	if !ok {
 		return resp, code.ServiceInstanceNotFound
 	}
-
-	var productID int64
-	var oldPriceStr string
-	var cycleEnd time.Time
-	var billingCycle string
-	row := globals.DB.Pool.QueryRow(ctx,
-		`SELECT product_id, current_price::numeric::text, COALESCE(current_cycle_end, expires_at, NOW()),
-		        COALESCE(billing_cycle, '')
-		 FROM service_instances WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-		req.ServiceInstanceId, tid)
-	if err := row.Scan(&productID, &oldPriceStr, &cycleEnd, &billingCycle); err != nil {
+	si := repo.NewServiceInstanceRepo().FindByID(ctx, req.ServiceInstanceId)
+	if si == nil || si.TenantId != tid {
 		return resp, code.ServiceInstanceNotFound
 	}
-
-	// 新规格价格（下周期）
-	q := int32(1)
-	// 周期必须取实例自己的：不传等于按"不打折"算，年付实例预览出来的下周期价
-	// 是月付原价的 12 倍口径，与降配落库时的实算价对不上（DowngradeServiceInstance
-	// 传的是同一个值）。别名走 CycleCodeLoose，存量的 half_yearly / 6m 也认。
-	instCycle := CycleCodeLoose(billingCycle)
-	// billing_type 留 0：同 upgrade_preview，写死 prepaid 会让 postpaid 实例定位不到方案。
-	calcResp, c2 := s.CalculatePrice(ctx, c, &pricing.CalculatePriceReq{
-		ProductId:    productID,
-		Specs:        req.NewSpecs,
-		Quantity:     &q,
-		BillingCycle: &instCycle,
-	})
-	if c2 != code.PricingSuccess {
-		return resp, c2
+	quote, rc := s.QuoteDowngrade(ctx, c, si, req.NewSpecs)
+	if rc != code.PricingSuccess {
+		return resp, rc
 	}
-	resp.CurrentCyclePrice = money.Normalize(oldPriceStr)
-	resp.NextCyclePrice = money.Normalize(calcResp.FinalPrice)
-	resp.EffectiveAt = cycleEnd.Unix()
+	// 降配在付过钱的时间用完以后生效 = 到期日。手动续费不推进 current_cycle_end，那一列只在没有到期日时用
+	effective := time.Now()
+	for _, t := range []time.Time{time.Time(si.ExpiresAt), time.Time(si.CurrentCycleEnd)} {
+		if !t.IsZero() {
+			effective = t
+			break
+		}
+	}
+	resp.CurrentCyclePrice = money.Normalize(si.CurrentPrice)
+	resp.NextCyclePrice = renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+		ProductID:    si.ProductId,
+		BillingType:  si.BillingType,
+		BillingCycle: string(si.BillingCycle),
+		CurrentPrice: si.CurrentPrice,
+		PendingPrice: money.Format(quote.Price),
+	}).PerCycle
+	resp.EffectiveAt = effective.Unix()
 	return resp, code.PricingSuccess
 }

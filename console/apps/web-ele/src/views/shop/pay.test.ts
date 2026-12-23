@@ -21,7 +21,10 @@ vi.mock('vue-router', () => ({
 vi.mock('#/utils/app-url', () => ({
   appUrl: (p: string) => `https://c.example/console${p}`,
 }));
-vi.mock('#/console/lines', () => ({ iconUrl: () => '' }));
+vi.mock('#/console/lines', () => ({
+  iconUrl: () => '',
+  instancePath: (id: number) => `/instances/${id}`,
+}));
 vi.mock('#/store', () => ({ useAuthStore: () => ({ logout: vi.fn() }) }));
 vi.mock('@vben/stores', () => ({
   useAccessStore: () => ({
@@ -88,6 +91,8 @@ let methods = METHODS;
 let rejected: unknown;
 /** 客户的余额（默认 ¥1，不够付 ¥100 的单） */
 let balanceAmount = '1.00';
+/** 盖在订单上的字段（哪台机器、付款时限、传过凭证的保留到什么时候） */
+let orderExtra: Record<string, unknown> = {};
 const sent: { data?: any; method: string; params?: any; url: string }[] = [];
 const ok = (config: any, data: unknown) => ({
   config,
@@ -122,12 +127,13 @@ requestClient.instance.defaults.adapter = async (config: any) => {
   if (method === 'get' && url.endsWith('/v1/orders/7'))
     return ok(config, {
       ...ORDER,
+      ...orderExtra,
       status: orderStatus,
       ...(rejected === undefined ? {} : { offline_payment_rejected: rejected }),
     });
   if (url.endsWith('/v1/orders')) {
     // 待支付列表（status=0）里只有没付的；按订单号查的不管状态都回
-    const row = { ...ORDER, status: orderStatus };
+    const row = { ...ORDER, ...orderExtra, status: orderStatus };
     const pendingOnly = config.params?.status === 0;
     return ok(config, {
       count: 1,
@@ -173,7 +179,7 @@ async function open() {
       el.remove();
     },
   };
-  await until(() => /确认支付/.test(el.textContent || ''));
+  await until(() => /确认支付|取消订单/.test(el.textContent || ''));
   return el;
 }
 const button = (el: HTMLElement, text: RegExp) =>
@@ -204,6 +210,7 @@ beforeEach(() => {
   methods = METHODS;
   rejected = undefined;
   balanceAmount = '1.00';
+  orderExtra = {};
   boxAlert.mockReset();
   boxAlert.mockResolvedValue('confirm');
   boxConfirm.mockReset();
@@ -1508,5 +1515,104 @@ describe('收银台：付款接口第二、三轮的变化（2.6.3.1 路 1 付�
     ).toBeGreaterThan(before);
     expect(payCalls()).toHaveLength(1);
     expect(button(el, /微信支付/)!.getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('收银台：续费单、升配单开好以后机器变了', () => {
+  const cancels = () =>
+    sent.filter((s) => s.method === 'post' && s.url.endsWith('/7/cancel'));
+
+  it.each([
+    [60_713, '这张订单开好以后，机器的配置、价格或到期日变了'],
+    [60_529, '机器已到期，请先续费再升配'],
+    [60_507, '服务实例已终止'],
+  ])(
+    '%i：写后端的话，不让再付，只给「取消订单」「回到机器详情」',
+    async (code, message) => {
+      balanceAmount = '500.00';
+      orderExtra = { service_instance_id: 12 };
+      payError = { code, message };
+      const el = await open();
+      button(el, /确认支付/)!.click();
+      await until(() => (el.textContent || '').includes(message));
+      expect(el.querySelector('[role="alert"]')!.textContent).toContain(
+        message,
+      );
+      expect(button(el, /确认支付/)).toBeUndefined();
+      expect(el.querySelector('.py-methods')).toBeNull();
+      expect(
+        [...el.querySelectorAll('a')].map((a) => a.getAttribute('href')),
+      ).toEqual(['/instances/12']);
+      // 写在页面上了，请求层不再弹一次
+      expect(msgError).not.toHaveBeenCalled();
+
+      boxConfirm.mockResolvedValueOnce('confirm');
+      button(el, /取消订单/)!.click();
+      await until(() => replace.mock.calls.length > 0);
+      expect(cancels()).toHaveLength(1);
+      expect(replace).toHaveBeenCalledWith('/instances/12');
+    },
+  );
+
+  it.each([
+    [60_714, '这台机器刚付过的一张续费或升配订单还在处理，请过一两分钟再付'],
+    // 机器只是停着：恢复以后同一张单还能付，不能只给「取消订单」
+    [60_511, '当前状态不允许升级'],
+  ])(
+    '%i 现在付不了：写出来，付款按钮照样能点，再点就能付',
+    async (code, message) => {
+      balanceAmount = '500.00';
+      orderExtra = { service_instance_id: 12 };
+      payError = { code, message };
+      const el = await open();
+      button(el, /确认支付/)!.click();
+      await until(() => (el.textContent || '').includes(message));
+      expect(button(el, /确认支付/)!.disabled).toBe(false);
+      expect(msgError).not.toHaveBeenCalled();
+      payError = null;
+      payReply = { pay_method: 'balance', pay_status: 'paid', pay_url: '' };
+      button(el, /确认支付/)!.click();
+      await until(() => replace.mock.calls.length > 0);
+      expect(payCalls()).toHaveLength(2);
+      expect(replace).toHaveBeenCalledWith('/pay/N1/result?via=balance');
+    },
+  );
+});
+
+describe('收银台：传过付款凭证、在等财务确认的订单', () => {
+  const NOTE = '已提交付款凭证，等待财务确认，订单最多保留到 ';
+
+  it('还没过付款时限：写最多保留到什么时候，还能换别的方式付', async () => {
+    orderExtra = {
+      extra: {
+        expires_at: '2099-01-01T00:00:00+08:00',
+        voucher_hold_until: '2099-01-08T00:00:00+08:00',
+      },
+    };
+    const el = await open();
+    expect(el.textContent).toContain(NOTE);
+    expect(button(el, /确认支付/)).toBeTruthy();
+    expect(el.querySelectorAll('.py-method')).toHaveLength(4);
+  });
+
+  it('过了付款时限：收起支付方式和「确认支付」，留「取消订单」', async () => {
+    orderExtra = {
+      extra: {
+        expires_at: '2020-01-01T00:00:00+08:00',
+        voucher_hold_until: '2099-01-08T00:00:00+08:00',
+      },
+    };
+    const el = await open();
+    expect(el.textContent).toContain(NOTE);
+    expect(button(el, /确认支付/)).toBeUndefined();
+    expect(el.querySelector('.py-methods')).toBeNull();
+    expect(button(el, /取消订单/)).toBeTruthy();
+    expect(el.querySelector('a')!.getAttribute('href')).toBe('/billing/orders');
+  });
+
+  it('没在等的：不写', async () => {
+    orderExtra = { extra: { expires_at: '2099-01-01T00:00:00+08:00' } };
+    const el = await open();
+    expect(el.textContent).not.toContain('付款凭证');
   });
 });

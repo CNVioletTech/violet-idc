@@ -159,6 +159,16 @@ func PaymentPluginForSettle(method string) (plugin.PaymentPlugin, bool) {
 	return paymentPlugin(method)
 }
 
+// PaymentRefundIsManual 这个支付渠道原路退回时要不要管理员自己打款（渠道没有退款接口，系统只登记）。
+// 不看启用开关和授权：钱是以前收的，渠道后来关了也还是同一回事。USDT 不一定编进来，按名字认；
+// 别的取不到的渠道（外部插件没加载）回 false，审批时照旧报渠道不可用，不当成自己打款。
+func PaymentRefundIsManual(method string) bool {
+	if pp, ok := paymentPlugin(method); ok {
+		return plugin.RefundIsManual(pp)
+	}
+	return ManualPaymentMethod(method)
+}
+
 func paymentPlugin(method string) (plugin.PaymentPlugin, bool) {
 	p, ok := plugin.Get(method)
 	if !ok {

@@ -21,6 +21,15 @@ import (
 func (s *AdminRoleService) UpdateRoleMenus(ctx context.Context, c *app.RequestContext, req *admin_role.UpdateRoleMenusReq) (*admin_role.CommonResp, int) {
 	var resp admin_role.CommonResp
 
+	scope := middleware.CurrentAdminScope(ctx, c)
+	existing := s.roleRepo.FindByID(ctx, req.RoleId)
+	if existing == nil {
+		return nil, code.RecordNotFound
+	}
+	if deny := checkRoleEditable(ctx, c, scope, existing); deny != 0 {
+		return nil, deny
+	}
+
 	var checkMenus = map[int64]struct{}{}
 	for _, menuId := range req.MenuIds {
 		checkMenus[menuId] = struct{}{}
@@ -34,6 +43,12 @@ func (s *AdminRoleService) UpdateRoleMenus(ctx context.Context, c *app.RequestCo
 	for i, menu := range menusDto {
 		if _, ok := checkMenus[menu.Id]; !ok {
 			continue
+		}
+		// 自己没有的权限不能给别人：两个权限小的账号互相勾一遍，就都成了权限大的
+		if !scope.Has(string(menu.Authority)) {
+			hlog.CtxWarnf(ctx, "[ROLE] 拒绝分配自己没有的权限 role=%d authority=%s by=%d",
+				req.RoleId, string(menu.Authority), utils.CurrentAdminID(c))
+			return nil, code.AdminBeyondOwnScope
 		}
 		menusDto[i].Checked = &checked
 		granted = append(granted, menusDto[i])

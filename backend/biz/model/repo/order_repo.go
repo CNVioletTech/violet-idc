@@ -310,13 +310,14 @@ func (r *OrderRepoImpl) MarkCancelled(ctx context.Context, id int64) bool {
 //   - provisioned_at：开通的**原子认领**依据（provisioning.claimOrderForProvision），
 //     被清掉之后开通幂等就没了，对账补偿任务会把已开通的单再开一遍；
 //   - api_key_id：开放 API 的密钥归集键，当日额度统计按它归集
-//     （order_service/open_api_guard.go），清掉即统计失效。
-var orderExtraReservedKeys = []string{"provisioned_at", "api_key_id"}
+//     （order_service/open_api_guard.go），清掉即统计失效；
+//   - coupon_returned：全额退款时退回过优惠券（payment_service/refund_order.go），清掉以后同一张订单能再退一次。
+var orderExtraReservedKeys = []string{"provisioned_at", "api_key_id", "coupon_returned"}
 
 // UpdateRemarks 仅更新备注 / 管理员备注 / 扩展信息。
 //
 // extra 走 **jsonb 合并**（`extra || $n`）而不是整列覆盖：管理端提交 {"extra":{}}
-// 原来会把整列清空，连同上面那两个系统保留键一起抹掉。保留键即使出现在入参里也会被剔除，
+// 原来会把整列清空，连同上面那几个系统保留键一起抹掉。保留键即使出现在入参里也会被剔除，
 // 系统写入的值永远只由系统改。
 func (r *OrderRepoImpl) UpdateRemarks(ctx context.Context, id int64, remark *string, adminNotes *string, extra any) bool {
 	ub := pgq.Update("orders").

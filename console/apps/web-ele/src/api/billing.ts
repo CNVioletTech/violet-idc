@@ -1,6 +1,7 @@
 import type { PayMethod } from '#/api/shop';
 import type { OfflineRejected } from '#/console/offline-rejected';
 import type { PayClient } from '#/console/pay-client';
+import type { HoldExtra } from '#/console/voucher-hold';
 import type { PayScene } from '#/utils/device';
 
 import { requestClient } from '#/api/request';
@@ -39,6 +40,8 @@ export interface OrderRow {
   billing_cycle: number;
   created_at: string;
   discount_amount: string;
+  /** 付款时限、传过凭证的最多留到什么时候，见 console/voucher-hold.ts */
+  extra?: HoldExtra | null;
   /** 下单时选的可用区、地域、线路（第三步一期；续费、变配单取所属实例的；没有为空） */
   domain_name?: string;
   id: number;
@@ -396,13 +399,16 @@ export async function findPayment(
   return (d?.list ?? []).find((p) => p.payment_no === paymentNo) ?? null;
 }
 
-/** 线下付款：提交付款凭证，财务在后台「待确认收款」里核对 */
+/**
+ * 线下付款：提交付款凭证，财务在后台「待确认收款」里核对。
+ * 回包的 hold_until 是订单最多留到什么时候；充值单没有这个，data 是空的
+ */
 export function submitVoucher(
   paymentNo: string,
   voucherUrl: string,
   note?: string,
 ) {
-  return requestClient.post(
+  return requestClient.post<null | { hold_until?: string }>(
     `/v1/payments/${encodeURIComponent(paymentNo)}/voucher`,
     {
       note: note || undefined,
@@ -712,12 +718,20 @@ export function listInstanceFees(
 
 /* ---------- 升降配 ---------- */
 
+/** 机器过了到期日，要先续费才能升配 */
+export const UPGRADE_NEEDS_RENEW = 60_529;
+/** 到期日还剩十年以上、又要补差价的，不能自助升配，找客服 */
+export const UPGRADE_NEEDS_SUPPORT = 60_530;
+
+/** 升配试算，金额都是本位币 */
 export interface UpgradeQuote {
-  /** 要补的差价 */
+  /** 从现在到到期日一共要补的差价。买过、续过多期的会大于「新 − 旧」 */
   difference: string;
+  /** 升配后每个付款周期多少钱 */
   new_period_total: string;
+  /** 现在每个付款周期多少钱 */
   old_period_total: string;
-  /** 当前周期剩余时间折算的价值 */
+  /** 从现在到到期日，已经付过的钱还值多少（跨多期） */
   remaining_value: string;
 }
 
@@ -734,8 +748,9 @@ export function previewUpgrade(
 
 export interface DowngradeQuote {
   current_cycle_price: string;
-  /** 生效时间，秒级时间戳（下个周期开始） */
+  /** 生效时间，秒级时间戳（机器的到期日） */
   effective_at: number;
+  /** 降完以后续一期实收的价。方案设了续费价的按续费价，可能比现价高 */
   next_cycle_price: string;
 }
 

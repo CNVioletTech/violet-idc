@@ -64,15 +64,13 @@
           $t('，将调用原支付渠道退款。')
         }}</template>
       </div>
-      <!-- 通过是不可逆操作：订单会被置为已退款，随单开通的实例一并终止 -->
+      <!-- 通过是不可逆操作：新购单整张都退完，随单开通的实例一并终止 -->
       <kit-alert
         v-if="approvePass"
         type="error"
         :closable="false"
         show-icon
-        :title="
-          t('全额退款将把订单置为已退款，并终止该订单已开通的实例（不可恢复）')
-        "
+        :title="t(REFUND_APPROVE_NOTE)"
         style="margin-bottom: 12px"
       />
       <div v-if="!approvePass" style="margin-bottom: 6px">
@@ -115,6 +113,7 @@
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import { REFUND_APPROVE_NOTE } from '#/admin/refund-notices';
   import type {
     Columns,
     DatasourceFunction
@@ -229,8 +228,10 @@
           approveRemark.value || undefined
         )
       : rejectAdminRefund(currentRow.value.id, approveRemark.value.trim());
-    p.then(() => {
-      KitMessage.success(approvePass.value ? t('退款已通过') : t('已拒绝'));
+    p.then((msg) => {
+      KitMessage.success(
+        approvePass.value ? msg || t('退款已通过') : t('已拒绝')
+      );
       approveVisible.value = false;
       reload();
     })

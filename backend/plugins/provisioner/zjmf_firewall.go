@@ -92,7 +92,8 @@ func (p *zjmfPlugin) ListFirewallRules(ctx context.Context, ref plugin.ResourceR
 	if err != nil {
 		return nil, err
 	}
-	r, err := c.Call(ctx, http.MethodGet, "console/v1/security_group/"+strconv.FormatInt(sg, 10)+"/rule", nil)
+	// 上游默认一页 20 条，要一次取全：删规则前要靠这份清单核对归属
+	r, err := c.Call(ctx, http.MethodGet, "console/v1/security_group/"+strconv.FormatInt(sg, 10)+"/rule?limit=999", nil)
 	if err != nil {
 		return nil, err
 	}

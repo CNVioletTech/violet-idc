@@ -21,6 +21,8 @@ const (
 	TaskVerbTerminate  = "terminate"
 	// TaskVerbRenew 续费同步到远端（转售上游）：request {billing_cycle, periods}
 	TaskVerbRenew = "renew"
+	// TaskVerbTransfer 过户以后到上游改归属：request {from_tenants, provisioner}，改到实例当前的租户名下
+	TaskVerbTransfer = "transfer"
 )
 
 // 任务状态（provision_tasks.status）。

@@ -137,6 +137,13 @@
               <div v-if="dupBalanceOnly" style="font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary)">
                 {{ $t(DUPLICATE_REFUND_FOREIGN_NOTE) }}
               </div>
+              <!-- 对公、USDT 这些渠道系统退不了钱：选了原路退回，要管理员自己打款 -->
+              <div
+                v-else-if="dupForm.refund_method === 'original' && originalNeedsPayout(dupRow)"
+                class="dup-manual"
+              >
+                {{ $t(DUPLICATE_REFUND_MANUAL_NOTE) }}
+              </div>
             </div>
           </el-form-item>
           <el-form-item :label="$t('退款原因')">
@@ -219,9 +226,12 @@
   import {
     DUPLICATE_REFUND_AMOUNT_TEXT,
     DUPLICATE_REFUND_FOREIGN_NOTE,
+    DUPLICATE_REFUND_MANUAL_NOTE,
     DUPLICATE_REFUND_NOTE,
     DUPLICATE_REFUND_TITLE,
+    defaultRefundMethod,
     duplicateRefundFailure,
+    originalNeedsPayout,
     showDuplicateRefundDone
   } from '#/admin/duplicate-refund';
   import type {
@@ -305,14 +315,11 @@
     reason: '',
     refund_method: 'original'
   });
-  const setDupBalanceOnly = (on: boolean) => {
-    dupBalanceOnly.value = on;
-    dupForm.refund_method = on ? 'balance' : 'original';
-  };
   const openDupRefund = (row: any) => {
     dupRow.value = row;
     dupForm.reason = '';
-    setDupBalanceOnly(row.duplicate_refund_balance_only === true);
+    dupBalanceOnly.value = row.duplicate_refund_balance_only === true;
+    dupForm.refund_method = defaultRefundMethod(row);
     dupVisible.value = true;
   };
   const submitDupRefund = async () => {
@@ -330,7 +337,10 @@
       if (f.type === 'warning') KitMessage.warning(f.text);
       else KitMessage.error(f.text);
       // 外币收款选了原路退回：弹窗不关，改成只能退到余额
-      if (f.balanceOnly) setDupBalanceOnly(true);
+      if (f.balanceOnly) {
+        dupBalanceOnly.value = true;
+        dupForm.refund_method = 'balance';
+      }
       if (f.reload) {
         dupVisible.value = false;
         tableRef.value?.reload?.();
@@ -457,6 +467,13 @@
     align-items: center;
     justify-content: center;
     max-width: 100%;
+  }
+
+  /* 渠道不会自动退钱：选了原路退回时的说明 */
+  .dup-manual {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-color-warning);
   }
 
   /* 英文「Not counted toward the order」比一列宽：标签里折行，整句都看得到 */

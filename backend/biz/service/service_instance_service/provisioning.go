@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgtype/zeronull"
+	"google.golang.org/protobuf/types/known/structpb"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,8 @@ func ProvisionFromOrder(ctx context.Context, orderID int64) error {
 		hlog.CtxInfof(ctx, "provision: order %d already provisioned/claimed, skip", orderID)
 		return nil
 	}
+
+	defer markOrderApplied(ctx, orderID, true) // 没办成的也去掉：不能一直挡着这台机器别的单
 
 	// 非商品行（域名等）的履约：业务包登记的履约器，各自幂等（见 ext_fulfill.go）
 	extHandled, extErr := runExtFulfillers(ctx, ord)
@@ -132,7 +135,7 @@ func ProvisionFromOrder(ctx context.Context, orderID int64) error {
 func claimOrderForProvision(ctx context.Context, orderID int64) (bool, error) {
 	tag, err := globals.DB.Pool.Exec(ctx,
 		`UPDATE orders
-		 SET extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{provisioned_at}', to_jsonb(NOW()::text)),
+		 SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object('provisioned_at', NOW()::text, 'provisioning', true),
 		     updated_at = NOW()
 		 WHERE id = $1 AND status = 1 AND (extra->>'provisioned_at') IS NULL`, orderID)
 	if err != nil {
@@ -145,8 +148,22 @@ func claimOrderForProvision(ctx context.Context, orderID int64) (bool, error) {
 // 让对账补偿任务后续重跑该单。
 func releaseProvisionClaim(ctx context.Context, orderID int64) {
 	if _, err := globals.DB.Pool.Exec(ctx,
-		`UPDATE orders SET extra = extra - 'provisioned_at', updated_at = NOW() WHERE id = $1`, orderID); err != nil {
+		`UPDATE orders SET extra = extra - 'provisioned_at' - 'provisioning', updated_at = NOW() WHERE id = $1`, orderID); err != nil {
 		hlog.CtxWarnf(ctx, "provision: release claim for order %d failed: %v", orderID, err)
+	}
+}
+
+// markOrderApplied 这张单已经改到机器上了：去掉认领时打的「正在办」标记（orders.extra.provisioning）。
+// 标记还在时，同一台机器的另一张续费单、升配单先不让付（changeItem.check）：光看有没有认领不够，认领了、机器还没改完的
+// 那一小会儿，后付的那张比对的还是旧样子。
+//
+// 改完机器、去上游同步之前就调（上游慢，不用等它）；一张单有好几条明细的，那时候还不算完（all=false 时不动），等全部做完再去。
+func markOrderApplied(ctx context.Context, orderID int64, all bool) {
+	if _, err := globals.DB.Pool.Exec(context.WithoutCancel(ctx), `
+		UPDATE orders SET extra = extra - 'provisioning', updated_at = NOW()
+		 WHERE id = $1 AND extra ? 'provisioning'
+		   AND ($2::boolean OR (SELECT COUNT(*) FROM order_items WHERE order_id = $1) = 1)`, orderID, all); err != nil {
+		hlog.CtxWarnf(ctx, "provision: clear provisioning mark for order %d failed: %v", orderID, err)
 	}
 }
 
@@ -265,7 +282,9 @@ func provisionInline(ctx context.Context, si *entity.ServiceInstance, orderID in
 		}
 	default:
 		writeHostFromProvision(ctx, si, ptype, endpointID, res, entity.ProvisionStatusActive)
+		RecordUpstreamExpiry(ctx, si.Id, res.UpstreamExpiry, entity.UpstreamExpiryFromProvision)
 		activateInstance(ctx, si, orderID, "purchase")
+		enqueueUpstreamTerm(ctx, si.Id, orderID)
 	}
 }
 
@@ -287,9 +306,14 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 	if err != nil {
 		return fmt.Errorf("renew service_instance %d failed: %w", siID, err)
 	}
-	// 新周期已开始：应用降配暂存的规格/价格（无 pending 时是空操作）。
-	// 注意先应用再取实例，让快照/事件带上生效后的规格。
-	ApplyPendingSpecs(ctx, siID)
+	// 已经到期才续的，新周期从现在开始：约好的降配当场生效（没约的是空操作）。先应用再取实例，让快照/事件带上生效后的规格。
+	// 提前续的，旧周期按原配置付过钱、还没用完：等原到期日过了再降（RenewServiceInstanceOutcome 已经记下）。
+	var downgraded map[string]any
+	if !out.Early {
+		downgraded, _ = applyPendingLocal(ctx, siID)
+	}
+	markOrderApplied(ctx, ord.Id, false)
+	syncPendingApplied(ctx, siID, downgraded)
 	if existing := siRepo.FindByID(ctx, siID); existing != nil {
 		// 上游同步一律走 SyncRemote：当场试一次，失败（含渠道用不了）落任务重试、告警
 		if out.Resumed() {
@@ -297,6 +321,7 @@ func provisionRenew(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord *e
 		}
 		// 转售上游（实现了 plugin.Renewer 的渠道）要把上游那一份也续上，
 		// 否则客户在这边续了费，上游到期照样停机；不需要续费同步的渠道直接算做完。
+		// 约了降配又提前续的，上游先只盖过原到期日，剩下的等降配生效以后再续（held_renew.go）。
 		SyncRemote(ctx, existing, SyncRequest{Verb: VerbRenew, Trigger: TriggerRenew, OrderID: ord.Id,
 			BillingCycle: string(item.BillingCycle), Periods: int(periods), PrevExpires: out.PrevExpires})
 		snapshotChange(ctx, existing, "renew", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
@@ -311,16 +336,39 @@ func provisionUpgrade(ctx context.Context, siRepo repo.ServiceInstanceRepo, ord 
 	if siID <= 0 {
 		return fmt.Errorf("upgrade order %d item %d missing service_instance_id", ord.Id, item.Id)
 	}
-	if !siRepo.UpgradeServiceInstance(ctx, siID, item.SpecsSnapshot, money.Normalize(item.UnitPrice)) {
+	return applyUpgrade(ctx, siRepo, siID, ord.Id, any(item.SpecsSnapshot), droppedOf(item), money.Normalize(item.UnitPrice), money.Normalize(item.Amount))
+}
+
+// droppedOf 变配以后不再生效、要从机器上去掉的规格（开单时记在明细里，见 createChangeOrder）。
+func droppedOf(item *entity.OrderItem) (out []string) {
+	m, _ := any(item.PricingSnapshot).(map[string]any)
+	list, _ := m["dropped"].([]any)
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// applyUpgrade 升配生效：写新规格和新价、归档快照、让上游变配、发事件。付过差价的和差价为 0 的（没有订单，orderID 传 0）
+// 都走这里——以前差价为 0 的只改了本地，上游收不到变配，客户看到的是新配置、机器还是旧的。
+func applyUpgrade(ctx context.Context, siRepo repo.ServiceInstanceRepo, siID, orderID int64, specs any, dropped []string, newPrice, paid string) error {
+	if !siRepo.UpgradeServiceInstance(ctx, siID, specs, newPrice, dropped...) {
 		return fmt.Errorf("upgrade service_instance %d failed", siID)
 	}
+	if orderID > 0 {
+		markOrderApplied(ctx, orderID, false)
+	}
 	if existing := siRepo.FindByID(ctx, siID); existing != nil {
-		snapshotChange(ctx, existing, "upgrade", money.Normalize(item.UnitPrice), money.Normalize(item.Amount), nil)
+		m, _ := specs.(map[string]any)
+		snapSpecs, _ := structpb.NewStruct(m)
+		snapshotChange(ctx, existing, "upgrade", newPrice, paid, snapSpecs)
 		// 远端同步变配：用户已付升配差价，远端不变配等于收钱不给货——失败落任务重试 + 告警
-		if specs, ok := any(item.SpecsSnapshot).(map[string]any); ok && len(specs) > 0 {
-			SyncRemote(ctx, existing, SyncRequest{Verb: VerbChangePlan, Trigger: TriggerUpgrade, Specs: specs, OrderID: ord.Id})
+		if len(m) > 0 {
+			SyncRemote(ctx, existing, SyncRequest{Verb: VerbChangePlan, Trigger: TriggerUpgrade, Specs: m, OrderID: orderID})
 		}
-		publishServiceEvent(ctx, existing, ord.Id, "upgrade")
+		publishServiceEvent(ctx, existing, orderID, "upgrade")
 	}
 	return nil
 }
@@ -331,7 +379,7 @@ func provisionDowngrade(ctx context.Context, siRepo repo.ServiceInstanceRepo, or
 	if siID <= 0 {
 		return fmt.Errorf("downgrade order %d item %d missing service_instance_id", ord.Id, item.Id)
 	}
-	if !siRepo.DowngradeServiceInstance(ctx, siID, item.SpecsSnapshot, money.Normalize(item.UnitPrice)) {
+	if !siRepo.DowngradeServiceInstance(ctx, siID, item.SpecsSnapshot, money.Normalize(item.UnitPrice), droppedOf(item)...) {
 		return fmt.Errorf("downgrade service_instance %d failed", siID)
 	}
 	if existing := siRepo.FindByID(ctx, siID); existing != nil {

@@ -6,9 +6,18 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/admin_operation_record"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/pkg/middleware"
+
+	"github.com/jackc/pgx/v5/pgtype/zeronull"
 )
 
 const operationRecordTimeLayout = "2006-01-02 15:04:05"
+
+// maskStoredRecord 给出去之前再打一遍码：老版本写进库的行里可能有明文密钥。
+func maskStoredRecord(row *entity.OperationRecord) {
+	uri, params := middleware.MaskStoredOperation(string(row.Method), string(row.Url), string(row.Params))
+	row.Url, row.Params = zeronull.Text(uri), zeronull.Text(params)
+}
 
 // fillOperationRecordTimes 回填操作记录的创建/更新时间。
 //

@@ -10,14 +10,15 @@ const u = (id: number, path = '') => `${ROOT}/${id}${path}`;
 
 /**
  * 「同步中」标记（后端 2.6.0.0 起，对接说明 delivery-frontend-api.md 4.7）：本地已经生效、上游还没同步好。
- * 只有两种会给客户看：解除暂停（unsuspend，本地已是运行中）和变配（changeplan）；暂停、退订、续费同步不给。
+ * 会给客户看的：解除暂停（unsuspend，本地已是运行中）、变配（changeplan）、过户（transfer，上游的归属还在改）；
+ * 暂停、退订、续费同步不给。
  */
 export interface SyncPending {
   /** 这件事从什么时候开始等上游的（RFC3339） */
   since: string;
-  /** unsuspend / changeplan */
+  /** unsuspend / changeplan / transfer */
   verb: string;
-  /** 后端给的中文名：解除暂停 / 变配 */
+  /** 后端给的中文名：解除暂停 / 变配 / 过户 */
   verb_label: string;
 }
 
@@ -34,6 +35,8 @@ export interface Instance {
   /** 可用区名（第三步一期起按下单时选的填；老数据可能是地域名或空） */
   domain_name: string;
   expire_at: string;
+  /** 扩展信息，键很杂。这里只用约好、还没生效的降配：pending_specs 有就是约了，见 hasPendingDowngrade */
+  extra?: null | Record<string, unknown>;
   id: number;
   instance_no: string;
   name: string;

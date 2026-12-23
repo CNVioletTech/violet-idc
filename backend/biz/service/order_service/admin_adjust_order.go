@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
 	"Printf/backend_template/biz/service/coupon_policy"
 	"Printf/backend_template/biz/service/pricing_service"
@@ -34,7 +35,7 @@ const warningCouponRemoved = "优惠券已失效，已从订单移除"
 //   - 传了 billing_cycle 且与当前不同：按新周期用计价引擎重算每条明细
 //     （同商品、同 specs、同数量，addon 部分不随周期变），重写 order_items
 //     与 total_amount；券仍适用就按新金额重算折扣，不适用则移除并在响应里带 warning；
-//     已有的 adjustment_amount 原样保留。
+//     已有的 adjustment_amount 原样保留。续费单、升降配单不能换周期（只能改金额）。
 //   - 传了 payable_amount：adjustment_amount = payable - (total - discount)。
 //   - 两者都传：先换周期，再按 payable 算调整额。
 //
@@ -99,6 +100,11 @@ func (s *OrderService) AdminAdjustOrder(ctx context.Context, c *app.RequestConte
 	}
 	oldCycle := string(items[0].BillingCycle)
 	cycleChanged := newCycle != "" && newCycle != pricing_service.NormalizeCycle(oldCycle)
+	// 续费、升降配的价按机器现在的配置和剩余时间算，明细里存的不是一份新购的规格，套新购的方案重算出来的是另一回事；
+	// 周期也跟着机器走，不能在一张单上单独改。要换周期请取消后重新开单
+	if cycleChanged && isChangeOrder(current.Type, items) {
+		return resp, code.OrderAdjustCycleNotAllowed
+	}
 
 	// ---- 换周期：逐条明细重新计价 ----
 	type itemChange struct {
@@ -156,7 +162,7 @@ func (s *OrderService) AdminAdjustOrder(ctx context.Context, c *app.RequestConte
 			applied := false
 			if cp := s.couponRepo.FindByID(ctx, couponID); cp != nil {
 				res, ec := coupon_policy.EvaluateCart(ctx, coupon_policy.EvalCartReq{
-					Code: cp.Code, TenantID: current.TenantId, Lines: lines,
+					Code: cp.Code, TenantID: current.TenantId, Lines: lines, OrderID: current.Id,
 				})
 				if ec == code.CouponSuccess && res.CouponID == couponID {
 					discount = money.Normalize(res.Discount)
@@ -289,6 +295,20 @@ func (s *OrderService) AdminAdjustOrder(ctx context.Context, c *app.RequestConte
 
 	resp.Order = s.adminOrderInfo(ctx, current.Id)
 	return resp, code.OrderSuccess
+}
+
+// isChangeOrder 是不是续费、升降配单（只要有一条明细是就算）。
+func isChangeOrder(orderType string, items []entity.OrderItem) bool {
+	change := func(typ string) bool { return typ == "renew" || typ == "upgrade" || typ == "downgrade" }
+	if change(orderType) {
+		return true
+	}
+	for i := range items {
+		if change(items[i].Type) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseCycleArg 解析管理端传的周期：接受规范名/别名（monthly、annually、yearly、月…）

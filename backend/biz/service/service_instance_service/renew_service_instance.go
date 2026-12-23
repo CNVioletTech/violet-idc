@@ -3,7 +3,9 @@ package service_instance_service
 import (
 	"context"
 
+	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/service/renewal_policy"
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/pkg/code"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/shopspring/decimal"
 )
 
 // RenewServiceInstance 用户端续费（两步式，architecture §5.2）：
@@ -53,21 +56,12 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 		periods = *req.Periods
 	}
 
-	// 单周期价：方案配了 renewal_price 就按续费价算（首年优惠价 + 续费恢复原价），
-	// 没配则沿用实例现价；现价也为 0 时才回退到计价方案推算。
-	// 判定收敛在 renewal_policy 一处，与 RenewalPreview / 自动续费扣费同源，
-	// 避免"试算价"和"下单价"对不上。
-	rp := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
-		ProductID:    existing.ProductId,
-		BillingType:  existing.BillingType,
-		BillingCycle: string(existing.BillingCycle),
-		CurrentPrice: existing.CurrentPrice,
-	})
-	perCycle := rp.PerCycle
-	if !money.IsPositive(perCycle) {
-		perCycle = computeCyclePrice(ctx, existing.ProductId)
+	perCycle, from, rc := renewPerCycle(ctx, existing)
+	if rc != code.Success {
+		return resp, rc
 	}
-	total := applyCycleDiscount(perCycle, periods)
+	discount := pricing_service.PeriodsDiscount(periods)
+	total := money.Format(money.Parse(perCycle).Mul(decimal.NewFromInt32(periods)).Mul(discount))
 
 	couponCode := ""
 	if req.CouponCode != nil {
@@ -83,6 +77,8 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 		amount:       total,
 		billingCycle: string(existing.BillingCycle),
 		couponCode:   couponCode,
+		discount:     discount.String(),
+		priceFrom:    from,
 	})
 	if bizCode != code.Success {
 		hlog.CtxErrorf(ctx, "renew ServiceInstance create order failed, id=%v code=%d", req.Id, bizCode)
@@ -93,4 +89,23 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 	resp.OrderNo = ord.OrderNo
 	resp.PayableAmount = ord.PayableAmount
 	return resp, code.Success
+}
+
+// renewPerCycle 这台机器续一个周期多少钱：方案配了 renewal_price 就按续费价算（首年优惠价 + 续费恢复原价）；
+// 没配的，约了下周期降配按降配后的价（续的是降配以后的周期），没约沿用实例现价；
+// 现价也为 0 时才回退到计价方案推算。判定收敛在 renewal_policy 一处，与 RenewalPreview / 自动续费扣费同源，
+// 避免"试算价"和"下单价"对不上。from 是这个价哪来的（renewal_policy.From*）。
+func renewPerCycle(ctx context.Context, si *entity.ServiceInstance) (perCycle, from string, rc int) {
+	r := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+		ProductID:    si.ProductId,
+		BillingType:  si.BillingType,
+		BillingCycle: string(si.BillingCycle),
+		CurrentPrice: si.CurrentPrice,
+		PendingPrice: renewal_policy.PendingOf(any(si.Extra)).Price,
+	})
+	if !money.IsPositive(r.PerCycle) {
+		perCycle, rc = computeCyclePrice(ctx, si.ProductId)
+		return perCycle, renewal_policy.FromCurrent, rc
+	}
+	return r.PerCycle, r.Source, code.Success
 }

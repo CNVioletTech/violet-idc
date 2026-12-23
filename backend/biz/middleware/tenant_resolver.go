@@ -119,12 +119,18 @@ var memberPersonalPrefixes = []string{
 //     可以重置 root 密码、读全盘数据 —— 比任何写接口都危险
 //   - /ssl/certificate、/ssl/download  返回证书**私钥**，泄露即可被用于中间人劫持，
 //     而且吊销前一直有效
+//   - /credentials  返回开机口令明文，等于拿到 root
+//   - /domains/:id/auth-code  域名转移码，拿到就能把域名转到别的注册商
+//
+// 新加会返回口令、私钥、一次性凭据的 GET 接口时，记得补进来。
 //
 // 这类接口只放行 owner/admin（函数开头已提前返回），readonly/finance 一律拒绝。
 var sensitiveReadFragments = []string{
 	"/console",
 	"/ssl/download",
 	"/ssl/certificate",
+	"/credentials",
+	"/auth-code",
 }
 
 // isSensitiveRead 判断路径是否属于"读出来就等于拿到凭据"的敏感接口。
@@ -152,7 +158,7 @@ func memberRoleAllows(role, method, path string) bool {
 	if TenantRoleIsManager(role) {
 		return true
 	}
-	// 敏感读（控制台凭据、证书私钥）不吃"GET 一律放行"这条，直接拒。
+	// 敏感读（控制台凭据、证书私钥、开机口令、域名转移码）不吃"GET 一律放行"这条，直接拒。
 	if isSensitiveRead(path) {
 		return false
 	}

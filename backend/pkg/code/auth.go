@@ -85,4 +85,9 @@ const (
 	PasswordNotSet             = 30071 // 还没有设置登录密码
 	ContactRequiredForPassword = 30072 // 请先绑定手机号或邮箱
 	PasswordSetSuccess         = 30073 // 登录密码已设置
+	// 后台管理员、角色的管理范围
+	AdminBeyondOwnScope    = 30074 // 只能管理权限不超过自己的管理员和角色
+	OwnRoleNotEditable     = 30075 // 不能改自己所在的角色
+	SuperAdminCodeReserved = 30076 // super_admin 是超管角色的固定编码，不能新建、改名、删除
+	LastSuperAdminRequired = 30077 // 至少要保留一个启用的超级管理员
 )

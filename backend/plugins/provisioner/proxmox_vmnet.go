@@ -380,7 +380,18 @@ func (p *proxmoxPlugin) CurrentISO(ctx context.Context, ref plugin.ResourceRef) 
 	return v, nil
 }
 
+// AttachISO 只认 ISO 存储（iso_storage）里 iso 类型的卷：PVE 的光驱能挂任意卷，
+// 不限制的话磁盘、备份也会被当成光驱挂上去。
 func (p *proxmoxPlugin) AttachISO(ctx context.Context, ref plugin.ResourceRef, isoID string) error {
+	file, ok := strings.CutPrefix(isoID, p.isoStorage()+":iso/")
+	if !ok || file == "" || strings.ContainsAny(file, "/\\") {
+		return errors.New("proxmox: 只能挂载 ISO 存储里的镜像")
+	}
+	return p.mountISO(ctx, ref, isoID)
+}
+
+// mountISO 把卷挂到光驱，不看是哪个存储：救援系统的 ISO 由站长在接入点里配置，可以放在别的存储。
+func (p *proxmoxPlugin) mountISO(ctx context.Context, ref plugin.ResourceRef, isoID string) error {
 	node, vmid, err := splitRef(ref)
 	if err != nil {
 		return err

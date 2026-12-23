@@ -162,6 +162,29 @@ beforeEach(() => {
 });
 
 describe('没勾线路的老商品', () => {
+  it('显示条件一层一层判断：父项自己藏着时，子项跟着藏，也不提交', async () => {
+    // a 要 b=1，b 要 c=1；子项排在父项前面
+    api.getProduct.mockResolvedValue({
+      ...oldProduct(),
+      spec_templates: [
+        tpl('a', { options: [opt('9')], when: { b: '1' } }),
+        tpl('b', { options: [opt('1'), opt('2')], when: { c: '1' } }),
+        tpl('c', { options: [opt('1'), opt('0')] }),
+      ],
+    });
+    api.getPlacements.mockResolvedValue(off());
+    const c = mount();
+    await c.load();
+    await flush();
+    const shown = () => c.visibleSpecs.value.map((t: any) => t.code);
+    expect(shown()).toEqual(['a', 'b', 'c']);
+    c.specs.c = '0';
+    await flush();
+    expect(shown()).toEqual(['c']);
+    await c.submit('buy');
+    expect(lastOrder().specs).toEqual({ c: '0' });
+  });
+
   it('试算、下单的请求体和改造前一样：带 domain_id，没有 route_id 键', async () => {
     api.getProduct.mockResolvedValue(oldProduct());
     api.getPlacements.mockResolvedValue(off());

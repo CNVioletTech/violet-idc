@@ -68,6 +68,13 @@ import { latestOnly } from '#/admin/latest';
 import { refreshApprovalBadge, setApprovalBadge } from '#/admin/menu-badges';
 import { PageLink } from '#/admin/page-link';
 import {
+  isManualPayout,
+  REFUND_APPROVE_NOTE,
+  refundNotices,
+  RefundNotices,
+  showRefundApproved,
+} from '#/admin/refund-notices';
+import {
   isUnappliedPayment,
   UNAPPLIED_REFUND_NOTE,
 } from '#/admin/unapplied-payment';
@@ -619,12 +626,15 @@ const bizRows = computed(() => {
     const at = rows.findIndex((x) => x.k === 'reason');
     // 充值单的退款一律原路退回（后端 refundToBalance：再往余额里加就是凭空生钱），客户选了「退到余额」也一样
     const recharge = d.biz.payment_type === 'recharge' && m === 'balance';
+    // 渠道不会自动退钱：原路退回也得管理员自己打款，不能只写「原路退回」
+    const manual = m !== 'balance' && isManualPayout(detailNotices.value);
     rows.splice(at === -1 ? rows.length : at + 1, 0, {
       k: 'refund_method',
       label: '退款方式',
       v: m
         ? t(REFUND_METHOD[m] ?? m) +
-          (recharge ? t('（客户申请时选的；充值单的退款一律原路退回）') : '')
+          (recharge ? t('（客户申请时选的；充值单的退款一律原路退回）') : '') +
+          (manual ? ` · ${t('需要自己打款')}` : '')
         : '—',
     });
   }
@@ -638,6 +648,18 @@ const bizRows = computed(() => {
   }
   return rows;
 });
+
+/** 退款：通过以后系统不会替管理员做的事。没审的是「现在通过会怎样」，审过的是通过时记下的 */
+const detailNotices = computed(() =>
+  detail.value?.type === 'refund'
+    ? refundNotices(detail.value.biz?.notices)
+    : [],
+);
+const targetNotices = computed(() =>
+  targetDetail.value?.type === 'refund'
+    ? refundNotices(targetDetail.value.biz?.notices)
+    : [],
+);
 
 /** 客户上传的水单：只认 http(s) 外链，新窗口打开 */
 const voucherUrl = computed(() => {
@@ -891,15 +913,19 @@ async function doApprove() {
       step: item.current_step,
       total_steps: item.total_steps,
     });
-    KitMessage.success(
-      r.finished
-        ? t('已通过，已{v1}', { v1: t(FINAL_ACTION[item.type]) })
-        : t('第 {v1} 步已通过，交给第 {v2} 步「{v3}」', {
-            v1: r.step,
-            v2: r.next_step,
-            v3: r.next_step_name,
-          }),
-    );
+    // 退款通过了还有话要说（要自己打款、续费单退了机器不停……）：弹框列出来，手动关
+    const told =
+      item.type === 'refund' && r.finished && showRefundApproved(r.notices);
+    if (!told)
+      KitMessage.success(
+        r.finished
+          ? t('已通过，已{v1}', { v1: t(FINAL_ACTION[item.type]) })
+          : t('第 {v1} 步已通过，交给第 {v2} 步「{v3}」', {
+              v1: r.step,
+              v2: r.next_step,
+              v3: r.next_step_name,
+            }),
+      );
     closeAction();
     refresh();
     if (
@@ -1291,6 +1317,8 @@ const approveText = (x: ApprovalItem) =>
           :description="t(MANUAL_CONFIRM_NOTE)"
           type="warning"
         />
+        <!-- 退款：通过以后系统不会替管理员做的事，一条一条列出来 -->
+        <RefundNotices :list="detailNotices" />
         <div class="kit-kvs is-one">
           <div v-for="r in bizRows" :key="r.k" class="kit-kv">
             <span>{{ t(r.label) }}</span>
@@ -1473,13 +1501,10 @@ const approveText = (x: ApprovalItem) =>
           class="ap-alert"
           :closable="false"
           show-icon
-          :title="
-            t(
-              '全额退款将把订单置为已退款，并终止该订单已开通的实例（不可恢复）',
-            )
-          "
+          :title="t(REFUND_APPROVE_NOTE)"
           type="error"
         />
+        <RefundNotices :list="targetNotices" />
         <ElForm label-width="150px">
           <ElFormItem
             v-for="f in finalFields"

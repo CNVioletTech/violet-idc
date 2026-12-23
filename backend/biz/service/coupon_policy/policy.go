@@ -61,6 +61,8 @@ type EvalCartReq struct {
 	TenantID      int64
 	Lines         []CartLine
 	OtherDiscount string
+	// OrderID 给已经用着这张券的订单重算时填它自己的 id：判「券是不是挂在别的订单上」时不算它。新下单为 0。
+	OrderID int64
 }
 
 // EvalCartResult 购物车判定通过时的结果。
@@ -113,6 +115,7 @@ func EvaluateCart(ctx context.Context, req EvalCartReq) (EvalCartResult, int) {
 		TenantID:      req.TenantID,
 		Lines:         req.Lines,
 		OtherDiscount: req.OtherDiscount,
+		OrderID:       req.OrderID,
 	})
 }
 
@@ -122,6 +125,7 @@ type evalInput struct {
 	TenantID      int64
 	Lines         []CartLine
 	OtherDiscount string
+	OrderID       int64
 }
 
 // evaluate 用券判定的唯一实现。
@@ -213,7 +217,7 @@ func evaluate(ctx context.Context, req evalInput) (EvalCartResult, int) {
 	// 这里只挡住串行重放。真正并发提交的两笔仍可能同时通过本检查 —— 要彻底封死
 	// 得给 orders(coupon_id) 加 status IN (0,1) 的部分唯一索引，那是迁移层的事，
 	// 而外部利用面（拿到券码反复下单）走的是串行路径，先把它堵上。
-	if occupied(ctx, cp.Id) {
+	if occupied(ctx, cp.Id, req.OrderID) {
 		return zeroCartResult, code.CouponUsed
 	}
 
@@ -344,7 +348,7 @@ func checkPerUserLimit(ctx context.Context, tpl *entity.CouponTemplate, cp *enti
 		  AND (c.status = 2 OR EXISTS (
 		        SELECT 1 FROM orders o
 		        WHERE o.coupon_id = c.id AND o.status IN (0, 1)
-		          AND (o.status = 1 OR o.expires_at IS NULL OR o.expires_at > NOW())))`,
+		          AND (o.status = 1 OR o.expires_at IS NULL OR o.expires_at > NOW() OR `+repo.VoucherHeldOrderSQL("o")+`)))`,
 		tpl.Id, tenantID, cp.Id).Scan(&used)
 	if err != nil {
 		// 查不出来不放行：限领是资损闸门，宁可拒单也不能默认无限量
@@ -357,17 +361,18 @@ func checkPerUserLimit(ctx context.Context, tpl *entity.CouponTemplate, cp *enti
 	return code.CouponSuccess
 }
 
-// occupied 判断券是否已经挂在另一张仍然有效的订单上（待支付未过期 / 已支付）。
-func occupied(ctx context.Context, couponID int64) bool {
+// occupied 判断券是否已经挂在另一张仍然有效的订单上（待支付未过期 / 已支付 / 过了付款时限但传过凭证、还在等财务确认）。
+// exceptOrder 是正在重算的那张订单，不算。
+func occupied(ctx context.Context, couponID, exceptOrder int64) bool {
 	if dbUnavailable() {
 		return false
 	}
 	var exists bool
 	err := globals.DB.Pool.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM orders
-			WHERE coupon_id = $1 AND status IN (0, 1)
-			  AND (status = 1 OR expires_at IS NULL OR expires_at > NOW()))`, couponID).Scan(&exists)
+			SELECT 1 FROM orders o
+			WHERE o.coupon_id = $1 AND o.id <> $2 AND o.status IN (0, 1)
+			  AND (o.status = 1 OR o.expires_at IS NULL OR o.expires_at > NOW() OR `+repo.VoucherHeldOrderSQL("o")+`))`, couponID, exceptOrder).Scan(&exists)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "coupon_policy: 查券占用失败 coupon_id=%d: %v", couponID, err)
 		return false // 查不出来时不拦：这条是防重复占用，误拦正常下单代价更大

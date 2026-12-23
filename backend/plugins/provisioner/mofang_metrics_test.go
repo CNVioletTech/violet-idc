@@ -36,7 +36,7 @@ func TestMofangChangePlanUnsupportedKeys(t *testing.T) {
 	}
 }
 
-// clouds 造一页列表：id 从 from 到 to（含），traffic_used = id/10。
+// clouds 造一页列表：id 从 from 到 to（含）。traffic_used / traffic_percent 故意给非 0：采样不该取它们。
 func mofangCloudsPage(from, to int, total int) map[string]any {
 	items := make([]map[string]any, 0, to-from+1)
 	for i := from; i <= to; i++ {
@@ -66,7 +66,7 @@ func TestMofangBatchMetricsPaging(t *testing.T) {
 	if err != nil || len(ms) != per+200 {
 		t.Fatalf("两页应拉到 %d 台，得到 %d 台 err=%v；调用：%v", per+200, len(ms), err, f.calls)
 	}
-	if ms[0].ExternalID != "1" || ms[0].TrafficUsedGB != 0.1 || ms[0].TrafficPercent != 12.5 || ms[0].CPUUsage != 1.5 {
+	if ms[0].ExternalID != "1" || ms[0].TrafficUsedGB != 0 || ms[0].TrafficPercent != 0 || ms[0].CPUUsage != 1.5 {
 		t.Fatalf("字段取值不对：%+v", ms[0])
 	}
 	if last := ms[len(ms)-1]; last.ExternalID != fmt.Sprint(per+200) {

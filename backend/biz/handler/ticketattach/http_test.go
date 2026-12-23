@@ -126,7 +126,16 @@ func TestDownloadOverHTTP(t *testing.T) {
 		t.Fatal("admin without ticket permission downloaded the file")
 	}
 	// 超管：能拿
-	super := strconv.FormatInt(globals.Cfg.Security.SuperAdminRoleID, 10)
+	var superRole int64
+	if err := globals.DB.Pool.QueryRow(context.Background(), `INSERT INTO roles (code, name, deleted, tenant_id)
+		VALUES ('super_admin', '附件测试超管', false, 0) RETURNING id`).Scan(&superRole); err != nil {
+		t.Fatalf("seed super role: %v", err)
+	}
+	t.Cleanup(func() {
+		middleware.InvalidateCachedAuthorities(superRole)
+		_, _ = globals.DB.Pool.Exec(context.Background(), `DELETE FROM roles WHERE id = $1`, superRole)
+	})
+	super := strconv.FormatInt(superRole, 10)
 	resp = ut.PerformRequest(r, "GET", "/api/v1/admin/ticket-attachments/"+idStr, nil,
 		ut.Header{Key: "X-T-Admin", Value: "987650003"}, ut.Header{Key: "X-T-Role", Value: super}).Result()
 	if !bytes.Equal(resp.Body(), png) {

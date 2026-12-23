@@ -104,7 +104,7 @@ func (s *AssetService) Recharge(ctx context.Context, c *app.RequestContext, req 
 		Currency:   currency.Base(),
 		BaseAmount: money.Format(amt),
 		NotifyURL:  utils.PaymentNotifyURL(c, req.PayMethod),
-		ReturnURL:  req.GetReturnUrl(),
+		ReturnURL:  utils.PaymentReturnURL(req.GetReturnUrl()),
 		Scene:      scene,
 		ClientIP:   clientIP,
 		PageURL:    pageURL,

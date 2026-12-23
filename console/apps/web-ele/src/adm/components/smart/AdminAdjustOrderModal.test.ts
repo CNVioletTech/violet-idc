@@ -57,7 +57,7 @@ const KitModal = defineComponent({
   }
 });
 const events: Array<[string, unknown]> = [];
-async function mountModal() {
+async function mountModal(order: Record<string, unknown> = ORDER) {
   const el = document.createElement('div');
   document.body.append(el);
   const app = createApp({
@@ -65,12 +65,13 @@ async function mountModal() {
       h(Modal as any, {
         modelValue: true,
         onDone: (o: unknown) => events.push(['done', o]),
-        order: ORDER,
+        order,
         'onUpdate:modelValue': (v: unknown) => events.push(['update:modelValue', v])
       })
   });
   app.use(ElementPlus);
   app.component('KitModal', KitModal);
+  app.component('KitText', (_: unknown, { slots }: any) => h('div', slots.default?.()));
   (app.config.globalProperties as any).$t = t;
   app.mount(el);
   await tick();
@@ -137,6 +138,52 @@ describe('改价弹窗：碰上付款查单', () => {
     const unmount = await mountModal();
     await fillAndSubmit();
     expect(kit.error).toHaveBeenCalledWith('金额不对');
+    expect(events).toEqual([]);
+    unmount();
+  });
+});
+
+describe('改价弹窗：续费单、升降配单不能改周期（60756）', () => {
+  const NOTE = '续费单、升降配单不能改周期';
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    events.length = 0;
+    adminAdjustOrder.mockReset();
+    for (const f of Object.values(kit)) f.mockClear();
+  });
+
+  it.each([2, 3, 4, 'renew', 'upgrade', 'downgrade'])(
+    '类型 %s：周期那一项不给选，写明原因；金额照样能改',
+    async (order_type) => {
+      adminAdjustOrder.mockResolvedValue({ order: { id: 3 } });
+      const unmount = await mountModal({ ...ORDER, order_type });
+      expect(document.body.textContent).toContain(NOTE);
+      expect(document.body.querySelector('.el-select')).toBeNull();
+      await fillAndSubmit();
+      expect(adminAdjustOrder).toHaveBeenCalledWith(3, {
+        billing_cycle: undefined,
+        payable_amount: '88.00',
+        reason: '客户议价',
+        remark: undefined
+      });
+      unmount();
+    }
+  );
+
+  it.each([1, 'new'])('新购单（%s）：照旧能选周期', async (order_type) => {
+    const unmount = await mountModal({ ...ORDER, order_type });
+    expect(document.body.textContent).not.toContain(NOTE);
+    expect(document.body.querySelector('.el-select')).toBeTruthy();
+    unmount();
+  });
+
+  it('后端回 60756：显示后端那句话，弹窗留着', async () => {
+    adminAdjustOrder.mockRejectedValue(
+      fail(60_756, '续费单、升降配单不能换付款周期')
+    );
+    const unmount = await mountModal();
+    await fillAndSubmit();
+    expect(kit.error).toHaveBeenCalledWith('续费单、升降配单不能换付款周期');
     expect(events).toEqual([]);
     unmount();
   });

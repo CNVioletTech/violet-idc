@@ -5,11 +5,12 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/shopspring/decimal"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -54,15 +55,18 @@ func snapshotChange(ctx context.Context, si *entity.ServiceInstance, changeType,
 //
 //	sum(items.unit_price * item.spec_quantity)。
 //
-// 找不到时返回 "0.00"
-func computeCyclePrice(ctx context.Context, productID int64) string {
-	var planID int64
+// 找不到时返回 "0.00"。返回本位币，方案的币种没有可用汇率时回 ExchangeRateMissing。
+func computeCyclePrice(ctx context.Context, productID int64) (string, int) {
+	var (
+		planID int64
+		ccy    string
+	)
 	row := globals.DB.Pool.QueryRow(ctx, `
-		SELECT id FROM pricing_plans
+		SELECT id, COALESCE(currency, '') FROM pricing_plans
 		WHERE product_id = $1 AND status = 1 AND deleted_at IS NULL
 		ORDER BY priority DESC, id DESC LIMIT 1`, productID)
-	if err := row.Scan(&planID); err != nil || planID == 0 {
-		return "0.00"
+	if err := row.Scan(&planID, &ccy); err != nil || planID == 0 {
+		return "0.00", code.Success
 	}
 
 	var total string
@@ -71,24 +75,10 @@ func computeCyclePrice(ctx context.Context, productID int64) string {
 		FROM pricing_items
 		WHERE plan_id = $1`, planID)
 	_ = row.Scan(&total)
-	return money.Normalize(total)
-}
-
-// applyCycleDiscount 与 pricing_service.RenewalPreview 一致的周期折扣
-func applyCycleDiscount(perCycle string, periods int32) string {
-	subtotal := money.Parse(perCycle).Mul(decimal.NewFromInt(int64(periods)))
-	rate := decimal.RequireFromString("1.00")
-	switch periods {
-	case 3:
-		rate = decimal.RequireFromString("0.95")
-	case 6:
-		rate = decimal.RequireFromString("0.90")
-	case 12:
-		rate = decimal.RequireFromString("0.85")
-	case 24:
-		rate = decimal.RequireFromString("0.80")
-	case 36:
-		rate = decimal.RequireFromString("0.75")
+	price, _, err := currency.ToBase(ctx, globals.DB.Pool, total, ccy)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "compute cycle price: product=%d 币种 %s 无可用汇率: %v", productID, ccy, err)
+		return "0.00", code.ExchangeRateMissing
 	}
-	return money.Format(subtotal.Mul(rate))
+	return money.Normalize(price), code.Success
 }

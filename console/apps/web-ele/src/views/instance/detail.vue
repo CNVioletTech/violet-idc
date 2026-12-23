@@ -50,6 +50,7 @@ import { t } from '#/console/i18n';
 import { groupIconUrl, iconUrl, useLine } from '#/console/lines';
 import { clientGroups } from '#/console/menu-custom';
 import { placeText } from '#/console/route-text';
+import { useSecretAccess } from '#/console/secret-access';
 import { featureOn } from '#/console/site';
 import { useTabPage } from '#/console/tab-cache';
 import ChangeDialog from '#/views/billing/parts/change-dialog.vue';
@@ -259,6 +260,8 @@ function onTabChanged() {
 }
 
 /* ---------- 登录信息 ---------- */
+/** 只读、财务子账号看不了密码、不能远程登录：按钮置灰 */
+const canSecret = useSecretAccess();
 const password = ref('');
 const pwdLoading = ref(false);
 /**
@@ -1065,7 +1068,12 @@ watch(id, (v, old) => {
           <button
             v-if="caps.console"
             class="sc-btn sc-btn--pri"
-            :disabled="!usable || (state !== 'running' && !rescuing)"
+            :disabled="
+              !canSecret || !usable || (state !== 'running' && !rescuing)
+            "
+            :title="
+              canSecret ? undefined : t('当前角色不能远程登录，请联系主账号')
+            "
             type="button"
             @click="openConsole"
           >
@@ -1236,6 +1244,7 @@ watch(id, (v, old) => {
         :instance="inst"
         :mode="changeMode"
         @done="load"
+        @renew="renewOpen = true"
       />
 
       <p v-if="inst.status === 0" class="id-note id-note--pending">
@@ -1388,7 +1397,13 @@ watch(id, (v, old) => {
                   </div>
                   <div class="id-kv">
                     <span>{{ t('密码') }}</span>
-                    <span v-if="host.has_password || password">
+                    <span
+                      v-if="host.has_password && !canSecret"
+                      class="sc-muted"
+                    >
+                      {{ t('当前角色不能查看密码，请联系主账号') }}
+                    </span>
+                    <span v-else-if="host.has_password || password">
                       <span class="sc-mono">{{
                         password || '••••••••••'
                       }}</span>

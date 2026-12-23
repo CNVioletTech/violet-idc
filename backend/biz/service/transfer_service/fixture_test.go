@@ -166,6 +166,27 @@ func (fx *trFixture) order(si int64, status int, extra string) int64 {
 	return oid
 }
 
+// refund 给这张订单建一张付清的支付单和一张退款单（status：0 待审 3 已完成 4 已驳回），payExtra 是支付单的 extra。
+func (fx *trFixture) refund(oid int64, status int, payExtra string) {
+	fx.t.Helper()
+	ctx := context.Background()
+	no := fmt.Sprintf("TRTP%d", time.Now().UnixNano())
+	var pid int64
+	if err := globals.DB.Pool.QueryRow(ctx, `
+		INSERT INTO payments (tenant_id, payment_no, type, amount, payment_method, related_type, related_id, status, extra)
+		VALUES ($1, $2, 'pay', 59.90, 'balance', 'order', $3, 1, $4::jsonb) RETURNING id`, fx.ta, no, oid, payExtra).Scan(&pid); err != nil {
+		fx.t.Fatalf("payment: %v", err)
+	}
+	fx.undo = append(fx.undo, func() {
+		_, _ = globals.DB.Pool.Exec(ctx, `DELETE FROM refunds WHERE payment_id = $1`, pid)
+		_, _ = globals.DB.Pool.Exec(ctx, `DELETE FROM payments WHERE id = $1`, pid)
+	})
+	if _, err := globals.DB.Pool.Exec(ctx, `INSERT INTO refunds (tenant_id, refund_no, payment_id, amount, reason, status) VALUES ($1, $2, $3, 59.90, 'x', $4)`,
+		fx.ta, "RF"+no, pid, status); err != nil {
+		fx.t.Fatalf("refund: %v", err)
+	}
+}
+
 // invoice 给 A 建一张账单，items 是各明细挂的实例（0 = 不挂实例）。
 func (fx *trFixture) invoice(status int, paid string, items ...int64) int64 {
 	fx.t.Helper()

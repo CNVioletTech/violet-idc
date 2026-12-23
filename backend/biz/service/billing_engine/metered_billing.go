@@ -151,7 +151,7 @@ func withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-// clearInstanceOverdue 单实例欠费恢复（realtime 按量计费扣费成功后调用）。
+// clearInstanceOverdue 单实例欠费恢复（realtime 按量计费扣费成功、按小时计费补扣追平以后调用）。
 //
 // 前置条件与 RestoreTenantInstances 完全一致：**该租户已无待付/逾期账单**。
 // 原来这里无条件恢复，于是 METERED_MODE=realtime 下只要再上报一条哪怕 0 元的用量，
@@ -183,6 +183,22 @@ func markInstanceOverdue(ctx context.Context, serviceInstanceID int64) {
 		                      COALESCE(extra->'overdue_since', to_jsonb(NOW())))`, repo.OverdueCauseUsage)+`,
 		    updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL`, serviceInstanceID)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "billing engine: mark overdue si=%d failed: %v", serviceInstanceID, err)
+	}
+}
+
+// markHourlyOverdue 按小时扣不上：同 markInstanceOverdue，另外要求这台还在运行、扣费游标还停在没扣上的那个小时。
+// 两次运行撞在一起、余额只够扣一次时，输的那次扣不上，但这个小时其实已经被另一次扣掉了，不能标欠费。
+func markHourlyOverdue(ctx context.Context, serviceInstanceID int64, hour time.Time) {
+	_, err := globals.DB.Pool.Exec(ctx, `
+		UPDATE service_instances
+		SET billing_status = 'overdue',
+		    extra = `+repo.OverdueCauseSetSQL(`jsonb_set(COALESCE(extra, '{}'::jsonb), '{overdue_since}',
+		                      COALESCE(extra->'overdue_since', to_jsonb(NOW())))`, repo.OverdueCauseUsage)+`,
+		    updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL AND status = 1
+		  AND COALESCE(next_billing_at, purchased_at, $2::timestamptz) = $2::timestamptz`, serviceInstanceID, hour)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "billing engine: mark overdue si=%d failed: %v", serviceInstanceID, err)
 	}

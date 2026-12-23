@@ -188,6 +188,10 @@ func (p *paymentAdapter) Refund(ctx context.Context, req plugin.RefundRequest) (
 }
 
 var _ plugin.QueryCapability = (*paymentAdapter)(nil)
+var _ plugin.ManualRefund = (*paymentAdapter)(nil)
+
+// RefundIsManual 清单没声明 refund：主程序不会调它退款，原路退回只登记，钱要管理员自己打（见 plugin.ManualRefund）。
+func (p *paymentAdapter) RefundIsManual() bool { return !p.mf.Has("refund") }
 
 // CanQuery 清单声明了 query 才能真的查单。没声明时下面的 Query 回的「没付」只是「不知道」，
 // 订单服务据此不拿它决定关单、换单（cr-1210 pay-01）。

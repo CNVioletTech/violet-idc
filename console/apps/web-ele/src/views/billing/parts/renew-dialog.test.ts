@@ -29,7 +29,10 @@ vi.mock('#/console/mode', () => ({
   isAdminMode: () => false,
   markSiteAuthed: vi.fn(),
 }));
-vi.mock('#/views/instance/parts/shared', () => ({ fmtDate: String }));
+vi.mock('#/views/instance/parts/shared', async (orig) => ({
+  ...(await orig<object>()),
+  fmtDate: String,
+}));
 const msgError = vi.fn();
 vi.mock('element-plus', async (orig) => {
   const m: any = await orig();
@@ -83,14 +86,20 @@ const tick = async () => {
   await new Promise((r) => setTimeout(r, 20));
 };
 
-async function openAndSubmit() {
+async function openAndSubmit(extra: Record<string, unknown> = {}) {
   const el = document.createElement('div');
   document.body.append(el);
   const shown = ref(false);
   const app = createApp({
     render: () =>
       h(RenewDialog as any, {
-        instance: { billing_cycle: 1, expire_at: '', id: 5, name: 'x' },
+        instance: {
+          billing_cycle: 1,
+          expire_at: '',
+          id: 5,
+          name: 'x',
+          ...extra,
+        },
         modelValue: shown.value,
         'onUpdate:modelValue': (v: boolean) => (shown.value = v),
       }),
@@ -203,6 +212,24 @@ describe('续费弹窗：提交失败时的提示', () => {
     expect(push).toHaveBeenCalledWith('/pay/N1');
     const req = sent.find((s) => s.url.endsWith('/renew'))!;
     expect(req.silentCodes).toEqual([73_140, 73_141, 73_142]);
+    d.close();
+  });
+});
+
+describe('约好了降配、还没生效的机器', () => {
+  const NOTE = '续费的部分按降配后的配置和价格算';
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    renew = async (c) => biz(c, 40_010, '余额不足');
+  });
+
+  it('说明续费按降配后的配置和价格算；没约的不写', async () => {
+    let d = await openAndSubmit({ extra: { pending_specs: { cpu: 1 } } });
+    expect(d.text()).toContain(NOTE);
+    d.close();
+    document.body.innerHTML = '';
+    d = await openAndSubmit({ extra: { provisioner: 'x' } });
+    expect(d.text()).not.toContain(NOTE);
     d.close();
   });
 });

@@ -2131,6 +2131,62 @@ export const enConsole: Record<string, string> = {
   '单据:订单': 'Order',
   // 「正常」用在租户、账号、域名上是 Active；探测结果（接入点、可用区连不连得上）是 Operational
   '探测:正常': 'Operational',
+  // ---- 修复批（2026-12）：传过付款凭证的订单、续费单和升降配单改价 ----
+  '已提交付款凭证，等待财务确认，订单最多保留到 {time}':
+    'Payment proof submitted; awaiting confirmation. The order will be held until {time} at the latest.',
+  凭证待确认: 'Proof pending',
+  '续费单、升降配单不能改周期': 'Cycle cannot be changed for renewal, upgrade, or downgrade orders.',
+  请填写新应付金额: 'Enter the new amount due',
+  // 后台转移租户、恢复、把代理商自己停的改成平台停的
+  '上游的归属正在后台修改（后台任务 #{v1}），机器会重启一次，内网 IP 可能会变。':
+    'Upstream ownership is being changed in the background (task #{v1}). The machine will restart once, and its private IP may change.',
+  '这台机器可能会重启一次，内网 IP 可能会变。':
+    'This machine may restart once and its private IP may change.',
+  '已恢复，但还会再次暂停': 'Resumed, but it will be suspended again',
+  '客户还有逾期账单，下一次欠费检查（每天 06:00）会再次暂停，请先处理账单。':
+    'The customer still has overdue invoices. The next overdue check (daily at 06:00) will suspend it again; settle the invoices first.',
+  '这台机器已经到期、没有续费，下一次欠费检查（每天 06:00）会再次暂停，请先续费。':
+    'This machine has expired and has not been renewed. The next overdue check (daily at 06:00) will suspend it again; renew it first.',
+  '现在是代理商自己停的，确认后改为平台暂停，代理商不能自己恢复。下面两栏都是选填，可以直接确认。':
+    'The reseller suspended this machine. Confirming makes it a platform suspension, and the reseller can no longer resume it. Both fields below are optional.',
+  // 开通任务：过户改归属、新购补足期数、续到一半停下
+  过户改归属: 'Change upstream owner',
+  新购补足期数: 'New order: extend term',
+  '续到第 {v1} 期时停下，前 {v2} 期已续上：{v3}':
+    'Stopped at period {v1}; the first {v2} period(s) were renewed: {v3}',
+  '一期都没续就停下了：{v1}': 'Stopped before renewing any period: {v1}',
+  '按失败原因到上游改好归属，再关闭这条任务，关闭以后客户才能重新打开上游面板；或者修好渠道后点「手动重试」。':
+    'Change the owner upstream as described in the failure reason, then close this task; customers can open the upstream panel again only after it is closed. Or fix the channel and click “Retry”.',
+  '机器已经归新客户了，但上游还挂在原来的客户名下；改好之前，这两个客户都打不开上游面板。':
+    'The machine already belongs to the new customer, but upstream it is still under the previous one. Neither customer can open the upstream panel until this is fixed.',
+  '关闭表示已经在上游把归属改好了，关闭以后客户才能重新打开上游面板。原因必填，最多 500 字。':
+    'Closing means the owner has been changed upstream. Customers can open the upstream panel again only after this. A reason is required, up to 500 characters.',
+  '如：已在上游改到新客户名下': 'e.g. Moved to the new customer upstream',
+  // 管理员、角色：普通管理员只能动权限不超过自己的
+  '你自己所在的角色，不能改': 'Cannot edit your own role',
+  '权限比你大的角色，不能改': 'Cannot edit a role with more permissions than you',
+  '（灰色的你自己没有，不能分配给别人）':
+    ' (you do not have the grayed-out permissions and cannot assign them)',
+  '你自己没有这个权限，不能分配给别人':
+    'You do not have this permission, so you cannot assign it to others',
+  // 禁用客户的提醒、操作日志的请求内容
+  '禁用后，这个客户的密钥和供货接口马上失效。如果他还有下游客户，下游的机器不会停，但续不了费。确定要禁用吗？':
+    'Once disabled, this customer’s API keys and supply API will stop working immediately. Any downstream customers’ machines will keep running, but cannot be renewed. Disable this user?',
+  '禁用用户 {v1}': 'Disable user {v1}',
+  // 冻结租户的提醒
+  '冻结后，这个客户不能再下单、续费、付款，但还能登录、充值，机器也不会停。如果他还有下游客户，下游的机器同样不会停，但续不了费。确定要冻结吗？':
+    'Once frozen, this customer can no longer place orders, renew, or pay, but can still log in and top up. Their machines won’t be stopped. If they have downstream customers, those customers’ machines won’t be stopped either, but can’t be renewed. Are you sure you want to freeze this customer?',
+  确认禁用: 'Disable',
+  请求内容: 'Request',
+  已清理: 'Cleared',
+  '内容未记录（{v1} 字节）': 'Content not recorded ({v1} bytes)',
+  // 退款：通过以后系统不会替管理员做的事、渠道不会自动退钱
+  '退款已通过，还要你自己打款':
+    'Refund approved — you still need to send the refund manually',
+  '退款已通过，请留意': 'Refund approved — please note the following',
+  需要自己打款: 'manual transfer required',
+  '这个支付渠道不会自动退钱。选原路退回，系统只登记，要你自己打款给客户。':
+    'This payment channel cannot refund automatically. If you choose the original method, the system only records the refund, and you must send the money to the customer yourself.',
 };
 
 /**

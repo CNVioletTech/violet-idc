@@ -1,3 +1,5 @@
+import { createApp } from 'vue';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -15,14 +17,21 @@ vi.mock('#/router', () => ({ router: { push } }));
 const confirm = vi.hoisted(() =>
   vi.fn(async (..._a: any[]): Promise<any> => 'confirm'),
 );
-vi.mock('element-plus', () => ({ ElMessageBox: { confirm } }));
+vi.mock('element-plus', async (orig) => ({
+  ...(await orig<any>()),
+  ElMessageBox: { confirm },
+}));
 vi.mock('#/admin/kit/i18n', () => ({
   t: (s: string, p?: Record<string, any>) =>
     s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
 }));
 
-const { duplicateRefundFailure, showDuplicateRefundDone } =
-  await import('./duplicate-refund');
+const {
+  defaultRefundMethod,
+  duplicateRefundFailure,
+  originalNeedsPayout,
+  showDuplicateRefundDone,
+} = await import('./duplicate-refund');
 const fail = (code: number, message: string) =>
   Object.assign(new Error(message), { code });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -49,6 +58,23 @@ describe('退回多收的钱：提交成功', () => {
       path: '/finance/approvals',
       query: { id: '123', type: 'refund' },
     });
+  });
+
+  it('后端带了提示（渠道不会自动退钱，要自己打款）：列在弹框里', async () => {
+    const message = '对公转账不会自动退钱：请你自己打款 78.00 给客户';
+    showDuplicateRefundDone(
+      {
+        notices: [{ key: 'manual_payout', message }],
+        refund_id: 123,
+        refund_no: 'RF1',
+      },
+      '¥78.00',
+    );
+    await flush();
+    const el = document.createElement('div');
+    createApp({ render: () => confirm.mock.calls[0]![0] }).mount(el);
+    expect(el.textContent).toContain('已生成退款单 RF1，退款金额 ¥78.00');
+    expect(el.querySelector('.refund-notice')!.textContent).toContain(message);
   });
 
   it('回包里没有金额：只写退款单号', async () => {
@@ -107,5 +133,48 @@ describe('退回多收的钱：提交失败', () => {
       text: '提交失败',
       type: 'error',
     });
+  });
+});
+
+describe('退回多收的钱：默认选哪种退款方式', () => {
+  it.each([
+    [
+      '会自动退钱的渠道',
+      { extra: { refund_default_method: 'original' } },
+      'original',
+    ],
+    [
+      '对公、USDT、易支付',
+      { extra: { refund_default_method: 'balance' } },
+      'balance',
+    ],
+    [
+      '外币收款',
+      { duplicate_refund_balance_only: true, extra: null },
+      'balance',
+    ],
+    [
+      '外币收款，后端给的默认又是原路退回',
+      {
+        duplicate_refund_balance_only: true,
+        extra: { refund_default_method: 'original' },
+      },
+      'balance',
+    ],
+    ['老后端没有这个字段', { extra: { duplicate_of: '' } }, 'original'],
+    ['没有 extra', {}, 'original'],
+  ])('%s', (_name, row, method) => {
+    expect(defaultRefundMethod(row)).toBe(method);
+  });
+
+  it('原路退回要不要自己打款：只认 refund_manual_payout 为 true', () => {
+    expect(originalNeedsPayout({ extra: { refund_manual_payout: true } })).toBe(
+      true,
+    );
+    expect(
+      originalNeedsPayout({ extra: { refund_manual_payout: false } }),
+    ).toBe(false);
+    expect(originalNeedsPayout({ extra: null })).toBe(false);
+    expect(originalNeedsPayout(null)).toBe(false);
   });
 });

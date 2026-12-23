@@ -27,10 +27,13 @@ type changeOrderParams struct {
 	amount       string // 订单金额（renew=折后总价, upgrade=补差价）
 	billingCycle string // monthly / quarterly / ...
 	specs        *structpb.Struct
+	dropped      []string // upgrade=升配以后不再生效、要从机器上去掉的规格
 	couponCode   string
 	// memberDiscount 本单已享受的会员/代理/活动折扣金额，供券的 stackable 判定；
 	// 续费按实例现价算、不过定价引擎，恒为空（等同 0）。
 	memberDiscount string
+	discount       string // renew=这次多期打几折（1 = 没打），升配补差价时按它算；upgrade 为空
+	priceFrom      string // renew=单价是哪来的（renewal_policy.From*），约了降配的升配补差价时按它分；upgrade 为空
 }
 
 // createChangeOrder 创建变配待支付订单 (architecture §5.2/§5.3 两步式)。
@@ -79,12 +82,23 @@ func createChangeOrder(ctx context.Context, si *entity.ServiceInstance, p *chang
 	if p.specs != nil {
 		specsSnap = p.specs.AsMap()
 	}
+	// base：开单时机器的样子，付款时据它核对机器变没变（change_guard.go）
+	snap := map[string]any{"per_cycle": p.unitPrice, "change_type": p.orderType, "base": instanceBase(si)}
+	if p.discount != "" {
+		snap["discount"] = p.discount
+	}
+	if p.priceFrom != "" {
+		snap["price_from"] = p.priceFrom
+	}
+	if len(p.dropped) > 0 {
+		snap["dropped"] = p.dropped
+	}
 	item := &entity.OrderItem{
 		ServiceInstanceId: zeronull.Int8(si.Id),
 		ProductId:         si.ProductId,
 		ProductName:       si.Name,
 		SpecsSnapshot:     specsSnap,
-		PricingSnapshot:   map[string]any{"per_cycle": p.unitPrice, "change_type": p.orderType},
+		PricingSnapshot:   snap,
 		Quantity:          int(p.quantity),
 		UnitPrice:         money.Normalize(p.unitPrice),
 		Amount:            payable,

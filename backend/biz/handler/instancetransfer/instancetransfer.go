@@ -81,6 +81,7 @@ func Check(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.Success, map[string]any{
 		"transferable": res.Transferable,
 		"reasons":      reasonsOf(ctx, res.Reasons),
+		"may_restart":  res.MayRestart,
 	})
 }
 

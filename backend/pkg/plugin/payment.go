@@ -207,3 +207,17 @@ var ErrTradeNotExist = errors.New("网关没有这笔交易")
 type QueryCapability interface {
 	CanQuery() bool
 }
+
+// ManualRefund 支付插件的退款是不是「只登记、不打款」（可选接口，没实现的当作渠道会自己把钱退回去）。
+//
+// 对公转账、USDT、易支付没有退款接口，外部插件也可能没声明 refund 能力：审批通过以后钱不会自己出去，
+// 要管理员到银行 / 钱包 / 渠道后台打款。主程序据此把默认退款方式改成退到余额，选了原路退回的明确提示要自己打款。
+type ManualRefund interface {
+	RefundIsManual() bool
+}
+
+// RefundIsManual 这个支付插件的原路退回要不要管理员自己打款。
+func RefundIsManual(p PaymentPlugin) bool {
+	m, ok := p.(ManualRefund)
+	return ok && m.RefundIsManual()
+}

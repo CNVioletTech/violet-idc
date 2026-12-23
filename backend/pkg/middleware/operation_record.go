@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -69,7 +68,7 @@ var methodActions = map[string]string{
 //
 // 三条取舍，都是为了不把审计表变成第二个敏感数据泄漏面：
 //   - 只记写操作，GET 一律跳过
-//   - params 走脱敏后再落库，并有长度上限
+//   - params 和 url 走脱敏后再落库（规则见 log_mask.go），并有长度上限
 //   - result 只落状态码与业务码，不落响应体（响应体里有实名信息、密钥、令牌）
 //
 // 审计属于旁路：写失败只记 WARN，绝不影响本次请求的结果。
@@ -114,6 +113,8 @@ func OperationRecord() app.HandlerFunc {
 
 		route := getRoute(c)
 		target := operationTarget(route)
+		uri := string(c.URI().RequestURI())
+		rules := newLogRules(route, uri, mask)
 		os, browser, device := useragent.Parse(string(c.GetHeader("User-Agent")))
 		outcome := parseOutcome(c.Response.StatusCode(), c.Response.Body())
 
@@ -121,10 +122,10 @@ func OperationRecord() app.HandlerFunc {
 			UserId:        adminID,
 			Module:        clampText(operationModule(target), moduleMaxLen),
 			Description:   clampText(operationDescription(string(c.Method()), target), descriptionMaxLen),
-			Url:           zeronull.Text(clampText(sanitizeRequestURI(string(c.URI().RequestURI()), mask), urlMaxLen)),
+			Url:           zeronull.Text(clampText(rules.uri(uri), urlMaxLen)),
 			RequestMethod: zeronull.Text(clampText(strings.ToUpper(string(c.Method())), requestMethodMaxLen)),
 			Method:        zeronull.Text(clampText(route, methodMaxLen)),
-			Params:        zeronull.Text(buildParams(c, reqBody, contentType, mask, maxParams)),
+			Params:        zeronull.Text(buildParams(rules, queryValues(c), reqBody, contentType, maxParams)),
 			Result:        zeronull.Text(outcome.resultJSON),
 			Error:         zeronull.Text(clampText(outcome.errMessage, maxParams)),
 			SpendTime:     int(time.Since(started).Milliseconds()),
@@ -194,13 +195,13 @@ func parseOutcome(httpStatus int, body []byte) outcome {
 
 // buildParams 把请求参数脱敏后序列化。超过上限时整体丢弃并留下标记，
 // 不做截断——截一半的 JSON 既解析不了，也可能把敏感字段的前半截留在库里。
-func buildParams(c *app.RequestContext, body []byte, contentType string, mask bool, maxSize int) string {
+func buildParams(rules logRules, query map[string][]string, body []byte, contentType string, maxSize int) string {
 	fields := make(map[string]any, 2)
-	if q := queryToAny(c, mask); q != nil {
-		fields["query"] = any(q)
+	if q := rules.query(query); q != nil {
+		fields["query"] = q
 	}
-	if b := bodyToAny(body, contentType, mask); b != nil {
-		fields["body"] = any(b)
+	if len(body) > 0 {
+		fields["body"] = rules.body(body, contentType)
 	}
 	if len(fields) == 0 {
 		return ""
@@ -298,38 +299,6 @@ func currentTenantID(c *app.RequestContext) int64 {
 		return int64(id)
 	}
 	return 0
-}
-
-// sanitizeRequestURI 把 URL 上 query 里的敏感键剥掉再落库。
-//
-// params 列已经走了 isSensitiveKey 脱敏，但 url 列此前是整条 RequestURI 原样存的 ——
-// 凡是把 token / 证件号 / 手机号放在 query 上的接口（回调、导出、搜索），
-// 敏感值就从这一列漏了出去，脱敏形同虚设。
-//
-// 解析失败（不是合法 URL）时保守起见整条只留路径部分。
-func sanitizeRequestURI(rawURI string, mask bool) string {
-	if !mask || rawURI == "" {
-		return rawURI
-	}
-	i := strings.IndexByte(rawURI, '?')
-	if i < 0 {
-		return rawURI
-	}
-	path, rawQuery := rawURI[:i], rawURI[i+1:]
-	values, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return path
-	}
-	for k := range values {
-		if isSensitiveKey(k) {
-			values[k] = []string{"***"}
-		}
-	}
-	encoded := values.Encode()
-	if encoded == "" {
-		return path
-	}
-	return path + "?" + encoded
 }
 
 // sanitizeText 去掉会让 INSERT 整条失败的字节。

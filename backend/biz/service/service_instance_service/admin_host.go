@@ -275,24 +275,63 @@ func AdminChangeSpecs(ctx context.Context, si *entity.ServiceInstance, specs map
 }
 
 // AdminTransfer 把实例转移到另一个租户。历史订单/账单不动。
-func AdminTransfer(ctx context.Context, si *entity.ServiceInstance, tenantID int64) int {
+// 机器开在客户自己的上游用户名下的，同一个事务里落一条到上游改归属的任务（见 owner_change.go），返回它的提示。
+func AdminTransfer(ctx context.Context, si *entity.ServiceInstance, tenantID int64, actor TaskActor) (*SyncNotice, int) {
 	if si == nil {
-		return code.ServiceInstanceNotFound
+		return nil, code.ServiceInstanceNotFound
 	}
 	if tenantID <= 0 || tenantID == si.TenantId {
-		return code.TransferTenantInvalid
+		return nil, code.TransferTenantInvalid
 	}
 	t := repo.NewTenantRepo().FindByID(ctx, tenantID)
 	if t == nil || t.Status == 2 { // 2 = 冻结（tenant_service.tenantStatusFrozen）
-		return code.TransferTenantInvalid
+		return nil, code.TransferTenantInvalid
 	}
-	if _, err := globals.DB.Pool.Exec(ctx, `
-		UPDATE service_instances SET tenant_id = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL`, si.Id, tenantID); err != nil {
+	plan := PlanOwnerChange(ctx, si.Id)
+	var taskID int64
+	ret := code.Success
+	err := postgres.Tx(globals.DB.Pool, ctx, func(tx pgx.Tx) error {
+		var from int64
+		err := tx.QueryRow(ctx, `SELECT tenant_id FROM service_instances WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, si.Id).Scan(&from)
+		if errors.Is(err, pgx.ErrNoRows) {
+			ret = code.ServiceInstanceNotFound
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if from == tenantID {
+			ret = code.TransferTenantInvalid
+			return nil
+		}
+		// 正在开通：这一次会用旧主人的上游用户开出来，这时又还没有机器编号、改不了归属，等它开完再转
+		var provisioning bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM provision_tasks
+			WHERE service_instance_id = $1 AND verb = 'provision' AND status = 'running')`, si.Id).Scan(&provisioning); err != nil {
+			return err
+		}
+		if provisioning {
+			ret = code.TransferTaskRunning
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE service_instances SET tenant_id = $2, updated_at = NOW() WHERE id = $1`, si.Id, tenantID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE service_instance_configs SET updated_at = NOW() WHERE service_instance_id = $1`, si.Id); err != nil {
+			return err
+		}
+		taskID, err = plan.EnqueueTx(ctx, tx, si.Id, from, tenantID, actor)
+		return err
+	})
+	if err != nil {
 		hlog.CtxErrorf(ctx, "admin transfer si=%d → tenant %d: %v", si.Id, tenantID, err)
-		return code.ServiceInstanceUpdateFailed
+		return nil, code.ServiceInstanceUpdateFailed
 	}
-	_, _ = globals.DB.Pool.Exec(ctx, `UPDATE service_instance_configs SET updated_at = NOW() WHERE service_instance_id = $1`, si.Id)
-	return code.Success
+	if ret != code.Success || taskID == 0 {
+		return nil, ret
+	}
+	KickTask(taskID)
+	return &SyncNotice{RemoteSync: "queued", TaskID: taskID, Verb: VerbTransfer, VerbLabel: verbLabel(VerbTransfer)}, code.Success
 }
 
 // RelatedOrderRow 实例关联的一条订单。
@@ -362,9 +401,13 @@ func ListVMActions(ctx context.Context, si *entity.ServiceInstance, scope string
 	}
 	out := make([]plugin.ActionSpec, 0, len(list))
 	for _, a := range list {
-		if actionVisibleTo(a, scope) {
-			out = append(out, a)
+		if !actionVisibleTo(a, scope) {
+			continue
 		}
+		if a.Key == plugin.ActionPanelLogin && a.Enabled && panelWaiting(ctx, si) {
+			a.Enabled, a.Hint = false, panelWaitHint
+		}
+		out = append(out, a)
 	}
 	return out, code.Success
 }
@@ -407,6 +450,9 @@ func RunVMAction(ctx context.Context, si *entity.ServiceInstance, scope, key str
 	}
 	if !allowed {
 		return nil, code.VMActionNotFound
+	}
+	if key == plugin.ActionPanelLogin && panelWaiting(ctx, si) {
+		return nil, code.VMPanelTransferring
 	}
 	res, err := cap.RunAction(ctx, ref, key, params)
 	if err != nil {

@@ -33,6 +33,7 @@ func jobRegistry() map[string]func(ctx context.Context, cfg *config.BillingConfi
 		"referral_settlement":       runReferralSettlement,
 		"metrics_collect":           runMetricsCollect,
 		"insight_analyze":           runInsightAnalyze,
+		"upstream_expiry_check":     runUpstreamExpiryCheck,
 		"metrics_rollup":            runMetricsRollup,
 		"health_score":              runHealthScore,
 		"login_records_cleanup":     runLoginRecordsCleanup,
@@ -50,9 +51,9 @@ func jobRegistry() map[string]func(ctx context.Context, cfg *config.BillingConfi
 	}
 }
 
-// runProvisionTaskRequeue 渠道恢复后自动重排待人工的任务（续费同步除外）。
+// runProvisionTaskRequeue 渠道恢复后自动重排待人工的任务（续费同步除外），剩下要人处理的发运营提醒；和定时任务同一个函数。
 func runProvisionTaskRequeue(ctx context.Context, _ *config.BillingConfig) {
-	if n := service_instance_service.RequeueRecoveredChannelTasks(ctx); n > 0 {
+	if n := service_instance_service.RequeueAndNoticeTasks(ctx); n > 0 {
 		hlog.CtxInfof(ctx, "provision_task_requeue: requeued %d tasks", n)
 	}
 }

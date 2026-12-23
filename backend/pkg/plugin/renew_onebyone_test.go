@@ -236,3 +236,53 @@ func TestRenewVerify(t *testing.T) {
 		}
 	}
 }
+
+// 每续一期之前问一遍还要不要续（RenewTarget.StillWanted）：说不用了就停，已续的期数照常返回；没查到按普通失败停下，都不再多买。
+// 不设这个回调的和以前一样续满。
+func TestRenewOneByOneStillWanted(t *testing.T) {
+	start := time.Date(2027, 1, 10, 14, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name    string
+		stopAt  int // 第几次问的时候说不用了；0 = 一直要续
+		failAt  int // 第几次问的时候没查到
+		noAsk   bool
+		renewed int
+	}{
+		{name: "没设回调", noAsk: true, renewed: 11},
+		{name: "一直要续", renewed: 11},
+		{name: "一期都没续就不用了", stopAt: 1, renewed: 0},
+		{name: "续了 3 期后不用了", stopAt: 4, renewed: 3},
+		{name: "续了 3 期后没查到", failAt: 4, renewed: 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := &simUpstream{due: start, months: 1, calendar: true}
+			asked := 0
+			target := RenewTarget{Until: start.AddDate(0, 11, 0), LocalFrom: start, Tolerance: RenewToleranceExact}
+			if !c.noAsk {
+				target.StillWanted = func(context.Context) (string, error) {
+					asked++
+					if asked == c.failAt {
+						return "", errors.New("库连不上（测试）")
+					}
+					if asked == c.stopAt {
+						return "机器已经终止", nil
+					}
+					return "", nil
+				}
+			}
+			out, err := RenewOneByOne(context.Background(), start, target, MonthsStep(start, 1), u.read, u.renewOne)
+			if u.renewed != c.renewed {
+				t.Fatalf("应续 %d 期，续了 %d 期", c.renewed, u.renewed)
+			}
+			if c.failAt > 0 {
+				if err == nil || errors.Is(err, ErrNeedsManual) {
+					t.Fatalf("没查到应是普通错误（退避重试）：%+v %v", out, err)
+				}
+				return
+			}
+			if err != nil || out.Periods != c.renewed || !out.UpstreamAfter.Equal(u.due) || (out.Stopped != "") != (c.stopAt > 0) {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+		})
+	}
+}

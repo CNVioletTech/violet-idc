@@ -45,6 +45,7 @@ import { PageLink } from '#/admin/page-link';
 import {
   closeHint,
   isLegacyTerminate,
+  isPlainNote,
   LIFECYCLE_VERBS,
   renewSummary,
   taskAdvice,
@@ -93,6 +94,7 @@ const VERBS: Record<string, string> = Object.fromEntries([
   ['unsuspend', '解除暂停'],
   ['terminate', '退订释放'],
   ['renew', '续费同步'],
+  ['transfer', '过户改归属'],
 ]);
 /** 触发来源（对接说明 4.5；接口另给 trigger_label，列表上优先用它） */
 const TRIGGERS: Record<string, string> = Object.fromEntries([
@@ -110,6 +112,8 @@ const TRIGGERS: Record<string, string> = Object.fromEntries([
   ['traffic_reset', '流量月初恢复'],
   ['refund', '退款'],
   ['legacy_terminate_flag', '历史退订失败'],
+  ['provision_term', '新购补足期数'],
+  ['transfer', '实例过户'],
 ]);
 const triggerText = (x: ProvisionTask) =>
   x.trigger_label || (x.trigger ? t(TRIGGERS[x.trigger] ?? x.trigger) : '');
@@ -615,7 +619,12 @@ watch(
           </div>
         </template>
         <template #error="{ row }: { row: ProvisionTask }">
-          <div v-if="row.last_error" class="tk-err" :title="row.last_error">
+          <div
+            v-if="row.last_error"
+            class="tk-err"
+            :class="{ 'is-note': isPlainNote(row) }"
+            :title="row.last_error"
+          >
             {{ row.last_error }}
           </div>
           <div v-if="row.review?.close_reason" class="tk-sub">
@@ -811,7 +820,11 @@ watch(
             </span>
           </div>
           <div class="kit-kv">
-            <span>{{ t('失败原因') }}</span>
+            <span>{{
+              detail.last_error && isPlainNote(detail)
+                ? t('说明')
+                : t('失败原因')
+            }}</span>
             <span class="tk-pre">{{ detail.last_error || '—' }}</span>
           </div>
           <div class="kit-kv">
@@ -900,6 +913,11 @@ watch(
   font-size: 13px;
   color: var(--el-color-danger);
   -webkit-box-orient: vertical;
+}
+
+/* 还在排队等别的任务、已取消：只是说明，不是失败 */
+.tk-err.is-note {
+  color: var(--el-text-color-secondary);
 }
 
 .tk-clip {

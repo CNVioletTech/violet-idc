@@ -33,13 +33,14 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 	var billingCycle string
 	var billingType string
 	var productID int64
-	var cycleEnd time.Time
+	var expires time.Time
+	var extra map[string]any
 	row := globals.DB.Pool.QueryRow(ctx,
 		`SELECT product_id, current_price::numeric::text, COALESCE(billing_cycle, 'monthly'),
-		        COALESCE(billing_type, ''), COALESCE(current_cycle_end, expires_at, NOW())
+		        COALESCE(billing_type, ''), COALESCE(expires_at, current_cycle_end, NOW()), COALESCE(extra, '{}'::jsonb)
 		 FROM service_instances WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
 		req.ServiceInstanceId, tid)
-	if err := row.Scan(&productID, &perCycleStr, &billingCycle, &billingType, &cycleEnd); err != nil {
+	if err := row.Scan(&productID, &perCycleStr, &billingCycle, &billingType, &expires, &extra); err != nil {
 		return resp, code.ServiceInstanceNotFound
 	}
 	// 实例所在线路关了「续费」（第三步一期）：试算一并拦下，免得客户看到价格却下不了单
@@ -48,7 +49,7 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 		return resp, code.RouteRenewDisabled
 	}
 
-	// 方案配了 renewal_price 就按续费价试算，否则沿用现价。
+	// 方案配了 renewal_price 就按续费价；没配的，约了下周期降配按降配后的价，没约沿用现价。
 	// 与 RenewServiceInstance 下单、billing_cycle_check 自动续费扣费同一入口，
 	// 保证"试算看到的价"就是"实际扣的钱"。
 	perCycleStr = renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
@@ -56,12 +57,13 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 		BillingType:  billingType,
 		BillingCycle: billingCycle,
 		CurrentPrice: perCycleStr,
+		PendingPrice: renewal_policy.PendingOf(extra).Price,
 	}).PerCycle
 
 	perCycle := money.Parse(perCycleStr)
 	subtotal := perCycle.Mul(decimal.NewFromInt(int64(req.Cycles)))
 	// 多周期折扣（与 calculate_price 一致）
-	total := subtotal.Mul(periodsDiscount(req.Cycles))
+	total := subtotal.Mul(PeriodsDiscount(req.Cycles))
 	discount := subtotal.Sub(total)
 
 	resp.PerCyclePrice = money.Format(perCycle)
@@ -71,12 +73,12 @@ func (s *PricingService) RenewalPreview(ctx context.Context, c *app.RequestConte
 
 	// 续费后的预测到期时间：和实际续费（repo.addCycle）、自动续费同一个算法（#116 R11）。
 	// 以前这里自己按月数算，不认迁移来的 semiannually（显示 +1 个月）、daily 也按月显示
-	resp.NewExpiresAt = billingcycle.Add(cycleEnd, billingCycle, int(req.Cycles)).Unix()
+	resp.NewExpiresAt = billingcycle.Add(expires, billingCycle, int(req.Cycles)).Unix()
 	return resp, code.PricingSuccess
 }
 
-// periodsDiscount 按续费周期数的折扣表（与 cycleDiscount 的档位一致，键为周期数）
-func periodsDiscount(cycles int32) decimal.Decimal {
+// PeriodsDiscount 按续费周期数的折扣表（与 cycleDiscount 的档位一致，键为周期数）。续费下单、续费预览、升配补差价同一张。
+func PeriodsDiscount(cycles int32) decimal.Decimal {
 	switch cycles {
 	case 3:
 		return decimal.RequireFromString("0.95")

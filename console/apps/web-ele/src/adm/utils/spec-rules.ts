@@ -68,7 +68,7 @@ function num(s: string): number | null {
 }
 
 export function sameValue(a: string, b: string): boolean {
-  if (a === b) return true;
+  if (a.trim() === b.trim()) return true;
   const x = num(a);
   const y = num(b);
   return x !== null && y !== null && x === y;
@@ -96,15 +96,36 @@ export function admits(c: RuleClause, v: string): boolean {
   return c.op === 'not_in' ? !hit : hit;
 }
 
+/**
+ * 按显示条件算出哪些规格现在显示。没有条件的一直显示。
+ *
+ * 条件引用的规格自己也藏着时按没选算，一层一层往下：a 看 b、b 看 c，c 不满足时 a、b 都不显示，
+ * 不管 sel 里还留着它们的什么值（和后端 Visible 同一个结果）。
+ *
+ * onMachine 是机器上本来就有的规格（变配时才传）：条件引用的那一项机器上根本没有记录的，判断不了显不显示，
+ * 机器上有的就当它在用（后端 VisibleOnMachine）。
+ */
 export function visibleMap(
   specs: RuleSpec[],
-  sel: Selection
+  sel: Selection,
+  onMachine?: Set<string>
 ): Record<string, boolean> {
   const out: Record<string, boolean> = {};
-  for (const sp of specs) {
-    out[sp.code] = Object.keys(sp.when || {}).every(
-      (k) => sel[k] !== undefined && sameValue(sel[k], sp.when![k])
-    );
+  for (const sp of specs) out[sp.code] = true;
+  const matches = (sp: RuleSpec) =>
+    Object.entries(sp.when || {}).every(([k, want]) => {
+      const cur = sel[k] ?? '';
+      if (cur === '' && onMachine?.has(sp.code)) return true;
+      return cur !== '' && out[k] !== false && sameValue(cur, str(want));
+    });
+  // 每一轮只会多藏几项、不会再放出来，到不再变化为止
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const sp of specs) {
+      if (!out[sp.code] || matches(sp)) continue;
+      out[sp.code] = false;
+      changed = true;
+    }
   }
   return out;
 }

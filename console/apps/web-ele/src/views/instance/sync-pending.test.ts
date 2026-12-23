@@ -36,6 +36,7 @@ vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '7' }, query: {} }),
   useRouter: () => ({ push: vi.fn() }),
 }));
+vi.mock('#/api/account', () => ({ getMyRole: async () => 'owner' }));
 vi.mock('#/api/instance', () => ({
   getCapabilities: async () => ({ console: true, power: true }),
   getConsoleUrl: async () => '',
@@ -167,6 +168,17 @@ describe('syncPending：后端给了 sync_pending 才算同步中', () => {
     // 变配不看本地状态：已暂停的机器改了配置，同样提示
     expect(syncPending({ status: 2, sync_pending: CHANGEPLAN })!.tip).toBe(
       TIP_CHANGEPLAN,
+    );
+  });
+
+  it('过户：说明里写会重启、内网 IP 可能会变', () => {
+    expect(
+      syncPending({
+        status: 1,
+        sync_pending: { since: '', verb: 'transfer', verb_label: '过户' },
+      })!.tip,
+    ).toBe(
+      '过户还在同步，机器会重启一次，内网 IP 可能会变，若长时间未完成请联系客服',
     );
   });
 

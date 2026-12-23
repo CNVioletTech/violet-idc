@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/configrows"
 	"Printf/backend_template/internal/globals"
 
@@ -57,7 +58,8 @@ var ErrOrderTimeoutBusy = errors.New("previous order timeout round is still runn
 //   - 已付：当场入账（订单因此付清就不取消了）；
 //   - 网关明说没付 / 线下单 / 永远查不清（插件停用、不支持查单，发运营提醒）：照常取消；
 //   - 暂时查不清（网络错误、网关报错）或网关说已付却没入成账：这一轮先不取消，下一轮（10 分钟后）再查；
-//     订单过期超过 expiredUnclearGiveUp 仍是这样，就取消并发运营提醒——不能让一张单的网关问题把冻结的余额永远扣着。
+//     订单过期超过 expiredUnclearGiveUp 仍是这样，就取消并发运营提醒——不能让一张单的网关问题把冻结的余额永远扣着；
+//   - 对公转账 / USDT 单传过付款凭证、或审批中心已经开始审：先不取消，最多再等 repo.VoucherHoldDays 天（pay-17，见 voucher_hold.go）。
 //
 // 同一时刻只跑一轮（第二轮复核 P2-6）：问网关一张最多等 probeQueryTimeout，网关卡住时一轮可能跑过 10 分钟，原来下一轮
 // 定时任务、后台补跑、别的副本会和它叠着跑、同一张单一起查。现在先抢一条租约（见 cancelExpiredLease）：没抢到的等
@@ -232,7 +234,8 @@ func cancelExpiredOrders(ctx context.Context, lease *cancelExpiredLease) int64 {
 		hlog.CtxErrorf(ctx, "CancelExpiredOrders lock payments failed: %v", err)
 		return 0
 	}
-	// 标了 duplicate_of 的成功支付单（没算进订单、单独退款）不挡取消（2.6.3.1 复核 P0-1）
+	// 标了 duplicate_of 的成功支付单（没算进订单、单独退款）不挡取消（2.6.3.1 复核 P0-1）。
+	// 上面挑完单到这里之间客户刚传了凭证的，同一个条件再判一次（传凭证改的是支付单那一行，上面已经锁住）
 	orderIDs, err := collectInts(tx.Query(ctx,
 		`UPDATE orders
 		 SET status = 2, cancelled_at = NOW(), updated_at = NOW()
@@ -240,17 +243,21 @@ func cancelExpiredOrders(ctx context.Context, lease *cancelExpiredLease) int64 {
 		   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.related_type = 'order' AND p.related_id = orders.id
 		                     AND p.status = 1 AND COALESCE(p.payment_gateway, '') <> 'internal'
 		                     AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of'))
+		   AND NOT `+repo.VoucherHeldOrderSQL("orders")+`
 		 RETURNING id`, candidates))
 	if err != nil {
 		hlog.CtxErrorf(ctx, "CancelExpiredOrders failed: %v", err)
 		return 0
 	}
 	if skipped := len(candidates) - len(orderIDs); skipped > 0 {
-		hlog.CtxWarnf(ctx, "CancelExpiredOrders: %d 单已过期但名下有外部渠道收款成功的支付单，未取消，等回调/人工处置", skipped)
+		hlog.CtxWarnf(ctx, "CancelExpiredOrders: %d 单已过期但名下有外部渠道收款成功的支付单、或刚传了付款凭证，未取消，等回调/人工处置", skipped)
 	}
 	if len(orderIDs) == 0 {
 		return 0
 	}
+
+	// 等满上限还没人确认的（传过凭证），关掉之前先记下来，提交后提醒管理员
+	gaveUp := voucherPayments(ctx, tx, orderIDs)
 
 	// 同批订单下所有还挂着的支付单一并关闭（3 = 已关闭，口径见 repo/payment_repo.go）。
 	if _, err = tx.Exec(ctx,
@@ -274,6 +281,7 @@ func cancelExpiredOrders(ctx context.Context, lease *cancelExpiredLease) int64 {
 		hlog.CtxErrorf(ctx, "CancelExpiredOrders commit failed: %v", err)
 		return 0
 	}
+	noticeVoucherGaveUp(ctx, gaveUp)
 	return int64(len(orderIDs))
 }
 
@@ -289,6 +297,7 @@ func (s *OrderService) expiredOrderCancellable(ctx context.Context, orderID int6
 		hlog.CtxWarnf(ctx, "CancelExpiredOrders: order_id=%d 查待支付单失败，这一轮先不取消: %v", orderID, err)
 		return false
 	}
+	held := orderVoucherHeld(ctx, orderID) // 传过付款凭证、在等财务确认（voucher_hold.go）
 	var waiting []*probedPayment
 	for i := range list {
 		p := &list[i]
@@ -304,8 +313,14 @@ func (s *OrderService) expiredOrderCancellable(ctx context.Context, orderID int6
 		case probeUnclearTransient:
 			waiting = append(waiting, p)
 		case probeUnclearPermanent:
-			s.noticeUnprobeable(ctx, orderID, p, "超时取消")
+			if !held { // 这条提醒说的是「已放行并关掉」，还留着的单不发
+				s.noticeUnprobeable(ctx, orderID, p, "超时取消")
+			}
 		}
+	}
+	if held {
+		noticeVoucherWaiting(ctx, orderID)
+		return false
 	}
 	if len(waiting) == 0 {
 		return true

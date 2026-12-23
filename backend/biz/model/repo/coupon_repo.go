@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
@@ -253,12 +254,20 @@ func (r *CouponRepoImpl) RedeemCoupon(ctx context.Context, couponID int64, order
 // 参数：$1 coupon_id、$2 order_id、$3 discount_amount（空串表示不覆盖）。
 // 复制一份到调用方最容易出的事：两边条件写岔（一边带 valid_to、一边不带），
 // 同一张券在两条支付路径上表现不同。
-const RedeemCouponSQL = `
+//
+// 还有一种算没过期（pay-17）：客户传过付款凭证、过了付款时限还留着等财务确认的订单，下单时券是有效的，
+// 只是等确认这几天里到期了——客户早就按券后价转了账，不能因为财务确认得晚就说券过期、把这笔钱记成没算进订单。
+var RedeemCouponSQL = `
 		UPDATE coupons
 		SET status = 2, used_at = NOW(), order_id = $2,
 		    discount_amount = COALESCE(NULLIF($3::text, '')::numeric, discount_amount)
 		WHERE id = $1
-		  AND ((status = 1 AND valid_to > NOW()) OR (status = 2 AND order_id = $2))`
+		  AND ((status = 1 AND (valid_to > NOW() OR EXISTS (
+		          SELECT 1 FROM orders ho JOIN payments hp ON hp.related_type = 'order' AND hp.related_id = ho.id
+		          WHERE ho.id = $2 AND ho.status = 0 AND ho.coupon_id = coupons.id AND ho.created_at < coupons.valid_to
+		            AND ho.expires_at > NOW() - interval '` + strconv.Itoa(VoucherHoldDays) + ` days'
+		            AND ` + VoucherWaitingPaymentSQL("hp") + `)))
+		    OR (status = 2 AND order_id = $2))`
 
 // ListCoupon 在通用列表上叠加“可用且未过期”过滤
 func (r *CouponRepoImpl) ListCoupon(ctx context.Context, req *CouponFindListReq) *CouponFindListResp {

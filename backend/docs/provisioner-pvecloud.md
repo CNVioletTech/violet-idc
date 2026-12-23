@@ -70,6 +70,20 @@ API Key 走 SSO 两段式换归属用户的 JWT（`POST /integration/sso-token {
 - `restore`「撤销终止」（管理端）：`POST /integration/instances/{id}/restore`，仅 billingState=terminated 时可用；本站计费状态不变。
 - `task_status`「渠道任务状态」（管理端）：`GET /instances/{id}/running-task`。
 
+## 实例过户（`OwnerChanger`）
+
+`per_customer` 打开时实例挂在客户自己的 PVE Cloud 用户名下，本站过户（客户过户、后台转移）以后要到 PVE Cloud 改归属：
+
+- 本站先改主人，同一个事务里落一条「过户改归属」任务（`provision_tasks.verb=transfer`），提交后马上执行：
+  `GET /users/by-external`（没有就 `POST /users`）→ `GET /instances/{id}` 看现在的主人和状态 →
+  `POST /instances/{id}/transfer {userId}` → 每 30 秒查 `GET /tasks/{taskId}`。
+- PVE Cloud 会**关机、换到新主人的网络、重新分配内网 IP、再开机**，最后才换主人。过户前检查和过户单带 `may_restart=true`，页面据此提示。
+- 状态是 `transferring` 时只等、不重发（PVE Cloud 不防重）；已经是新主人的算完成。
+- 连不上、发起失败按 1/5/15/60 分钟重试；PVE Cloud 自己改失败的（实例会被标成 `error`）不自动重发，直接待人工。两种都告警。
+- 没改完之前（含待人工、任务没关闭）`panel_login` 置灰、点了返回 68232；同一台实例的暂停 / 解除暂停 / 变配 / 退订排在后面。
+- 旧主人在过户前就打开着的面板，要等 PVE Cloud 换完主人才失效。
+- API Key 要有管理员权限（改归属是管理员接口）。
+
 ## Webhook（事件回调接收端）
 
 - PVE Cloud 后台 → 事件回调：`POST /api/v1/webhooks {"name":"smart","url":"https://本站域名/pvecloud/webhook","events":"*"}`，

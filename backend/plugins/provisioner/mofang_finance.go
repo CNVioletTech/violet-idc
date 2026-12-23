@@ -159,6 +159,13 @@ func (p *mofangFinancePlugin) Provision(ctx context.Context, req plugin.Provisio
 		return &plugin.ProvisionResult{ExternalID: strconv.FormatInt(hostID, 10), AccessInfo: access, Status: "provisioning"}
 	}
 
+	// 上游一个账号只有一个购物车：从清空到结算返回，一次只能有一单（见 upstream_cart_lock.go）
+	unlockCart, err := lockUpstreamCart(ctx, p.cfg()["base_url"], p.cfg()["username"])
+	if err != nil {
+		return nil, err
+	}
+	defer unlockCart()
+
 	// 1. 清购物车 + 幂等探针：上游按 downstream_token + id 认出已下过的单
 	probe, err := c.Call(ctx, http.MethodPost, "cart/clear", identity)
 	if err != nil {
@@ -166,7 +173,8 @@ func (p *mofangFinancePlugin) Provision(ctx context.Context, req plugin.Provisio
 	}
 	switch {
 	case probe.OK() && probe.Int("invoiceid") > 0:
-		// 上次结算成功但没付：付这张账单
+		// 上次结算成功但没付：付这张账单（后面不碰购物车了）
+		unlockCart()
 		pay := map[string]any{"invoiceid": probe.Int("invoiceid"), "use_credit": 1, "enough": 1}
 		for k, v := range identity {
 			pay[k] = v
@@ -221,8 +229,17 @@ func (p *mofangFinancePlugin) Provision(ctx context.Context, req plugin.Provisio
 		return nil, added.Error("mofang_finance provision: 上游加购失败")
 	}
 
-	// 3. 结算：免费商品直接回 1001 + hostid；否则回 hostid + invoiceid 待付
-	settled, err := c.Call(ctx, http.MethodPost, "cart/settle", identity)
+	// 3. 结算：免费商品直接回 1001 + hostid；否则回 hostid + invoiceid 待付。
+	// 加购回了这一件在车里的位置（data.i）就只结算它；旧版不回，不带 pos 就是整车结算。
+	settle := map[string]any{}
+	for k, v := range identity {
+		settle[k] = v
+	}
+	if pos := anyToStr(added.Get("data", "i")); pos != "" {
+		settle["pos"] = []any{pos}
+	}
+	settled, err := c.Call(ctx, http.MethodPost, "cart/settle", settle)
+	unlockCart()
 	if err != nil {
 		return nil, err
 	}

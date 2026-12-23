@@ -145,8 +145,6 @@ APP_MODULE_BILLING_ENABLED=true
 APP_BILLING_JOBS_ENABLED=true
 APP_OBSERVABILITY_METRICS_ENABLED=false
 APP_SERVER_SWAGGER_ENABLED=false
-# 超管角色 ID 由首次初始化打印，填进来可让该角色绕过细粒度权限校验（留空亦可用）
-# APP_SECURITY_SUPER_ADMIN_ROLE_ID=
 
 # ===== 授权与在线更新 =====
 # 授权服务器地址由供应商提供；激活码在控制台「系统 → 授权」里填。

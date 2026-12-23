@@ -87,6 +87,17 @@ vi.mock('#/admin/kit', async () => {
       s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
   };
 });
+const alertBox = vi.hoisted(() =>
+  vi.fn(async (..._a: any[]): Promise<any> => 'confirm'),
+);
+vi.mock('element-plus', async (orig) => {
+  const m: any = await orig();
+  return { ...m, ElMessageBox: { ...m.ElMessageBox, alert: alertBox } };
+});
+vi.mock('#/admin/kit/i18n', () => ({
+  t: (s: string, p?: Record<string, any>) =>
+    s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
+}));
 vi.mock('#/admin/menu-badges', () => ({
   refreshApprovalBadge: vi.fn(),
   setApprovalBadge: vi.fn(),
@@ -520,7 +531,7 @@ describe('审批中心：退的是「没算进订单的收款」（2.6.3.1，路
   const NOTE =
     '这笔收款没算进订单：退款只退钱，不会把订单改成已退款，也不会停机。';
   const FULL =
-    '全额退款将把订单置为已退款，并终止该订单已开通的实例（不可恢复）';
+    '整张订单都退完后，订单会变成已退款；是新购单的话，它开通的机器会终止（不可恢复）。续费单、升降配单只退钱。';
   const resolveDetail = async (id: number, paymentNo: string) => {
     detailReq[id]!.resolve(
       detailOf(id, { payment_no: paymentNo, refund_method: 'original' }),
@@ -684,6 +695,115 @@ describe('审批中心：管理员代客户发起的退款（2.6.3.1，路 1 付
     detailReq[2]!.resolve(detailOf(2, {}));
     await tick();
     expect(kvRow('发起人')).toBeNull();
+    unmount();
+  });
+});
+
+describe('审批中心：退款的提示 notices（通过以后系统不会替管理员做的事）', () => {
+  const PAYOUT = {
+    key: 'manual_payout',
+    message: '对公转账不会自动退钱：请你自己打款 50.00 给客户',
+  };
+  const KEPT = { key: 'renew_kept', message: '退的是续费单，机器不终止' };
+  const NEW_KEY = { key: 'something_new', message: '以后新加的提示' };
+  const listed = (root: null | ParentNode) =>
+    [...(root?.querySelectorAll('.refund-notice') ?? [])].map((n) => text(n));
+  const dialog = () =>
+    [...document.body.querySelectorAll('.el-dialog')].find((d) =>
+      text(d).includes('这一步'),
+    ) as HTMLElement;
+  const button = (root: ParentNode, label: string) =>
+    [...root.querySelectorAll('button')].find(
+      (b) => text(b) === label,
+    ) as HTMLButtonElement;
+  async function openDialog(notices: unknown) {
+    const unmount = await mountPage();
+    button(document.body.querySelector('tr[data-id="1"]')!, '通过').click();
+    await tick();
+    detailReq[1]!.resolve(
+      detailOf(1, { notices, payment_no: 'PAY1', refund_method: 'original' }),
+    );
+    await tick();
+    return unmount;
+  }
+  const approved = (extra: any = {}) => ({
+    action: 'approve',
+    finished: true,
+    id: 1,
+    next_step: 0,
+    next_step_name: '',
+    status: 'approved',
+    step: 1,
+    total_steps: 1,
+    type: 'refund',
+    ...extra,
+  });
+  beforeEach(() => {
+    alertBox.mockClear();
+    kit.success.mockClear();
+    api.approveApproval.mockReset();
+  });
+
+  it('详情抽屉逐条列出，不认识的 key 也列；要自己打款的，退款方式后面写明', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, {
+        notices: [KEPT, PAYOUT, NEW_KEY],
+        refund_method: 'original',
+      }),
+    );
+    await tick();
+    expect(listed(drawer())).toEqual([
+      PAYOUT.message,
+      KEPT.message,
+      NEW_KEY.message,
+    ]);
+    expect(methodRow()).toBe('原路退回 · 需要自己打款');
+    unmount();
+  });
+
+  it('没有提示（空数组、老后端没有这个键）：什么都不多', async () => {
+    const unmount = await mountPage();
+    await openRow(1);
+    detailReq[1]!.resolve(
+      detailOf(1, { notices: [], refund_method: 'original' }),
+    );
+    await tick();
+    expect(listed(drawer())).toEqual([]);
+    expect(methodRow()).toBe('原路退回');
+    unmount();
+  });
+
+  it('通过对话框逐条列出；「没算进订单」的退款也列', async () => {
+    payments = {
+      PAY1: { extra: { duplicate_of: '' }, payment_no: 'PAY1', remark: '' },
+    };
+    const unmount = await openDialog([PAYOUT]);
+    expect(text(dialog())).toContain('这笔收款没算进订单');
+    expect(listed(dialog())).toEqual([PAYOUT.message]);
+    unmount();
+  });
+
+  it('通过以后还有提示：用弹框列出来，不再只弹一句「已通过，已退款」', async () => {
+    api.approveApproval.mockResolvedValue(approved({ notices: [PAYOUT] }));
+    const unmount = await openDialog([PAYOUT]);
+    (dialog().querySelector('.el-button--primary') as HTMLElement).click();
+    await tick();
+    expect(api.approveApproval).toHaveBeenCalledTimes(1);
+    expect(alertBox).toHaveBeenCalledTimes(1);
+    expect(alertBox.mock.calls[0]![1]).toBe('退款已通过，还要你自己打款');
+    expect(kit.success).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('通过以后没有提示：照旧弹一句「已通过，已退款」', async () => {
+    api.approveApproval.mockResolvedValue(approved());
+    const unmount = await openDialog([]);
+    (dialog().querySelector('.el-button--primary') as HTMLElement).click();
+    await tick();
+    expect(alertBox).not.toHaveBeenCalled();
+    expect(kit.success).toHaveBeenCalledWith('已通过，已退款');
     unmount();
   });
 });

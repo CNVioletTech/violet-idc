@@ -83,6 +83,9 @@ func (offlinePlugin) Refund(ctx context.Context, req plugin.RefundRequest) (stri
 	return "offline-" + req.RefundNo, nil
 }
 
+// RefundIsManual 钱要财务自己转回去（见 plugin.ManualRefund）。
+func (offlinePlugin) RefundIsManual() bool { return true }
+
 // Query 线下渠道无法查单，始终返回未支付（以人工确认为准）。
 func (offlinePlugin) Query(ctx context.Context, outTradeNo string) (*plugin.PaymentQueryResult, error) {
 	return &plugin.PaymentQueryResult{Paid: false}, nil

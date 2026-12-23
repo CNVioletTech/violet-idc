@@ -9,6 +9,8 @@ import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/biz/service/payment_service"
+	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 
@@ -527,6 +529,14 @@ func GetDetail(ctx context.Context, c *app.RequestContext, bizType string, id in
 		// （2.6.3.1 第四轮复核 四-P2-4）。客户自己申请的退款单 initiated_by_admin 是 0，这里恒为 false。
 		by := bizInt64(d.Biz["initiated_by_admin"])
 		d.Biz["initiated_by_me"] = by > 0 && by == a.AdminID
+	}
+	if k.notices != nil {
+		// 要管理员自己处理的事：还没审的是预告（现在通过会怎样），审过的是通过时记下的
+		ns := k.notices(ctx, utils.RequestLang(ctx, c), id)
+		if ns == nil {
+			ns = []payment_service.RefundNotice{}
+		}
+		d.Biz["notices"] = ns
 	}
 	recs, _ := listRecords(ctx, RecordsReq{Types: []string{k.Type}, BizId: id, Limit: 200, Asc: true}, []*Kind{k})
 	if recs != nil {

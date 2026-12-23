@@ -13,6 +13,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
 	"Printf/backend_template/pkg/billingcycle"
+	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/postgres"
 	"Printf/backend_template/pkg/postgres/types"
 	"Printf/backend_template/pkg/suspendreason"
@@ -53,12 +54,14 @@ type ServiceInstanceRepo interface {
 	RenewServiceInstanceOutcome(ctx context.Context, id int64, billingCycle string, periods int32) (RenewOutcome, error)
 
 	// UpgradeServiceInstance 用户端：立即升配，更新 specs，更新 current_price
-	UpgradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string) bool
+	// dropped 是升配以后不再生效、要从机器上去掉的规格编码
+	UpgradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string, dropped ...string) bool
 
 	// DowngradeServiceInstance 用户端：降配，写入 extra.pending_specs/pending_price
 	// （下周期生效，由 billing_cycle_check / 手动续费在周期滚动点应用）。
 	// newPrice 为下周期单价（元字符串），空串表示价格不变。
-	DowngradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string) bool
+	// dropped 是降配生效时要从机器上去掉的规格编码
+	DowngradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string, dropped ...string) bool
 
 	// DeleteServiceInstance 用户端：退订（软删除：status=terminated, terminated_at=now）
 	DeleteServiceInstance(ctx context.Context, id int64, reason string) bool
@@ -78,6 +81,13 @@ type ServiceInstanceRepo interface {
 
 	// AdminUnsuspendServiceInstance 管理端：恢复服务（status=active）
 	AdminUnsuspendServiceInstance(ctx context.Context, id int64) bool
+	// AdminUnsuspendClearOverdue 管理员在后台点「恢复」：恢复服务，欠费已经没有依据的一起清（exec-10）
+	AdminUnsuspendClearOverdue(ctx context.Context, id int64) (kept string, ok bool)
+
+	// DownstreamSuspendServiceInstance 下游对接系统请求暂停：只对运行中的生效（见 downstream_suspend.go）
+	DownstreamSuspendServiceInstance(ctx context.Context, id int64, note, suspension string) bool
+	// DownstreamUnsuspendServiceInstance 下游对接系统请求恢复：只解它自己停的、账单正常的
+	DownstreamUnsuspendServiceInstance(ctx context.Context, id int64) bool
 
 	// AdminTerminateServiceInstance 管理端：终止服务（status=terminated, terminated_at=now）
 	AdminTerminateServiceInstance(ctx context.Context, id int64, reason string) bool
@@ -243,6 +253,8 @@ type RenewOutcome struct {
 	OverdueKept string
 	// LegacySuspendKept 清了欠费，但它是没有暂停标记的老暂停（2.6.0.0 以前停的），没有自动恢复运行（R2j）
 	LegacySuspendKept bool
+	// Early 到期前就提前续的：付过钱的旧周期还没用完。客户约了降配的，这次没有马上生效，等原到期日过了再降
+	Early bool
 }
 
 // Resumed 这次续费把实例拉回了运行中：从「已过期」（到期时上游已停机），或者从欠费暂停（A1，上游也停着）。
@@ -299,7 +311,7 @@ const renewCASAttempts = 5
 // 和这台有关的逾期账单，续费只延到期日，不清欠费、不解封（已过期的回到欠费暂停），原因记进日志、回包（OverdueKept）；
 // 升级前标的欠费没记起因、分不清的也不清，发提醒人工核对。写库时带上读到的起因，读和写之间起因变了的重读重算。
 // 没有暂停标记的老暂停（2.6.0.0 以前停的，可能是流量超额或管理员停的）清了欠费也不自动解封，发提醒（R2j）。
-func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time) (RenewOutcome, error) {
+func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time, deferPending bool) (RenewOutcome, error) {
 	conflicts := 0
 	for attempt := 1; attempt <= renewCASAttempts; attempt++ {
 		var (
@@ -354,7 +366,7 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 			clear := overdue && dec.Clear
 			code := suspensionCode(extra)
 			out = RenewOutcome{PrevStatus: status, PrevExpires: base, NewStatus: status, NewExpires: newExpire,
-				AdminSuspended: code == suspendreason.CodeAdmin, ClearedOverdue: clear}
+				AdminSuspended: code == suspendreason.CodeAdmin, ClearedOverdue: clear, Early: base.After(time.Now())}
 			if overdue && !clear {
 				out.OverdueKept = dec.Why
 			}
@@ -383,7 +395,7 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 			// 无条件置 1 会把管理员刚暂停（欠费/违规）的实例静默解封，也会把待开通(0)当成已开通。
 			// 管理员暂停期间到期的：只延长到期、回到「已暂停」（见函数注释）。回到运行中的，留着的暂停标记一起清掉。
 			// 欠费没清的（R2c）：已过期的回到欠费暂停（到期时上游已停机，付清账单后由结清恢复解封），其余状态不动。
-			clearSuspension, markOverdueSuspend, retainFromNow := false, false, false
+			clearSuspension, markOverdueSuspend, retainFromNow, uncover := false, false, false, false
 			switch {
 			case status == ServiceInstanceStatusExpired:
 				switch {
@@ -406,6 +418,9 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 				// 按早就过去的暂停时间（管理员暂停的）、欠费时间算，第二天就被终止
 				retainFromNow = out.NewStatus == ServiceInstanceStatusSuspended && overdue && !clear
 				ub = ub.Set("status", out.NewStatus)
+			case status == ServiceInstanceStatusSuspended && clear && code == suspendreason.CodeOverdue && SuspensionCovered(extra):
+				// 欠费暂停之前下游自己就停着的：欠费清了，回到下游自己的暂停，由下游恢复
+				uncover = true
 			case status == ServiceInstanceStatusSuspended && clear && code == suspendreason.CodeOverdue:
 				// 欠费暂停的：钱付了就恢复运行（A1）
 				out.NewStatus = ServiceInstanceStatusActive
@@ -435,6 +450,9 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 			if clearSuspension {
 				extraExpr, extraArgs = `(`+extraExpr+` - ?::text)`, append(extraArgs, suspendreason.ExtraKey)
 			}
+			if uncover {
+				extraExpr = UncoverSuspensionSQL(extraExpr)
+			}
 			if markOverdueSuspend {
 				extraExpr = `jsonb_set(` + extraExpr + `, ARRAY[?::text], ?::jsonb)`
 				extraArgs = append(extraArgs, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeOverdue, ""))
@@ -447,6 +465,12 @@ func (r *ServiceInstanceRepoImpl) renewExtend(ctx context.Context, id int64, bil
 					     jsonb_build_object('at', NOW(), 'reason', ?::text,
 					                        'billing_cycle', ?::text, 'periods', ?::int))`
 				extraArgs = append(extraArgs, reason, billingCycle, periods)
+			}
+			// 客户约了降配、又提前续了费：和自动续费提前续（billing_engine.autoRenewWriteTx）同一个标记，原到期日过了由
+			// 每分钟的到期任务应用
+			if deferPending && out.Early {
+				extraExpr += DeferPendingSQL("?")
+				extraArgs = append(extraArgs, base, base)
 			}
 			ub = ub.Set("extra", pgq.Expr(extraExpr, extraArgs...))
 
@@ -497,7 +521,7 @@ func (r *ServiceInstanceRepoImpl) RenewServiceInstance(ctx context.Context, id i
 func (r *ServiceInstanceRepoImpl) RenewServiceInstanceOutcome(ctx context.Context, id int64, billingCycle string, periods int32) (RenewOutcome, error) {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	// TODO: integrate with pricing_service/order_service: 通过 pricing_snapshot 计算金额并生成续费订单
-	return r.renewExtend(ctx, id, billingCycle, periods, "", nil)
+	return r.renewExtend(ctx, id, billingCycle, periods, "", nil, true)
 }
 
 // suspensionCode extra.suspension.code（暂停标记的原因分类）；没有标记（2.6.0.0 以前暂停的）是空串。
@@ -526,7 +550,7 @@ func noteRenewOverdueKept(ctx context.Context, id int64, out RenewOutcome, dec O
 }
 
 // UpgradeServiceInstance 用户端立即升配
-func (r *ServiceInstanceRepoImpl) UpgradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string) bool {
+func (r *ServiceInstanceRepoImpl) UpgradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string, dropped ...string) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	// TODO: integrate with pricing_service/order_service: 计算价差并创建升配订单 (order_type=upgrade)
 	existing := r.FindByID(ctx, id)
@@ -543,10 +567,11 @@ func (r *ServiceInstanceRepoImpl) UpgradeServiceInstance(ctx context.Context, id
 		return false
 	}
 	ub := pgq.Update("service_instances").
-		Set("specs", pgq.Expr(`COALESCE(specs, '{}'::jsonb) || ?::jsonb`, string(specsJSON))).
+		// dropped 是升配以后不再生效的规格（显示条件不满足了），没算进价钱，不能留在机器上。
+		Set("specs", pgq.Expr(`(COALESCE(specs, '{}'::jsonb) || ?::jsonb) - ?::text[]`, string(specsJSON), append([]string{}, dropped...))).
 		// 升配立即生效，作废还没轮到的降配（否则下周期会被旧 pending 覆盖回去）
 		Set("extra", pgq.Expr(
-			`COALESCE(extra, '{}'::jsonb) - 'pending_specs' - 'pending_price' - 'pending_since'`)).
+			`COALESCE(extra, '{}'::jsonb) - 'pending_specs' - 'pending_price' - 'pending_since' - 'pending_drop' - 'pending_currency'`)).
 		Set("updated_at", pgq.Expr("NOW()")).
 		Where(pgq.Expr("id = ?", id)).
 		Where(pgq.Expr("deleted_at IS NULL"))
@@ -557,7 +582,7 @@ func (r *ServiceInstanceRepoImpl) UpgradeServiceInstance(ctx context.Context, id
 }
 
 // DowngradeServiceInstance 用户端降配（pending：下周期生效）
-func (r *ServiceInstanceRepoImpl) DowngradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string) bool {
+func (r *ServiceInstanceRepoImpl) DowngradeServiceInstance(ctx context.Context, id int64, specs types.ANY, newPrice string, dropped ...string) bool {
 	defer live.Notify(live.ModuleInstances, 0, id)
 	// TODO: integrate with pricing_service/order_service: 校验已用资源，写入 pending pricing_snapshot
 	existing := r.FindByID(ctx, id)
@@ -577,13 +602,17 @@ func (r *ServiceInstanceRepoImpl) DowngradeServiceInstance(ctx context.Context, 
 	if err != nil {
 		return false
 	}
+	// pending_currency：pending_price 是哪个币种，一律本位币。以前没记这一项，外币标价的方案存进去的是方案币种的数字，
+	// 没有它的要先折算（见 billing_engine.convertLegacyPendingPrices）
 	ub := pgq.Update("service_instances").
 		Set("extra", pgq.Expr(
 			`COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
 				'pending_specs', ?::jsonb,
+				'pending_drop', to_jsonb(?::text[]),
 				'pending_price', ?::text,
+				'pending_currency', ?::text,
 				'pending_since', to_char(NOW(), 'YYYY-MM-DD"T"HH24:MI:SSOF'))`,
-			string(specsJSON), newPrice)).
+			string(specsJSON), append([]string{}, dropped...), newPrice, currency.Base())).
 		Set("updated_at", pgq.Expr("NOW()")).
 		Where(pgq.Expr("id = ?", id)).
 		Where(pgq.Expr("deleted_at IS NULL"))
@@ -647,6 +676,53 @@ func (r *ServiceInstanceRepoImpl) AdminUnsuspendServiceInstance(ctx context.Cont
 		Where(pgq.Expr("id = ?", id)).
 		Where(pgq.Expr("deleted_at IS NULL"))
 	return postgres.Update(globals.DB.Pool, ctx, ub)
+}
+
+// 管理员点「恢复」以后欠费没有一起清的原因（回包 overdue_kept，前端按它提示还会再停）。
+const (
+	OverdueKeptInvoice = "invoice" // 租户还有逾期账单
+	OverdueKeptExpired = "expired" // 这台自己到期了，还没续费
+)
+
+// AdminUnsuspendClearOverdue 管理员在后台点「恢复」（exec-10）。
+//
+// 以前只改运行状态、不清欠费：欠费起点还停在当初那一刻，下一次 06:00 的欠费检查又把它停了，「恢复」只管一天。
+// 现在同一句里看欠费还有没有依据：
+//   - 租户还有逾期账单（kept=invoice）、或者预付费的这台自己到期没续（kept=expired）：照旧恢复，欠费不清——账单逾期
+//     只在逾期那一刻标一次，清了就再也没人催；由调用方在回包里写明还会再停；
+//   - 其余一起清。按小时、按量计费扣不上引起的也清：下一轮扣费还扣不上会重新标欠费、重新给一个宽限期。
+//
+// 欠着费的按小时机器，停机那几天的小时不收（HourlyResumeBillingAtSQL）。没欠费的（管理员停的）和
+// AdminUnsuspendServiceInstance 一样。ok=false：没找到、或者这一刻已经不是已暂停。
+func (r *ServiceInstanceRepoImpl) AdminUnsuspendClearOverdue(ctx context.Context, id int64) (kept string, ok bool) {
+	defer live.Notify(live.ModuleInstances, 0, id)
+	err := globals.DB.Pool.QueryRow(ctx, `
+		WITH lk AS MATERIALIZED (
+		    SELECT si.id, x.od,
+		           CASE WHEN x.od AND EXISTS (SELECT 1 FROM invoices WHERE tenant_id = si.tenant_id AND status = 2) THEN '`+OverdueKeptInvoice+`'
+		                WHEN x.od AND si.billing_type = 'prepaid' AND si.expires_at <= NOW() THEN '`+OverdueKeptExpired+`'
+		                ELSE '' END AS kept
+		      FROM service_instances si,
+		           LATERAL (SELECT COALESCE(si.billing_status, 'normal') IN ('overdue', 'grace_period') AS od) x
+		     WHERE si.id = $1 AND si.deleted_at IS NULL AND si.status = 2
+		       FOR UPDATE OF si)
+		UPDATE service_instances s
+		   SET status = 1, suspended_at = NULL,
+		       next_billing_at = CASE WHEN lk.od THEN `+HourlyResumeBillingAtSQL("s")+` ELSE s.next_billing_at END,
+		       billing_status = CASE WHEN lk.od AND lk.kept = '' THEN 'normal' ELSE s.billing_status END,
+		       extra = CASE WHEN lk.od AND lk.kept = ''
+		                    THEN COALESCE(s.extra, '{}'::jsonb) - ARRAY['overdue_since', '`+OverdueCausesKey+`', '`+OverdueRetainFromKey+`', $2::text]
+		                    ELSE COALESCE(s.extra, '{}'::jsonb) - $2::text END,
+		       updated_at = NOW()
+		  FROM lk WHERE s.id = lk.id
+		RETURNING lk.kept`, id, suspendreason.ExtraKey).Scan(&kept)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			postgres.ExecErr(err, "", "ServiceInstanceRepo.AdminUnsuspendClearOverdue")
+		}
+		return "", false
+	}
+	return kept, true
 }
 
 // AdminTerminateServiceInstance 管理端终止
@@ -725,5 +801,5 @@ func (r *ServiceInstanceRepoImpl) SetAutoRenew(ctx context.Context, id int64, te
 // AdminRenewServiceInstance 管理端续费。expect 非 nil 时只在到期日还是它时续（E9，见 renewExtend）。
 func (r *ServiceInstanceRepoImpl) AdminRenewServiceInstance(ctx context.Context, id int64, billingCycle string, periods int32, reason string, expect *time.Time) (RenewOutcome, error) {
 	defer live.Notify(live.ModuleInstances, 0, id)
-	return r.renewExtend(ctx, id, billingCycle, periods, reason, expect)
+	return r.renewExtend(ctx, id, billingCycle, periods, reason, expect, false)
 }

@@ -2,10 +2,10 @@ package service_instance_service
 
 // 实例流量用量（2.6.1 #110 B5）：已用 / 额度（GB）+ 按天进 / 出（GB）。两版都有。
 //
-//   - 渠道实现 plugin.TrafficUsageSource（老魔方财务）：现查上游，source=upstream；
-//   - 渠道实现 plugin.TrafficReporter（魔方云，批量指标里报本周期已用）：已用取本地采集表最近一次采样，
-//     额度取实例规格 traffic_quota_gb，没有按天，source=metrics；没有采样但配了额度时只回额度、已用为 null，
-//     source=quota_only（新实例的 identifier 是 INS 编号，本地采集对不上，主人 12-12 定这版不修采集）；
+//   - 渠道实现 plugin.TrafficUsageSource（老魔方财务、魔方云）：现查上游，source=upstream；
+//   - 渠道实现 plugin.TrafficReporter（批量指标里报本周期已用；内置渠道目前没有，留给第三方插件）：已用取本地采集表
+//     最近一次采样，额度取实例规格 traffic_quota_gb，没有按天，source=metrics；没有采样但配了额度时只回额度、
+//     已用为 null，source=quota_only；
 //   - 其余渠道（Proxmox / pvecloud 只报带宽）：没有。
 
 import (

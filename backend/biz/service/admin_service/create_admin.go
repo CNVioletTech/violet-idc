@@ -1,6 +1,7 @@
 package admin_service
 
 import (
+	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/admin"
 	"Printf/backend_template/biz/utils"
@@ -9,10 +10,18 @@ import (
 	"context"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
 func (s *AdminService) CreateAdmin(ctx context.Context, c *app.RequestContext, req *admin.CreateAdminReq) (*admin.CommonResp, int) {
 	var resp admin.CommonResp
+
+	// 和修改管理员同一条规矩：超管之外，只能建权限不超过自己的账号（见 update_admin.go）。
+	// 建号时密码由自己定，能挂权限更大的角色就等于能自己登录上去用。
+	if req.RoleId != nil && !middleware.CurrentAdminScope(ctx, c).CoversRole(ctx, *req.RoleId) {
+		hlog.CtxWarnf(ctx, "[ADMIN] 拒绝新建权限更大的管理员 role=%d by=%d", *req.RoleId, utils.CurrentAdminID(c))
+		return nil, code.AdminBeyondOwnScope
+	}
 
 	// Convert request to entity
 	entityData := utils.Copy[entity.Admin](req)

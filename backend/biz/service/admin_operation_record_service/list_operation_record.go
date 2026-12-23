@@ -15,13 +15,16 @@ func (s *AdminOperationRecordService) ListOperationRecord(ctx context.Context, c
 
 	repoReq := utils.Copy[repo.OperationRecordFindListReq](req)
 
-	result := s.operation_recordRepo.FindList(ctx, repoReq)
+	result := s.operation_recordRepo.FindForAdmin(ctx, repoReq)
 	if result == nil {
 		resp.List = []*admin_operation_record.OperationRecordInfo{}
 		resp.Count = 0
 		return &resp, code.Success
 	}
 
+	for i := range result.List {
+		maskStoredRecord(&result.List[i])
+	}
 	resp.List = utils.ArrCopyPtr[admin_operation_record.OperationRecordInfo](result.List)
 	fillOperationRecordTimesList(resp.List, result.List)
 	enrichOperationRecordOperators(ctx, resp.List)

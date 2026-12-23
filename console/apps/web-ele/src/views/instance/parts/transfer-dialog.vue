@@ -32,6 +32,8 @@ const checking = ref(false);
 const reasons = ref<TransferReason[]>([]);
 /** 预检接口本身没通（网络问题等）：不拦着，提交时后端还会再查一遍 */
 const checkFailed = ref(false);
+/** 过户时这台机器会重启、内网 IP 可能变：发起前先说清楚 */
+const mayRestart = ref(false);
 const busy = ref(false);
 const error = ref('');
 const done = ref<null | Transfer>(null);
@@ -52,10 +54,12 @@ watch(open, async (v) => {
   done.value = null;
   reasons.value = [];
   checkFailed.value = false;
+  mayRestart.value = false;
   checking.value = true;
   try {
     const d = await checkTransfer(props.instance.id);
     reasons.value = d.transferable ? [] : d.reasons;
+    mayRestart.value = d.mayRestart;
     // 说不能过户却没给原因：给一句兜底的，别让人对着空白发愣
     if (!d.transferable && d.reasons.length === 0)
       reasons.value = [{ code: 0, message: t('这台实例现在不能过户') }];
@@ -89,6 +93,7 @@ async function submit() {
       target,
     });
     done.value = t;
+    mayRestart.value = Boolean(t.may_restart);
     emit('done', t);
   } catch (error_) {
     const list = reasonsOf(error_);
@@ -118,6 +123,18 @@ async function submit() {
           </div>
         </div>
       </div>
+
+      <p
+        v-if="mayRestart && !checking && !blocked"
+        class="sc-alert sc-alert--warn tf-restart"
+        role="note"
+      >
+        {{
+          t(
+            '过户时这台机器会关机重启一次，内网 IP 可能会变。请先保存好数据，和对方约好时间。',
+          )
+        }}
+      </p>
 
       <!-- 已发起 -->
       <template v-if="done">
@@ -255,6 +272,10 @@ async function submit() {
 
 .tf-inst b {
   font-weight: 600;
+}
+
+.tf-restart {
+  margin-bottom: 14px;
 }
 
 .tf-wait {

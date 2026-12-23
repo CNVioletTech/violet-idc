@@ -273,6 +273,34 @@ describe('后台实例列表：暂停改成弹窗，不再固定传「管理员�
     unmount();
   });
 
+  it('代理商自己停着的（extra.suspension.code = downstream）：也有「暂停」，弹窗写明改成平台暂停；确认走原来的暂停接口', async () => {
+    rows = [
+      row({ extra: { suspension: { code: 'downstream' } }, status: 2 }),
+      row({ extra: { suspension: { code: 'admin' } }, id: 8, status: 2 })
+    ];
+    const unmount = await mountPage();
+    expect(link(7, '恢复')).toBeTruthy();
+    expect(link(8, '暂停')).toBeUndefined();
+    link(7, '暂停')!.click();
+    await tick();
+    expect(text(modal())).toContain(
+      '现在是代理商自己停的，确认后改为平台暂停，代理商不能自己恢复。'
+    );
+    button('确认暂停').click();
+    await tick();
+    expect(posted()).toEqual([['/v1/admin/service-instances/7/suspend', {}]]);
+    unmount();
+  });
+
+  it('代理商自己停着的、但没有「实例-暂停」权限：没有「暂停」', async () => {
+    perm.denied.add('admin:service-instances::suspend:post');
+    rows = [row({ extra: { suspension: { code: 'downstream' } }, status: 2 })];
+    const unmount = await mountPage();
+    expect(link(7, '暂停')).toBeUndefined();
+    expect(link(7, '恢复')).toBeTruthy();
+    unmount();
+  });
+
   describe('已暂停的行：「修改说明」', () => {
     const SUSPEND = 'admin:service-instances::suspend:post';
     const CUSTOM = '机房割接，预计今晚 22 点恢复';

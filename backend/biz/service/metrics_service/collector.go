@@ -8,6 +8,7 @@ package metrics_service
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -43,8 +44,11 @@ func CollectMetrics(ctx context.Context) int {
 	return st.saved
 }
 
-// metricsRef 本地实例。
-type metricsRef struct{ siID, tenantID int64 }
+// metricsRef 本地实例。quota = 运行中且规格配了流量额度（和超额检查 traffic_quota_check 扫的是同一批）。
+type metricsRef struct {
+	siID, tenantID int64
+	quota          bool
+}
 
 // hostKey 主机行三元组：渠道插件名 + 接入点（0 = 插件全局配置）+ 渠道侧外部 id。
 type hostKey struct {
@@ -71,12 +75,15 @@ type metricsIndex struct {
 
 func (x *metricsIndex) size() int { return len(x.exact) + len(x.legacy) }
 
+// hasQuotaSQL 这台要不要看已用流量：条件同 billing_engine 的超额检查（运行中、规格配了额度）。
+const hasQuotaSQL = `(si.status = 1 AND COALESCE(si.specs->>'traffic_quota_gb', '') NOT IN ('', '0'))`
+
 // loadMetricsIndex 两条批量 SQL 建对照表（不逐台调 resolveProvisioner：逐台查库，而且在 service_instance_service 包里）。
 // 优先级同 resolveProvisioner：有主机行（渠道非空）的只认主机行；渠道 manual / 外部 id 为空的没有远端资源，不采。
 func loadMetricsIndex(ctx context.Context) (*metricsIndex, error) {
 	idx := &metricsIndex{exact: map[hostKey]metricsRef{}, legacy: map[legacyKey]legacyRef{}}
 	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT si.id, si.tenant_id, h.provisioner, h.endpoint_id, h.external_id
+		SELECT si.id, si.tenant_id, `+hasQuotaSQL+`, h.provisioner, h.endpoint_id, h.external_id
 		FROM service_instances si
 		JOIN service_instance_hosts h ON h.service_instance_id = si.id
 		WHERE si.deleted_at IS NULL AND si.status IN (1, 2)
@@ -88,7 +95,7 @@ func loadMetricsIndex(ctx context.Context) (*metricsIndex, error) {
 	for rows.Next() {
 		var r metricsRef
 		var k hostKey
-		if rows.Scan(&r.siID, &r.tenantID, &k.prov, &k.ep, &k.ext) != nil {
+		if rows.Scan(&r.siID, &r.tenantID, &r.quota, &k.prov, &k.ep, &k.ext) != nil {
 			continue
 		}
 		// 同一台上游机器挂了两个以上在管实例：不猜，都不落
@@ -113,7 +120,7 @@ func loadMetricsIndex(ctx context.Context) (*metricsIndex, error) {
 
 	// 没有主机行（或主机行渠道为空）的老实例：渠道取 extra.provisioner，其次商品→资源类型
 	rows, err = globals.DB.Pool.Query(ctx, `
-		SELECT si.id, si.tenant_id,
+		SELECT si.id, si.tenant_id, `+hasQuotaSQL+`,
 		       COALESCE(NULLIF(si.extra->>'provisioner', ''), crt.provisioner_type, ''),
 		       COALESCE(NULLIF(si.extra->>'external_id', ''),
 		                CASE WHEN si.identifier NOT LIKE 'INS%' THEN si.identifier END, ''),
@@ -135,7 +142,7 @@ func loadMetricsIndex(ctx context.Context) (*metricsIndex, error) {
 		var r legacyRef
 		var k legacyKey
 		var epProduct int64
-		if rows.Scan(&r.siID, &r.tenantID, &k.prov, &k.ext, &r.ep, &epProduct) != nil {
+		if rows.Scan(&r.siID, &r.tenantID, &r.quota, &k.prov, &k.ext, &r.ep, &epProduct) != nil {
 			continue
 		}
 		if k.prov == "" || k.prov == "manual" || k.ext == "" {
@@ -182,6 +189,9 @@ type collectStats struct {
 	missing   []int64  // 本地在管、所在采集源这轮拉全了，上游列表里却没有
 	unfetched []int64  // 本地在管、所在采集源这轮没拉到或没拉全（接入点停用 / 删除、拉取失败）
 	dupIDs    []int64  // 三元组重复，没落
+
+	trafficAsked  int     // 逐台现查已用流量的台数
+	trafficFailed []int64 // 其中没查到的（含连续失败后这轮不再查的）：采样照落，已用流量记 0
 }
 
 // 日志里每类最多列这么多个样例，免得一轮刷几百个 id。
@@ -193,6 +203,7 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 	withSources := map[string]bool{} // 实现了批量指标、开着的插件
 	fetched := map[srcKey]bool{}     // 这轮拉全了的采集源
 	fetchedProv := map[string]bool{} // 至少有一个采集源拉全了的插件（老实例按插件算）
+	var askLater []func()            // 要逐台现查已用流量的：等所有渠道的采样都落完再查，不耽误别的机器
 	for _, p := range plugin.ByType(plugin.TypeProvisioner) {
 		name := p.Manifest().Name
 		// 采的是已经开出来的实例：开通类收费插件授权不可用时照常采（Q71，只挡新开通）
@@ -220,8 +231,9 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 		}
 		withSources[name] = true
 		type part struct {
-			ep int64
-			ms []plugin.InstanceMetrics
+			ep  int64
+			ms  []plugin.InstanceMetrics
+			src plugin.MetricsSource
 		}
 		var parts []part
 		for _, s := range sources {
@@ -234,7 +246,7 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 				fetchedProv[name] = true
 			}
 			if len(ms) > 0 {
-				parts = append(parts, part{s.ep, ms})
+				parts = append(parts, part{s.ep, ms, s.src})
 			}
 		}
 		// 老实例的渠道 id 在几个采集源里出现：只出现在一个源里就认；出现在多个源里只认它接入点那份
@@ -249,6 +261,8 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 			}
 		}
 		for _, pt := range parts {
+			var ask []trafficAsk
+			usage, canAsk := pt.src.(plugin.TrafficUsageSource)
 			for _, m := range pt.ms {
 				st.upstream++
 				r, hit := idx.exact[hostKey{name, pt.ep, m.ExternalID}]
@@ -269,23 +283,20 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 				}
 				done[r.siID] = true
 				st.matched++
-				collectedAt := m.CollectedAt
-				if collectedAt.IsZero() {
-					collectedAt = time.Now()
-				}
-				if _, err := globals.DB.Pool.Exec(ctx, `
-					INSERT INTO instance_metrics
-						(service_instance_id, tenant_id, cpu_usage, mem_usage, mem_total_mb,
-						 bandwidth_in, bandwidth_out, traffic_used_gb, traffic_percent, granularity, collected_at)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'raw',$10)`,
-					r.siID, r.tenantID, m.CPUUsage, m.MemUsage, m.MemTotalMB,
-					m.BandwidthIn, m.BandwidthOut, m.TrafficUsedGB, m.TrafficPercent, collectedAt); err != nil {
-					hlog.CtxWarnf(ctx, "metrics_collect: insert si=%d failed: %v", r.siID, err)
+				if canAsk && r.quota {
+					ask = append(ask, trafficAsk{r, m}) // 先不落：查到已用流量再一起落（见 askTraffic）
 					continue
 				}
-				st.saved++
+				saveSample(ctx, st, r, m)
+			}
+			if len(ask) > 0 {
+				ep := pt.ep
+				askLater = append(askLater, func() { askTraffic(ctx, st, name, ep, usage, ask) })
 			}
 		}
+	}
+	for _, f := range askLater {
+		f()
 	}
 
 	// 本地在管、却没对上的：所在采集源拉全了 = 上游列表里没有它（「没对上」）；没拉全 = 「没拉到」
@@ -314,6 +325,77 @@ func collectRound(ctx context.Context, idx *metricsIndex) *collectStats {
 	return st
 }
 
+// saveSample 落一条明细采样。
+func saveSample(ctx context.Context, st *collectStats, r metricsRef, m plugin.InstanceMetrics) {
+	collectedAt := m.CollectedAt
+	if collectedAt.IsZero() {
+		collectedAt = time.Now()
+	}
+	if _, err := globals.DB.Pool.Exec(ctx, `
+		INSERT INTO instance_metrics
+			(service_instance_id, tenant_id, cpu_usage, mem_usage, mem_total_mb,
+			 bandwidth_in, bandwidth_out, traffic_used_gb, traffic_percent, granularity, collected_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'raw',$10)`,
+		r.siID, r.tenantID, m.CPUUsage, m.MemUsage, m.MemTotalMB,
+		m.BandwidthIn, m.BandwidthOut, m.TrafficUsedGB, m.TrafficPercent, collectedAt); err != nil {
+		hlog.CtxWarnf(ctx, "metrics_collect: insert si=%d failed: %v", r.siID, err)
+		return
+	}
+	st.saved++
+}
+
+// trafficAsk 一台要逐台现查已用流量的机器和它这轮的采样。
+type trafficAsk struct {
+	ref metricsRef
+	m   plugin.InstanceMetrics
+}
+
+// 逐台现查的节奏：一台接一台、中间歇一下（上游有防刷，太密会整段回 403）；单台最多等这么久；
+// 同一个采集源连着失败这么多次就不再查，剩下的这轮都算没查到。变量只为测试能调小。
+var (
+	trafficAskGap     = 300 * time.Millisecond
+	trafficAskTimeout = 15 * time.Second
+	trafficAskMaxFail = 3
+)
+
+// askTraffic 批量指标里没有可信的已用流量、但能逐台现查的渠道（魔方云）：查到一台落一台。
+//
+// 查完才落，不先落 0 再改：超额检查只看最近一条采样，机器多、没查完时先落的 0 会把上一轮的真实已用盖住，
+// 排在后面的机器就一直发不出超额提醒。没查到的照样落（CPU、内存还有用），已用流量记 0：只会晚一轮提醒，不会误发。
+func askTraffic(ctx context.Context, st *collectStats, name string, ep int64, src plugin.TrafficUsageSource, list []trafficAsk) {
+	fails := 0
+	for i, a := range list {
+		a.m.TrafficUsedGB, a.m.TrafficPercent = 0, 0
+		if fails >= trafficAskMaxFail || ctx.Err() != nil {
+			st.trafficFailed = append(st.trafficFailed, a.ref.siID)
+			saveSample(ctx, st, a.ref, a.m)
+			continue
+		}
+		if i > 0 {
+			time.Sleep(trafficAskGap)
+		}
+		st.trafficAsked++
+		one, cancel := context.WithTimeout(ctx, trafficAskTimeout)
+		u, err := src.TrafficUsage(one, plugin.ResourceRef{InstanceID: a.ref.siID, ExternalID: a.m.ExternalID}, plugin.TrafficQuery{})
+		cancel()
+		if err != nil || u == nil {
+			fails++
+			st.trafficFailed = append(st.trafficFailed, a.ref.siID)
+			hlog.CtxWarnf(ctx, "metrics_collect: %s (endpoint=%d) si=%d 已用流量没查到: %v", name, ep, a.ref.siID, err)
+			if fails == trafficAskMaxFail && i+1 < len(list) {
+				hlog.CtxWarnf(ctx, "metrics_collect: %s (endpoint=%d) 连着 %d 台没查到已用流量，剩下 %d 台这轮不查了", name, ep, fails, len(list)-i-1)
+			}
+		} else {
+			fails = 0
+			a.m.TrafficUsedGB = math.Max(0, u.UsedGB)
+			if u.QuotaGB > 0 {
+				a.m.TrafficPercent = math.Min(100, a.m.TrafficUsedGB/u.QuotaGB*100)
+			}
+		}
+		saveSample(ctx, st, a.ref, a.m)
+	}
+}
+
 func headIDs(ids []int64) []int64 {
 	if len(ids) > logSampleMax {
 		return ids[:logSampleMax]
@@ -331,7 +413,10 @@ func (st *collectStats) log(ctx context.Context) {
 		"上游有本地没有的 %d 台（多半不归本平台管）样例 %v",
 		st.upstream, st.matched, st.saved, len(st.missing), headIDs(st.missing), len(st.unfetched), headIDs(st.unfetched),
 		st.extra, st.extraIDs)
-	if len(st.missing) > 0 || len(st.unfetched) > 0 {
+	if st.trafficAsked > 0 {
+		msg += fmt.Sprintf("；逐台查已用流量 %d 台、没查到 %d 台 si=%v", st.trafficAsked, len(st.trafficFailed), headIDs(st.trafficFailed))
+	}
+	if len(st.missing) > 0 || len(st.unfetched) > 0 || len(st.trafficFailed) > 0 {
 		hlog.CtxWarnf(ctx, "%s", msg)
 	} else {
 		hlog.CtxInfof(ctx, "%s", msg)

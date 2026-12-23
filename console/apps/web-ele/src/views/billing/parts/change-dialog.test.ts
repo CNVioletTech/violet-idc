@@ -19,6 +19,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const push = vi.fn();
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }));
+/** 弹窗里的链接：只看去哪、写了什么 */
+const RouterLink = {
+  props: ['to'],
+  setup:
+    (p: any, { slots }: any) =>
+    () =>
+      h('a', { 'data-to': JSON.stringify(p.to) }, slots.default?.()),
+};
 vi.mock('#/store', () => ({ useAuthStore: () => ({ logout: vi.fn() }) }));
 vi.mock('@vben/stores', () => ({
   useAccessStore: () => ({
@@ -184,13 +192,18 @@ const submitButton = () =>
   ) as HTMLButtonElement;
 const posted = (suffix: string) => sent.filter((s) => s.url.endsWith(suffix));
 
-/** 打开弹窗。routeId = 0：没归线路的老实例（商品勾线路之前买的） */
-async function openDialog(mode: 'downgrade' | 'upgrade', routeId = 0) {
+/** 打开弹窗。routeId = 0：没归线路的老实例（商品勾线路之前买的）；extra 盖在实例上 */
+async function openDialog(
+  mode: 'downgrade' | 'upgrade',
+  routeId = 0,
+  extra: Record<string, unknown> = {},
+) {
   hiddenSpecs = routeId > 0 ? ['line_id'] : [];
   const el = document.createElement('div');
   document.body.append(el);
   const shown = ref(false);
   const done = vi.fn();
+  const renew = vi.fn();
   const app = createApp({
     render: () =>
       h(ChangeDialog as any, {
@@ -201,13 +214,16 @@ async function openDialog(mode: 'downgrade' | 'upgrade', routeId = 0) {
           product_name: '香港 V10 云服务器',
           route_id: routeId,
           specs: { _addons: [{ id: 3, name: '快照' }], cpu: 2, line_id: '58' },
+          ...extra,
         },
         mode,
         modelValue: shown.value,
         onDone: done,
+        onRenew: renew,
         'onUpdate:modelValue': (v: boolean) => (shown.value = v),
       }),
   });
+  app.component('RouterLink', RouterLink);
   app.mount(el);
   await tick();
   shown.value = true;
@@ -218,6 +234,8 @@ async function openDialog(mode: 'downgrade' | 'upgrade', routeId = 0) {
       el.remove();
     },
     done,
+    renew,
+    shown,
   };
 }
 /** 把「线路」改成 BGP（line_id=59）：等试算回来（试算有 300 毫秒的防抖） */
@@ -402,6 +420,177 @@ describe('升级 / 降级弹窗：被线路拦下的提示', () => {
     expect(submitButton().disabled).toBe(true);
     expect(msgError).not.toHaveBeenCalled();
     d.close();
+  });
+
+  describe('价格怎么写、不能自助升配时给什么', () => {
+    const PREPAID = {
+      billing_type: 1,
+      expire_at: '2027-12-05T10:00:00+08:00',
+    };
+
+    it('升配：写每周期多少钱、到期前补多少，下面写到期日', async () => {
+      const d = await openDialog('upgrade', 0, PREPAID);
+      expect(body()).toContain('升配按到期前剩余的时间补差价，付款后生效。');
+      await setCpu(4);
+      expect(body()).toContain('原配置每周期');
+      expect(body()).toContain('新配置每周期');
+      expect(body()).toContain('到期前需补差价');
+      expect(document.body.querySelector('.cg-until')?.textContent).toContain(
+        '2027-12-05',
+      );
+      expect(body()).not.toContain('本周期');
+      d.close();
+    });
+
+    it('按量的机器到期日只是下一个出账点：不写到哪天到期', async () => {
+      const d = await openDialog('upgrade', 0, { ...PREPAID, billing_type: 2 });
+      await setCpu(4);
+      expect(document.body.querySelector('.cg-until')).toBeFalsy();
+      d.close();
+    });
+
+    it('降配：写下个周期起每期多少钱，比现在贵也照实写，不说更便宜、不算省多少', async () => {
+      preview = (c) =>
+        ok(c, {
+          ...QUOTE_DOWN,
+          current_cycle_price: '370.00',
+          next_cycle_price: '600.00',
+        });
+      const d = await openDialog('downgrade', 0, PREPAID);
+      await setCpu(1);
+      expect(body()).toMatch(/下个周期起每期\s*¥600\.00/);
+      expect(body()).not.toMatch(/便宜|省/);
+      expect(submitButton().disabled).toBe(false);
+      d.close();
+    });
+
+    it('机器已到期（60529）：写后端的话、给「去续费」，提交不能点', async () => {
+      preview = (c) => biz(c, 60_529, '机器已到期，请先续费再升配');
+      const d = await openDialog('upgrade', 0, PREPAID);
+      await setCpu(4);
+      const box = document.body.querySelector('.cg-err') as HTMLElement;
+      expect(box.textContent).toContain('机器已到期，请先续费再升配');
+      expect(submitButton().disabled).toBe(true);
+      expect(box.querySelector('a')).toBeFalsy();
+      const btn = box.querySelector('button')!;
+      expect(btn.textContent).toContain('去续费');
+      btn.click();
+      await tick();
+      expect(d.renew).toHaveBeenCalledTimes(1);
+      expect(d.shown.value).toBe(false);
+      d.close();
+    });
+
+    it('到期日太远（60530）：写后端的话、给「联系客服」，提交不能点', async () => {
+      preview = (c) =>
+        biz(c, 60_530, '这台机器的到期日还很远，不能自助升配，请联系客服处理');
+      const d = await openDialog('upgrade', 0, PREPAID);
+      await setCpu(4);
+      const box = document.body.querySelector('.cg-err') as HTMLElement;
+      expect(box.textContent).toContain('到期日还很远');
+      expect(submitButton().disabled).toBe(true);
+      const to = JSON.parse(box.querySelector('a')!.dataset.to!);
+      expect(to).toEqual({
+        path: '/support/tickets',
+        query: { new: '1', title: '升级配置：老 V10 实例' },
+      });
+      d.close();
+    });
+
+    it('旧规格读不出数，算不出价（60370）：显示后端的说明，不显示 0 元，提交不能点', async () => {
+      const why =
+        '价格计算失败：这台机器上有旧规格，算不出改完以后的价格，请联系客服处理';
+      preview = (c) => biz(c, 60_370, why);
+      const d = await openDialog('upgrade', 0, {
+        ...PREPAID,
+        specs: { cpu: '至强', line_id: '58' },
+      });
+      expect(body()).toContain('现在是 至强，已经不在可选范围里');
+      await setCpu(4);
+      expect(body()).toContain(why);
+      expect(body()).not.toContain('¥0');
+      expect(submitButton().disabled).toBe(true);
+      d.close();
+    });
+  });
+
+  describe('客户没动过的规格一项都不改', () => {
+    const lastBody = () => JSON.parse(posted('/upgrade')[0]!.data!).specs;
+
+    it('机器上的线路已经不在选项里：打开时不悄悄换成第一条，只改 CPU 时原样交回去', async () => {
+      const d = await openDialog('upgrade', 0, {
+        specs: { cpu: 2, line_id: '77' },
+      });
+      expect(document.body.querySelector('.fm-seg .on')).toBeFalsy();
+      await setCpu(4);
+      submitButton().click();
+      await tick();
+      expect(lastBody()).toEqual({ cpu: 4, line_id: '77' });
+      d.close();
+    });
+
+    it('机器上没有的一项：说明一句，客户不选就不交', async () => {
+      const d = await openDialog('upgrade', 0, { specs: { cpu: 2 } });
+      expect(body()).toContain('这台机器上没有这一项，不选就不加');
+      await setCpu(4);
+      submitButton().click();
+      await tick();
+      expect(lastBody()).toEqual({ cpu: 4 });
+      d.close();
+    });
+
+    it('机器上没有的一项选了又反悔：再点一次就退回不加，不用关掉重开', async () => {
+      const d = await openDialog('upgrade', 0, { specs: { cpu: 2 } });
+      const line = () =>
+        document.body.querySelector<HTMLButtonElement>('.fm-seg button')!;
+      line().click();
+      await tick();
+      expect(line().classList.contains('on')).toBe(true);
+      expect(body()).not.toContain('这台机器上没有这一项，不选就不加');
+      line().click();
+      await tick();
+      expect(line().classList.contains('on')).toBe(false);
+      expect(body()).toContain('这台机器上没有这一项，不选就不加');
+      await setCpu(4);
+      submitButton().click();
+      await tick();
+      expect(lastBody()).toEqual({ cpu: 4 });
+      d.close();
+    });
+
+    it('换了选项才出现的规格：显示出来让客户选，和改动一起交', async () => {
+      instanceProduct = (c) =>
+        ok(
+          c,
+          byInstance({
+            spec_templates: [
+              ...PRODUCT.spec_templates,
+              {
+                code: 'bw_59',
+                default_value: '20',
+                id: 3,
+                input_type: 'select',
+                name: 'BGP 带宽',
+                options: [
+                  { id: 31, label: '10 Mbps', value: '10' },
+                  { id: 32, label: '20 Mbps', value: '20' },
+                ],
+                sort_order: 2,
+                when: { line_id: '59' },
+              },
+            ],
+          }),
+        );
+      const d = await openDialog('upgrade');
+      expect(body()).not.toContain('BGP 带宽');
+      await pickBgp();
+      expect(body()).toContain('BGP 带宽');
+      expect(body()).toContain('改了其他选项后新增的必选项，请选择');
+      submitButton().click();
+      await tick();
+      expect(lastBody()).toEqual({ bw_59: '20', cpu: 2, line_id: '59' });
+      d.close();
+    });
   });
 
   describe('商品信息按实例取：下架、已删除的商品老客户照样能升级降级（需求表 #14）', () => {

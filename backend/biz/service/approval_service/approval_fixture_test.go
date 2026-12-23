@@ -176,11 +176,6 @@ func (f *fixture) role(name string, authorities ...string) int64 {
 	}
 	middleware.InvalidateCachedAuthorities(id)
 	f.clean = append(f.clean, fmt.Sprintf(`DELETE FROM roles WHERE id = %d`, id))
-	// 全新空库上新建的角色可能正好拿到配置里的超管角色 ID（默认 8），那样它就成了超级管理员、
-	// 权限相关的断言全错（复查人遇到过）。撞上了就再建一个。
-	if globals.Cfg != nil && id == globals.Cfg.Security.SuperAdminRoleID {
-		return f.role(name, authorities...)
-	}
 	return id
 }
 

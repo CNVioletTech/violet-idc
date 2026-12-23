@@ -1,4 +1,5 @@
 import type { PayClient } from '#/console/pay-client';
+import type { HoldExtra } from '#/console/voucher-hold';
 import type { PayScene } from '#/utils/device';
 import type { SpecRule } from '#/utils/spec-rules';
 
@@ -18,6 +19,9 @@ import {
 } from '#/console/guest-cart';
 import {
   ORDER_ALREADY_PAID,
+  ORDER_DEAD_CODES,
+  ORDER_INSTANCE_BUSY,
+  ORDER_INSTANCE_STOPPED,
   PREV_PAYMENT_PENDING,
 } from '#/console/pay-pending';
 import { buyableProducts } from '#/utils/catalog-visible';
@@ -682,10 +686,13 @@ export function checkout(
 export interface Order {
   created_at: string;
   discount_amount: string;
-  expires_at?: string;
+  /** 付款时限、传过凭证的最多留到什么时候，见 console/voucher-hold.ts */
+  extra?: HoldExtra | null;
   id: number;
   order_no: string;
   payable_amount: string;
+  /** 续费单、升降配单是哪台机器；新购没付款之前是 0 */
+  service_instance_id?: number;
   /** 0 待支付 1 已支付 2 已取消 … */
   status: number;
   total_amount: string;
@@ -785,12 +792,22 @@ export interface PayResult {
   qr_content?: string;
 }
 
+/** 付款页自己写在页面上 / 自己弹框的业务码，请求层不再弹一次 */
+const PAY_SILENT_CODES = [
+  PREV_PAYMENT_PENDING,
+  ORDER_ALREADY_PAID,
+  ...ORDER_DEAD_CODES,
+  ORDER_INSTANCE_BUSY,
+  ORDER_INSTANCE_STOPPED,
+];
+
 /**
  * 付一张订单。client 是设备场景和发起页（console/pay-client.ts 的 payClient）：
  * 后端按它在后台勾选的支付产品里挑；不带时后端按浏览器型号认设备。
  * 带着授权码的那一次（微信网页授权回来接着付）失败了不在这里弹提示，由页面按业务码提示：
  * 60815 是授权失效，提示「微信授权已失效，请重新点击支付」；别的照后端的原话（console/pay-client.ts 的 oauthFailText）。
- * 60712（上一笔付款还在确认中）、110007（订单已支付）平时也不弹，页面自己弹框 / 去开通结果页（console/pay-pending.ts）。
+ * 60712（上一笔付款还在确认中）、110007（订单已支付）平时也不弹，页面自己弹框 / 去开通结果页；
+ * 续费单、升配单付不了了（60713 等）、同一台机器的另一张单还没办完（60714）写在页面上（console/pay-pending.ts）。
  */
 export function payOrder(
   id: number,
@@ -807,7 +824,7 @@ export function payOrder(
     },
     client?.oauth_code
       ? ({ silent: true } as any)
-      : ({ silentCodes: [PREV_PAYMENT_PENDING, ORDER_ALREADY_PAID] } as any),
+      : ({ silentCodes: PAY_SILENT_CODES } as any),
   );
 }
 

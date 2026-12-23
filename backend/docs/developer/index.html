@@ -675,7 +675,7 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <tr><td class="f">product_id</td><td class="t">int64</td><td class="req">必填</td><td>商品 ID，必须是上架商品，否则 <code>60723</code>。</td></tr>
 <tr><td class="f">billing_type</td><td class="t">int</td><td class="req">必填</td><td>1 包周期 / 2 按量 / 3 一次性。用于选方案，落库以方案为准。</td></tr>
 <tr><td class="f">billing_cycle</td><td class="t">int</td><td class="opt">包周期时必填</td><td>1 月 / 2 季 / 3 半年 / 4 年 / 5 小时。必须与商品的某个计价方案匹配。</td></tr>
-<tr><td class="f">specs</td><td class="t">object</td><td class="req">必填</td><td>规格键值。键必须是商品规格编码；以 <code>_limit</code> 结尾的配额键提交即拒绝；以 <code>_</code> 开头的内部键被静默丢弃。云主机在 <code>specs.os</code> 传镜像 <code>os_id</code>。</td></tr>
+<tr><td class="f">specs</td><td class="t">object</td><td class="req">必填</td><td>规格键值。键必须是商品规格编码；以 <code>_limit</code> 结尾的配额键提交即拒绝；以 <code>_</code> 开头的内部键被静默丢弃。云主机在 <code>specs.os</code> 传镜像 <code>os_id</code>。收费的或必填的规格没传时按商品设的默认值计价和开通；没有默认值的必填规格、认不出的取值返回 <code>60519</code>。</td></tr>
 <tr><td class="f">quantity</td><td class="t">int</td><td class="opt">否</td><td>周期数，默认 1。</td></tr>
 <tr><td class="f">domain_id</td><td class="t">int64</td><td class="opt">否</td><td>资源域（地域）ID，无效返回 <code>60724</code>。</td></tr>
 <tr><td class="f">coupon_code</td><td class="t">string</td><td class="opt">否</td><td>优惠券码，只抵扣商品金额，不抵扣附加项。</td></tr>
@@ -721,7 +721,7 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <div class="tbl"><table><thead><tr><th>字段</th><th>位置</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody>
 <tr><td class="f">id</td><td>path</td><td class="t">int64</td><td class="req">必填</td><td>订单 ID。</td></tr>
 <tr><td class="f">pay_method</td><td>body</td><td class="t">string</td><td class="req">必填</td><td>服务器对接请固定传 <code>balance</code>（租户余额）。传其他值会走网关流程，返回一个需要人机交互的 <code>pay_url</code>，不适合自动化对接。</td></tr>
-<tr><td class="f">return_url</td><td>body</td><td class="t">string</td><td class="opt">否</td><td>仅网关支付使用。</td></tr>
+<tr><td class="f">return_url</td><td>body</td><td class="t">string</td><td class="opt">否</td><td>仅网关支付使用。只认 http / https 的完整地址，不合格的当没传；<code>&amp;</code> 会换成 <code>%26</code>。</td></tr>
 </tbody></table></div>
 <h4>响应 data</h4>
 <div class="tbl"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
@@ -886,8 +886,9 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <h4>规则</h4>
 <ul>
 <li>已终止（status 4）不可续费，返回 <code>60507</code>；按量计费与小时计费的实例不可续费，返回 <code>60514</code>。</li>
-<li>单周期价格按方案的续费价 → 实例当前价 → 方案推导的顺序取。多期一次性续费有阶梯折扣：3 期 95 折、6 期 9 折、12 期 85 折、24 期 8 折、36 期 75 折。</li>
+<li>单周期价格按方案的续费价 → 实例当前价 → 方案推导的顺序取；约了降配、方案又没有续费价的，按降配后的价；到原到期日才换成降配后的规格。多期一次性续费有阶梯折扣：3 期 95 折、6 期 9 折、12 期 85 折、24 期 8 折、36 期 75 折。</li>
 <li>续费订单<b>30 分钟内</b>有效（比新购的 2 小时短），币种固定人民币。</li>
+<li>开单以后实例的规格、价格或约好的降配变了，支付返回 <code>60713</code>，取消后重新下单；同一实例的升配订单刚付完还在处理时返回 <code>60714</code>，过一两分钟再付。</li>
 <li>续费不会自动扣款，拿到 <code>order_id</code> 后调 <a href="#ep-orders-pay">支付订单</a>；支付成功后到期时间顺延。</li>
 </ul>
 <h4>响应 data</h4>
@@ -913,7 +914,10 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <ul>
 <li>实例必须是运行中（status 1），否则 <code>60511</code>。商品没配置可变更规格时返回 <code>60525</code>。</li>
 <li>必须是「升」：合并后的新单周期价低于当前价返回 <code>60520</code>（降配走控制台，下周期生效、不退差）。</li>
-<li>差价 = （新周期价 − 旧周期价）× 本周期剩余比例。到期日不变，下周期起按新价续费。</li>
+<li>差价 = （新周期价 − 旧周期价）× 到到期日还剩的周期数，不满一个周期的按比例。多期续费打过折的，那几期的差价按同样的折扣算。新加的规格有一次性开通费的，开通费只收一次；一次性、免费的实例只补一个周期的差价。到期日不变，之后按新价续费。</li>
+<li>包周期的实例已过到期日返回 <code>60529</code>，先续费再升配。到期日还剩 10 年以上、又要补差价的返回 <code>60530</code>，不能自助升配，由平台客服处理。</li>
+<li>换了线路之类的选项以后不再生效的规格会从实例上去掉；因此新出现的收费规格没有传的，按商品设的默认值计价和开通。</li>
+<li>升配订单 30 分钟内有效。开单以后实例的规格、价格或到期日变了，支付返回 <code>60713</code>，取消后重新下单；同一实例的另一张订单刚付完还在处理时返回 <code>60714</code>。</li>
 <li><b>差价 &gt; 0</b>：返回订单，支付后生效。<b>差价 = 0</b>：立即生效，返回 <code>order_id = 0</code>，无需支付。</li>
 </ul>
 <h4>响应 data</h4>
@@ -1428,9 +1432,11 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <tr><td class="f">60511</td><td>当前状态不允许升级</td></tr>
 <tr><td class="f">60513 / 60514</td><td>续费失败 / 当前状态不允许续费</td></tr>
 <tr><td class="f">60518</td><td>计费周期非法（商品没有该周期的方案）</td></tr>
-<tr><td class="f">60519</td><td>规格配置非法（未知规格键或配额键）</td></tr>
+<tr><td class="f">60519</td><td>规格配置非法（未知规格键、配额键、认不出的取值，或缺了没有默认值的必填规格）</td></tr>
 <tr><td class="f">60520</td><td>升级规格不合法（新价低于现价）</td></tr>
 <tr><td class="f">60525</td><td>该商品未配置可变更的规格，暂不支持自助变配</td></tr>
+<tr><td class="f">60529</td><td>实例已到期，请先续费再升配</td></tr>
+<tr><td class="f">60530</td><td>实例到期日还剩 10 年以上，要补差价的不能自助升配，请联系平台客服</td></tr>
 </tbody></table></div>
 
 <h3>资产 60600–60699</h3>
@@ -1448,6 +1454,8 @@ smart plugin-check stripe.wasm --smoke --config secret_key=sk_test_…</code></p
 <tr><td class="f">60701</td><td>创建订单失败</td></tr>
 <tr><td class="f">60706</td><td>订单状态不允许该操作</td></tr>
 <tr><td class="f">60708</td><td>订单已过期</td></tr>
+<tr><td class="f">60713</td><td>续费、升配订单开好以后实例变了，不能再按原价支付，请取消后重新下单</td></tr>
+<tr><td class="f">60714</td><td>同一实例刚付过的续费或升配订单还在处理，请稍后再付</td></tr>
 <tr><td class="f">60710</td><td>支付订单失败</td></tr>
 <tr><td class="f">60815</td><td>微信授权已失效，请重新点击支付（JSAPI 网页授权回来的 code 无效 / 已用过 / 过期，客户重新点支付会重新授权；充值、订单支付都可能回）</td></tr>
 <tr><td class="f">60720 / 60721</td><td>无效的订单类型 / 订单明细为空</td></tr>

@@ -121,6 +121,7 @@ func num(s string) (float64, bool) {
 
 // SameValue 两个取值是否相同：字面相同，或都是数字且数值相等（"4" 与 "4.0"）。
 func SameValue(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 	if a == b {
 		return true
 	}
@@ -149,19 +150,44 @@ func (c Clause) Admits(v string) bool {
 }
 
 // Visible 按显示条件（When）算出哪些规格当前显示。没有条件的规格永远显示。
-// 与 plugin.ProductSpec.WhenMatches 同口径：条件里的每个键都要等于当前值。
+//
+// 条件里的每个键都要等于当前值，按取值比（"1"、"1.0"、" 1 " 是同一个值）。条件引用的规格自己也被隐藏时按没选算，
+// 一层一层往下：a 看 b、b 看 c，c 不满足时 a、b 都不显示，不管 sel 里有没有带着它们的值。
 func Visible(specs []Spec, sel Selection) map[string]bool {
+	return visible(specs, sel, nil)
+}
+
+// VisibleOnMachine 已经开好的机器用的 Visible。onMachine 是机器上本来就有的规格：条件引用的那一项机器上根本没有记录时
+// （规格模板是后来才加的），判断不了显不显示，机器上有的就当它生效——它确实在用，照算照收；别的规则和 Visible 一样。
+func VisibleOnMachine(specs []Spec, sel Selection, onMachine map[string]bool) map[string]bool {
+	return visible(specs, sel, onMachine)
+}
+
+func visible(specs []Spec, sel Selection, onMachine map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(specs))
 	for _, sp := range specs {
-		ok := true
+		out[sp.Code] = true
+	}
+	matches := func(sp Spec) bool {
 		for k, want := range sp.When {
-			cur, has := sel[k]
-			if !has || !SameValue(cur, want) {
-				ok = false
-				break
+			cur := sel[k]
+			if cur == "" && onMachine[sp.Code] {
+				continue
+			}
+			if vis, known := out[k]; cur == "" || (known && !vis) || !SameValue(cur, want) {
+				return false
 			}
 		}
-		out[sp.Code] = ok
+		return true
+	}
+	// 每一轮只会多隐藏几项、不会再放出来，到不再变化为止
+	for changed := true; changed; {
+		changed = false
+		for _, sp := range specs {
+			if out[sp.Code] && !matches(sp) {
+				out[sp.Code], changed = false, true
+			}
+		}
 	}
 	return out
 }

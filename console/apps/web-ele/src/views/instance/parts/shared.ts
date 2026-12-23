@@ -122,12 +122,20 @@ export function syncPending(
       ? w('正在恢复，若长时间未完成请联系客服')
       : p.verb === 'changeplan'
         ? w('配置变更同步中，若长时间未完成请联系客服')
-        : // 以后后端多给了别的动作：按它给的中文名写
-          w('{what}同步中，若长时间未完成请联系客服', {
-            what: String(p.verb_label ?? '').trim() || w('操作'),
-          });
+        : p.verb === 'transfer'
+          ? w(
+              '过户还在同步，机器会重启一次，内网 IP 可能会变，若长时间未完成请联系客服',
+            )
+          : // 以后后端多给了别的动作：按它给的中文名写
+            w('{what}同步中，若长时间未完成请联系客服', {
+              what: String(p.verb_label ?? '').trim() || w('操作'),
+            });
   return { since: fmtDate(p.since, true), text: w('同步中'), tip };
 }
+
+/** 约好了降配、还没生效（到期时才换）。这时续费按降配后的配置和价格算 */
+export const hasPendingDowngrade = (inst?: null | Pick<Instance, 'extra'>) =>
+  !!inst?.extra?.pending_specs;
 
 /* ---------- 流量用量（#110 B5） ---------- */
 

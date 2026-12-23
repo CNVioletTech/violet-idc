@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 
 import { submitVoucher, uploadFile } from '#/api/billing';
 import { t } from '#/console/i18n';
+import { fmtDate } from '#/views/instance/parts/shared';
 
 /**
  * 线下付款后上传付款凭证（转账回单的截图或照片）。
@@ -38,9 +39,16 @@ async function submit() {
   busy.value = true;
   try {
     const url = await uploadFile(file.value);
-    await submitVoucher(props.paymentNo, url, note.value.trim());
+    const r = await submitVoucher(props.paymentNo, url, note.value.trim());
     done.value = true;
-    ElMessage.success(t('凭证已提交，财务确认收款后自动处理'));
+    const until = r?.hold_until ? fmtDate(r.hold_until, true) : '';
+    ElMessage.success(
+      until
+        ? t('凭证已提交，财务确认收款后自动处理。订单最多保留到 {time}', {
+            time: until,
+          })
+        : t('凭证已提交，财务确认收款后自动处理'),
+    );
   } catch {
     /* 失败原因已由请求层提示 */
   } finally {

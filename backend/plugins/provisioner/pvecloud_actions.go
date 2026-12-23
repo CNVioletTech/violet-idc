@@ -16,7 +16,7 @@ import (
 var _ plugin.CustomActionProvider = (*pvecloudPlugin)(nil)
 
 const (
-	pvActPanelLogin = "panel_login"
+	pvActPanelLogin = plugin.ActionPanelLogin
 	pvActRestore    = "restore"
 	pvActTaskStatus = "task_status"
 )

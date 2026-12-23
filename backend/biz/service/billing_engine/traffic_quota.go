@@ -20,6 +20,7 @@ package billing_engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
 )
 
 // trafficSampleMaxAge 超额检查只认这么久以内的采样。采集（metrics_collect）每小时第 10 分跑一次，
@@ -56,6 +58,7 @@ func runTrafficQuotaCheck(ctx context.Context, cfg *config.BillingConfig) {
 	month := now.Format("2006-01")
 	trafficQuotaReset(ctx, month)
 
+	// 策略是暂停的，下游对接系统自己停着的也看：超额以后下游自己恢复不了，要等月初或管理员处理
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT si.id, si.tenant_id, si.name,
 		       COALESCE(si.specs->>'traffic_quota_gb', ''),
@@ -68,7 +71,8 @@ func runTrafficQuotaCheck(ctx context.Context, cfg *config.BillingConfig) {
 			WHERE service_instance_id = si.id
 			ORDER BY collected_at DESC LIMIT 1
 		) m ON true
-		WHERE si.deleted_at IS NULL AND si.status = 1
+		WHERE si.deleted_at IS NULL
+		  AND (si.status = 1 OR (`+trafficCoverable("si")+` AND si.specs->>'traffic_over_action' = 'suspend'))
 		  AND COALESCE(si.specs->>'traffic_quota_gb', '') NOT IN ('', '0')
 		  AND COALESCE(si.extra->>'traffic_over_month', '') <> $1`, month)
 	if err != nil {
@@ -112,6 +116,12 @@ func runTrafficQuotaCheck(ctx context.Context, cfg *config.BillingConfig) {
 	}
 }
 
+// trafficCoverable 下游自己停着、账单正常的：流量超额要停的时候把标记换成流量超额（见 repo/downstream_suspend.go）。
+// 欠着费的不用换：欠费那条线已经不让下游恢复了，付清以后还超额的下一轮再换。
+func trafficCoverable(a string) string {
+	return `(` + repo.DownstreamHeldSQL(a) + ` AND COALESCE(` + a + `.billing_status, 'normal') = 'normal')`
+}
+
 // handleTrafficOver 执行超额动作并落标记 + 通知客户。魔方云实例不管策略是什么都只提醒（见文件头）。
 func handleTrafficOver(ctx context.Context, siID, tenantID int64, name, action, limitMbps string, used, quota float64, month string) {
 	actionDone := "alert"
@@ -119,6 +129,9 @@ func handleTrafficOver(ctx context.Context, siID, tenantID int64, name, action, 
 	if action == "suspend" || action == "limit" {
 		si = findInstanceByID(ctx, siID)
 		if ch := alertOnlyChannel(ctx, si); ch != "" {
+			if si.Status == repo.ServiceInstanceStatusSuspended {
+				return // 只提醒的渠道：机器停着，不用提醒；恢复运行以后还超额的再说
+			}
 			hlog.CtxInfof(ctx, "traffic_quota: si=%d %s实例本地只提醒（实例策略 %s 不执行，超额由%s按开通时的流量额度自己管）", siID, ch, action, ch)
 			action = "alert"
 		}
@@ -127,13 +140,22 @@ func handleTrafficOver(ctx context.Context, siID, tenantID int64, name, action, 
 	case "suspend":
 		// 本地暂停 + 远端停机（复用欠费停机路径；billing_status 留 normal，
 		// 与欠费停机区分，月初 reset 自动恢复）
-		// 给客户看的暂停原因（#100，extra.suspension）和状态同一句写，月初恢复时清
-		if _, err := globals.DB.Pool.Exec(ctx, `
-			UPDATE service_instances
+		// 给客户看的暂停原因（#100，extra.suspension）和状态同一句写，月初恢复时清。
+		// 下游自己停着的只换标记（本来就停着，不用再去上游停一次），月初回到下游自己的暂停
+		var held bool // 写库那一刻下游自己已经停着的
+		err := globals.DB.Pool.QueryRow(ctx, `
+			UPDATE service_instances si
 			SET status = 2, suspended_at = NOW(),
-			    extra = jsonb_set(COALESCE(extra, '{}'::jsonb), ARRAY[$2::text], $3::jsonb),
+			    extra = `+repo.CoverSuspensionSQL("si", "$2::jsonb")+`,
 			    updated_at = NOW()
-			WHERE id = $1 AND status = 1`, siID, suspendreason.ExtraKey, suspendreason.JSON(suspendreason.CodeTraffic, "")); err == nil {
+			WHERE si.id = $1 AND (si.status = 1 OR `+trafficCoverable("si")+`)
+			RETURNING `+repo.CoveredSuspensionSQL("si")+` IS NOT NULL`, siID, suspendreason.JSON(suspendreason.CodeTraffic, "")).Scan(&held)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return // 读到以后状态刚变（管理员封停、欠费停机……），这一轮不处理、不记标记
+		case err == nil && held:
+			actionDone = "suspend"
+		case err == nil:
 			service_instance_service.SyncRemoteByID(ctx, siID, service_instance_service.SyncRequest{
 				Verb: service_instance_service.VerbSuspend, Trigger: service_instance_service.TriggerTrafficOver, Reason: "traffic_over"})
 			actionDone = "suspend"
@@ -205,11 +227,20 @@ func trafficQuotaReset(ctx context.Context, month string) {
 	for _, r := range list {
 		switch r.action {
 		case "suspend":
-			// 只恢复"因流量停机"的（billing_status 仍 normal）；欠费停机不动
-			if tag, err := globals.DB.Pool.Exec(ctx, `
-				UPDATE service_instances
-				SET status = 1, suspended_at = NULL, extra = COALESCE(extra, '{}'::jsonb) - $2::text, updated_at = NOW()
-				WHERE id = $1 AND status = 2 AND billing_status = 'normal'`, r.id, suspendreason.ExtraKey); err == nil && tag.RowsAffected() > 0 {
+			// 只恢复"因流量停机"的（billing_status 仍 normal）；欠费停机不动。现在的标记是流量超额、或没有标记
+			//（2.6.0.0 以前停的）才算：流量停过、管理员恢复以后又被封停（或下游自己停了）的，不能到月初顺手解开。
+			// 流量停机之前下游自己就停着的，回到下游自己的暂停，不去上游开机
+			var status int16
+			if err := globals.DB.Pool.QueryRow(ctx, `
+				UPDATE service_instances si
+				SET status = CASE WHEN `+repo.CoveredSuspensionSQL("si")+` IS NULL THEN 1 ELSE si.status END,
+				    suspended_at = CASE WHEN `+repo.CoveredSuspensionSQL("si")+` IS NULL THEN NULL ELSE si.suspended_at END,
+				    extra = CASE WHEN `+repo.CoveredSuspensionSQL("si")+` IS NULL THEN COALESCE(si.extra, '{}'::jsonb) - $2::text
+				                 ELSE `+repo.UncoverSuspensionSQL("si.extra")+` END,
+				    updated_at = NOW()
+				WHERE si.id = $1 AND si.status = 2 AND si.billing_status = 'normal'
+				  AND COALESCE(si.extra->$2::text->>'code', '') IN ('', $3::text)
+				RETURNING si.status`, r.id, suspendreason.ExtraKey, suspendreason.CodeTraffic).Scan(&status); err == nil && status == repo.ServiceInstanceStatusActive {
 				service_instance_service.SyncRemoteByID(ctx, r.id, service_instance_service.SyncRequest{
 					Verb: service_instance_service.VerbUnsuspend, Trigger: service_instance_service.TriggerTrafficReset})
 			}

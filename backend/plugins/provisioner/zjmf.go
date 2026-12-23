@@ -147,10 +147,20 @@ func (p *zjmfPlugin) Provision(ctx context.Context, req plugin.ProvisionRequest)
 		"downstream_client_id": ds.ClientID,
 	}
 
+	// 上游一个账号只有一个购物车：从清空到结算返回，一次只能有一单（见 upstream_cart_lock.go）
+	unlockCart, err := lockUpstreamCart(ctx, p.cfg()["base_url"], p.cfg()["username"])
+	if err != nil {
+		return nil, err
+	}
+	defer unlockCart()
+
 	// 1. 清购物车 + 幂等探针：上游按 downstream_token + host_id 认出「这台已经下过单」
 	probe, err := c.Call(ctx, http.MethodDelete, "console/v1/cart", identity)
 	if err != nil {
 		return nil, err
+	}
+	if !probe.OK() || probe.Int("data", "order_id") > 0 {
+		unlockCart() // 后面不碰购物车了
 	}
 	if !probe.OK() {
 		// 典型原话：「订单已开通,请勿重新开通」——上一次开通其实成功了，只是结果没落回来。
@@ -190,6 +200,7 @@ func (p *zjmfPlugin) Provision(ctx context.Context, req plugin.ProvisionRequest)
 		settleForm[k] = v
 	}
 	settled, err := c.Call(ctx, http.MethodPost, "console/v1/cart/settle", settleForm)
+	unlockCart()
 	if err != nil {
 		return nil, err
 	}

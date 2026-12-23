@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"Printf/backend_template/biz/service/payment_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/edition"
 
@@ -105,6 +106,9 @@ type Kind struct {
 	rejectableSQL string
 	// rejectNote 单据不能驳回时 73007 后面附的说明（给审批人看为什么）。
 	rejectNote string
+	// notices 这张单据要管理员自己处理的事（现在只有退款有，见 payment_service.RefundNotices）：
+	// 审批前在详情里预告，最后一步通过后跟结果一起回。nil = 这一类没有。
+	notices func(ctx context.Context, lang string, id int64) []payment_service.RefundNotice
 }
 
 func (k *Kind) scope() string {

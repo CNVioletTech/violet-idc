@@ -34,7 +34,12 @@
         </el-input>
       </el-form-item>
       <el-form-item v-if="showCycle" :label="$t('新周期')">
+        <!-- 续费、升降配按机器现在的配置和剩余时间算价，周期不能在一张单上单独改（后端回 60756） -->
+        <kit-text v-if="!canChangeCycle" type="placeholder">{{
+          $t('续费单、升降配单不能改周期')
+        }}</kit-text>
         <el-select
+          v-else
           v-model="form.billing_cycle"
           clearable
           :loading="cyclesLoading"
@@ -132,13 +137,18 @@
   /** 按量订单没有周期可改 */
   const showCycle = computed(() => Number(props.order?.billing_type) !== 2);
 
+  /** 只有新购单能换周期；类型有的接口回数字（1 新购）、有的回 new */
+  const canChangeCycle = computed(() =>
+    ['1', 'new'].includes(String(props.order?.order_type ?? 'new'))
+  );
+
   // 新周期只能选该订单商品真的在卖的档；商品详情拿不到时退回全集，交给后端把关
   const cyclesLoading = ref(false);
   const cycleOptions = ref(CYCLE_DEFS);
   const loadCycles = async () => {
     cycleOptions.value = CYCLE_DEFS;
     const pid = Number(props.order?.product_id || 0);
-    if (!pid) return;
+    if (!pid || !canChangeCycle.value) return;
     cyclesLoading.value = true;
     try {
       const detail = await adminGetProductDetail(pid);
@@ -180,7 +190,11 @@
       }
     }
     if (!amount && !form.billing_cycle) {
-      KitMessage.warning(t('金额和周期至少改一项'));
+      KitMessage.warning(
+        canChangeCycle.value
+          ? t('金额和周期至少改一项')
+          : t('请填写新应付金额')
+      );
       return;
     }
     if (!form.reason.trim()) {

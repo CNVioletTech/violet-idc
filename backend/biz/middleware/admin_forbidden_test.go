@@ -35,13 +35,13 @@ func TestAdminAuthForbiddenVs401(t *testing.T) {
 	t.Cleanup(func() {
 		globals.Cfg, globals.CacheClient = prevCfg, prevCache
 		InvalidateCachedAuthorities(limitedRole)
+		InvalidateCachedAuthorities(superRole)
 	})
 	cfg := &config.Config{}
 	cfg.Security.JWT.Secret = "forbidden-test-user-secret"
 	cfg.Security.JWT.AdminSecret = "forbidden-test-admin-secret"
 	cfg.Security.JWT.AccessTokenTTL = time.Hour
 	cfg.Security.JWT.RefreshTokenTTL = 24 * time.Hour
-	cfg.Security.SuperAdminRoleID = superRole
 	globals.Cfg = cfg
 	globals.CacheClient = cache.NewMemory("forbidden-test:", time.Minute)
 	if err := InitAdminJWTMiddleware(); err != nil {
@@ -49,6 +49,8 @@ func TestAdminAuthForbiddenVs401(t *testing.T) {
 	}
 	// 角色权限直接种进缓存，不碰数据库：只有工单列表这一个权限点
 	SetCachedAuthorities(limitedRole, map[string]bool{"admin:tickets:get": true})
+	// 超管按角色编码认；这里不碰库，直接种上「编码是 super_admin」的缓存标记
+	SetCachedAuthorities(superRole, map[string]bool{"__super_admin__": true})
 
 	r := route.NewEngine(hzconfig.NewOptions(nil))
 	root, loader := i18nutil.BundleSource()

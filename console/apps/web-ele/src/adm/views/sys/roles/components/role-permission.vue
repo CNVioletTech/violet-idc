@@ -38,6 +38,7 @@
     </div>
     <kit-text type="placeholder" size="sm" style="margin-bottom: 6px">
       已选 {{ checkedCount }} / {{ total }} 项
+      <template v-if="hasOff">{{ t('（灰色的你自己没有，不能分配给别人）') }}</template>
     </kit-text>
     <el-scrollbar :style="{ height: 'calc(100vh - 260px)' }">
       <el-tree
@@ -53,7 +54,11 @@
         @check="syncCount"
       >
         <template #default="{ data }">
-          <span>{{ data.label }}</span>
+          <span
+            :class="{ 'is-off': data.disabled }"
+            :title="data.disabled ? t('你自己没有这个权限，不能分配给别人') : undefined"
+            >{{ data.label }}</span
+          >
           <kit-text v-if="data.authority" type="placeholder" size="xs" style="margin-left: 8px">
             {{ data.authority }}
           </kit-text>
@@ -73,12 +78,14 @@
 <script setup lang="ts">
   import { ref, computed, watch, nextTick } from 'vue';
   import { KitMessage } from '#/admin/kit';
+  import { t } from '#/admin/kit/i18n';
   import { Search } from '@element-plus/icons-vue';
   import {
     getRoleMenus,
     updateRoleMenus,
     type RoleMenuItem
   } from '@/api/smart/admin-system';
+  import { mayGrant } from '@/utils/role-scope';
 
   const props = defineProps<{
     modelValue: boolean;
@@ -94,6 +101,8 @@
     label: string;
     authority?: string;
     menuId?: number;
+    /** 自己没有的权限点：不能勾给别人（后端回 30074） */
+    disabled?: boolean;
     children?: TreeNode[];
   }
 
@@ -155,11 +164,13 @@
           list.map((m) => m.title).filter(Boolean),
           seg
         ),
+        disabled: list.every((m) => !mayGrant(m.authority)),
         children: list.map((m) => ({
           key: 'm:' + m.menuId,
           label: m.title || m.authority || String(m.menuId),
           authority: m.authority,
-          menuId: m.menuId
+          menuId: m.menuId,
+          disabled: !mayGrant(m.authority)
         }))
       }))
       .sort((a, b) => a.label.localeCompare(b.label, 'zh'));
@@ -170,9 +181,16 @@
     checkedCount.value = keys.filter((k) => k.startsWith('m:')).length;
   };
 
+  const leaves = computed(() => tree.value.flatMap((g) => g.children ?? []));
+  const hasOff = computed(() => leaves.value.some((c) => c.disabled));
+
+  /** 全选 / 清空：灰的（自己没有的权限）不动，原来勾没勾照旧 */
   const toggleAll = (checked: boolean) => {
+    const now = new Set<string>(treeRef.value?.getCheckedKeys?.(true) ?? []);
     treeRef.value?.setCheckedKeys?.(
-      checked ? tree.value.flatMap((g) => g.children?.map((c) => c.key) ?? []) : []
+      leaves.value
+        .filter((c) => (c.disabled ? now.has(c.key) : checked))
+        .map((c) => c.key)
     );
     syncCount();
   };
@@ -234,3 +252,9 @@
       .finally(() => (saving.value = false));
   };
 </script>
+
+<style scoped>
+  .is-off {
+    color: var(--el-text-color-disabled);
+  }
+</style>

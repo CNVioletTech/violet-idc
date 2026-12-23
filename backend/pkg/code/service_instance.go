@@ -31,4 +31,6 @@ const (
 	SpecComboNotAllowed          = 60526 // 所选配置组合不可用（违反商品的组合规则）
 	AdminRenewInProgress         = 60527 // 这台机器上一次手工续费还没做完（防重复提交）
 	AdminRenewExpiryChanged      = 60528 // 后台手工续费带的到期日和库里不一致（可能刚刚已经续过）
+	UpgradeNeedsRenew            = 60529 // 机器已到期，要先续费再升配
+	UpgradeNeedsSupport          = 60530 // 到期日还剩很多年的机器，客户不能自助升配，要联系客服
 )

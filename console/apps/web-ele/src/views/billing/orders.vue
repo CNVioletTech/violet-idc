@@ -1,13 +1,11 @@
 <script lang="ts" setup>
 import type { OrderRow } from '#/api/billing';
+import type { VoucherHold } from '#/console/voucher-hold';
 
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { ElMessage, ElMessageBox } from 'element-plus';
-
 import {
-  cancelOrder,
   FULFILLMENT,
   getOrder,
   listOrders,
@@ -18,11 +16,12 @@ import { money } from '#/api/shop';
 import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { offlineRejectedText } from '#/console/offline-rejected';
-import { isOrderAlreadyPaid, prevPaymentPending } from '#/console/pay-pending';
 import { placeText } from '#/console/route-text';
 import { useTabPage } from '#/console/tab-cache';
+import { voucherHold } from '#/console/voucher-hold';
 import { fmtDate } from '#/views/instance/parts/shared';
 
+import { askCancelOrder } from './parts/cancel-order';
 import Pager from './parts/pager.vue';
 import { usePaged } from './parts/use-paged';
 
@@ -77,48 +76,18 @@ const rejectedNotes = computed(() => {
   return notes;
 });
 
-async function cancel(o: OrderRow) {
-  try {
-    await ElMessageBox.confirm(
-      t('取消订单 {no}？取消后不能恢复，要买得重新下单。', { no: o.order_no }),
-      t('取消订单'),
-      {
-        cancelButtonText: t('不取消'),
-        confirmButtonText: t('取消订单'),
-        type: 'warning',
-      },
-    );
-  } catch {
-    return;
+/** 传过付款凭证、在等财务确认的订单：下面写明最多留到什么时候；过了付款时限的不给「去支付」 */
+const holds = computed(() => {
+  const m = new Map<number, VoucherHold>();
+  for (const o of rows.value) {
+    const h = voucherHold(o, t);
+    if (h) m.set(o.id, h);
   }
-  try {
-    await cancelOrder(o.id);
-    ElMessage.success(t('订单已取消'));
-    load();
-  } catch (error) {
-    cancelFailed(error);
-  }
-}
+  return m;
+});
 
-/**
- * 取消前后端先去查这单的付款（2.6.3.1）：
- *  - 60712 查不清：订单没动，弹框只给「稍后再试」（这里没有「继续用原来的方式」）；
- *  - 110007 其实已经付了：订单没取消，提示一句、刷新列表看到「已支付」。
- * 两种都用页面自己的话（定稿 W1、W2），不用后端那句：后端 60712 给的是付款页那句通用的
- * 「…或继续用原来的方式付款」，和这里只有「稍后再试」对不上；110007 给的「订单已支付」没说订单没取消。
- * 别的失败请求层已经提示了。
- */
-function cancelFailed(error: unknown) {
-  if (prevPaymentPending(error, [])) {
-    ElMessageBox.alert(
-      t('这张订单的付款还在确认中，暂时不能取消，请稍后再试'),
-      t('取消订单'),
-      { confirmButtonText: t('稍后再试'), type: 'warning' },
-    ).catch(() => {});
-  } else if (isOrderAlreadyPaid(error)) {
-    ElMessage.info(t('这张订单已经付过了，没有取消'));
-    load();
-  }
+async function cancel(o: OrderRow) {
+  if (await askCancelOrder(o)) load();
 }
 
 onMounted(load);
@@ -174,7 +143,11 @@ onMounted(load);
           </thead>
           <tbody>
             <template v-for="o in rows" :key="o.id">
-              <tr :class="{ 'pg-has-note': rejectedNotes.has(o.id) }">
+              <tr
+                :class="{
+                  'pg-has-note': rejectedNotes.has(o.id) || holds.has(o.id),
+                }"
+              >
                 <td class="sc-mono c-main">{{ o.order_no }}</td>
                 <td :data-label="t('类型')">
                   <span>{{
@@ -228,15 +201,26 @@ onMounted(load);
                 </td>
                 <td v-if="o.status === 0" class="c-ops">
                   <div class="pg-acts">
-                    <RouterLink class="sc-link" :to="`/pay/${o.order_no}`">{{
-                      t('去支付')
-                    }}</RouterLink>
+                    <RouterLink
+                      v-if="holds.get(o.id)?.payable !== false"
+                      class="sc-link"
+                      :to="`/pay/${o.order_no}`"
+                      >{{ t('去支付') }}</RouterLink
+                    >
                     <button class="sc-link" type="button" @click="cancel(o)">
                       {{ t('取消') }}
                     </button>
                   </div>
                 </td>
                 <td v-else class="pg-noop"></td>
+              </tr>
+              <!-- 传过凭证、在等财务确认 -->
+              <tr v-if="holds.has(o.id)" class="pg-note-row">
+                <td colspan="7">
+                  <div class="sc-alert pg-hold" role="note">
+                    {{ holds.get(o.id)?.text }}
+                  </div>
+                </td>
               </tr>
               <!-- 线下付款被驳回：紧跟在这张订单下面写明原因 -->
               <tr v-if="rejectedNotes.has(o.id)" class="pg-note-row">
@@ -276,6 +260,11 @@ onMounted(load);
 
 .pg-note-row:hover td {
   background: none;
+}
+
+.pg-hold {
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .pg-rejected {

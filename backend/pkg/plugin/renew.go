@@ -47,6 +47,18 @@ type RenewTarget struct {
 	// Tolerance 判断上游「已经够了」用的容差。平台建 RenewTarget 时不设（0 = RenewTolerance，24 小时）；
 	// 插件读到的上游到期时间是 Unix 秒（魔方 V10 的 due_time、老魔方财务的 nextduedate）时设成 RenewToleranceExact。
 	Tolerance time.Duration
+	// StillWanted 每次在上游下续费单之前问一遍还要不要接着续（可选，nil = 不问）：连着续好几期要好一会儿，中途机器可能
+	// 已经终止、到期日改早了。返回非空的 why 就停下，不再续，已经续上的期数照常放进 RenewOutcome、why 放进 Stopped；
+	// 返回错误（没查到）按普通失败停下，重试时先读再续。插件用 RenewOneByOne 的不用管，自己下单的用 AskStillWanted。
+	StillWanted func(ctx context.Context) (why string, err error)
+}
+
+// AskStillWanted 下续费单之前调：why 非空 = 停下不再续（见 StillWanted）。
+func (t RenewTarget) AskStillWanted(ctx context.Context) (why string, err error) {
+	if t.StillWanted == nil {
+		return "", nil
+	}
+	return t.StillWanted(ctx)
 }
 
 // RenewOutcome 续费同步的结果（记进任务、打日志用）。
@@ -55,6 +67,7 @@ type RenewOutcome struct {
 	UpstreamBefore time.Time // 续之前读到的上游到期时间
 	Periods        int       // 这次实际在上游续的期数（0 = 上游已经够了，不用续）
 	UpstreamAfter  time.Time // 按续的期数推算的上游新到期时间
+	Stopped        string    // 没续够就停下的原因（RenewTarget.StillWanted 给的）；空 = 没有停
 }
 
 // RenewerUntil 「先看上游到期日，不够才续」：先读上游这台机器的到期时间，已经够到 Until 就不续；
@@ -244,6 +257,7 @@ func readAdvanced(ctx context.Context, before time.Time, read func() (time.Time,
 // 次数上限：估的期数 + 1，且不超过 RenewPeriodsMax。估的一期和上游实际的一期（日历月长短不一，或者上游真按固定天数）
 // 在 60 期以内差不到一期，续到上限还不够，说明上游没按预期延期，转待人工，不接着续。续完一期后重读失败：停下返回错误（任务重试时先读再续，不会重复续）。
 // 等过之后到期日仍没往后走：转待人工——付款可能没生效、或者上游迟迟不更新到期日，接着续会白续。
+// target.StillWanted 说不用再续了：停下，返回已经续上的期数和原因（RenewOutcome.Stopped），不算错误。
 func RenewOneByOne(ctx context.Context, from time.Time, target RenewTarget, at func(n int) time.Time,
 	read func() (time.Time, error), renewOne func() error) (*RenewOutcome, error) {
 	est, _, err := RenewPeriods(from, target, at)
@@ -261,6 +275,13 @@ func RenewOneByOne(ctx context.Context, from time.Time, target RenewTarget, at f
 	due := from
 	budget := newSettleBudget()
 	for n := 1; n <= limit; n++ {
+		why, err := target.AskStillWanted(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("在上游续第 %d 期之前没查到本地现在的状态，停下不再续（重试时先读再续）: %w", n, err)
+		}
+		if why != "" {
+			return &RenewOutcome{UpstreamBefore: from, Periods: n - 1, UpstreamAfter: due, Stopped: why}, nil
+		}
 		if err := renewOne(); err != nil {
 			return nil, fmt.Errorf("在上游续第 %d 期失败（前 %d 期已续上，重试时先读到期日再续）: %w", n, n-1, err)
 		}

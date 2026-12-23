@@ -22,6 +22,8 @@ func toText(s string) zeronull.Text { return zeronull.Text(s) }
 //	            或转出方租户状态为欠费（tenants.status=3）
 //	冻结         转出方租户被冻结（tenants.status=2）
 //	未完成订单   这台实例挂着待支付订单（orders.status=0：续费、升配、降配单都算）
+//	在审的退款   买这台机器、给它续费升配的订单有还没处理的退款申请：先过户再退款的话，
+//	            钱退给了原主人、机器却在新主人手里
 //	未结账单     待支付账单里混了别的实例的明细，或已经部分支付——没法只作废这台的那部分；
 //	            只含这台实例、分文未付的待支付账单在生效时自动作废
 //	变配中       有进行中的 changeplan 任务（排队 / 执行中 / 等就绪 / 失败待重试）；
@@ -78,6 +80,7 @@ func eligibility(ctx context.Context, q querier, si *instRow, fromTenantID int64
 		supplyBound         bool
 		resellerOwned       bool
 		pendingTransferSeen bool
+		refundPending       bool
 	)
 	err := q.QueryRow(ctx, `
 		SELECT
@@ -103,9 +106,13 @@ func eligibility(ctx context.Context, q querier, si *instRow, fromTenantID int64
 		                        SELECT 1 FROM api_key_policies p
 		                         WHERE p.api_key_id::text = o.extra->>'api_key_id')))),
 		  EXISTS (SELECT 1 FROM resellers r WHERE r.tenant_id = $2 AND r.status = 2),
-		  EXISTS (SELECT 1 FROM instance_transfers x WHERE x.service_instance_id = $1 AND x.status = 'pending')`,
+		  EXISTS (SELECT 1 FROM instance_transfers x WHERE x.service_instance_id = $1 AND x.status = 'pending'),
+		  EXISTS (SELECT 1 FROM order_items oi
+		            JOIN payments p ON p.related_type = 'order' AND p.related_id = oi.order_id AND NOT (COALESCE(p.extra, '{}'::jsonb) ? 'duplicate_of')
+		            JOIN refunds r ON r.payment_id = p.id
+		           WHERE oi.service_instance_id = $1 AND r.status IN (0, 1, 2))`,
 		si.ID, fromTenantID).Scan(&tenantStatus, &unpaidOrder, &overdueInvoice, &unsettledInvoice,
-		&changeplanRunning, &otherTaskRunning, &supplyBound, &resellerOwned, &pendingTransferSeen)
+		&changeplanRunning, &otherTaskRunning, &supplyBound, &resellerOwned, &pendingTransferSeen, &refundPending)
 	if err != nil {
 		// 查不清楚就不让过：这是资产归属变更，宁可拒绝
 		return append(reasons, code.TransferFailed)
@@ -121,6 +128,9 @@ func eligibility(ctx context.Context, q querier, si *instRow, fromTenantID int64
 	}
 	if unpaidOrder {
 		add(code.TransferUnpaidOrder)
+	}
+	if refundPending {
+		add(code.TransferRefundPending)
 	}
 	if unsettledInvoice {
 		add(code.TransferInvoiceUnsettled)

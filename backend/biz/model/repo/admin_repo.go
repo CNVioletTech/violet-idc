@@ -24,6 +24,10 @@ type AdminRepo interface {
 	ClearLoginLock(ctx context.Context, id int64) bool
 	IncrLoginFailCountAndLock(ctx context.Context, id int64, maxFail int, lockDuration time.Duration) bool
 	UpdateLastLogin(ctx context.Context, id int64, at time.Time, ip string) bool
+
+	// 后台「管理员管理」的修改 / 删除，见 admin_manage.go
+	UpdateManaged(ctx context.Context, id, expectRoleID int64, up AdminManageUpdate) error
+	DeleteManaged(ctx context.Context, id, expectRoleID int64) error
 }
 
 // NewAdminRepo 返回默认的仓储实现

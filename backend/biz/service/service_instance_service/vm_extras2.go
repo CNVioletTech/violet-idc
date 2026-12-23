@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 
 	"Printf/backend_template/biz/model/entity"
@@ -340,6 +341,17 @@ func AttachVMISO(ctx context.Context, si *entity.ServiceInstance, isoID string) 
 	}
 	if isoID == "" {
 		return code.InvalidRequest
+	}
+	// 只能挂清单里有的镜像：标识由前端传入，原样交给渠道会挂到别的卷上。清单读不出来按拒绝处理。
+	list, err := op.ListISOs(ctx)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list isos for attach si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	if !slices.ContainsFunc(list, func(it plugin.ISOImage) bool { return it.ID == isoID }) {
+		hlog.CtxWarnf(ctx, "vmextras: iso %q not in list, si=%d", isoID, si.Id)
+		return code.VMImageNotAllowed
 	}
 	if err := op.AttachISO(ctx, ref, isoID); err != nil {
 		noteChannelErr(ctx, err)

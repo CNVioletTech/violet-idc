@@ -42,6 +42,8 @@ const en: Record<string, string> = {
     'Restoring. Contact support if it takes too long',
   '配置变更同步中，若长时间未完成请联系客服':
     'Syncing the new configuration. Contact support if it takes too long',
+  '过户还在同步，机器会重启一次，内网 IP 可能会变，若长时间未完成请联系客服':
+    'Transfer is still syncing. The instance will restart once, and its private IP may change. Contact support if it takes too long.',
   '（{time} 开始同步）': '(syncing since {time})',
 
   // ---- 电源操作 ----
@@ -191,6 +193,10 @@ const en: Record<string, string> = {
   隐藏: 'Hide',
   显示: 'Show',
   上游没有提供: 'Not provided by upstream',
+  '当前角色不能查看密码，请联系主账号':
+    'Your role cannot view the password. Ask the account owner.',
+  '当前角色不能远程登录，请联系主账号':
+    'Your role cannot use remote login. Ask the account owner.',
   '，可在「更多」里重置': '. Reset it under More',
   连接命令: 'Connect',
   配置与计费: 'Configuration & billing',
@@ -574,6 +580,8 @@ const en: Record<string, string> = {
   '没能提前检查这台实例能不能过户，提交时会再检查一次。':
     'Could not check in advance whether this instance can be transferred. It will be checked again when you submit.',
   发起过户: 'Start transfer',
+  '过户时这台机器会关机重启一次，内网 IP 可能会变。请先保存好数据，和对方约好时间。':
+    'This instance will shut down and restart once during the transfer, and its private IP may change. Save your data and agree on a time with the recipient first.',
 
   // =====================================================================
   // 第 4 批：实例列表（2.6.1 新加的）、操作记录、产品线总览、跳转页，首页总览的到期清单

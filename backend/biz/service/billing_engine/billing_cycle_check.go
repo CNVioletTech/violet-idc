@@ -14,6 +14,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/mq"
+	"Printf/backend_template/pkg/plugin"
 	"Printf/backend_template/pkg/suspendreason"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -59,7 +60,9 @@ const migratedExpired = `EXISTS (SELECT 1 FROM migration_links ml
 //     扣了钱续不上只能人工退款。手动续上以后就和普通实例一样
 //
 // 欠费中 (billing_status=overdue) 的实例也会重试自动续费，成功即恢复 normal。
+// 欠着费的按小时机器（后付费）钱够了也在这里补扣、恢复（settleOverdueHourly，exec-10）。
 func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
+	convertLegacyPendingPrices(ctx)
 	now := time.Now()
 	ahead := now.Add(renewAhead)
 	rows, err := globals.DB.Pool.Query(ctx, `
@@ -211,29 +214,24 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 			continue
 		}
 
-		// 自动续费扣的钱必须与用户手工续费/试算看到的价一致：
-		// 有未生效的降配（pending_price）时新周期按降配价扣——这就是「降配下周期
-		// 生效」对账单的含义；否则方案配了 renewal_price 就按续费价扣，
-		// 再否则沿用现价（原行为）。
-		perCycle := ""
-		if pp := service_instance_service.PendingPrice(ctx, e.id); pp != "" {
-			perCycle = pp
-			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按降配后的下周期价 %s 扣费（现价 %s）",
-				e.id, perCycle, e.price)
-		} else {
-			rp := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
-				ProductID:    e.productID,
-				BillingType:  "prepaid", // 本查询已限定 billing_type = 'prepaid'
-				BillingCycle: e.cycle,
-				CurrentPrice: e.price,
-			})
-			if rp.FromRenewalPrice {
-				hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按方案 %d 的续费价 %s 扣费（现价 %s）",
-					e.id, rp.PlanID, rp.PerCycle, e.price)
-			}
-			perCycle = rp.PerCycle
+		// 自动续费扣的钱必须与用户手工续费/试算看到的价一致，判定都在 renewal_policy：
+		// 方案配了 renewal_price 就按续费价扣；没配的，有未生效的降配（pending_price）时新周期按降配价扣
+		// ——这就是「降配下周期生效」对账单的含义；再否则沿用现价（原行为）。
+		pending := service_instance_service.PendingPrice(ctx, e.id)
+		rp := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+			ProductID:    e.productID,
+			BillingType:  "prepaid", // 本查询已限定 billing_type = 'prepaid'
+			BillingCycle: e.cycle,
+			CurrentPrice: e.price,
+			PendingPrice: pending,
+		})
+		switch {
+		case rp.FromRenewalPrice:
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按方案 %d 的续费价 %s 扣费（现价 %s）", e.id, rp.PlanID, rp.PerCycle, e.price)
+		case pending != "":
+			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 按降配后的下周期价 %s 扣费（现价 %s）", e.id, rp.PerCycle, e.price)
 		}
-		amount := money.Parse(perCycle)
+		amount := money.Parse(rp.PerCycle)
 		// 续费锚点：正常按时续费（含到期前 24 小时提前续）从旧到期日接续（无缝、不漂移）；但若加一个周期后
 		// 仍在过去（长期欠费/暂停累计了多个周期），则从 now 起算一个周期——只收一次
 		// 复活费，不逐日逐周期追补停机期费用，避免静默耗尽余额、也不会次日再次触发。
@@ -276,6 +274,7 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 			// 转售上游（实现了续费同步的渠道）那一份也续一个周期：以前自动续费只延本地，
 			// 上游到期照样停机 / 删机。会花上游余额；不需要续费同步的渠道直接算做完。
 			// 失败（含渠道用不了）落任务重试、第一次失败就告警，告警里带续费前的到期日。
+			// 约了降配、提前续的，上游先只盖过原到期日，剩下的等降配生效以后再续（applyDeferredPendingSpecs）。
 			service_instance_service.SyncRemoteByID(ctx, e.id, service_instance_service.SyncRequest{
 				Verb: service_instance_service.VerbRenew, Trigger: service_instance_service.TriggerAutoRenew,
 				BillingCycle: e.cycle, Periods: 1, PrevExpires: e.expiresAt})
@@ -312,20 +311,29 @@ func runBillingCycleCheck(ctx context.Context, cfg *config.BillingConfig) {
 	}
 
 	applyDeferredPendingSpecs(ctx, now)
+	settleOverdueHourly(ctx, now)
 	reapExpiredInstances(ctx, cfg, now)
 }
 
 // applyDeferredPendingSpecs 提前续时暂缓的降配（#116 R5）：原到期时间（extra.pending_defer.at）过了就应用。
 // 只应用提前续那一刻就在的那份暂存（pending_since 对得上）：之后客户撤了降配、升配作废了暂存、或又提了一次降配的，
-// 新的那份没按降配价收过这一期的钱，照常等下一次续费再生效。不论应用与否，标记都删掉。
+// 新的那份没按降配价收过这一期的钱，照常等下一次续费再生效。
+//
+// 提前续的那几期，上游当时只盖过了原到期日（repo/pending_defer.go）：降配生效、上游变配以后由 SettleHeldRenew 续满，
+// 在那以前也由它盯着上游别先到期。暂存被升配作废的不用再等，马上续满。上游不欠的，不论应用与否，标记都删掉。
+//
+// 一轮最多 500 台，该生效的降配排前面，其余的随机取：上游一直不通的会每一轮都在，按编号取的话，排在后面的永远轮不到。
 func applyDeferredPendingSpecs(ctx context.Context, now time.Time) {
 	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT id, status <> 4 AND extra ? 'pending_specs'
-		       AND (extra->'pending_defer'->>'since') IS NOT DISTINCT FROM (extra->>'pending_since')
-		FROM service_instances
-		WHERE deleted_at IS NULL AND extra ? 'pending_defer'
-		  AND (extra->'pending_defer'->>'at')::timestamptz <= $1
-		ORDER BY id ASC LIMIT 500`, now)
+		SELECT id, status <> 4 AND due AND mine, owed
+		FROM (SELECT id, status, (extra->'pending_defer'->>'at')::timestamptz <= $1 AS due,
+		             extra ? 'pending_specs' AND (extra->'pending_defer'->>'since') IS NOT DISTINCT FROM (extra->>'pending_since') AS mine,
+		             (extra->'pending_defer') ? 'owed_from' AS owed,
+		             (extra->'pending_defer'->>'upstream_due')::timestamptz >= (extra->'pending_defer'->>'at')::timestamptz + make_interval(secs => $2) AS covered
+		        FROM service_instances
+		       WHERE deleted_at IS NULL AND extra ? 'pending_defer') d
+		WHERE due OR (owed AND NOT (mine AND COALESCE(covered, false)))
+		ORDER BY (status <> 4 AND due AND mine) DESC, random() LIMIT 500`, now, plugin.RenewTolerance.Seconds())
 	if err != nil {
 		hlog.CtxErrorf(ctx, "billing_cycle_check: query deferred pending specs failed: %v", err)
 		return
@@ -333,11 +341,12 @@ func applyDeferredPendingSpecs(ctx context.Context, now time.Time) {
 	type deferred struct {
 		id    int64
 		apply bool
+		owed  bool
 	}
 	var list []deferred
 	for rows.Next() {
 		var d deferred
-		if err := rows.Scan(&d.id, &d.apply); err == nil {
+		if err := rows.Scan(&d.id, &d.apply, &d.owed); err == nil {
 			list = append(list, d)
 		}
 	}
@@ -345,6 +354,10 @@ func applyDeferredPendingSpecs(ctx context.Context, now time.Time) {
 	for _, d := range list {
 		if d.apply && service_instance_service.ApplyPendingSpecs(ctx, d.id) {
 			hlog.CtxInfof(ctx, "billing_cycle_check: si=%d 提前续费时暂缓的降配已在原到期时间后生效", d.id)
+		}
+		if d.owed {
+			service_instance_service.SettleHeldRenew(ctx, d.id, now)
+			continue
 		}
 		if _, err := globals.DB.Pool.Exec(ctx, `
 			UPDATE service_instances SET extra = extra - 'pending_defer', updated_at = NOW()

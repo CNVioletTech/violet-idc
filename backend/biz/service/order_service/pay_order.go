@@ -187,7 +187,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			}
 			var err error
 			plan, err = plugin.PlanFor(ctx, pp, plugin.PaymentRequest{
-				ReturnURL: req.GetReturnUrl(), Scene: scene, ClientIP: clientIP, PageURL: pageURL, OAuthCode: req.GetOauthCode(),
+				ReturnURL: utils.PaymentReturnURL(req.GetReturnUrl()), Scene: scene, ClientIP: clientIP, PageURL: pageURL, OAuthCode: req.GetOauthCode(),
 			})
 			if err != nil {
 				hlog.CtxWarnf(ctx, "PayOrder: plan payment via plugin %s scene=%s order_no=%s failed: %v", payMethod, scene, current.OrderNo, err)
@@ -401,7 +401,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			Currency:   gatewayCurrency,
 			BaseAmount: amountStr,
 			NotifyURL:  utils.PaymentNotifyURL(c, payMethod),
-			ReturnURL:  req.GetReturnUrl(),
+			ReturnURL:  utils.PaymentReturnURL(req.GetReturnUrl()),
 			Scene:      scene,
 			ClientIP:   clientIP,
 			PageURL:    pageURL,
@@ -664,6 +664,10 @@ func (s *OrderService) payByBalance(ctx context.Context, p balancePayment) (rc i
 		hlog.CtxWarnf(ctx, "payByBalance: order_id=%d 锁内还差 %s，调用方要扣 %s，不扣", orderID, money.Normalize(remainingNow), money.Normalize(amountStr))
 		return code.OrderPayFailed, true
 	}
+	// 续费单、升配单：机器和开单时不一样了的不收（service_instance_service/change_guard.go）
+	if rc := service_instance_service.CheckChangeOrder(ctx, tx, orderID); rc != code.Success {
+		return rc, false
+	}
 
 	// 锁定账户行（聚合函数不允许 FOR UPDATE，先锁行后在内存求和预检）
 	rows, err := tx.Query(ctx,
@@ -842,6 +846,8 @@ func (s *OrderService) findReusablePayment(ctx context.Context, orderID int64, m
 
 // closeOtherPendingPayments 关闭本订单上除 keepPaymentNo 之外的全部待支付支付单
 // （status 0 待支付 → 3 已关闭），备注追加 RemarkClosedSwitch。
+// 订单还没付清时，传过付款凭证、或已经开始审的对公转账 / USDT 单不关：客户的钱可能已经转出来了，关了订单就会到点取消（pay-17）。
+// 订单付清了的照关，和网关付清时一样；财务再确认收款会记成没算进订单，可以退。
 //
 // 调用方必须已经把本单待支付的单问过网关（guardPendingPayments），并且这次的新单已经下成 /
 // 余额已经付成（2.6.3.1 A1）。只动 status=0 的行：已支付(1)/已退款(2) 绝不碰。关闭是幂等的，重复调用命中 0 行。
@@ -852,7 +858,8 @@ func (s *OrderService) closeOtherPendingPayments(ctx context.Context, orderID in
 		SET status = $3, remark = COALESCE(NULLIF(remark, ''), '') || $4::text,
 		    updated_at = NOW()
 		WHERE related_type = 'order' AND related_id = $1
-		  AND payment_no <> $2 AND status = 0`,
+		  AND payment_no <> $2 AND status = 0
+		  AND NOT (`+repo.VoucherWaitingPaymentSQL("payments")+` AND EXISTS (SELECT 1 FROM orders o WHERE o.id = $1 AND o.status = 0))`,
 		orderID, keepPaymentNo, paymentStatusClosed, RemarkClosedSwitch)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "PayOrder: close other pending payments failed order_id=%d: %v", orderID, err)
@@ -993,6 +1000,10 @@ func (s *OrderService) holdBalanceForOrder(ctx context.Context, orderID, tenantI
 	remaining := money.Parse(payableStr).Sub(money.Parse(paidStr))
 	if !remaining.IsPositive() {
 		return "0.00", "0.00", code.OrderAlreadyPaid
+	}
+	// 续费单、升配单：机器和开单时不一样了的，余额一分不冻
+	if rc := service_instance_service.CheckChangeOrder(ctx, tx, orderID); rc != code.Success {
+		return "", "", rc
 	}
 	var totalStr string
 	if err := tx.QueryRow(ctx,
@@ -1472,6 +1483,10 @@ func (s *OrderService) afterOrderPaid(ctx context.Context, current *entity.Order
 func (s *OrderService) completeZeroPayableOrder(ctx context.Context, current *entity.Order, resp *order.PayOrderResp) (*order.PayOrderResp, int) {
 	const method = "free"
 	alreadyPaid, err := markPaidWithCoupon(ctx, current.Id, int64(current.CouponId), string(current.DiscountAmount), method, "0.00")
+	var refused changeRefused
+	if errors.As(err, &refused) {
+		return resp, int(refused)
+	}
 	if err != nil {
 		hlog.CtxErrorf(ctx, "PayOrder: 0 元订单置已支付失败 order_id=%d: %v", current.Id, err)
 		return resp, code.OrderPayFailed

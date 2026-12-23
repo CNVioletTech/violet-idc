@@ -34,6 +34,19 @@
         )
       "
     />
+    <!-- 代理商自己停着的：再暂停一次就换成平台停的 -->
+    <el-alert
+      v-else-if="byDownstream"
+      class="susp-downstream"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="
+        $t(
+          '现在是代理商自己停的，确认后改为平台暂停，代理商不能自己恢复。下面两栏都是选填，可以直接确认。'
+        )
+      "
+    />
     <el-alert
       v-else
       type="warning"
@@ -136,7 +149,8 @@
     INSTANCE_NOT_FOUND,
     INVALID_REQUEST,
     NOT_SUSPENDED,
-    reasonLength
+    reasonLength,
+    suspendedByDownstream
   } from '#/admin/suspend-form';
   import {
     adminSuspendInstance,
@@ -157,6 +171,7 @@
       id: number;
       name?: string;
       remark?: string;
+      status?: number;
       suspend_reason?: string;
       extra?: unknown;
     } | null;
@@ -174,6 +189,7 @@
   const saving = ref(false);
   const form = reactive({ reason: '', customer_reason: '' });
   const editing = computed(() => props.mode === 'reason');
+  const byDownstream = computed(() => suspendedByDownstream(props.instance));
   const currentRemark = computed(() =>
     String(props.instance?.remark ?? '').trim()
   );

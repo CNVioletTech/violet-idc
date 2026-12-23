@@ -44,6 +44,10 @@ const (
 	RefundNotDuplicate = 60845 // 这张支付单不是多收的钱，不能用「退回多收的钱」
 	// RefundForeignOriginal 外币收款的「退回多收的钱」只能退到余额：原路退回交给渠道的是本位币金额，会少退（2.6.3.1 第四轮复核 既-1 止血）
 	RefundForeignOriginal = 60846 // 外币收款不能原路退回，请选退到余额
+	// RefundManualPayout 是成功码：退款单已通过，但渠道没有退款接口（对公转账、USDT、易支付……），系统只登记（pay-24）
+	RefundManualPayout = 60847 // 退款已通过，钱要管理员自己打给客户
+	// RefundInstanceTransferred 订单的机器已经过户给别的客户，原主人不能再申请退款：钱退给原主人、机器留在新主人手里（exec-13）
+	RefundInstanceTransferred = 60848
 
 	// ---- 交易流水 ----
 	TransactionRecordSuccess      = 60870 // 交易流水操作成功

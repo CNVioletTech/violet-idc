@@ -61,7 +61,7 @@ func (s *OrderService) CancelOrder(ctx context.Context, c *app.RequestContext, r
 		_ = s.orderRepo.UpdateRemarks(ctx, current.Id, &reason, nil, nil)
 	}
 
-	if !cancelOrderWithPayments(ctx, current.Id) {
+	if !cancelOrderWithPayments(ctx, current.Id, false) {
 		// 并发场景: 状态已改变
 		return resp, code.OrderInvalidStatus
 	}
@@ -78,8 +78,10 @@ func (s *OrderService) CancelOrder(ctx context.Context, c *app.RequestContext, r
 // 永远不会开通任何资源。用户付了钱什么都没拿到，只能靠人工发现再人工退。
 // 定时任务 CancelExpiredOrders 早就是这么处理的，用户端/管理端取消漏了这一步。
 //
+// 传过付款凭证、还没确认的，提交后提醒管理员去核对钱到了没有；byAdmin 是不是后台取消的（提醒里写明）。
+//
 // 返回 false 表示订单不是 status=0（并发下已被改动）或写库失败，调用方按"状态非法"处理。
-func cancelOrderWithPayments(ctx context.Context, orderID int64) bool {
+func cancelOrderWithPayments(ctx context.Context, orderID int64, byAdmin bool) bool {
 	tx, err := globals.DB.Pool.Begin(ctx)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "cancelOrderWithPayments: begin tx failed order_id=%d: %v", orderID, err)
@@ -118,6 +120,8 @@ func cancelOrderWithPayments(ctx context.Context, orderID int64) bool {
 		return false
 	}
 
+	vouchers := voucherPayments(ctx, tx, []int64{orderID}) // 关掉之前先记下来
+
 	if _, err = tx.Exec(ctx,
 		`UPDATE payments SET status = $1, updated_at = NOW()
 		 WHERE status = $2 AND related_type = 'order' AND related_id = $3`,
@@ -135,5 +139,6 @@ func cancelOrderWithPayments(ctx context.Context, orderID int64) bool {
 		hlog.CtxErrorf(ctx, "cancelOrderWithPayments: commit failed order_id=%d: %v", orderID, err)
 		return false
 	}
+	noticeVoucherCancelled(ctx, vouchers, byAdmin)
 	return true
 }

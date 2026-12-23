@@ -3,8 +3,6 @@ package middleware
 import (
 	"context"
 
-	"Printf/backend_template/internal/globals"
-
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
@@ -15,7 +13,7 @@ import (
 // 目前的使用方：审批中心（biz/service/approval_service）判断「这一步谁能审」。
 
 // CurrentAdminIdentity 当前请求里管理员 JWT 中间件挂上的身份；没有返回 nil。
-// 角色 ID 用的是令牌里的那份，与接口鉴权（authorizeAdmin）看到的是同一个角色。
+// 角色 ID 是接口鉴权（authorizeAdmin）按库里现在的角色写回的那份，与鉴权看到的是同一个角色。
 func CurrentAdminIdentity(c *app.RequestContext) *AdminIdentity {
 	if c == nil {
 		return nil
@@ -28,13 +26,10 @@ func CurrentAdminIdentity(c *app.RequestContext) *AdminIdentity {
 	return id
 }
 
-// IsSuperAdminRoleID 是否超级管理员角色：配置里的超管角色 ID，或 code=super_admin 的角色。
+// IsSuperAdminRoleID 是否超级管理员角色：只认编码 super_admin 的角色，没分配角色（0）不是。
 func IsSuperAdminRoleID(ctx context.Context, roleID int64) bool {
 	if roleID <= 0 {
 		return false
-	}
-	if globals.Cfg != nil && roleID == globals.Cfg.Security.SuperAdminRoleID {
-		return true
 	}
 	return isSuperAdminRole(ctx, roleID)
 }

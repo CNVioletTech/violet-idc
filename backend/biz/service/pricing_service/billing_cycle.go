@@ -41,7 +41,7 @@ var cycleNames = map[int32]string{
 // 长周期商品长期少收钱。2026-08-24 按产品决策去掉该系数（P-01 方案 A）。
 //
 // 「买得多再便宜」这个维度仍然存在，但由**续费周期数**折扣表达
-// （renewal_preview.go 的 periodsDiscount / service_instance_service.applyCycleDiscount），
+// （renewal_preview.go 的 PeriodsDiscount），
 // 作用对象是「买 N 个周期」而不是「周期本身有多长」，两者不重复。
 //
 // hourly 也必须在集合里：缺席会让 isKnownCycle 返回 false，

@@ -53,6 +53,8 @@ export interface Transfer {
   handled_at: string;
   id: number;
   instance: TransferInstance;
+  /** 过户时机器会关机重启一次、内网 IP 可能会变（要到上游改归属的渠道）。只在待处理时可能为 true */
+  may_restart?: boolean;
   remark: string;
   status: TransferStatus;
   /** 只给发起方：自己填的对方标识，已打码 */
@@ -100,6 +102,7 @@ export function renewalText(
 /** 发起前预检：不落库，给「过户」按钮决定能不能点、点不了时列出原因 */
 export async function checkTransfer(instanceId: number) {
   const d = await requestClient.get<{
+    may_restart?: boolean;
     reasons?: TransferReason[];
     transferable: boolean;
   }>(`${ROOT}/check`, {
@@ -107,6 +110,8 @@ export async function checkTransfer(instanceId: number) {
     silent: true,
   } as any);
   return {
+    /** 这台机器过户时会不会重启 */
+    mayRestart: Boolean(d?.may_restart),
     reasons: d?.reasons ?? [],
     transferable: Boolean(d?.transferable),
   };

@@ -297,6 +297,7 @@ func TestTransferRejectionRules(t *testing.T) {
 		{"待生效降配", func() int64 { return fx.inst(`extra = '{"pending_specs":{"cpu":1}}'::jsonb`) }, code.TransferPendingDowngrade},
 		{"未完成订单", func() int64 { si := fx.inst(""); fx.order(si, 0, ""); return si }, code.TransferUnpaidOrder},
 		{"逾期账单", func() int64 { si := fx.inst(""); fx.invoice(2, "0", si); return si }, code.TransferOverdue},
+		{"有在审的退款", func() int64 { si := fx.inst(""); fx.refund(fx.order(si, 1, ""), 0, "{}"); return si }, code.TransferRefundPending},
 		{"合并账单", func() int64 { si := fx.inst(""); fx.invoice(0, "0", si, 0); return si }, code.TransferInvoiceUnsettled},
 		{"部分支付账单", func() int64 { si := fx.inst(""); fx.invoice(0, "10.00", si); return si }, code.TransferInvoiceUnsettled},
 		{"变配中", func() int64 {
@@ -338,6 +339,13 @@ func TestTransferRejectionRules(t *testing.T) {
 	fx.order(ok, 1, "")
 	if res, _ := Check(ctx, fx.actorA(), ok); !res.Transferable {
 		t.Fatalf("paid plain order must not block: %+v", res)
+	}
+	// 退完的、驳回的退款不拦；退「没算进订单」的那笔钱和机器没关系，也不拦
+	fx.refund(fx.order(ok, 1, ""), 3, "{}")
+	fx.refund(fx.order(ok, 1, ""), 4, "{}")
+	fx.refund(fx.order(ok, 1, ""), 0, `{"duplicate_of": ""}`)
+	if res, _ := Check(ctx, fx.actorA(), ok); !res.Transferable {
+		t.Fatalf("finished / unapplied refunds must not block: %+v", res)
 	}
 
 	// 账号层面：冻结、欠费、已审核代理商

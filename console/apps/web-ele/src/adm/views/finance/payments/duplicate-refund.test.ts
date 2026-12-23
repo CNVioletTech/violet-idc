@@ -310,6 +310,57 @@ describe('后台支付记录：退回多收的钱', () => {
     unmount();
   });
 
+  it('对公、USDT 这些不会自动退钱的渠道：默认退到余额；改选原路退回时写明要自己打款，成功弹框带上后端的提示', async () => {
+    const MANUAL = '这个支付渠道不会自动退钱。选原路退回，系统只登记，要你自己打款给客户。';
+    const message = '对公转账不会自动退钱：请你自己打款 88.00 给客户';
+    rows = [
+      pay(1, {
+        ...DUP,
+        extra: { ...DUP.extra, refund_default_method: 'balance', refund_manual_payout: true },
+        pay_method: 'offline'
+      }),
+      pay(2, {
+        ...DUP,
+        extra: { ...DUP.extra, refund_default_method: 'original', refund_manual_payout: false }
+      })
+    ];
+    request.post.mockResolvedValue({
+      data: {
+        code: 0,
+        data: {
+          amount: '88.00',
+          manual_payout: true,
+          notices: [{ key: 'manual_payout', message }],
+          refund_id: 123,
+          refund_method: 'original',
+          refund_no: 'RF1'
+        }
+      }
+    });
+    const unmount = await mountPage();
+    refundLink(1)!.click();
+    await tick();
+    expect(radio('balance')!.checked).toBe(true);
+    expect(text(dialog())).not.toContain(MANUAL);
+    radio('original')!.click();
+    await tick();
+    expect(formRow('退款方式')).toContain(MANUAL);
+    button('提交退款申请').click();
+    await tick();
+    expect(posts()[0]![1]).toEqual({ refund_method: 'original' });
+    const el = document.createElement('div');
+    createApp({ render: () => confirm.mock.calls[0]![0] }).mount(el);
+    expect(text(el)).toContain('已生成退款单 RF1');
+    expect(text(el)).toContain(message);
+
+    // 会自动退钱的渠道：默认原路退回，没有这句
+    refundLink(2)!.click();
+    await tick();
+    expect(radio('original')!.checked).toBe(true);
+    expect(text(dialog())).not.toContain(MANUAL);
+    unmount();
+  });
+
   it('60846 外币收款选了原路退回（列表还没跟上）：红字照显示后端的话，弹窗不关、改成只能退到余额，不刷新', async () => {
     rows = [pay(1, DUP)];
     const msg = '这张支付单是外币收款，原路退回的金额会不准，请选「退到客户余额」';

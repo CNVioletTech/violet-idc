@@ -2,6 +2,7 @@ package service_instance_service
 
 import (
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/pkg/code"
 	"context"
 
@@ -25,10 +26,22 @@ func (s *ServiceInstanceService) AdminUnsuspendServiceInstance(ctx context.Conte
 		return &resp, code.ServiceInstanceNotSuspended
 	}
 
-	ok := s.service_instanceRepo.AdminUnsuspendServiceInstance(ctx, req.Id)
+	// 管理员在后台点的：欠费一起清，清不掉的（还有逾期账单、自己到期没续）回包带 overdue_kept，前端提示还会再停（exec-10）。
+	// 下游面板发来的解除暂停也走这里（没有管理员身份），只恢复、不清欠费——不能让下游自己把欠费抹掉。
+	ok, kept := false, ""
+	if utils.CurrentAdminID(c) > 0 {
+		kept, ok = s.service_instanceRepo.AdminUnsuspendClearOverdue(ctx, req.Id)
+	} else {
+		ok = s.service_instanceRepo.AdminUnsuspendServiceInstance(ctx, req.Id)
+	}
 	if !ok {
 		hlog.CtxErrorf(ctx, "unsuspend ServiceInstance failed, id=%v", req.Id)
 		return &resp, code.UnsuspendFailed
+	}
+
+	if kept != "" {
+		noteOverdueKept(ctx, kept)
+		hlog.CtxInfof(ctx, "unsuspend ServiceInstance id=%v: 已恢复，欠费没清（%s），下一次欠费检查会再停", req.Id, kept)
 	}
 
 	// 上游同步开机：失败（含渠道用不了）落任务重试并马上告警，响应带 notice（见 SyncRemote）

@@ -24,6 +24,12 @@ func (s *PaymentService) AdminGetRefund(ctx context.Context, c *app.RequestConte
 		info = &payment.RefundInfo{}
 	}
 	enrichRefundInfo(info, rf)
+	lang := utils.RequestLang(ctx, c)
+	fillRefundNotices(lang, info, rf)
+	if ns := RefundNotices(ctx, lang, rf.Id); len(ns) > 0 { // 还没处理的给预告
+		setExtra(&info.Extra, "manual_payout", hasNotice(ns, NoticeManualPayout))
+		setExtra(&info.Extra, "notices", noticesAsAny(ns))
+	}
 	enrichRefundIdentities(ctx, []*payment.RefundInfo{info})
 	return info, code.RefundSuccess
 }

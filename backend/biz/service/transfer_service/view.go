@@ -8,6 +8,7 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/service/productline_service"
+	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
@@ -58,6 +59,8 @@ type View struct {
 	HandledAt  string        `json:"handled_at"`
 	HandleNote string        `json:"handle_note"`
 	Actions    Actions       `json:"actions"`
+	// MayRestart 接受以后上游要跟着改归属：机器会关机重启一次，内网 IP 也可能变（只在待处理时给）
+	MayRestart bool `json:"may_restart"`
 	// 生效时作废的发起方账单（只给发起方看）
 	VoidedInvoiceIds []int64 `json:"voided_invoice_ids,omitempty"`
 }
@@ -120,6 +123,7 @@ func buildView(ctx context.Context, t *entity.InstanceTransfer, viewerTenant int
 		v.Actions.Accept = pending && manager
 		v.Actions.Reject = pending && manager
 	}
+	v.MayRestart = pending && service_instance_service.PlanOwnerChange(ctx, t.ServiceInstanceId).Needed
 	v.Instance = snapshotBrief(t)
 	if si, err := loadInstance(ctx, globals.DB.Pool, t.ServiceInstanceId, false); err == nil {
 		// 实时数据只给：待处理期间的双方，或者现在的实例主人

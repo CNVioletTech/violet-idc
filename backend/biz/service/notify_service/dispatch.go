@@ -291,6 +291,9 @@ func record(ctx context.Context, n *Notice, channel, to string, out outbound, st
 	if globals.DB == nil || globals.DB.Pool == nil {
 		return
 	}
+	if n.Event == EventVerifyCode {
+		out, logMsg = hideVerifyCode(n.Vars["code"], out, logMsg)
+	}
 	if _, err := globals.DB.Pool.Exec(ctx, `
 		INSERT INTO notification_logs
 			(tenant_id, event, channel, recipient, subject, content, status, error, created_at)

@@ -192,10 +192,16 @@ const en: Record<string, string> = {
   待支付: 'Unpaid',
   已支付: 'Paid',
   已取消: 'Cancelled',
+  '订单 {no} 已经提交过付款凭证。钱已经转出的话，请不要取消，等财务确认；取消后不能恢复，转出的钱要联系客服退回。':
+    'You have already submitted payment proof for order {no}. If you have already sent the money, do not cancel; wait for payment confirmation. Once canceled, the order cannot be restored, and you will need to contact support to get a refund for any money already sent.',
   '取消订单 {no}？取消后不能恢复，要买得重新下单。':
     'Cancel order {no}? This cannot be undone; you will need to order again.',
   取消订单: 'Cancel order',
   不取消: 'Keep order',
+  '已提交付款凭证，等待财务确认，订单最多保留到 {time}':
+    'Payment proof submitted; awaiting confirmation. The order will be held until {time} at the latest.',
+  '凭证已提交，财务确认收款后自动处理。订单最多保留到 {time}':
+    'Proof submitted. Your order will be processed automatically once payment is confirmed. It will be held until {time} at the latest.',
   订单已取消: 'Order cancelled',
   '这张订单的付款还在确认中，暂时不能取消，请稍后再试':
     'A payment for this order is still being confirmed, so it cannot be cancelled yet. Try again later.',
@@ -258,6 +264,8 @@ const en: Record<string, string> = {
   '¥{price} 每周期': '¥{price} per period',
   优惠: 'Discount',
   续费后到期: 'New expiry',
+  '已预约降配：续费的部分按降配后的配置和价格算；已经付过的时间照旧用现在的配置。':
+    'A downgrade is scheduled: the renewed period will use the downgraded configuration and price. The time you have already paid for stays on the current configuration.',
 
   // ---- 升配 / 降配弹窗 ----
   这个配置暂时算不出价格:
@@ -268,8 +276,8 @@ const en: Record<string, string> = {
   '降配已提交，下个计费周期开始时生效':
     'Downgrade submitted. It takes effect at the start of the next billing period.',
   '{name}，{product}。': '{name}, {product}.',
-  '升配按当前周期剩余时间补差价，付款后生效。':
-    'Upgrades charge the difference for the rest of the current period and take effect after payment.',
+  '升配按到期前剩余的时间补差价，付款后生效。':
+    'Upgrades charge the price difference for the time left until expiry and take effect after payment.',
   '降配不退款，下个计费周期开始时生效。':
     'Downgrades are not refunded and take effect at the start of the next billing period.',
   '该商品已停售，不影响为现有实例变更配置。':
@@ -278,14 +286,25 @@ const en: Record<string, string> = {
   '可选 {min} 到 {max}': '{min} to {max}',
   '可选 {min}': 'From {min}',
   '原来是 {value}': 'Was {value}',
+  '现在是 {value}；不改就保持原样':
+    'Currently {value}. It stays as is unless you change it.',
+  '现在是 {value}，已经不在可选范围里；不改就保持原样':
+    'Currently {value}, which is no longer offered. It stays as is unless you change it.',
+  '这台机器上没有这一项，不选就不加':
+    'Not on this instance. It is only added if you choose a value.',
+  '改了其他选项后新增的必选项，请选择':
+    'Required because of your other changes. Please choose a value.',
+  '升级配置：{name}': 'Upgrade: {name}',
+  联系客服: 'Contact support',
   '这个商品没有可以调整的规格。': 'This product has no adjustable specs.',
   '改动上面的规格后，这里显示费用。':
     'Change a spec above to see the cost here.',
-  原配置本周期: 'Current config, this period',
-  新配置本周期: 'New config, this period',
-  需补差价: 'Difference to pay',
+  原配置每周期: 'Current config, per period',
+  新配置每周期: 'New config, per period',
+  到期前需补差价: 'Difference until expiry',
+  '到 {date} 到期': 'Expires {date}',
   现在每周期: 'Now, per period',
-  降配后每周期: 'After downgrade, per period',
+  下个周期起每期: 'From next cycle, per period',
   生效时间: 'Effective',
   去支付差价: 'Pay difference',
   确认降配: 'Confirm downgrade',

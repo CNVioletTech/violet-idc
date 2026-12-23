@@ -19,11 +19,12 @@ const CtxKeyScopes = "open_api_scopes"
 
 // 开放 API 拒绝原因（HTTP 状态码 + message，与 ApiKeyAuth 其余拒绝同一格式）。
 const (
-	DenyNotReseller   = "invalid api key or reseller not approved"
-	DenyIP            = "source ip not allowed"
-	DenyCreatorGone   = "key creator is no longer a member of this account"
-	DenyScopePrefix   = "scope denied: requires "
-	DenyPolicyMissing = "key policy unavailable"
+	DenyNotReseller     = "invalid api key or reseller not approved"
+	DenyIP              = "source ip not allowed"
+	DenyCreatorGone     = "key creator is no longer a member of this account"
+	DenyCreatorDisabled = "account of the key creator is disabled"
+	DenyScopePrefix     = "scope denied: requires "
+	DenyPolicyMissing   = "key policy unavailable"
 )
 
 // policy 鉴权时用到的那几列。
@@ -31,30 +32,36 @@ type policy struct {
 	scopes []string
 	ips    []string
 	role   string // 创建人当前角色；"" = 已不在租户里
+	banned bool   // 创建人账号被禁用 / 锁定 / 注销
 }
 
 // loadPolicy 取密钥策略 + 创建人当前角色。没有策略行返回 (nil, nil)。
 func loadPolicy(ctx context.Context, apiKeyID, tenantID int64) (*policy, error) {
 	var scopes, ips, role string
+	var creatorGone bool
+	var creatorState int16
 	err := globals.DB.Pool.QueryRow(ctx, `
 		SELECT p.scopes::text, p.ip_whitelist::text,
-		       CASE WHEN t.user_id = p.created_by THEN 'owner' ELSE COALESCE(m.role, '') END
+		       CASE WHEN t.user_id = p.created_by THEN 'owner' ELSE COALESCE(m.role, '') END,
+		       (u.id IS NULL OR u.deleted_at IS NOT NULL), COALESCE(u.status, 0)
 		  FROM api_key_policies p
 		  JOIN tenants t ON t.id = p.tenant_id AND t.deleted_at IS NULL
+		  LEFT JOIN users u ON u.id = p.created_by
 		  LEFT JOIN tenant_members m ON m.user_id = p.created_by AND m.tenant_id = p.tenant_id
-		 WHERE p.api_key_id = $1 AND p.tenant_id = $2`, apiKeyID, tenantID).Scan(&scopes, &ips, &role)
+		 WHERE p.api_key_id = $1 AND p.tenant_id = $2`, apiKeyID, tenantID).Scan(&scopes, &ips, &role, &creatorGone, &creatorState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &policy{scopes: parseStrings(scopes), ips: parseStrings(ips), role: role}, nil
+	_, blocked := middleware.BlockedLoginStatus(creatorState)
+	return &policy{scopes: parseStrings(scopes), ips: parseStrings(ips), role: role, banned: blocked || creatorGone}, nil
 }
 
 // EffectiveScopes 密钥本身的范围与创建人当前角色求交。
 func (p *policy) effective() []string {
-	if p.role == "" {
+	if p.role == "" || p.banned {
 		return []string{}
 	}
 	return Intersect(p.scopes, RoleScopes(p.role))
@@ -63,7 +70,7 @@ func (p *policy) effective() []string {
 // Guard 装在 middleware.ApiKeyAuth 上的附加校验（验签、防重放、限流之后）。
 //
 //   - 没有策略行：代理商供货密钥，必须是已审核代理商，其余不限（原口径）；
-//   - 有策略行：来源 IP 必须命中白名单（留空不限）；创建人必须还在租户里；
+//   - 有策略行：来源 IP 必须命中白名单（留空不限）；创建人必须还在租户里、账号没被停用；
 //     本次调用的路由所需范围必须在「密钥范围 ∩ 创建人当前角色」里。
 //
 // 查库失败一律拒绝（503）：这是权限闸，放行的代价没有上界。
@@ -90,6 +97,9 @@ func Guard(ctx context.Context, c *app.RequestContext, apiKeyID, tenantID int64,
 	if p.role == "" {
 		return false, 401, DenyCreatorGone
 	}
+	if p.banned {
+		return false, 401, DenyCreatorDisabled
+	}
 	eff := p.effective()
 	for _, need := range RequiredScopes(string(c.Method()), c.FullPath()) {
 		if !contains(eff, need) {
@@ -97,6 +107,8 @@ func Guard(ctx context.Context, c *app.RequestContext, apiKeyID, tenantID int64,
 		}
 	}
 	c.Set(CtxKeyScopes, eff)
+	// 后面的接口按角色决定给不给开机口令这类敏感信息；不带上就会被当成所有者
+	c.Set("tenant_role", p.role)
 	return true, 0, ""
 }
 

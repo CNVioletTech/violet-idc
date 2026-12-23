@@ -120,6 +120,44 @@ func CreateVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name, des
 	return code.Success
 }
 
+// assertSnapshotOwned 校验 name 在本实例自己的快照清单里：编号由前端传入，各渠道多半是全站统一编号，
+// 不核对就会动到别的机器。清单读不出来按拒绝处理。
+func assertSnapshotOwned(ctx context.Context, op plugin.SnapshotOperator, ref plugin.ResourceRef, si *entity.ServiceInstance, name string) int {
+	if name == "" {
+		return code.InvalidRequest
+	}
+	list, err := op.ListSnapshots(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list snapshots for ownership check si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	for _, s := range list {
+		if s.Name == name {
+			return code.Success
+		}
+	}
+	hlog.CtxWarnf(ctx, "vmextras: snapshot %q not owned by si=%d", name, si.Id)
+	return code.VMSnapshotNotFound
+}
+
+// assertFirewallRuleOwned 校验 pos 在本实例自己的防火墙规则清单里，口径同 assertSnapshotOwned。
+func assertFirewallRuleOwned(ctx context.Context, op plugin.FirewallOperator, ref plugin.ResourceRef, si *entity.ServiceInstance, pos int) int {
+	list, err := op.ListFirewallRules(ctx, ref)
+	if err != nil {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: list firewall for ownership check si=%d: %v", si.Id, err)
+		return code.VMStatusFailed
+	}
+	for _, r := range list {
+		if r.Pos == pos {
+			return code.Success
+		}
+	}
+	hlog.CtxWarnf(ctx, "vmextras: firewall rule %d not owned by si=%d", pos, si.Id)
+	return code.VMFirewallRuleNotFound
+}
+
 func DeleteVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name string) int {
 	pp, ref, ret := boundPlugin(ctx, si)
 	if ret != code.Success {
@@ -128,6 +166,9 @@ func DeleteVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name stri
 	op, ok := snapshotOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
+	}
+	if ret := assertSnapshotOwned(ctx, op, ref, si, name); ret != code.Success {
+		return ret
 	}
 	if err := op.DeleteSnapshot(ctx, ref, name); err != nil {
 		noteChannelErr(ctx, err)
@@ -145,6 +186,9 @@ func RollbackVMSnapshot(ctx context.Context, si *entity.ServiceInstance, name st
 	op, ok := snapshotOperator(pp)
 	if !ok {
 		return code.VMFeatureUnsupported
+	}
+	if ret := assertSnapshotOwned(ctx, op, ref, si, name); ret != code.Success {
+		return ret
 	}
 	if err := op.RollbackSnapshot(ctx, ref, name); err != nil {
 		noteChannelErr(ctx, err)
@@ -345,6 +389,9 @@ func DeleteVMFirewallRule(ctx context.Context, si *entity.ServiceInstance, pos i
 	op, ok := pp.(plugin.FirewallOperator)
 	if !ok {
 		return code.VMFeatureUnsupported
+	}
+	if ret := assertFirewallRuleOwned(ctx, op, ref, si, pos); ret != code.Success {
+		return ret
 	}
 	if err := op.DeleteFirewallRule(ctx, ref, pos); err != nil {
 		noteChannelErr(ctx, err)

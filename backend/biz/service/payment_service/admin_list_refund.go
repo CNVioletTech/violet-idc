@@ -35,7 +35,7 @@ func (s *PaymentService) AdminListRefund(ctx context.Context, c *app.RequestCont
 		return resp, code.RefundSuccess
 	}
 	resp.List = utils.ArrCopyPtr[payment.RefundInfo](result.List)
-	enrichRefundInfos(resp.List, result.List)
+	enrichRefundInfos(utils.RequestLang(ctx, c), resp.List, result.List)
 	enrichRefundIdentities(ctx, resp.List)
 	resp.Count = result.Count
 	return resp, code.RefundSuccess

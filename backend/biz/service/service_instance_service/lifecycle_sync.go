@@ -61,6 +61,10 @@ const (
 	TriggerRefund       = "refund"                // 退款审批通过后终止
 	TriggerOverduePaid  = "overdue_paid"          // 结清欠费，从欠费暂停恢复
 	TriggerLegacyFlag   = "legacy_terminate_flag" // 升级前留下的退订失败标记转成的任务
+	// TriggerProvisionTerm 新购开通后补足上游期数（上游开通只买一期，见 upstream_term.go）
+	TriggerProvisionTerm = "provision_term"
+	// TriggerTransfer 实例过户以后到上游改归属（见 owner_change.go）
+	TriggerTransfer = "transfer"
 )
 
 // TriggerLabels 触发来源的中文名。
@@ -69,6 +73,7 @@ var TriggerLabels = map[string]string{
 	TriggerDowngrade: "降配生效", TriggerAdminSpecs: "管理员改配置", TriggerOverdue: "欠费", TriggerExpired: "到期未续费",
 	TriggerAutoRenew: "自动续费", TriggerTrafficOver: "流量超额", TriggerTrafficReset: "流量月初恢复",
 	TriggerRefund: "退款", TriggerLegacyFlag: "历史退订失败", TriggerOverduePaid: "结清欠费",
+	TriggerProvisionTerm: "新购补足期数", TriggerTransfer: "实例过户",
 }
 
 // taskTerminateMaxAttempts 退订的重试次数：1、5、15 分钟后每小时一次，用尽约 24 小时。
@@ -77,6 +82,7 @@ const taskTerminateMaxAttempts = 28
 
 var verbLabels = map[string]string{
 	VerbSuspend: "暂停", VerbUnsuspend: "解除暂停", VerbTerminate: "退订释放", VerbChangePlan: "变配", VerbRenew: "续费同步",
+	VerbTransfer: "过户改归属",
 }
 
 func verbLabel(v string) string {
@@ -86,7 +92,7 @@ func verbLabel(v string) string {
 	return v
 }
 
-// lifecycleVerb 是不是五个生命周期动作之一（任务动词与 Verb* 常量同名）。
+// lifecycleVerb 是不是六个生命周期动作之一（任务动词与 Verb* 常量同名）。
 func lifecycleVerb(v string) bool {
 	_, ok := verbLabels[v]
 	return ok
@@ -104,6 +110,9 @@ type SyncRequest struct {
 	OrderID      int64
 	Actor        TaskActor
 	MaxAttempts  int // 0 = 按动作默认（退订 28 次，其余 5 次）
+
+	FromTenants []int64 // 过户改归属：在上游可能还拿着这台机器的旧主人
+	Provisioner string  // 过户改归属：开通渠道
 }
 
 func (r SyncRequest) maxAttempts() int {
@@ -150,6 +159,8 @@ func (r SyncRequest) request(specs map[string]any) map[string]any {
 		if !r.PrevExpires.IsZero() {
 			m["prev_expires_at"] = r.PrevExpires.Format(time.RFC3339)
 		}
+	case VerbTransfer:
+		m["from_tenants"], m["provisioner"] = r.FromTenants, r.Provisioner
 	}
 	return m
 }
@@ -225,10 +236,17 @@ func SyncRemote(ctx context.Context, si *entity.ServiceInstance, req SyncRequest
 		if err == nil {
 			out.Done, out.TaskID = true, 0
 			if plan.taskID > 0 {
-				settleInlinePlaceholder(ctx, si.Id, plan.taskID, renewOutcomeResult(note.out)) // 续费同步的结果记进占位任务
+				settleInlinePlaceholder(ctx, si.Id, plan.taskID, renewOutcomeResult(note.out), nil) // 续费同步的结果记进占位任务
 			}
 			if req.Verb == VerbTerminate {
 				TerminateResolved(ctx, si.Id)
+			}
+			break
+		}
+		if errors.Is(err, errRenewInstanceGone) { // 续到一半机器终止了：不用再续，不重试、不告警
+			out.Done, out.TaskID = true, 0
+			if plan.taskID > 0 {
+				settleInlinePlaceholder(ctx, si.Id, plan.taskID, renewOutcomeResult(note.out), err)
 			}
 			break
 		}
@@ -243,7 +261,7 @@ func SyncRemote(ctx context.Context, si *entity.ServiceInstance, req SyncRequest
 			e  error
 		)
 		if plan.taskID > 0 {
-			id, e = plan.taskID, failInlinePlaceholder(ctx, si, req, plan.taskID, err)
+			id, e = plan.taskID, failInlinePlaceholder(ctx, si, req, plan.taskID, err, renewOutcomeResult(note.out))
 		} else {
 			id, e = recordInlineFailure(ctx, si, req, err)
 		}
@@ -401,6 +419,15 @@ func planSync(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, 
 	}
 	specs := req.Specs
 	plan := syncPlan{inline: wantInline}
+	// 上游正在给这台机器改归属（关机、换网络、再开机）：别当场插进去，排在它后面
+	if plan.inline {
+		var moving bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM provision_tasks o WHERE o.service_instance_id = $1
+			AND (`+transferringSQL+` OR (o.verb = 'transfer' AND o.status = 'running')))`, si.Id).Scan(&moving); err != nil {
+			return syncPlan{}, err
+		}
+		plan.inline = !moving
+	}
 
 	switch req.Verb {
 	case VerbTerminate:
@@ -450,12 +477,16 @@ func planSync(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, 
 			// 执行前会发现有更新的变配而作废自己（executeTask → supersededChangePlan），
 			// 那时只剩新任务去上游，新任务必须带着它的那几项。
 			merged := map[string]any{}
+			onMachine, _ := any(si.Specs).(map[string]any)
 			for _, o := range open {
 				// 旧任务里的密码类键是落库时保护过的（<键>_enc 密文，或已经去掉），不当规格往下传，
 				// 也免得再保护一遍变成 <键>_enc_enc；这一次的规格（实例当前的）自己带着
 				dropSecrets(o.specs, 0)
 				for k, v := range o.specs {
-					merged[k] = v
+					// 旧任务排队期间已经从机器上去掉的规格（换了线路、原线路的带宽档），不能再发给上游
+					if _, has := onMachine[k]; has || len(onMachine) == 0 {
+						merged[k] = v
+					}
 				}
 			}
 			for k, v := range req.Specs {
@@ -536,25 +567,33 @@ func insertInlinePlaceholderTx(ctx context.Context, tx pgx.Tx, si *entity.Servic
 }
 
 // settleInlinePlaceholder 当场同步成功：占位任务记成功（result 另并入 extra，比如续费同步的结果），
-// 顺手把这台机器上排着队的任务踢起来（它们在等占位结束）。
-func settleInlinePlaceholder(ctx context.Context, siID, id int64, extra map[string]any) {
+// 顺手把这台机器上排着队的任务踢起来（它们在等占位结束）。moot 非空 = 做到一半不用做了，记成作废和原因。
+func settleInlinePlaceholder(ctx context.Context, siID, id int64, extra map[string]any, moot error) {
+	status, why := entity.TaskStatusSucceeded, ""
+	if moot != nil {
+		status, why = entity.TaskStatusCancelled, truncateErr(moot.Error())
+	}
 	result := map[string]any{"inline": true}
 	for k, v := range extra {
 		result[k] = v
 	}
 	if _, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE provision_tasks
-		   SET status = 'succeeded', attempts = 1, finished_at = NOW(), locked_by = '',
+		   SET status = $3, last_error = $4, attempts = 1, finished_at = NOW(), locked_by = '',
 		       result = COALESCE(result, '{}'::jsonb) || $2::jsonb, updated_at = NOW()
-		 WHERE id = $1`, id, jsonOrEmpty(result)); err != nil {
+		 WHERE id = $1`, id, jsonOrEmpty(result), status, why); err != nil {
 		hlog.CtxWarnf(ctx, "lifecycle sync: settle placeholder %d: %v", id, err)
 	}
 	kickQueuedFor(ctx, siID)
 }
 
 // failInlinePlaceholder 当场同步失败：占位任务原地改成第 1 次失败，1 分钟后按退避重试（与 recordInlineFailure 同口径）。
-func failInlinePlaceholder(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, id int64, cause error) error {
+// extra 并进 result（续到一半停下的，已经续了几期）。
+func failInlinePlaceholder(ctx context.Context, si *entity.ServiceInstance, req SyncRequest, id int64, cause error, extra map[string]any) error {
 	result := map[string]any{"inline": true, "upstream_tracked": true} // 第 1 次执行就由记标记的版本经手（B1）
+	for k, v := range extra {
+		result[k] = v
+	}
 	if !notSentUpstream(cause) {
 		result["upstream_called"] = true
 	}
@@ -766,7 +805,16 @@ func alertInlineFailure(ctx context.Context, si *entity.ServiceInstance, req Syn
 	case VerbChangePlan:
 		syncAlert(ctx, scenarioOf(req.Verb), key,
 			"实例 %d (order=%d) 本地已变配，上游变配失败，已落任务 #%d 重试: %v", si.Id, req.OrderID, taskID, err)
+	case VerbTransfer:
+		syncAlert(ctx, scenarioOf(req.Verb), key,
+			"实例 %d 已过户给租户 %d，上游改归属没成（任务 #%d 会重试）；改好之前新旧主人都打不开上游面板: %v", si.Id, si.TenantId, taskID, err)
 	case VerbRenew:
+		if req.Trigger == TriggerProvisionTerm {
+			syncAlert(ctx, scenarioOf(req.Verb), key,
+				"实例 %d (order=%d) 新购已开通，但上游只买到第一期，补足上游期数失败（多半是上游余额不够，请给上游充值），已落任务 #%d 重试: %v",
+				si.Id, req.OrderID, taskID, err)
+			return
+		}
 		prev := "未知"
 		if !req.PrevExpires.IsZero() {
 			prev = req.PrevExpires.Format("2006-01-02 15:04")
@@ -779,7 +827,7 @@ func alertInlineFailure(ctx context.Context, si *entity.ServiceInstance, req Syn
 
 // syncRequestOf 从任务还原告警要用的那几项（动作、订单、续费前到期日）。
 func syncRequestOf(t *entity.ProvisionTask) SyncRequest {
-	req := SyncRequest{Verb: t.Verb, OrderID: t.OrderId}
+	req := SyncRequest{Verb: t.Verb, Trigger: requestString(t, "trigger"), OrderID: t.OrderId}
 	if s, _ := anyToMap(t.Request)["prev_expires_at"].(string); s != "" {
 		if ts, err := time.Parse(time.RFC3339, s); err == nil {
 			req.PrevExpires = ts
@@ -801,7 +849,17 @@ func alertFinalFailure(ctx context.Context, si *entity.ServiceInstance, t *entit
 	case VerbTerminate:
 		syncAlert(ctx, scenarioOf(t.Verb), key,
 			"实例 %d 本地已终止，上游释放重试用尽（任务 #%d），上游机器可能还在运行 / 计费，需到上游处理后在开通任务页关闭任务: %v", si.Id, t.Id, err)
+	case VerbTransfer:
+		syncAlert(ctx, scenarioOf(t.Verb), key,
+			"实例 %d 已过户给租户 %d，上游归属还是旧主人的，不再自动重试（任务 #%d）。请到上游核对，处理好后在开通任务页重试，或在上游手工改好归属后关闭任务；在这之前新旧主人都打不开上游面板: %v",
+			si.Id, si.TenantId, t.Id, err)
 	case VerbChangePlan, VerbRenew:
+		if t.Verb == VerbRenew && requestString(t, "trigger") == TriggerProvisionTerm {
+			syncAlert(ctx, scenarioOf(t.Verb), key,
+				"实例 %d (order=%d) 新购补足上游期数重试用尽（任务 #%d），上游会比本地先到期停机，请给上游充值后在开通任务页重试，或到上游续费后关闭任务: %s",
+				si.Id, t.OrderId, t.Id, reason(err))
+			return
+		}
 		// 续费 / 变配在上游都是要花钱的动作：客户已付款、上游没动，重试耗尽必须有人知道
 		syncAlert(ctx, scenarioOf(t.Verb), key,
 			"实例 %d (order=%d) %s 同步任务 %d 重试耗尽，本地已生效而上游未变更，需人工在上游补做；处理后请在开通任务页关闭这条任务: %s",
@@ -824,10 +882,12 @@ type SyncNotice struct {
 
 // SyncNoticeSlot 一次请求里最后一条同步提示。
 // 后台手工续费另记一项 adminSuspendKept：这次续费让实例停在「已暂停」（管理员暂停期间到期，E6），回包带 admin_suspend_kept。
+// 后台恢复另记一项 overdueKept：恢复了但欠费没清、还会再停（exec-10），回包带 overdue_kept。
 type SyncNoticeSlot struct {
 	mu               sync.Mutex
 	n                *SyncNotice
 	adminSuspendKept bool
+	overdueKept      string
 }
 
 // AdminSuspendKept 这次后台续费有没有让实例停在「已暂停」（管理员暂停期间到期，E6）。
@@ -848,6 +908,27 @@ func noteAdminSuspendKept(ctx context.Context) {
 	}
 	s.mu.Lock()
 	s.adminSuspendKept = true
+	s.mu.Unlock()
+}
+
+// OverdueKept 管理员点「恢复」以后欠费没有一起清的原因（repo.OverdueKept*）；没欠费或一起清了是空串（exec-10）。
+func (s *SyncNoticeSlot) OverdueKept() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overdueKept
+}
+
+// noteOverdueKept 后台恢复以后欠费没清时记一笔（ctx 上没挂槽就什么都不做）。
+func noteOverdueKept(ctx context.Context, why string) {
+	s, _ := ctx.Value(syncNoticeKey{}).(*SyncNoticeSlot)
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.overdueKept = why
 	s.mu.Unlock()
 }
 
@@ -884,15 +965,27 @@ func noteSync(ctx context.Context, verb string, out SyncOutcome) {
 
 // ==================== 客户端的「同步中」标记 ====================
 
-// SyncPending 客户端实例详情的「正在同步」标记：只对客户能感觉到的两种（解除暂停、变配）给。
+// SyncPending 客户端实例详情的「正在同步」标记：只对客户能感觉到的三种（解除暂停、变配、过户改归属）给。
 // 暂停、退订客户感觉不到；续费同步失败是平台与上游之间的事，不给客户看。
 type SyncPending struct {
-	Verb      string `json:"verb"` // unsuspend / changeplan
+	Verb      string `json:"verb"` // unsuspend / changeplan / transfer
 	VerbLabel string `json:"verb_label"`
 	Since     string `json:"since"` // 任务建立时间
 }
 
-// SyncPendingOf 实例有没有在办的解除暂停 / 变配任务（排队、执行中、重试中、待人工且没被关闭）。
+// syncPendingSQL 客户能感觉到、还没做完的任务（排队、执行中、重试中、待人工且没被关闭；过户改归属另有轮询中）。$2 = 运行中。
+const syncPendingSQL = `((t.verb IN ('changeplan', 'transfer') OR (t.verb = 'unsuspend' AND si.status = $2))
+		   AND (t.status IN ('queued', 'running') OR (t.verb = 'transfer' AND t.status = 'polling') OR (t.status = 'failed' AND r.closed_at IS NULL)))`
+
+func newSyncPending(verb string, since time.Time) *SyncPending {
+	label := verbLabel(verb)
+	if verb == VerbTransfer {
+		label = "过户" // 给客户看的，不说「改归属」
+	}
+	return &SyncPending{Verb: verb, VerbLabel: label, Since: since.Format(time.RFC3339)}
+}
+
+// SyncPendingOf 实例有没有在办的解除暂停 / 变配 / 过户改归属任务（见 syncPendingSQL）。
 // 解除暂停只在本地是运行中时才算（不是的话那条任务执行前会作废）。
 func SyncPendingOf(ctx context.Context, siID int64) *SyncPending {
 	if globals.DB == nil || globals.DB.Pool == nil || siID <= 0 {
@@ -908,13 +1001,12 @@ func SyncPendingOf(ctx context.Context, siID int64) *SyncPending {
 		  JOIN service_instances si ON si.id = t.service_instance_id
 		  LEFT JOIN provision_task_reviews r ON r.task_id = t.id
 		 WHERE t.service_instance_id = $1
-		   AND (t.verb = 'changeplan' OR (t.verb = 'unsuspend' AND si.status = $2))
-		   AND (t.status IN ('queued', 'running') OR (t.status = 'failed' AND r.closed_at IS NULL))
+		   AND `+syncPendingSQL+`
 		 ORDER BY t.id DESC LIMIT 1`, siID, repo.ServiceInstanceStatusActive).Scan(&verb, &since)
 	if err != nil {
 		return nil
 	}
-	return &SyncPending{Verb: verb, VerbLabel: verbLabel(verb), Since: since.Format(time.RFC3339)}
+	return newSyncPending(verb, since)
 }
 
 // SyncPendingOfMany 同 SyncPendingOf，一页实例一次查完（客户端实例列表的「同步中」标记）。没有的不在结果里。
@@ -929,8 +1021,7 @@ func SyncPendingOfMany(ctx context.Context, siIDs []int64) map[int64]*SyncPendin
 		  JOIN service_instances si ON si.id = t.service_instance_id
 		  LEFT JOIN provision_task_reviews r ON r.task_id = t.id
 		 WHERE t.service_instance_id = ANY($1)
-		   AND (t.verb = 'changeplan' OR (t.verb = 'unsuspend' AND si.status = $2))
-		   AND (t.status IN ('queued', 'running') OR (t.status = 'failed' AND r.closed_at IS NULL))
+		   AND `+syncPendingSQL+`
 		 ORDER BY t.service_instance_id, t.id DESC`, siIDs, repo.ServiceInstanceStatusActive)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "sync pending: %v", err)
@@ -944,7 +1035,7 @@ func SyncPendingOfMany(ctx context.Context, siIDs []int64) map[int64]*SyncPendin
 			since time.Time
 		)
 		if rows.Scan(&id, &verb, &since) == nil {
-			out[id] = &SyncPending{Verb: verb, VerbLabel: verbLabel(verb), Since: since.Format(time.RFC3339)}
+			out[id] = newSyncPending(verb, since)
 		}
 	}
 	return out

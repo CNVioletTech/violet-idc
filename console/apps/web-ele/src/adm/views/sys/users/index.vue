@@ -36,7 +36,7 @@
   import { ref, reactive, computed } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
-  import type { FormInstance, FormRules } from 'element-plus';
+  import { ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
   import type { Columns, DatasourceFunction } from '#/admin/kit';
   import { listUsers, createUser, updateUser, resetUserPassword, ACCOUNT_STATUS, ACCOUNT_STATUS_OPTIONS } from '@/api/smart/admin-system';
   import { fmtTime } from '@/api/smart/finance';
@@ -63,8 +63,22 @@
   ]);
   const ds: DatasourceFunction = async ({ page, limit }) => { try { return await listUsers({ page, limit, ...where }); } catch (e: any) { KitMessage.error(e.message); return { list: [], count: 0 }; } };
   const reload = () => t.value?.reload?.({ page: 1 });
-  const openEdit = (row?: any) => { if (row) Object.assign(f, { id: row.id, username: row.username, password: '', nickname: row.nickname || '', phone: row.phone || '', email: row.email || '', status: row.status }); else Object.assign(f, { id: 0, username: '', password: '', nickname: '', phone: '', email: '', status: 1 }); vis.value = true; };
-  const submit = () => fr.value?.validate?.((v) => { if (!v) return; sv.value = true; const b: any = { username: f.username, nickname: f.nickname || undefined, phone: f.phone || undefined, email: f.email || undefined, status: f.status }; if (!f.id) b.password = f.password; (f.id ? updateUser(f.id, b) : createUser(b)).then(() => { KitMessage.success(tr('已保存')); vis.value = false; reload(); }).catch((e: Error) => KitMessage.error(e.message)).finally(() => (sv.value = false)); });
+  const openEdit = (row?: any) => { oldStatus.value = row?.status ?? 0; if (row) Object.assign(f, { id: row.id, username: row.username, password: '', nickname: row.nickname || '', phone: row.phone || '', email: row.email || '', status: row.status }); else Object.assign(f, { id: 0, username: '', password: '', nickname: '', phone: '', email: '', status: 1 }); vis.value = true; };
+  /**
+   * 改成「已禁用」先问一句：他的密钥、供货接口马上失效，他下游客户的机器不停、但续不了费。
+   * 列表里看不出这个客户有没有密钥、下游，所以一律提示。原来就是禁用的（只改别的资料）不问
+   */
+  const DISABLED = 3;
+  const oldStatus = ref(0);
+  const confirmDisable = () =>
+    !f.id || f.status !== DISABLED || oldStatus.value === DISABLED
+      ? Promise.resolve(true)
+      : ElMessageBox.confirm(
+          tr('禁用后，这个客户的密钥和供货接口马上失效。如果他还有下游客户，下游的机器不会停，但续不了费。确定要禁用吗？'),
+          tr('禁用用户 {v1}', { v1: f.username }),
+          { type: 'warning', confirmButtonText: tr('确认禁用'), cancelButtonText: tr('取消') }
+        ).then(() => true, () => false);
+  const submit = () => fr.value?.validate?.(async (v) => { if (!v || !(await confirmDisable())) return; sv.value = true; const b: any = { username: f.username, nickname: f.nickname || undefined, phone: f.phone || undefined, email: f.email || undefined, status: f.status }; if (!f.id) b.password = f.password; (f.id ? updateUser(f.id, b) : createUser(b)).then(() => { KitMessage.success(tr('已保存')); vis.value = false; reload(); }).catch((e: Error) => KitMessage.error(e.message)).finally(() => (sv.value = false)); });
   const rvis = ref(false); const rsv = ref(false); const newPwd = ref(''); const rRow = ref<any>(null);
   const openReset = (row: any) => { rRow.value = row; newPwd.value = ''; rvis.value = true; };
   const submitReset = () => { if (newPwd.value.length < 8 || !PWD_RE.test(newPwd.value)) { KitMessage.error(tr('密码至少 8 位，且需同时包含字母和数字')); return; } rsv.value = true; resetUserPassword(rRow.value.id, newPwd.value).then(() => { KitMessage.success(tr('已重置')); rvis.value = false; }).catch((e: Error) => KitMessage.error(e.message)).finally(() => (rsv.value = false)); };

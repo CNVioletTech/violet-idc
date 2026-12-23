@@ -221,7 +221,7 @@ func CalculatePrice(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 
-	resp, code := pricing_service.Get().CalculatePrice(ctx, c, &req)
+	resp, code := pricing_service.Get().PurchaseQuote(ctx, c, &req)
 	utils.Ok(ctx, c, code, pricing_service.WithRuleHints(ctx, &req, resp, code))
 }
 

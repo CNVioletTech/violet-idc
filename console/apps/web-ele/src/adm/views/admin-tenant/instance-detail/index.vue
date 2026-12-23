@@ -1148,6 +1148,15 @@
             :closable="false"
             :title="$t('只转移实例归属，历史订单与账单仍留在原租户名下')"
           />
+          <!-- 机器开在客户自己的上游用户名下的渠道：过户要到上游改归属 -->
+          <el-alert
+            v-if="transferMayRestart(host?.provisioner)"
+            class="inst-transfer-restart"
+            type="warning"
+            show-icon
+            :closable="false"
+            :title="$t('这台机器可能会重启一次，内网 IP 可能会变。')"
+          />
           <template #footer>
             <el-button @click="transferVisible = false">{{
               $t('取消')
@@ -1260,7 +1269,9 @@
   import { useRoute, useRouter } from 'vue-router';
   import { ElMessageBox } from 'element-plus';
   import { KitMessage } from '#/admin/kit';
+  import { suspendedByDownstream } from '#/admin/suspend-form';
   import { showSyncResult } from '#/admin/sync-notice';
+  import { showUnsuspendResult } from '#/admin/unsuspend-result';
   import {
     RENEW_KEEPS_SUSPEND_TIP,
     renewKeepsAdminSuspend,
@@ -1297,6 +1308,7 @@
     adminUpdateInstanceBilling,
     adminChangeInstanceSpecs,
     adminTransferInstance,
+    transferMayRestart,
     adminInstanceRelated,
     PROVISION_STATUS,
     POWER_STATUS,
@@ -1969,9 +1981,10 @@
     if (!transferForm.tenant_id) return;
     acting.value = true;
     try {
-      await adminTransferInstance(instanceId, transferForm.tenant_id);
+      const r = await adminTransferInstance(instanceId, transferForm.tenant_id);
       transferVisible.value = false;
-      KitMessage.success(t('已转移'));
+      // 要到上游改归属的（回包带 notice）：写明机器会重启一次、内网 IP 可能会变
+      showSyncResult(r?.notice, t('已转移'));
       load();
     } catch (e: any) {
       KitMessage.error(e?.message || t('转移失败'));
@@ -2028,8 +2041,12 @@
   const canSuspend = hasPermission('admin:service-instances::suspend:post');
   const canUnsuspend = hasPermission('admin:service-instances::unsuspend:post');
   const canTerminate = hasPermission('admin:service-instances::terminate:post');
-  /** 运行中的实例才有「暂停」，已暂停的才有「解除暂停」 */
-  const showSuspend = computed(() => canSuspend && inst.value?.status === 1);
+  /** 运行中的实例才有「暂停」，已暂停的才有「解除暂停」；代理商自己停着的两个都有（再暂停 = 改成平台暂停） */
+  const showSuspend = computed(
+    () =>
+      canSuspend &&
+      (inst.value?.status === 1 || suspendedByDownstream(inst.value))
+  );
   const showUnsuspend = computed(
     () => canUnsuspend && inst.value?.status === 2
   );
@@ -2055,8 +2072,8 @@
   // 上游没当场同步上时（回包带 notice）给提示和任务链接，不当成报错
   const doUnsuspend = () =>
     adminUnsuspendInstance(instanceId)
-      .then((notice) => {
-        showSyncResult(notice, t('已恢复'));
+      .then((r) => {
+        showUnsuspendResult(r);
         reloadAll();
       })
       .catch((e: Error) => KitMessage.error(e.message));
@@ -2100,6 +2117,9 @@
 </script>
 
 <style lang="scss" scoped>
+  .inst-transfer-restart {
+    margin-top: 8px;
+  }
   .inst-place-alert {
     margin-bottom: 12px;
   }

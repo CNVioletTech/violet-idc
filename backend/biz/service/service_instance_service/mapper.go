@@ -178,7 +178,8 @@ func instanceToProto(e *entity.ServiceInstance) *service_instance.ServiceInstanc
 //   - reinstall_mark_failed、reinstall_mark_failed_at、reinstall_mark_failed_what、reinstall_mark_failed_reason：
 //     重装收尾写库失败的内部标记（reconcile_reinstall.go）；
 //   - overdue_causes：欠费起因（计费内部记账用，2.6.3.1 R2c，见 repo/overdue_cause.go）；
-//   - legacy_suspend、overdue_retain_from：老暂停到期标记、欠费终止保留期起算时刻（计费内部用，R3-3、R3-4）。
+//   - legacy_suspend、overdue_retain_from：老暂停到期标记、欠费终止保留期起算时刻（计费内部用，R3-3、R3-4）；
+//   - upstream_first_noticed：上游先到期已经提醒过管理员的记号（见 upstream_notice.go）。
 //
 // access 另外只留白名单（filterCustomerAccess，2.6.3.1 B3）：规范键和它们的别名。以前原样给，转售渠道开通回来的
 // upstream_order_id、upstream_name、upstream_invoice_id，PVE 的 node / vmid 之类的渠道内部键跟着出去了
@@ -191,7 +192,7 @@ var customerHiddenInstanceExtraKeys = []string{
 	"upstream_token", "raw", "suspend_reason", "suspend_type", "module", "endpoint_id", "last_renew",
 	"terminate_error", "reinstall_failed_reason",
 	"reinstall_mark_failed", "reinstall_mark_failed_at", "reinstall_mark_failed_what", "reinstall_mark_failed_reason",
-	"overdue_causes", "legacy_suspend", "overdue_retain_from",
+	"overdue_causes", "legacy_suspend", "overdue_retain_from", upstreamFirstNoticedKey,
 }
 
 // hideAdminFields 客户端实例出口（GetServiceInstance / ListServiceInstance；开放接口 /api/open/v1/instances 复用同一组 handler）

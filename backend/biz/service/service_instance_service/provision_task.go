@@ -145,10 +145,11 @@ func kickTask(id int64) {
 
 // noOtherRunningSQL 认领条件：同一台机器上没有别的任务正在执行（生命周期同步规则 4，见 lifecycle_sync.go）。
 // 防止两条上游动作同时落在一台机器上（例如旧的暂停还在跑，新的解除暂停就开始了）。
+// 上游正在改归属（过户，任务在轮询中）也算正在执行：上游在关机、换网络、再开机，别的动作排在后面。
 // 进程中途死掉留下的 running 会被 RunProvisionTasks 在执行上限过后放回队列，不会一直挡着。
 const noOtherRunningSQL = `NOT EXISTS (SELECT 1 FROM provision_tasks o
 	                WHERE o.service_instance_id = provision_tasks.service_instance_id
-	                  AND o.status = 'running' AND o.id <> provision_tasks.id)`
+	                  AND (o.status = 'running' OR ` + transferringSQL + `) AND o.id <> provision_tasks.id)`
 
 // taskClaimLockSQL 所有认领（立即执行的 kickTask、每分钟的执行器、各副本）排队用的事务级咨询锁（upgrade-01）。
 // 规则 4 靠认领语句里的 noOtherRunningSQL，但两条认领语句同时执行时，NOT EXISTS 看到的都是对方提交之前的数据，
@@ -268,6 +269,8 @@ func RunProvisionTasks(ctx context.Context) int {
 	}
 	// 顺带回收：running 超过执行上限仍未结束的（进程中途死了、写回失败），放回队列
 	reclaimStaleRunning(ctx)
+	// 一批是一条一条执行的：碰上上游账号正忙的不久等，放回队列另起一次，别让后面的任务跟着等
+	ctx = plugin.WithUpstreamQueue(ctx, plugin.UpstreamQueue{MaxWait: taskBatchQueueWait})
 	for i := range tasks {
 		executeTask(ctx, &tasks[i])
 	}
@@ -287,8 +290,8 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		finishTask(ctx, t, entity.TaskStatusCancelled, nil, "instance not found")
 		return
 	}
-	// 实例已退订：开通/变配都没意义
-	if si.Status == repo.ServiceInstanceStatusTerminated && t.Verb != entity.TaskVerbTerminate {
+	// 实例已退订：开通/变配都没意义。上游正在改归属的要看到它做完：退订排在后面，这时作废的话退订会插到上游关机、再开机的中间
+	if si.Status == repo.ServiceInstanceStatusTerminated && t.Verb != entity.TaskVerbTerminate && !ownerChangeInFlight(t) {
 		finishTask(ctx, t, entity.TaskStatusCancelled, nil, "instance terminated")
 		return
 	}
@@ -319,6 +322,9 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 			return
 		}
 	}
+	if t.Verb == entity.TaskVerbProvision {
+		ctx = withTaskQueue(ctx, t, safe)
+	}
 	switch {
 	case err != nil:
 		// 上面已经决定不执行（R2e）
@@ -347,11 +353,15 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		rctx, note := withRenewNote(ctx)
 		err = DispatchProvisioner(rctx, si, VerbRenew, requestString(t, "billing_cycle"),
 			map[string]any{"periods": periods, "prev_expires_at": requestString(t, "prev_expires_at")})
-		if err == nil {
-			result = renewOutcomeResult(note.out) // 上游原到期日、续了几期（0 = 不用续）记进任务
-		}
+		result = renewOutcomeResult(note.out) // 上游原到期日、续了几期（0 = 不用续）记进任务；上游报错的没有
+	case t.Verb == entity.TaskVerbTransfer:
+		result, poll, err = runOwnerChangeTask(ctx, si, t)
 	default:
 		err = fmt.Errorf("unknown verb %q", t.Verb)
+	}
+	// 上游账号正忙、没排到：放回队列，不算失败
+	if errors.Is(err, plugin.ErrUpstreamBusy) && requeueBusy(ctx, t, si.Id) {
+		return
 	}
 	// 记下「真发到过上游」（只写 true，不会被后面的失败盖掉）：暂停 / 解除暂停的抵消规则、渠道恢复后的自动重排要用。
 	// 开通也记（E2）：通用上游的开通是「下单 + 付款」，上游报错或超时时其实可能已经开出来了，不能再被自动重排下第二单。
@@ -359,7 +369,16 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	// 这条任务从第 1 次执行起就由记 upstream_called 的版本经手（B1）：自动重排据此区分「确实没发到过上游」和
 	// 「升级前失败过、发没发过不知道」。只在第 1 次失败时记——升级前失败过的老任务之后再失败也不会补上。
 	if err != nil && t.Attempts == 0 {
-		result = map[string]any{"upstream_tracked": true}
+		if result == nil {
+			result = map[string]any{}
+		}
+		result["upstream_tracked"] = true
+	}
+	if err != nil && !errors.Is(err, plugin.ErrUpstreamBusy) && anyToMap(t.Result)["upstream_busy_since"] != nil {
+		if result == nil {
+			result = map[string]any{}
+		}
+		result["upstream_busy_since"] = nil // 这次排到了：下回再排队重新计时
 	}
 	if (lifecycleVerb(t.Verb) || t.Verb == entity.TaskVerbProvision) && err != nil && !notSentUpstream(err) {
 		if result == nil {
@@ -382,6 +401,9 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	// 之后的自动重试和手动重试都只查进度（runProvisionTask 开头），不会再下一次开通单。
 	if err == nil && poll && time.Since(pollingStartedAt(t, result)) > taskPollTimeout {
 		err = errPollTimeout
+		if t.Verb == entity.TaskVerbTransfer {
+			err = errOwnerChangeTimeout
+		}
 	}
 
 	switch {
@@ -395,6 +417,10 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 		} else if tag.RowsAffected() != 1 {
 			hlog.CtxWarnf(wctx, "task %d: mark polling: 认领已失效，结果没写回", t.Id)
 		}
+	case errors.Is(err, errRenewInstanceGone):
+		finishTask(wctx, t, entity.TaskStatusCancelled, result, err.Error())
+	case err == nil && t.Verb == entity.TaskVerbProvision:
+		finishProvisioned(wctx, t, si.Id, result)
 	case err == nil:
 		finishTask(wctx, t, entity.TaskStatusSucceeded, result, "")
 		if t.Verb == entity.TaskVerbTerminate {
@@ -446,7 +472,7 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 			if t.Verb == entity.TaskVerbTerminate {
 				markTerminateFailed(wctx, si.Id, err)
 			}
-			// 五个生命周期动作重试用尽都要有人知道（以前只有续费同步、变配会报）
+			// 生命周期动作重试用尽都要有人知道（以前只有续费同步、变配会报）
 			if final && lifecycleVerb(t.Verb) {
 				alertFinalFailure(wctx, si, t, err)
 			} else if attempts == 1 && lifecycleVerb(t.Verb) {
@@ -547,10 +573,10 @@ func nonIdempotentAttempt(t *entity.ProvisionTask) bool {
 }
 
 // resetPollingWindowSQL 手动重试时用的 result 表达式：还在轮询阶段的任务重新给一个 30 分钟的轮询窗口
-// （改 polling_since，不动 phase / external_id——重试照样只查进度，不重新开通）；其他任务原样。
+// （改 polling_since，不动 phase / external_id——重试照样只查进度，不重新开通）；其他任务只把排队的计时清掉（见 requeueBusy）。
 const resetPollingWindowSQL = `CASE WHEN result->>'phase' = 'polling'
 		            THEN result || jsonb_build_object('polling_since', NOW())
-		            ELSE result END`
+		            ELSE result - 'upstream_busy_since' END`
 
 // supersededChangePlan 同一台机器上 id 更大、没作废的变配任务（有就返回它的 id）。
 func supersededChangePlan(ctx context.Context, t *entity.ProvisionTask) int64 {

@@ -1807,6 +1807,8 @@ export const enBiz: Record<string, string> = {
   取消更改: 'Discard changes',
   '取消后该订单不可恢复，确认取消？':
     'This order cannot be restored once cancelled. Continue?',
+  '客户已提交付款凭证，请先核对钱到没到。取消后订单不可恢复，支付单会一起关闭，确认取消？':
+    'The customer has submitted proof of payment. Please check if the funds have arrived first. Once cancelled, the order cannot be restored and the related payment will be closed. Confirm cancellation?',
   取消失败: 'Cancel failed',
   取消置顶: 'Unpin',
   取整: 'Rounding',
@@ -1832,8 +1834,8 @@ export const enBiz: Record<string, string> = {
   全部已读: 'Mark all read',
   全部账单: 'All invoices',
   全场: 'All products',
-  '全额退款将把订单置为已退款，并终止该订单已开通的实例（不可恢复）':
-    'A full refund marks the order as refunded and terminates the instances provisioned by it (this cannot be undone)',
+  '整张订单都退完后，订单会变成已退款；是新购单的话，它开通的机器会终止（不可恢复）。续费单、升降配单只退钱。':
+    'Once the entire order is refunded, it will be marked as refunded. For a purchase order, the instance it created will be terminated (this cannot be undone). For renewal, upgrade, and downgrade orders, only the money is refunded.',
   权限标识: 'Permission code',
   券码: 'Coupon code',
   券码前缀: 'Code prefix',
@@ -1864,7 +1866,6 @@ export const enBiz: Record<string, string> = {
   确认调整: 'Apply the change?',
   确认订单: 'Confirm order',
   '确认冻结该账户？': 'Freeze this account?',
-  '确认冻结该租户？': 'Freeze this tenant?',
   确认放款: 'Confirm payout',
   确认改价: 'Confirm adjustment',
   确认更换: 'Confirm change',

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Printf/backend_template/biz/service/notify_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -160,10 +161,11 @@ func Notifications(ctx context.Context, c *app.RequestContext) {
 	}
 	q.eq("l.event", c.Query("event"))
 	q.eqInt("l.tenant_id", c.Query("tenant_id"))
-	q.like(c.Query("keyword"), "l.subject", "l.recipient", "l.error", "t.name", "l.content")
+	subject, content, errText := notify_service.LogColumn("l", "subject"), notify_service.LogColumn("l", "content"), notify_service.LogColumn("l", "error")
+	q.like(c.Query("keyword"), subject, "l.recipient", errText, "t.name", content)
 	paged(ctx, c, q, "notification_logs l LEFT JOIN tenants t ON t.id = l.tenant_id",
-		`l.id, l.tenant_id, COALESCE(t.name,''), l.event, l.channel, l.recipient, l.subject,
-		 LEFT(l.content, 4000), l.status, l.error, to_char(l.created_at, '`+timeFmt+`')`,
+		`l.id, l.tenant_id, COALESCE(t.name,''), l.event, l.channel, l.recipient, `+subject+`,
+		 LEFT(`+content+`, 4000), l.status, `+errText+`, to_char(l.created_at, '`+timeFmt+`')`,
 		"l.id DESC",
 		func(rows pgx.Rows) (any, error) {
 			var r notifyLogRow

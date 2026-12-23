@@ -95,6 +95,7 @@ func (s *ServiceInstanceService) AdminRenewServiceInstance(ctx context.Context, 
 	}
 	// 转售上游那一份也按同样的周期和期数续上：不管是线下收了钱还是送时长，上游不续，到期照样停机。
 	// 会花上游余额；不需要续费同步的渠道直接算做完。失败落任务重试，响应带 notice。
+	// 客户约了降配又提前续过费、上游还欠着那几期的，一起等降配生效以后再续满（held_renew.go）。
 	SyncRemoteByID(ctx, req.Id, SyncRequest{Verb: VerbRenew, Trigger: TriggerAdmin, BillingCycle: cycle,
 		Periods: int(periods), PrevExpires: out.PrevExpires, Actor: adminTaskActor(c)})
 

@@ -54,6 +54,8 @@ func RegisterJobs(scheduler *cron.Scheduler, cfg *config.Config) []string {
 		{"metrics_collect", "0 10 * * * *", runMetricsCollect},
 		// 远端主机信息刷新：上游改了 IP/电源/配置，本地不主动拉就一直是开通那天的快照
 		{"host_sync", "0 */10 * * * *", runHostSync},
+		// 上游先到期（#124 exec-17）：上游机器 7 天内到期、本地还没到的，每天合成一条告警；只告警，不自动补续
+		{"upstream_expiry_check", "0 30 9 * * *", runUpstreamExpiryCheck},
 		{"insight_analyze", "0 40 4 * * *", runInsightAnalyze},
 		{"metrics_rollup", "0 50 4 * * *", runMetricsRollup},
 		{"health_score", "0 20 5 * * *", runHealthScore},

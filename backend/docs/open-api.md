@@ -114,6 +114,9 @@ print(call("GET", "/api/open/v1/products", "page=1&limit=20"))
 
 只有「运行中 / 已过期」的实例能续费；已退订的返回业务错误码。
 
+开单以后实例的规格、价格或约好的降配变了，支付返回 `60713`，取消后重新下单；
+同一实例的升配订单刚付完还在处理时返回 `60714`，过一两分钟再付。
+
 ### 3.2 `POST /instances/:id/upgrade` 升配
 
 请求体：
@@ -141,13 +144,21 @@ print(call("GET", "/api/open/v1/products", "page=1&limit=20"))
 - 未提交的规格键沿用实例现状：`specs` 是**增量**，平台按「现有规格 ∪ 提交规格」
   计价并落库。所以只想加内存就只传内存，不必把整份规格抄一遍。
 
-差价按本周期剩余时间比例计算（到期日不变，下周期起按新价续费）：
+差价 = （新周期价 − 旧周期价）× 到到期日还剩的周期数，不满一个周期的按比例；多期续费打过折的，
+那几期的差价按同样的折扣算（到期日不变，之后按新价续费）。新加的规格有一次性开通费的，开通费只收一次；
+一次性、免费的实例只补一个周期的差价：
 
 - 差价 > 0 → 返回 `{order_id, order_no, payable_amount}`，支付后生效；
 - 差价 = 0 → 立即生效，`order_id` 为 `0`。
 
 升配必须是「升」：按合并后规格算出的新单周期价低于当前价时会被拒绝
 （降配走的是另一条链路，下周期生效、不退差）。
+
+已过到期日的返回 `60529`，先续费再升配。到期日还剩 10 年以上、又要补差价的返回 `60530`，不能自助升配，由平台客服处理。
+
+换了线路之类的选项以后不再生效的规格会从实例上去掉；因此新出现的收费规格没有传的，按商品设的默认值计价和开通。
+
+升配订单付款前同样会核对实例变没变（`60713` / `60714`，见 3.1），到期日变了也算。
 
 ### 3.3 `DELETE /instances/:id` 退订
 
@@ -340,8 +351,10 @@ def verify(secret: bytes, ts: str, body: str, sign: str) -> bool:
 | HTTP | message | 原因 |
 |---|---|---|
 | 401 | `invalid api key or reseller not approved` | 密钥不存在 / 已停用；或代理商供货密钥所属租户已不是审核通过的代理商 |
+| 401 | `account disabled` | 密钥所属租户的所有者账号被平台禁用 / 锁定，或已注销 |
 | 401 | `signature mismatch` / `timestamp expired` / `duplicate nonce` | 同第 2 节 |
 | 401 | `key creator is no longer a member of this account` | 创建这把密钥的子账号已被移出团队 |
+| 401 | `account of the key creator is disabled` | 创建这把密钥的子账号被平台禁用 / 锁定，或已注销 |
 | 403 | `source ip not allowed` | 来源 IP 不在白名单里 |
 | 403 | `scope denied: requires trade` / `requires manage` | 密钥没有该接口要的范围（或创建人当前角色不够） |
 | 429 | `rate limit exceeded` | 同第 6 节 |

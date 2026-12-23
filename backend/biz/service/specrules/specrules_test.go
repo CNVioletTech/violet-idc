@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/code"
 )
 
 // 需要真实 PostgreSQL（.env 的 APP_DATABASE_URL），连不上时跳过。
-func TestInactiveCodes(t *testing.T) {
+func TestPreparePurchase_DropsInactive(t *testing.T) {
 	if err := globals.Init(); err != nil {
 		t.Skipf("skip: init globals failed: %v", err)
 	}
@@ -53,17 +54,15 @@ func TestInactiveCodes(t *testing.T) {
 
 	// 选了 2 号线路：bw（条件 line_id=1）不生效，bw_l2 生效；没条件的 line_id 永远生效
 	specs := map[string]any{"line_id": 2, "bw": "5", "bw_l2": "50"}
-	got := InactiveCodes(ctx, productID, specs)
-	if !got["bw"] || got["bw_l2"] || got["line_id"] {
-		t.Fatalf("inactive = %v", got)
+	if rc := PreparePurchase(ctx, productID, 0, specs); rc != code.Success {
+		t.Fatalf("code=%d", rc)
 	}
-	dropped := Prune(ctx, productID, specs)
-	if len(dropped) != 1 || dropped[0] != "bw" || len(specs) != 2 {
-		t.Fatalf("dropped=%v specs=%v", dropped, specs)
+	if _, has := specs["bw"]; has || len(specs) != 2 {
+		t.Fatalf("specs = %v", specs)
 	}
 	// 没提交的条件规格不管；条件键根本没选时按不满足处理
-	got = InactiveCodes(ctx, productID, map[string]any{"bw": "5"})
-	if !got["bw"] {
-		t.Fatalf("line_id 没选时 bw 应视为不满足：%v", got)
+	specs = map[string]any{"bw": "5"}
+	if rc := PreparePurchase(ctx, productID, 0, specs); rc != code.Success || len(specs) != 0 {
+		t.Fatalf("line_id 没选时 bw 应视为不满足：code=%d specs=%v", rc, specs)
 	}
 }

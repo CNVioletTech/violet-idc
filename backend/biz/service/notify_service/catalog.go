@@ -60,6 +60,14 @@ const (
 	// 钉钉 / 企微 / Webhook，通知记录里留底。由 NotifyOps 发，见 order_service.AfterGatewayMoney / noticeUnprobeable、
 	// payment_service.reportUnsettledPaid。
 	EventPayDuplicate = "pay.duplicate"
+	// 下面三个是上游的事要站长处理（#124 exec-17、exec-19），运营侧事件，由 NotifyOps 发，
+	// 同一台机器处理好之前只提醒一次，见 service_instance_service/upstream_notice.go。
+	// EventUpstreamExpiresFirst 上游机器 7 天内到期或已经到期、本地还没到期。
+	EventUpstreamExpiresFirst = "upstream.expires_first"
+	// EventUpstreamTermFailed 新购一次买了几期，上游没能续够，自动重试用尽。
+	EventUpstreamTermFailed = "upstream.term_failed"
+	// EventUpstreamTransferFailed 实例过户以后，上游的归属没改成，不再自动重试。
+	EventUpstreamTransferFailed = "upstream.transfer_failed"
 )
 
 // 自动补齐的变量
@@ -141,6 +149,12 @@ var events = []EventDef{
 		{Name: "order_no", Label: "订单号"}, {Name: "payment_no", Label: "这笔收款的支付单号"},
 		{Name: "other_payment_no", Label: "已付清订单的支付单号（没有则为空）"}, {Name: "amount", Label: "收款金额"},
 		{Name: "pay_method", Label: "支付渠道"}, {Name: "detail", Label: "情况说明和处理建议"}}},
+	{Key: EventUpstreamExpiresFirst, Label: "上游先到期", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "count", Label: "机器台数"}, {Name: "detail", Label: "机器清单"}}},
+	{Key: EventUpstreamTermFailed, Label: "上游期数没补够", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "count", Label: "机器台数"}, {Name: "detail", Label: "机器清单"}}},
+	{Key: EventUpstreamTransferFailed, Label: "过户后上游归属没改成", Category: "admin", Ops: true, Vars: []VarDef{
+		{Name: "count", Label: "机器台数"}, {Name: "detail", Label: "机器清单"}}},
 }
 
 // Catalog 返回事件目录（含自动变量）。

@@ -3,9 +3,10 @@ package pricing_service
 import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/service/specrules"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/currency"
+	"Printf/backend_template/pkg/specrule"
 	"context"
-	"fmt"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/pricing"
@@ -43,6 +44,19 @@ const (
 // 下单落的却是 postpaid 小时方案 0.50 元/时。非法周期在这里也一并拒绝
 // （返回 InvalidBillingCycle），不再静默按不打折放行。
 func (s *PricingService) CalculatePrice(ctx context.Context, c *app.RequestContext, req *pricing.CalculatePriceReq) (*pricing.CalculatePriceResp, int) {
+	return s.calculatePrice(ctx, c, req, false)
+}
+
+// PurchaseQuote 选购试算：与下单同一套规格整理——要收费、必填的规格没带时按默认值补上再计价，
+// 免得试算便宜、下单变贵。补不了的（必填又没默认值）试算不拦，下单时拒。
+//
+// 给选购页、官网询价、兼容接口的试算用。已有实例的升降配、续费用 CalculatePrice：
+// 那里的规格是实例实际在用的，缺哪项都不能替它补。
+func (s *PricingService) PurchaseQuote(ctx context.Context, c *app.RequestContext, req *pricing.CalculatePriceReq) (*pricing.CalculatePriceResp, int) {
+	return s.calculatePrice(ctx, c, req, true)
+}
+
+func (s *PricingService) calculatePrice(ctx context.Context, c *app.RequestContext, req *pricing.CalculatePriceReq, purchase bool) (*pricing.CalculatePriceResp, int) {
 	resp := &pricing.CalculatePriceResp{
 		OriginalPrice:  "0.00",
 		DiscountAmount: "0.00",
@@ -80,6 +94,17 @@ func (s *PricingService) CalculatePrice(ctx context.Context, c *app.RequestConte
 		}
 		req.Specs = st
 	}
+	if purchase {
+		filled := map[string]any{}
+		if req.GetSpecs() != nil {
+			filled = req.GetSpecs().AsMap()
+		}
+		// 只借它补默认值：缺了补不了的，试算照样往下算
+		specrules.FillForQuote(ctx, req.GetProductId(), resolved.Plan.Id, filled)
+		if st, err := structpb.NewStruct(filled); err == nil {
+			req.Specs = st
+		}
+	}
 	return s.CalculateWithPlan(ctx, c, req, resolved)
 }
 
@@ -92,6 +117,23 @@ func (s *PricingService) CalculatePrice(ctx context.Context, c *app.RequestConte
 // 用户没选周期（0）时方案自己的周期才是真实计费周期。
 func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestContext,
 	req *pricing.CalculatePriceReq, resolved *PlanResolution) (*pricing.CalculatePriceResp, int) {
+	resp, _, rc := s.calculate(ctx, c, req, resolved, calcOpts{})
+	return resp, rc
+}
+
+// calcOpts 给已有机器算变配价（QuoteChange）用的选项；选购试算、新购都是零值。
+type calcOpts struct {
+	// change 规格是 specrules.ArrangeChange 整理过的：显示条件不再判断一遍；机器上没动过、又认不出来的旧取值
+	// （迁移来的「2核」、早就下架的档位）不拒，按最小数量算，并在 calculate 的第二个返回值里列出来。
+	change *specrules.Change
+	// noSetup 这些规格的一次性开通费不算
+	noSetup map[string]bool
+	// readOld 上面说的旧取值，开头是个数、这个数又是这一项选得到的，按这个数算（「2核」算 2），也不列进第二个返回值；其余的照样按最小数量
+	readOld bool
+}
+
+func (s *PricingService) calculate(ctx context.Context, c *app.RequestContext,
+	req *pricing.CalculatePriceReq, resolved *PlanResolution, opts calcOpts) (*pricing.CalculatePriceResp, []string, int) {
 	resp := &pricing.CalculatePriceResp{
 		OriginalPrice:  "0.00",
 		DiscountAmount: "0.00",
@@ -100,12 +142,12 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 		Details:        []*pricing.PriceDetailItem{},
 	}
 	if req == nil || req.GetProductId() <= 0 || resolved == nil || resolved.Plan == nil {
-		return resp, code.PricingCalcFailed
+		return resp, nil, code.PricingCalcFailed
 	}
 
 	if !isKnownCycle(resolved.CycleCode) {
 		hlog.CtxWarnf(ctx, "CalculatePrice: 非法计费周期 %d product_id=%v", resolved.CycleCode, req.GetProductId())
-		return resp, code.InvalidBillingCycle
+		return resp, nil, code.InvalidBillingCycle
 	}
 
 	plan := resolved.Plan
@@ -124,7 +166,7 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 		resp.OriginalPrice = formatAmt(original)
 		resp.DiscountAmount = formatAmt(original.Sub(final))
 		resp.FinalPrice = formatAmt(final)
-		return resp, code.PricingSuccess
+		return resp, nil, code.PricingSuccess
 	}
 
 	// 索引计价项
@@ -136,39 +178,9 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 	}
 	tiersByItem := s.pricingRepo.ListTiersByItems(ctx, itemIDs)
 
-	// 收集请求规格 (spec_code → quantity 字符串)。
-	//
-	// 本接口是 JWTAuthOptional（匿名可达），specs 是完全由调用方控制的自由
-	// map：键数不设限、值原样 Sprintf 成字符串再进 money.Parse。所以这里两道闸：
-	//   - 条目数上限：别让一个请求带上万条规格把计价循环撑成 CPU 消耗器；
-	//   - 单值长度上限：超长字面量直接丢弃（money.Parse 自己也会挡，
-	//     但没必要把 KB 级字符串一路带到 resp.Details 里回显）。
-	// 量级本身（1e999999999 之类）由 money.Parse 的量级闸负责。
-	specs := make(map[string]string)
-	if req.GetSpecs() != nil {
-		for k, v := range req.GetSpecs().AsMap() {
-			if len(specs) >= maxSpecEntries {
-				hlog.CtxWarnf(ctx, "pricing: specs 条目数超过 %d，超出部分已忽略 product=%d",
-					maxSpecEntries, req.GetProductId())
-				break
-			}
-			qs := fmt.Sprintf("%v", v)
-			if len(k) > maxSpecValueLen || len(qs) > maxSpecValueLen {
-				hlog.CtxWarnf(ctx, "pricing: specs 字段过长已忽略 product=%d", req.GetProductId())
-				continue
-			}
-			specs[k] = qs
-		}
-	}
-	// 显示条件不满足的规格不参与计价（与下单时 ValidatePurchaseSpecs 同一裁决）
-	if len(specs) > 0 {
-		sel := make(map[string]any, len(specs))
-		for k, v := range specs {
-			sel[k] = v
-		}
-		for code := range specrules.InactiveCodes(ctx, req.GetProductId(), sel) {
-			delete(specs, code)
-		}
+	specs, unread, rc := collectSpecs(ctx, req, itemByCode, opts)
+	if rc != code.PricingSuccess {
+		return resp, nil, rc
 	}
 
 	// 累加价格
@@ -181,6 +193,8 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 		if !ok {
 			continue
 		}
+		// 认不出的数量在 collectSpecs 里已经拒掉；到这里解析不了的只有「选项值本来就不是数字」（按数量收费却配了
+		// "pro" 这类选项）和变配时机器上没动过的旧取值，和 0 一样按最小数量算
 		qty := money.Parse(qtyStr)
 		if !qty.IsPositive() {
 			qty = decimal.NewFromInt(int64(it.MinQuantity))
@@ -200,7 +214,9 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 		}
 
 		// setup_fee 一次性累加到单独的 setupFee，不进周期性小计（见下方外乘周期数处）
-		setupFee = setupFee.Add(money.Parse(it.SetupFee))
+		if !opts.noSetup[code] {
+			setupFee = setupFee.Add(money.Parse(it.SetupFee))
+		}
 
 		original = original.Add(subtotal)
 		resp.Details = append(resp.Details, &pricing.PriceDetailItem{
@@ -266,7 +282,98 @@ func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestCo
 	resp.OriginalPrice = formatAmt(original)
 	resp.DiscountAmount = formatAmt(original.Sub(final))
 	resp.FinalPrice = formatAmt(final)
-	return resp, code.PricingSuccess
+	return resp, unread, code.PricingSuccess
+}
+
+// collectSpecs 收集参与计价的规格（spec_code → 取值），取值统一成规范写法，与落快照、开通用的是同一套
+// （specrules.Canonicalize）。
+//
+// 试算接口是 JWTAuthOptional（匿名可达），specs 是完全由调用方控制的自由 map，所以有两道闸：
+//   - 条目数上限：别让一个请求带上万条规格把计价循环撑成 CPU 消耗器；
+//   - 单值长度上限：超长字面量没必要一路带到 resp.Details 里回显。
+//
+// 这两道闸只能丢**不收费**的键。按数量收费的规格取值认不出来（不是数字、为负、大得离谱）必须拒，
+// 不能当成没选或按最小数量算——那等于少收钱。例外是变配时机器上没动过的旧取值（见 calcOpts.change），在 unread 里列出来。
+func collectSpecs(ctx context.Context, req *pricing.CalculatePriceReq, itemByCode map[string]*entity.PricingItem, opts calcOpts) (out map[string]string, unread []string, rc int) {
+	out = make(map[string]string)
+	if req.GetSpecs() == nil {
+		return out, nil, code.PricingSuccess
+	}
+	ch := specrules.Charge{Paid: map[string]bool{}, Counted: map[string]bool{}}
+	for c, it := range itemByCode {
+		ch.Paid[c] = true
+		ch.Counted[c] = it.PriceType != "fixed"
+	}
+	sel := map[string]any{}
+	free := 0
+	for k, v := range req.GetSpecs().AsMap() {
+		if !ch.Paid[k] {
+			if free >= maxSpecEntries {
+				continue
+			}
+			if len(k) > maxSpecValueLen || len(specrule.Str(v)) > maxSpecValueLen {
+				hlog.CtxWarnf(ctx, "pricing: specs 字段过长已忽略 product=%d", req.GetProductId())
+				continue
+			}
+			free++
+		}
+		sel[k] = v
+	}
+	if free >= maxSpecEntries {
+		hlog.CtxWarnf(ctx, "pricing: specs 条目数超过 %d，超出部分已忽略 product=%d", maxSpecEntries, req.GetProductId())
+	}
+	var defs []specrule.Spec
+	if globals.DB != nil && globals.DB.Pool != nil {
+		var err error
+		if defs, err = specrules.LoadSpecs(ctx, req.GetProductId()); err != nil {
+			hlog.CtxErrorf(ctx, "pricing: 读商品 %d 的规格失败: %v", req.GetProductId(), err)
+			return nil, nil, code.PricingCalcFailed
+		}
+	}
+	var unknown []string
+	for _, c := range specrules.Canonicalize(defs, ch, sel) {
+		if !ch.Counted[c] {
+			continue
+		}
+		// 已经下架的档位（老实例升降配时带着）只要还是个数，照数量算
+		if canon, ok := specrule.PlainNumber(specrule.Str(sel[c])); ok {
+			sel[c] = canon
+			continue
+		}
+		unknown = append(unknown, c)
+	}
+	// 显示条件不满足的规格不参与计价（与下单时 ValidatePurchaseSpecs、变配时 ArrangeChange 同一裁决）
+	if opts.change == nil {
+		visible := specrule.Visible(defs, specrule.SelectionOf(sel))
+		for k := range sel {
+			if vis, known := visible[k]; known && !vis {
+				delete(sel, k)
+			}
+		}
+	}
+	var bad []string
+	for _, c := range unknown {
+		if _, has := sel[c]; !has {
+			continue
+		}
+		if opts.change != nil && opts.change.Kept[c] {
+			if n, ok := specrule.LeadingValue(defs, c, specrule.Str(sel[c])); ok && opts.readOld {
+				sel[c] = n
+				continue
+			}
+			unread = append(unread, c)
+			continue
+		}
+		bad = append(bad, c)
+	}
+	if len(bad) > 0 {
+		specrules.RejectValues(ctx, req.GetProductId(), defs, sel, bad)
+		return nil, nil, code.InvalidSpecs
+	}
+	for k, v := range sel {
+		out[k] = specrule.Str(v)
+	}
+	return out, unread, code.PricingSuccess
 }
 
 // TieredSubtotal 阶梯项在 qty 处的价（calcTiered 的导出版）：目录起价要与询价同一口径。

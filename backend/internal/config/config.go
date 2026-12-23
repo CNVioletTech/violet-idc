@@ -187,14 +187,17 @@ type I18nConfig struct {
 
 // SecurityConfig 安全配置
 type SecurityConfig struct {
-	CORS             CORSConfig      `envPrefix:"CORS_"`
-	RequestID        RequestIDConfig `envPrefix:"REQUEST_ID_"`
-	Secure           SecureConfig    `envPrefix:"SECURE_"`
-	JWT              JWTConfig       `envPrefix:"JWT_"`
-	RateLimit        RateLimitConfig `envPrefix:"RATE_LIMIT_"`
-	RealKyc          RealKycConfig   `envPrefix:"REAL_KYC_"`
-	Captcha          CaptchaConfig   `envPrefix:"CAPTCHA_"`
-	SuperAdminRoleID int64           `env:"SUPER_ADMIN_ROLE_ID" envDefault:"8"`
+	CORS      CORSConfig      `envPrefix:"CORS_"`
+	RequestID RequestIDConfig `envPrefix:"REQUEST_ID_"`
+	Secure    SecureConfig    `envPrefix:"SECURE_"`
+	JWT       JWTConfig       `envPrefix:"JWT_"`
+	RateLimit RateLimitConfig `envPrefix:"RATE_LIMIT_"`
+	RealKyc   RealKycConfig   `envPrefix:"REAL_KYC_"`
+	Captcha   CaptchaConfig   `envPrefix:"CAPTCHA_"`
+	// LegacySuperAdminRoleID 已停用：以前按这个角色编号认超管，现在只认角色编码 super_admin，填什么都不影响权限。
+	// 留着这一项只为两件事：老配置文件里还写着它时不报「不认识的变量」；启动时查一眼这个编号
+	// 是不是一个普通角色（以前被误当成超管），是就打告警，见 admin_role_service.WarnNumberedSuperAdmin。
+	LegacySuperAdminRoleID int64 `env:"SUPER_ADMIN_ROLE_ID" envDefault:"8"`
 	// TrustedProxyCIDRs 额外信任的前置代理网段（空格或逗号分隔，单个 IP 也可）。
 	// 站点前面挂了 CDN/WAF 且不是走 Docker 版 nginx（如宝塔单文件部署）时，把 CDN 回源
 	// 节点网段填这里，后端才会跳过这些对端去 X-Forwarded-For 里取真实客户端 IP；

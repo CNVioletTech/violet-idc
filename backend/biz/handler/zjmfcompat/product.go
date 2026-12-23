@@ -116,6 +116,16 @@ func loadPlans(ctx context.Context, productID int64) []planRow {
 
 // quote 用本平台定价服务算价（自动套代理商折扣）。失败时回退到价目表基价。
 func quote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base string) {
+	return quoteWith(ctx, c, p, cycle, specs, qty, pricing_service.Get().CalculatePrice)
+}
+
+// purchaseQuote 选购试算（下游在订购页选配置时问价）：没带的收费规格按默认值补上，与随后下单的价一致。
+func purchaseQuote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base string) {
+	return quoteWith(ctx, c, p, cycle, specs, qty, pricing_service.Get().PurchaseQuote)
+}
+
+func quoteWith(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int,
+	calc func(context.Context, *app.RequestContext, *pricing.CalculatePriceReq) (*pricing.CalculatePriceResp, int)) (final, base string) {
 	base = "0"
 	for _, pl := range p.Plans {
 		if pl.Cycle == cycle {
@@ -133,7 +143,7 @@ func quote(ctx context.Context, c *app.RequestContext, p *productRow, cycle stri
 	}
 	cyc := cycleCode(cycle)
 	q := int32(qty)
-	resp, rc := pricing_service.Get().CalculatePrice(ctx, c, &pricing.CalculatePriceReq{
+	resp, rc := calc(ctx, c, &pricing.CalculatePriceReq{
 		ProductId: p.ID, Specs: st, BillingType: billingTypePrepaid, BillingCycle: &cyc, Quantity: &q,
 	})
 	if rc != code.PricingSuccess || resp == nil {
@@ -460,7 +470,7 @@ func Calculate(ctx context.Context, c *app.RequestContext) {
 	if qty <= 0 {
 		qty = 1
 	}
-	final, base := quote(ctx, c, p, cycle, specs, qty)
+	final, base := purchaseQuote(ctx, c, p, cycle, specs, qty)
 	ok(c, map[string]any{
 		"price":         final,
 		"price_total":   money.MulInt(final, int64(qty)),

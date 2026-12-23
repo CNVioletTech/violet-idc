@@ -317,8 +317,18 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 
 	// 白名单取自**已经定死的那张方案**（resolved.Plan），不是"商品 priority 最高的方案"：
 	// pricing_items 挂在方案上，两者不是同一张时会出现"按别的方案校验规格"。
+	if specsSnap == nil {
+		specsSnap = map[string]any{}
+	}
 	if vc := service_instance_service.ValidatePurchaseSpecs(ctx, product.Id, plan, specsSnap); vc != code.Success {
 		return nil, vc
+	}
+	// 计价必须用校验整理过的这一份（补了默认值、统一了写法、剔掉了内部键），不能再用客户原样提交的 in.Specs：
+	// 快照和开通用的是 specsSnap，两份不一样就会出现「按小配置收钱、按大配置开机器」。
+	priceSpecs, err := structpb.NewStruct(specsSnap)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "CreateOrder: 重建 specs 失败: %v", err)
+		return nil, code.InvalidSpecs
 	}
 
 	// ---- 4. 订单类型 ----
@@ -333,7 +343,7 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 	if quantity <= 0 {
 		quantity = 1
 	}
-	quote, qc := quoteLine(ctx, opts.pricingCtx, product, resolved, in.Specs, in.BillingType)
+	quote, qc := quoteLine(ctx, opts.pricingCtx, product, resolved, priceSpecs, in.BillingType)
 	if qc != code.OrderSuccess {
 		return nil, qc
 	}

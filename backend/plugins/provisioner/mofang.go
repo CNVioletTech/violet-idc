@@ -648,7 +648,7 @@ var mofangCloudsMaxPages = 40 // 变量只为测试能调小
 // BatchMetrics 实现 plugin.MetricsSource：翻页拉取名下全部云主机的利用率。
 //
 // 魔方云 GET v1/clouds 列表已直接返回 cpu_usage / memory_usage / memory_total /
-// current_in_bw / current_out_bw / traffic_used / traffic_percent 等字段，
+// current_in_bw / current_out_bw 等字段（traffic_used / traffic_percent 不可信，流量另走 mofang_traffic.go），
 // 因此用列表调用取代逐台 /status，请求量从 N 次降为 N/500 次。
 //
 // 以前只拉第一页 500 台：一台魔方云上超过 500 台机器（含不是本平台开的）时，后面的永远采不到。
@@ -727,21 +727,19 @@ func mofangListTotal(raw []byte) int {
 	return -1
 }
 
-// mofangMetricsOf 列表里的一台 → 采样。traffic_used 当 GB 用（单位核对见 #113 报告：没有接口文档能证明）。
+// mofangMetricsOf 列表里的一台 → 采样。不取 traffic_used / traffic_percent：对真机核对过，有流量的机器这里也给 0，已用流量逐台查 net_info（mofang_traffic.go）。
 func mofangMetricsOf(it map[string]any, now time.Time) plugin.InstanceMetrics {
 	return plugin.InstanceMetrics{
-		ExternalID:     anyToStr(it["id"]),
-		CPUUsage:       anyToFloat(it["cpu_usage"]),
-		MemUsage:       anyToFloat(it["memory_usage"]),
-		MemTotalMB:     int64(anyToFloat(it["memory_total"])),
-		MemUsedMB:      int64(anyToFloat(it["memory_total"]) - anyToFloat(it["memory_usable"])),
-		BandwidthIn:    anyToFloat(it["current_in_bw"]),
-		BandwidthOut:   anyToFloat(it["current_out_bw"]),
-		TrafficUsedGB:  anyToFloat(it["traffic_used"]),
-		TrafficPercent: anyToFloat(it["traffic_percent"]),
-		DiskGB:         int64(anyToFloat(it["disk"])),
-		Status:         anyToStr(it["status"]),
-		CollectedAt:    now,
+		ExternalID:   anyToStr(it["id"]),
+		CPUUsage:     anyToFloat(it["cpu_usage"]),
+		MemUsage:     anyToFloat(it["memory_usage"]),
+		MemTotalMB:   int64(anyToFloat(it["memory_total"])),
+		MemUsedMB:    int64(anyToFloat(it["memory_total"]) - anyToFloat(it["memory_usable"])),
+		BandwidthIn:  anyToFloat(it["current_in_bw"]),
+		BandwidthOut: anyToFloat(it["current_out_bw"]),
+		DiskGB:       int64(anyToFloat(it["disk"])),
+		Status:       anyToStr(it["status"]),
+		CollectedAt:  now,
 	}
 }
 

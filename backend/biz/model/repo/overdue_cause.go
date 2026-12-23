@@ -65,6 +65,21 @@ func OverdueRetainFromSQL(a, grace string) string {
 	        (` + a + `.extra->>'` + OverdueRetainFromKey + `')::timestamptz)`
 }
 
+// HourlyResumeBillingAtSQL 欠费停机的机器恢复运行时 next_billing_at 的新值（a 是 service_instances 的别名或表名，
+// 要和清 suspended_at 写在同一句里：读到的是改之前的暂停时间）。只动按小时计费的（后付费 + hourly），别的原样。
+//
+// 按小时的扣费游标停在停机以前，恢复以后会从那里一小时一小时补扣到现在，把停机那几天也收了（exec-10）。所以：
+//   - 停机以前的都扣过了：挪到现在；
+//   - 停机以前还有没扣上的（付清账单、管理员恢复的，没先补扣）：整段往后平移停机的时长，欠几小时还是几小时，
+//     停机那几天不收。
+func HourlyResumeBillingAtSQL(a string) string {
+	return `(CASE WHEN ` + a + `.billing_type = 'postpaid' AND ` + a + `.billing_cycle = 'hourly'
+	                AND ` + a + `.next_billing_at IS NOT NULL AND ` + a + `.suspended_at IS NOT NULL
+	          THEN CASE WHEN ` + a + `.next_billing_at >= ` + a + `.suspended_at THEN GREATEST(` + a + `.next_billing_at, NOW())
+	                    ELSE ` + a + `.next_billing_at + (NOW() - ` + a + `.suspended_at) END
+	          ELSE ` + a + `.next_billing_at END)`
+}
+
 // OverdueCauseSetSQL 标欠费那一句（UPDATE service_instances … SET extra = 这个）里 extra 的新值：在 base（extra 的表达式）
 // 上并入起因 cause。本来不欠费的从这个起因记起；已经欠着费、却没记过起因的（升级前标的）先补一个 unknown。
 // SET 里读到的是改之前的 billing_status、extra，所以和 billing_status = 'overdue' 写在同一句里没问题。

@@ -193,12 +193,22 @@ func suspendHost(ctx context.Context, c *app.RequestContext, h *hostRef, note, d
 	return rc
 }
 
-func unsuspendHost(ctx context.Context, c *app.RequestContext, h *hostRef, reason string) int {
+// unsuspendHost 下游请求恢复（三个入口都走这里）：只恢复它自己停的，平台停的不归它解（见 UnsuspendForDownstream）。
+func unsuspendHost(ctx context.Context, c *app.RequestContext, h *hostRef) int {
 	if h.Status == 1 {
 		return code.Success
 	}
-	_, rc := service_instance_service.Get().AdminUnsuspendServiceInstance(ctx, c, &service_instance.AdminActionServiceInstanceReq{Id: h.InstanceID, Reason: &reason})
+	_, rc := service_instance_service.Get().UnsuspendForDownstream(ctx, c, h.InstanceID)
 	return rc
+}
+
+// failUnsuspend 恢复失败的回包。平台停的回 cannot_unsuspend_from_upstream：魔方 v10 下游认得这句。
+func failUnsuspend(ctx context.Context, c *app.RequestContext, rc int) {
+	if rc == code.ServiceInstanceForbidden {
+		fail(c, "cannot_unsuspend_from_upstream")
+		return
+	}
+	failCode(ctx, c, rc)
 }
 
 // terminateHost 魔方的「退款/删除」= 走本平台正常的实例删除流程（解绑资源、停止计费）。
@@ -238,8 +248,8 @@ func HostUnsuspend(ctx context.Context, c *app.RequestContext) {
 	if h == nil || !requireInstance(c, h) {
 		return
 	}
-	if rc := unsuspendHost(ctx, c, h, str(form(c), "reason")); rc != code.Success {
-		failCode(ctx, c, rc)
+	if rc := unsuspendHost(ctx, c, h); rc != code.Success {
+		failUnsuspend(ctx, c, rc)
 		return
 	}
 	ok(c, nil)
@@ -314,7 +324,7 @@ func HostRenewPage(ctx context.Context, c *app.RequestContext) {
 // 或 POST /console/v1/pay {id,gateway:credit} 用余额支付。
 func HostRenew(ctx context.Context, c *app.RequestContext) {
 	h := mustHost(ctx, c, hidParam(c))
-	if h == nil || !requireInstance(c, h) {
+	if h == nil || !requireInstance(c, h) || refuseSpend(ctx, c) {
 		return
 	}
 	f := form(c)

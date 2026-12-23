@@ -1,6 +1,9 @@
+import { h } from 'vue';
+
 import { ElMessageBox } from 'element-plus';
 
 import { t } from '#/admin/kit/i18n';
+import { refundNotices, RefundNotices } from '#/admin/refund-notices';
 import { router } from '#/router';
 
 /**
@@ -18,6 +21,36 @@ export const DUPLICATE_REFUND_NOTE =
 /** 外币收款只能退到余额时，退款方式下面的说明 */
 export const DUPLICATE_REFUND_FOREIGN_NOTE =
   '这张是外币收款，暂不支持原路退回，只能退到客户余额';
+/** 渠道不会自动退钱、又选了原路退回时，退款方式下面的说明 */
+export const DUPLICATE_REFUND_MANUAL_NOTE =
+  '这个支付渠道不会自动退钱。选原路退回，系统只登记，要你自己打款给客户。';
+
+interface DuplicateRow {
+  duplicate_refund_balance_only?: boolean;
+  extra?: unknown;
+}
+const extraOf = (row?: DuplicateRow | null) =>
+  (row?.extra ?? {}) as {
+    refund_default_method?: string;
+    refund_manual_payout?: boolean;
+  };
+
+/**
+ * 弹窗打开时默认选哪种退款方式：外币只能退到余额；别的按后端给的 extra.refund_default_method
+ * （对公、USDT、易支付这些不会自动退钱的渠道是 balance）。老后端没有这个字段，照旧原路退回
+ */
+export const defaultRefundMethod = (
+  row?: DuplicateRow | null,
+): 'balance' | 'original' =>
+  row?.duplicate_refund_balance_only === true ||
+  extraOf(row).refund_default_method === 'balance'
+    ? 'balance'
+    : 'original';
+
+/** 选原路退回的话，要不要管理员自己打款 */
+export const originalNeedsPayout = (row?: DuplicateRow | null) =>
+  extraOf(row).refund_manual_payout === true;
+
 /** 确认框里的退款金额：列表里没有已退多少，算不出来 */
 export const DUPLICATE_REFUND_AMOUNT_TEXT = '剩余可退金额（以提交结果为准）';
 
@@ -69,27 +102,35 @@ export function duplicateRefundFailure(error: unknown): {
 
 /**
  * 提交成功：退款单是「待审核」。弹框写明退款单号和实际退的金额（回包 amount，页面带上币种符号传进来；
- * 没有就只写单号），给去审批中心这张退款单的入口
+ * 没有就只写单号），给去审批中心这张退款单的入口；后端带了提示（要自己打款）的，列在下面
  */
 export function showDuplicateRefundDone(
   r: {
+    notices?: unknown;
     refund_id: number;
     refund_no: string;
   },
   amount = '',
 ) {
-  ElMessageBox.confirm(
-    amount
-      ? t(
-          '已生成退款单 {v1}，退款金额 {v2}，到「审批中心」通过后才会真正退钱。',
-          {
-            v1: r.refund_no,
-            v2: amount,
-          },
-        )
-      : t('已生成退款单 {v1}，到「审批中心」通过后才会真正退钱。', {
+  const done = amount
+    ? t(
+        '已生成退款单 {v1}，退款金额 {v2}，到「审批中心」通过后才会真正退钱。',
+        {
           v1: r.refund_no,
-        }),
+          v2: amount,
+        },
+      )
+    : t('已生成退款单 {v1}，到「审批中心」通过后才会真正退钱。', {
+        v1: r.refund_no,
+      });
+  const list = refundNotices(r.notices);
+  ElMessageBox.confirm(
+    list.length === 0
+      ? done
+      : h('div', [
+          h('p', { style: 'margin: 0 0 10px' }, done),
+          h(RefundNotices, { list }),
+        ]),
     t('已提交退款申请'),
     {
       cancelButtonText: t('知道了'),

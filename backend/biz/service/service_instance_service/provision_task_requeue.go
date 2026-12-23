@@ -64,7 +64,7 @@ var requeueSafeSQL = `NOT (` + strings.NewReplacer("verb", "t.verb", "result", "
 // autoRequeueVerbs 渠道恢复后可以自动重排的动作（续费同步除外）。
 var autoRequeueVerbs = []string{
 	entity.TaskVerbProvision, entity.TaskVerbSuspend, entity.TaskVerbUnsuspend,
-	entity.TaskVerbTerminate, entity.TaskVerbChangePlan,
+	entity.TaskVerbTerminate, entity.TaskVerbChangePlan, entity.TaskVerbTransfer,
 }
 
 // RequeueRecoveredChannelTasks 渠道恢复后自动重排待人工的任务，返回重排条数（cron 调用）。
@@ -185,7 +185,7 @@ func requeueRecovered(ctx context.Context, id int64, verb string, siID int64) bo
 	tag, err := globals.DB.Pool.Exec(ctx, `
 		UPDATE provision_tasks t
 		   SET status = 'queued', attempts = 0, next_run_at = NOW(), last_error = '', finished_at = NULL,
-		       result = (`+resetPollingWindowSQL+`) || jsonb_build_object('auto_requeued_at', NOW(),
+		       result = (`+resetPollingWindowSQL+`) - '`+taskOpsNoticedKey+`' || jsonb_build_object('auto_requeued_at', NOW(),
 		                                                            'auto_requeue_reason', '开通渠道已恢复，系统自动重排'),
 		       updated_at = NOW()
 		 WHERE t.id = $1 AND t.status = 'failed' AND t.attempts >= t.max_attempts

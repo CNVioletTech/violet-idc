@@ -38,12 +38,13 @@ export interface TaskAdvice {
   notes: string[];
 }
 
-/** 机器开出来以后替客户对上游做的五件事（对接说明 4.5） */
+/** 机器开出来以后替客户对上游做的几件事（对接说明 4.5，加上过户改归属），任务上记着「发没发到过上游」 */
 export const LIFECYCLE_VERBS = new Set([
   'changeplan',
   'renew',
   'suspend',
   'terminate',
+  'transfer',
   'unsuspend',
 ]);
 
@@ -78,6 +79,20 @@ export function renewSummary(task: TaskLike): string[] {
   const before = upstreamTime(r.upstream_before);
   const after = upstreamTime(r.upstream_after);
   const periods = typeof r.periods === 'number' ? r.periods : 0;
+  // 续到一半停下（机器终止了、上游没跟上……）：periods 是已经续上的期数，stopped_at 是停在第几期
+  const why = String(r.stop_reason ?? '') || t('原因未知');
+  let stopped = '';
+  if (typeof r.stopped_at === 'number' && r.stopped_at > 0) {
+    stopped =
+      periods === 0
+        ? t('一期都没续就停下了：{v1}', { v1: why })
+        : t('续到第 {v1} 期时停下，前 {v2} 期已续上：{v3}', {
+            v1: r.stopped_at,
+            v2: periods,
+            v3: why,
+          });
+  }
+  if (stopped && periods === 0) return [stopped];
   if (periods === 0) {
     return [
       before
@@ -96,6 +111,7 @@ export function renewSummary(task: TaskLike): string[] {
           v3: after,
         })
       : t('这次在上游续了 {v1} 期。', { v1: periods }),
+    ...(stopped ? [stopped] : []),
   ];
 }
 
@@ -200,6 +216,16 @@ function base(task: TaskLike): { action: string; consequence: string } {
         ),
         consequence: t(
           '本地已经终止，但上游机器可能还在运行、还在计费（上游会继续扣我们的钱）。',
+        ),
+      };
+    }
+    case 'transfer': {
+      return {
+        action: t(
+          '按失败原因到上游改好归属，再关闭这条任务，关闭以后客户才能重新打开上游面板；或者修好渠道后点「手动重试」。',
+        ),
+        consequence: t(
+          '机器已经归新客户了，但上游还挂在原来的客户名下；改好之前，这两个客户都打不开上游面板。',
         ),
       };
     }
@@ -309,6 +335,14 @@ export function closeHint(verb: string): { hint: string; placeholder: string } {
         placeholder: t('如：已在上游手工删除'),
       };
     }
+    case 'transfer': {
+      return {
+        hint: t(
+          '关闭表示已经在上游把归属改好了，关闭以后客户才能重新打开上游面板。原因必填，最多 500 字。',
+        ),
+        placeholder: t('如：已在上游改到新客户名下'),
+      };
+    }
     default: {
       return {
         hint: t(
@@ -319,3 +353,13 @@ export function closeHint(verb: string): { hint: string; placeholder: string } {
     }
   }
 }
+
+/**
+ * last_error 里的话不一定是失败原因：排队中、一次都没执行过的是在等（「同一个上游账号正在处理别的开通，稍后自动继续」）；
+ * 已取消的是为什么不做了（「由新的改归属任务接着做」）。这两种页面上按普通说明显示、不标红
+ */
+export const isPlainNote = (task: {
+  attempts?: number;
+  stage: string;
+}): boolean =>
+  task.stage === 'cancelled' || (task.stage === 'queued' && !task.attempts);

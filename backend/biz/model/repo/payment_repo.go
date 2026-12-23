@@ -17,6 +17,7 @@ import (
 	"Printf/backend_template/pkg/plugin"
 	"Printf/backend_template/pkg/postgres"
 
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/henvic/pgq"
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
@@ -191,10 +192,11 @@ const (
 // payByBalance 写的是 payment_method='balance' + payment_gateway='internal'，
 // 两者都当作"没有外部渠道、只能退回资产账户"。
 const (
-	paymentTypeRecharge = "recharge"
-	payMethodBalance    = "balance"
-	payMethodInternal   = "internal"
-	refundMethodBalance = "balance"
+	paymentTypeRecharge  = "recharge"
+	payMethodBalance     = "balance"
+	payMethodInternal    = "internal"
+	refundMethodBalance  = "balance"
+	refundMethodOriginal = "original"
 )
 
 // IsForeignPayment 这张支付单是不是外币收款：渠道实收币种不是本位币，或渠道实收金额（foreign_amount）和本位币记账额对不上。
@@ -238,6 +240,20 @@ func refundToBalance(payType, payMethod, refundMethod string) bool {
 	return payMethod == payMethodBalance || payMethod == payMethodInternal
 }
 
+// defaultRefundMethod 没指定退款方式时怎么退：渠道不会自动打款的（对公转账、USDT、易支付……）退到余额，
+// 其余原路退回。充值单除外：充进来的钱本来就在余额里，退款只能是退出去。
+func defaultRefundMethod(payType, payMethod string) string {
+	if RefundNeedsManualPayout(payType, payMethod, refundMethodOriginal) && payType != paymentTypeRecharge {
+		return refundMethodBalance
+	}
+	return refundMethodOriginal
+}
+
+// RefundNeedsManualPayout 按这个方式退，是不是要管理员自己把钱打给客户（渠道没有退款接口，系统只登记）。
+func RefundNeedsManualPayout(payType, payMethod, refundMethod string) bool {
+	return !refundToBalance(payType, payMethod, refundMethod) && globals.PaymentRefundIsManual(payMethod)
+}
+
 // refundMethodOf 这张退款单客户选的退款方式：先读 extra.refund_method（申请时另存的，审批 / 驳回不会动它），
 // 没有（这个字段上线之前的老退款单）再退回读 remark——老单在审批之前 remark 里存的就是退款方式。
 // 判断规则不变，只是换了个不会被覆盖的地方读。
@@ -279,6 +295,8 @@ const (
 	repoCodeRefundAlreadyExists    = 60835 // 后台「退回多收的钱」：这张单已经在退或已退
 	repoCodeRefundNotUnapplied     = 60845 // 后台「退回多收的钱」：这张单不是记成「没算进订单」的收款
 	repoCodeRefundForeignOriginal  = 60846 // 后台「退回多收的钱」：外币收款不能原路退回
+
+	repoCodeRefundInstanceTransferred = 60848 // 订单的机器已经过户给别的客户
 )
 
 // ============ 用户端方法 ============
@@ -503,6 +521,15 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			if err := tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1`, relatedID).Scan(&orderStatus); err == nil && orderStatus == 0 {
 				return errRefundOrderPending
 			}
+			if req.TenantId > 0 { // 客户自己申请的；系统自动退款（订单里别的部分没办成）不看这条
+				transferred, err := orderInstanceTransferred(ctx, tx, relatedID, tenantId)
+				if err != nil {
+					return fmt.Errorf("check transferred instance: %w", err)
+				}
+				if transferred {
+					return errRefundInstanceTransferred
+				}
+			}
 		}
 
 		paid, err := parseAmount(amountStr)
@@ -510,6 +537,9 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			return fmt.Errorf("invalid payment amount: %w", err)
 		}
 		paidAmount = paid
+		if req.RefundMethod == "" {
+			req.RefundMethod = defaultRefundMethod(payType, paymentMethod)
+		}
 		if req.OnlyUnapplied {
 			// 可退余额（整张支付单减已完成的退款），不让管理员填；退完了回「已退」
 			refundAmount = paid.Sub(unappliedDone)
@@ -595,6 +625,8 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 			return nil, repoCodeRefundAmountExceeded
 		case errRefundOrderPending:
 			return nil, repoCodeRefundOrderPending
+		case errRefundInstanceTransferred:
+			return nil, repoCodeRefundInstanceTransferred
 		case errRefundNotUnapplied:
 			return nil, repoCodeRefundNotUnapplied
 		case errRefundOpenExists:
@@ -613,6 +645,28 @@ func (r *PaymentRepoImpl) CreateRefund(ctx context.Context, req *CreateRefundReq
 }
 
 // ============ 管理端方法 ============
+
+// orderInstanceTransferred 这张订单的机器里有没有已经不在 tenantID 名下的（过户走了）。
+// FOR SHARE：和正在生效的过户错开——过户那边先锁机器再查有没有在审的退款（transfer_service.eligibility），两边总有一边看得到另一边。
+func orderInstanceTransferred(ctx context.Context, tx pgx.Tx, orderID, tenantID int64) (bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT si.tenant_id FROM service_instances si
+		 WHERE si.id IN (SELECT service_instance_id FROM order_items WHERE order_id = $1) AND si.deleted_at IS NULL
+		 ORDER BY si.id FOR SHARE`, orderID)
+	if err != nil {
+		return false, err
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return false, err
+	}
+	for _, o := range owners {
+		if o != tenantID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // AdminListPayment 管理端支付记录列表
 func (r *PaymentRepoImpl) AdminListPayment(ctx context.Context, req *AdminListPaymentReq) *AdminListPaymentResp {
@@ -814,7 +868,14 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 		}
 		gatewayRefundID := "INTERNAL_" + refundNo
 		// 网关退款走支付插件（余额/内部支付无 payMethod 匹配，保持 INTERNAL_ 标记）
-		if !toBalance {
+		manualPayout := !toBalance && globals.PaymentRefundIsManual(payMethod)
+		if manualPayout {
+			// 渠道没有退款接口：只登记，钱要管理员自己打。渠道退款号带渠道名前缀，对账时按前缀筛；
+			// extra.manual_payout 给接口、页面和运营提醒认（见 payment_service 的 refund_notice.go）
+			gatewayRefundID = payMethod + "-" + refundNo
+			hlog.CtxWarnf(ctx, "[MANUAL-REFUND] %s 渠道不会自动打款，退款单 %s（原交易 %s，金额 %s）只登记，要管理员自己打款",
+				payMethod, refundNo, payNo, amountStr)
+		} else if !toBalance {
 			pp, ok := globals.PaymentPluginForSettle(payMethod)
 			if !ok {
 				// 原支付走的是网关，但对应插件现在停用或没配 —— 这时若静默跳过，
@@ -848,6 +909,9 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 			Where(pgq.Expr("id = ?", id))
 		if remark != "" {
 			ub = ub.Set("remark", remark)
+		}
+		if manualPayout {
+			ub = ub.Set("extra", pgq.Expr(`COALESCE(extra, '{}'::jsonb) || '{"manual_payout": true}'::jsonb`))
 		}
 		sqlStr, args, sqlErr := ub.SQL()
 		if sqlErr != nil {
@@ -892,8 +956,17 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 			// gift 扣出去、cash 退回来，再走提现就是真金白银。
 			if (payMethod == payMethodBalance || payMethod == payMethodInternal) &&
 				(payRelType == string(TxRelatedOrder) || payRelType == string(TxRelatedInvoice)) && payRelID > 0 {
-				if err := refundToOriginalAccounts(ctx, tx, payRelType, payRelID, amountStr, id, refundNo, operatorId); err != nil {
+				unsure, err := refundToOriginalAccounts(ctx, tx, balanceRefund{
+					tenantID: tenantId, relType: payRelType, relID: payRelID, paymentID: paymentId, paymentNo: payNo, paymentAmt: payTotal,
+					amount: amountStr, refundID: id, refundNo: refundNo, operatorID: operatorId})
+				if err != nil {
 					return err
+				}
+				if unsure { // 退到了哪里、为什么，由 payment_service 提示管理员（refund_notice.go）
+					if _, err := tx.Exec(ctx, `UPDATE refunds SET extra = COALESCE(extra, '{}'::jsonb) || jsonb_build_object($2::text, true) WHERE id = $1`,
+						id, RefundExtraBalanceUnsure); err != nil {
+						return fmt.Errorf("mark balance_unsure: %w", err)
+					}
 				}
 			} else {
 				// 网关支付经用户选择退成余额（真金白银），或无法定位原扣款账户时：入 cash。
@@ -919,67 +992,6 @@ func (r *PaymentRepoImpl) AdminApproveRefund(ctx context.Context, id int64, oper
 		return repoCodeRefundApproveFailed
 	}
 	return repoCodeSuccess
-}
-
-// refundToOriginalAccounts 把余额支付的退款按原始扣款账户原路退回，保住
-// gift/credit/cash 的资金性质，杜绝赠送金/授信经退款洗成可提现现金。
-// 依据原单据（relType='order' 订单 / 'invoice' 账单）在 asset_transactions 里
-// 留下的 debit 明细逐账户反向记账；部分退款按各账户原扣款额占比分摊，
-// 取整余数并入最后一个账户。
-func refundToOriginalAccounts(ctx context.Context, tx pgx.Tx, relType string, relID int64, amountStr string, refundID int64, refundNo string, operatorId int64) error {
-	// 这里**不能**加 FOR UPDATE：PostgreSQL 明确禁止 FOR UPDATE 与 GROUP BY 同用
-	// （ERROR: FOR UPDATE is not allowed with GROUP BY clause），带上去这条查询恒定
-	// 报错，等于余额支付的订单退款审批**一律失败**。
-	// 需要的锁本来也不在这张明细表上：真正要串行化的是资产账户余额，由下面
-	// creditRefundAccount 的 `UPDATE asset_accounts ... RETURNING` 逐账户取行锁。
-	rows, err := tx.Query(ctx,
-		`SELECT account_id, SUM(amount)::numeric::text FROM asset_transactions
-		 WHERE related_type = $1 AND related_id = $2 AND type = 'debit'
-		 GROUP BY account_id ORDER BY account_id`, relType, relID)
-	if err != nil {
-		return fmt.Errorf("load original debits for %s %d: %w", relType, relID, err)
-	}
-	type deb struct {
-		id  int64
-		amt decimal.Decimal
-	}
-	var debs []deb
-	total := decimal.Zero
-	for rows.Next() {
-		var d deb
-		var s string
-		if err := rows.Scan(&d.id, &s); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan original debit: %w", err)
-		}
-		d.amt = money.Parse(s)
-		total = total.Add(d.amt)
-		debs = append(debs, d)
-	}
-	rows.Close()
-	if len(debs) == 0 || !total.IsPositive() {
-		return fmt.Errorf("no original debit found for %s %d, cannot refund to origin", relType, relID)
-	}
-
-	refundAmt := money.Parse(amountStr)
-	allocated := decimal.Zero
-	for i, d := range debs {
-		var portion decimal.Decimal
-		if i == len(debs)-1 {
-			portion = refundAmt.Sub(allocated) // 最后一个账户吃取整余数，保证合计精确
-		} else {
-			portion = money.Parse(money.Format4(refundAmt.Mul(d.amt).Div(total)))
-		}
-		allocated = allocated.Add(portion)
-		if !portion.IsPositive() {
-			continue
-		}
-		if err := creditRefundAccount(ctx, tx, d.id, money.Format4(portion), refundID, refundNo, operatorId,
-			fmt.Sprintf("退款原路退回: refund_no=%s", refundNo)); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // creditRefundAccount 把退款金额贷记到指定资产账户，作为原始消费(debit)的反向记账：
@@ -1140,14 +1152,16 @@ func (r *PaymentRepoImpl) AdminListTransactionRecord(ctx context.Context, req *A
 // ============ 内部辅助 ============
 
 var (
-	errInvalidPaymentStatus   = fmt.Errorf("payment not in success status")
-	errRefundAmountExceeded   = fmt.Errorf("refund amount exceeds available")
-	errRefundOrderPending     = fmt.Errorf("order of payment is still pending")
-	errRefundNotUnapplied     = fmt.Errorf("payment is not recorded as unapplied money")
-	errRefundOpenExists       = fmt.Errorf("payment already has an open refund or is fully refunded")
-	errRefundForeignOriginal  = fmt.Errorf("foreign-currency payment can only be refunded to balance here")
-	errRefundAlreadyProcessed = fmt.Errorf("refund already processed")
-	errRefundInvalidStatus    = fmt.Errorf("refund status invalid for this operation")
+	errInvalidPaymentStatus = fmt.Errorf("payment not in success status")
+	errRefundAmountExceeded = fmt.Errorf("refund amount exceeds available")
+	errRefundOrderPending   = fmt.Errorf("order of payment is still pending")
+	errRefundNotUnapplied   = fmt.Errorf("payment is not recorded as unapplied money")
+
+	errRefundInstanceTransferred = fmt.Errorf("instance of the order has been transferred to another tenant")
+	errRefundOpenExists          = fmt.Errorf("payment already has an open refund or is fully refunded")
+	errRefundForeignOriginal     = fmt.Errorf("foreign-currency payment can only be refunded to balance here")
+	errRefundAlreadyProcessed    = fmt.Errorf("refund already processed")
+	errRefundInvalidStatus       = fmt.Errorf("refund status invalid for this operation")
 )
 
 func parseAmount(s string) (decimal.Decimal, error) {

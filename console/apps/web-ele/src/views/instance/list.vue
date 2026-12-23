@@ -21,6 +21,7 @@ import {
 } from '#/api/instance';
 import { t } from '#/console/i18n';
 import { groupIconUrl, iconUrl, isMachineKind, useLine } from '#/console/lines';
+import { useSecretAccess } from '#/console/secret-access';
 import { featureOn } from '#/console/site';
 import { useTabPage } from '#/console/tab-cache';
 import RenewDialog from '#/views/billing/parts/renew-dialog.vue';
@@ -329,6 +330,8 @@ async function batchPower(action: 'reboot' | 'start' | 'stop') {
   ElMessage[failed.length > 0 ? 'warning' : 'success'](parts.join(t('，')));
 }
 
+/** 只读、财务子账号不能远程登录：按钮置灰 */
+const canSecret = useSecretAccess();
 async function openConsole(it: Instance) {
   // 先同步开一个空窗口再填地址：等接口返回后再 window.open 会被浏览器当成弹窗拦掉
   const win = window.open('', '_blank');
@@ -607,7 +610,13 @@ watch(lineKey, () => {
                     v-if="machine"
                     class="sc-link"
                     :disabled="
-                      stateOf(it) !== 'running' && stateOf(it) !== 'rescue'
+                      !canSecret ||
+                      (stateOf(it) !== 'running' && stateOf(it) !== 'rescue')
+                    "
+                    :title="
+                      canSecret
+                        ? undefined
+                        : t('当前角色不能远程登录，请联系主账号')
                     "
                     type="button"
                     @click="openConsole(it)"

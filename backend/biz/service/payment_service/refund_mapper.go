@@ -17,12 +17,13 @@ const refundStatusRejected int16 = 4
 // amount→refund_amount、completed_at→refunded_at 两对名字不同，泛型拷贝按字段名
 // 配对时直接丢弃。实测库里 amount=33.4400 而接口返回 refund_amount=""：
 // 退款列表的「退款金额」列恒为空，管理端和用户端都看不到退了多少钱。
-func enrichRefundInfos(infos []*payment.RefundInfo, rows []entity.Refund) {
+func enrichRefundInfos(lang string, infos []*payment.RefundInfo, rows []entity.Refund) {
 	if len(infos) != len(rows) {
 		return
 	}
 	for i, info := range infos {
 		enrichRefundInfo(info, &rows[i])
+		fillRefundNotices(lang, info, &rows[i])
 	}
 }
 

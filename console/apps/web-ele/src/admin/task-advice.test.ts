@@ -6,8 +6,14 @@ vi.mock('#/admin/kit/i18n', () => ({
     s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
 }));
 
-const { closeHint, isStaleLegacy, renewDeadline, renewSummary, taskAdvice } =
-  await import('./task-advice');
+const {
+  closeHint,
+  isStaleLegacy,
+  isPlainNote,
+  renewDeadline,
+  renewSummary,
+  taskAdvice,
+} = await import('./task-advice');
 
 describe('开通任务的白话说明（admin/task-advice.ts）', () => {
   it('续费同步：写明上游的最后期限，并单独提醒手工续过后一定要关闭', () => {
@@ -82,6 +88,55 @@ describe('开通任务的白话说明（admin/task-advice.ts）', () => {
         verb: 'suspend',
       }),
     ).toEqual([]);
+  });
+
+  it('续费同步续到一半停下：写停在第几期、前几期已续上、为什么；没停下的不写', () => {
+    const r = (renew: Record<string, unknown>) =>
+      renewSummary({ result: { renew }, stage: 'cancelled', verb: 'renew' });
+    expect(
+      r({
+        periods: 3,
+        stop_reason: '机器已经终止',
+        stopped_at: 4,
+        upstream_after: '2027-04-06T00:00:00+08:00',
+        upstream_before: '2027-01-06T00:00:00+08:00',
+      }),
+    ).toEqual([
+      '上游原到期 2027-01-06 00:00，这次在上游续了 3 期，续完上游到期 2027-04-06 00:00。',
+      '续到第 4 期时停下，前 3 期已续上：机器已经终止',
+    ]);
+    // 一期都没续就停下：不能写成「上游已经够了」
+    expect(
+      r({
+        periods: 0,
+        stop_reason: '机器已经终止',
+        stopped_at: 1,
+        upstream_after: '2027-01-06T00:00:00+08:00',
+        upstream_before: '2027-01-06T00:00:00+08:00',
+      }),
+    ).toEqual(['一期都没续就停下了：机器已经终止']);
+  });
+
+  it('过户改归属没做成：两个客户都打不开上游面板；在上游改好后关闭；没发到过上游的写「上游未执行」', () => {
+    const task = { stage: 'manual', trigger: 'transfer', verb: 'transfer' };
+    const a = taskAdvice({ ...task, upstream_called: true })!;
+    expect(a.consequence).toContain('都打不开上游面板');
+    expect(a.action).toContain('关闭这条任务');
+    expect(a.notes).toEqual([]);
+    expect(
+      taskAdvice({ ...task, upstream_called: false })!.notes.join(' '),
+    ).toContain('上游未执行');
+    expect(closeHint('transfer').hint).toContain(
+      '关闭以后客户才能重新打开上游面板',
+    );
+  });
+
+  it('排队中、还没执行过的，已取消的，last_error 只是说明；别的阶段是失败原因', () => {
+    expect(isPlainNote({ attempts: 0, stage: 'queued' })).toBe(true);
+    expect(isPlainNote({ attempts: 3, stage: 'cancelled' })).toBe(true);
+    expect(isPlainNote({ attempts: 1, stage: 'queued' })).toBe(false);
+    expect(isPlainNote({ attempts: 1, stage: 'retrying' })).toBe(false);
+    expect(isPlainNote({ attempts: 5, stage: 'manual' })).toBe(false);
   });
 
   it('退订释放没做成：上游机器可能还在运行、还在计费', () => {

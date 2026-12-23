@@ -20,6 +20,8 @@ const (
 	// 向那个渠道查单查不清（网络错误、网关报错、插件停用或配置坏了）。不让换，免得客户已经付了的那笔被关掉、
 	// 又在新渠道再付一次（2.6.3.1 A1）。客户稍后再试，或继续用原来的方式付款。
 	OrderPrevPaymentPending = 60712
+	OrderInstanceChanged    = 60713 // 续费单、升配单开好以后，机器的配置、价格或到期日变了，按旧情况算的价不能再付
+	OrderInstanceBusy       = 60714 // 同一台机器刚付的另一张续费单、升配单还没办完，稍后再付
 
 	// 订单类型与明细
 	InvalidOrderType    = 60720 // 无效的订单类型
@@ -40,6 +42,8 @@ const (
 	OrderAdjustHeldBalance = 60753 // 订单已有余额抵扣，请先取消订单再调整
 	OrderPayableNegative   = 60754 // 调整后的应付金额不能为负
 	OrderAdjustNothing     = 60755 // 没有可调整的内容（金额与周期都没变）
+
+	OrderAdjustCycleNotAllowed = 60756 // 续费单、升降配单不能换付款周期
 
 	// 开放供货 API 风控（仅对携带 API Key 的下单生效）
 	OpenApiProductNotAllowed   = 60760 // 该密钥无权购买此商品

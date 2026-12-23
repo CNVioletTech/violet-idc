@@ -2,19 +2,18 @@ package admin_service
 
 import (
 	"context"
+	"errors"
 
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/hertz/admin"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/utils"
-	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/password"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/jackc/pgx/v5/pgtype/zeronull"
 )
 
 // updateAdminExtra 承载 UpdateAdminReq 里没有的字段。
@@ -37,17 +36,11 @@ func (s *AdminService) UpdateAdmin(ctx context.Context, c *app.RequestContext, r
 
 	// 白名单更新，不做整体覆盖：直接 CopyInto 的话请求里任何一个字段
 	// （包括 password 哈希、locked_until、login_fail_count）都能被外部改写。
-	if req.Username != nil {
-		existing.Username = *req.Username
-	}
-	if req.Email != nil {
-		existing.Email = zeronull.Text(*req.Email)
-	}
-	if req.Nickname != nil {
-		existing.Nickname = zeronull.Text(*req.Nickname)
-	}
-	if req.OrganizationId != nil {
-		existing.OrganizationId = zeronull.Int8(*req.OrganizationId)
+	up := repo.AdminManageUpdate{
+		Username:       req.Username,
+		Email:          req.Email,
+		Nickname:       req.Nickname,
+		OrganizationID: req.OrganizationId,
 	}
 
 	// role_id / status 此前完全不可改，后台「管理员管理」页的角色下拉和启用/禁用
@@ -60,46 +53,36 @@ func (s *AdminService) UpdateAdmin(ctx context.Context, c *app.RequestContext, r
 	// 改别人由 RBAC 把关（能进这个接口的人本来就管得了别的管理员）。
 	self := utils.CurrentAdminID(c) == existing.Id
 
-	// 超管这条线**必须**在写任何字段之前拦住。
+	// 管得了谁，**必须**在写任何字段之前判断。
 	//
-	// 只挡"改自己的 role_id"是不够的：一个只有 admin:admins::put 权限的普通管理员
-	// 还有两条同样彻底的提权路径 ——
-	//   1. 把**别人**的 role_id 改成超管角色，再拿那个账号（或直接给它设个新密码）登录；
-	//   2. 直接改**超管账号本身**：给它设一个自己知道的密码，或把它停用，
-	//      于是要么冒充超管、要么把唯一能管住自己的人踢出系统。
-	// 两条都不需要碰自己的账号，self 判断一条也拦不住。
-	//
-	// 判定口径与 AdminJWTAuth 的授权器一致（配置里的超管角色 ID + 角色 code），
-	// 取不到调用者身份时按"不是超管"处理（fail-closed）。
-	callerIsSuper := false
-	if identity, ok := middleware.GetAdminFromContext(c); ok && identity != nil {
-		callerIsSuper = isSuperAdminRoleID(ctx, identity.RoleID)
+	// 只挡"改自己的 role_id"是不够的，改别人也要看权限大小：
+	// 超管谁都能改；其他人只能改权限不超过自己的账号，也只能把人换到权限不超过自己的角色上
+	// （超管角色永远超过）。取不到调用者身份时按"没有任何权限"处理（fail-closed）。
+	scope := middleware.CurrentAdminScope(ctx, c)
+	if !scope.CoversRole(ctx, int64(existing.RoleId)) {
+		hlog.CtxWarnf(ctx, "[ADMIN] 拒绝修改权限更大的管理员 target=%d by=%d", existing.Id, utils.CurrentAdminID(c))
+		return nil, code.AdminBeyondOwnScope
 	}
-	if !callerIsSuper {
-		if isSuperAdminRoleID(ctx, int64(existing.RoleId)) {
-			hlog.CtxWarnf(ctx, "[ADMIN] 非超管试图修改超管账号 target=%d by=%d",
-				existing.Id, utils.CurrentAdminID(c))
-			return nil, code.ForbiddenAccess
-		}
-		if req.RoleId != nil && isSuperAdminRoleID(ctx, *req.RoleId) {
-			hlog.CtxWarnf(ctx, "[ADMIN] 非超管试图把 target=%d 的角色改为超管 by=%d",
-				existing.Id, utils.CurrentAdminID(c))
-			return nil, code.ForbiddenAccess
-		}
+	if req.RoleId != nil && !scope.CoversRole(ctx, *req.RoleId) {
+		hlog.CtxWarnf(ctx, "[ADMIN] 拒绝把 target=%d 换到权限更大的角色 %d by=%d",
+			existing.Id, *req.RoleId, utils.CurrentAdminID(c))
+		return nil, code.AdminBeyondOwnScope
 	}
 
 	if req.RoleId != nil {
 		if self {
 			return nil, code.ForbiddenAccess
 		}
-		existing.RoleId = zeronull.Int8(*req.RoleId)
+		up.RoleID = req.RoleId
 	}
-	wasEnabled := existing.Status == 1
+	disabled := false
 	if req.Status != nil {
 		if self {
 			return nil, code.ForbiddenAccess
 		}
-		existing.Status = int16(*req.Status)
+		status := int16(*req.Status)
+		up.Status = &status
+		disabled = existing.Status == 1 && status != 1
 	}
 
 	var extra updateAdminExtra
@@ -123,12 +106,20 @@ func (s *AdminService) UpdateAdmin(ctx context.Context, c *app.RequestContext, r
 			hlog.CtxErrorf(ctx, "[ADMIN] 重置管理员密码：哈希失败 id=%d: %v", existing.Id, err)
 			return nil, code.PasswordHashFailed
 		}
-		existing.Password = hashed
+		up.PasswordHash = &hashed
 	}
 
-	ok := s.adminRepo.Update(ctx, existing)
-	if !ok {
+	switch err := s.adminRepo.UpdateManaged(ctx, existing.Id, int64(existing.RoleId), up); {
+	case errors.Is(err, repo.ErrLastSuperAdmin):
+		return nil, code.LastSuperAdminRequired
+	case err != nil:
 		return nil, code.UpdateFailed
+	}
+
+	// 换了角色，他手上的令牌从下一个请求起按新角色算（令牌里写的是登录那一刻的角色）。
+	if up.RoleID != nil && *up.RoleID != int64(existing.RoleId) {
+		middleware.ForgetAdminRole(existing.Id)
+		hlog.CtxInfof(ctx, "[ADMIN] 管理员 %d 的角色 %d → %d by=%d", existing.Id, int64(existing.RoleId), *up.RoleID, utils.CurrentAdminID(c))
 	}
 
 	// 改了密码就让这个管理员此前签发的所有令牌立刻失效。
@@ -139,27 +130,10 @@ func (s *AdminService) UpdateAdmin(ctx context.Context, c *app.RequestContext, r
 	}
 	// 禁用同理：此前只拦登录，已经登录的人手上的令牌照样能用到过期（冒烟 6.2-2）。
 	// 和改密、强制下线同一套主体级失效；鉴权路径上另有账号状态检查兜底。
-	if wasEnabled && existing.Status != 1 {
+	if disabled {
 		middleware.MarkForceLogout(ctx, middleware.SubjectAdmin, existing.Id)
 		hlog.CtxInfof(ctx, "[ADMIN] 管理员 %d 已停用，已作废其全部会话 by=%d", existing.Id, utils.CurrentAdminID(c))
 	}
 
 	return &resp, code.Success
-}
-
-// isSuperAdminRoleID 判断一个角色 ID 是不是超管。
-//
-// 与 AdminJWTAuth 的授权器同口径，两条都要认：
-//   - 配置里指定的超管角色 ID（APP_SECURITY_SUPER_ADMIN_ROLE_ID，默认 8）；
-//   - 角色表里 code = "super_admin" 的那一条 —— 部署方自己建的超管角色
-//     不一定是配置里那个 ID，只认 ID 会漏掉它。
-func isSuperAdminRoleID(ctx context.Context, roleID int64) bool {
-	if roleID <= 0 {
-		return false
-	}
-	if globals.Cfg != nil && roleID == globals.Cfg.Security.SuperAdminRoleID {
-		return true
-	}
-	role := repo.NewRoleRepo().FindByID(ctx, roleID)
-	return role != nil && !role.Deleted && role.Code == "super_admin"
 }

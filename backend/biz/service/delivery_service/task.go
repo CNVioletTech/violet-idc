@@ -61,7 +61,7 @@ var StageLabels = map[string]string{
 var VerbLabels = map[string]string{
 	entity.TaskVerbProvision: "开通", entity.TaskVerbSync: "同步信息", entity.TaskVerbChangePlan: "变配",
 	entity.TaskVerbSuspend: "暂停", entity.TaskVerbUnsuspend: "解除暂停", entity.TaskVerbTerminate: "退订释放",
-	entity.TaskVerbRenew: "续费同步",
+	entity.TaskVerbRenew: "续费同步", entity.TaskVerbTransfer: "过户改归属",
 }
 
 // stageSQL 阶段推算（t = provision_tasks，r = provision_task_reviews）。

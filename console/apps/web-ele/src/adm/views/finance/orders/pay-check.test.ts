@@ -92,9 +92,11 @@ const KitProTable = defineComponent({
 });
 /** 气泡确认：点「取消」直接当确认 */
 const ElPopconfirm = defineComponent({
+  props: { title: { default: '', type: String } },
   emits: ['confirm'],
-  setup(_, { emit, slots }) {
-    return () => h('span', { onClick: () => emit('confirm') }, slots.reference?.());
+  setup(props, { emit, slots }) {
+    return () =>
+      h('span', { 'data-ask': props.title, onClick: () => emit('confirm') }, slots.reference?.());
   }
 });
 async function mountPage() {
@@ -175,6 +177,24 @@ describe('后台订单列表：取消订单碰上付款查单', () => {
     await tick();
     expect(kit.error).toHaveBeenCalledWith('订单状态不允许取消');
     unmount();
+  });
+});
+
+describe('后台订单列表：取消前问的话', () => {
+  it('客户传过付款凭证、在等确认的，先说要核对钱；别的订单照旧', async () => {
+    for (const [extra, said] of [
+      [{ voucher_hold_until: '2026-12-29T19:08:00+08:00' }, true],
+      [undefined, false]
+    ] as const) {
+      request.get.mockImplementation(async (url: string) =>
+        url === '/v1/admin/orders' ? ok({ count: 1, list: [{ ...order, extra }] }) : ok({})
+      );
+      const unmount = await mountPage();
+      const ask = link('取消').closest<HTMLElement>('[data-ask]')!.dataset.ask!;
+      expect(ask.includes('请先核对钱到没到')).toBe(said);
+      expect(ask).toContain('不可恢复');
+      unmount();
+    }
   });
 });
 

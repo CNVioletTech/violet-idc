@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Printf/backend_template/biz/service/notify_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -138,6 +139,7 @@ func NotificationLogs(ctx context.Context, c *app.RequestContext) {
 	page, limit := pageArgs(c)
 	args := []any{tid}
 	where := "tenant_id = $1"
+	subject, content, errText := notify_service.LogColumn("", "subject"), notify_service.LogColumn("", "content"), notify_service.LogColumn("", "error")
 	if ch := strings.TrimSpace(c.Query("channel")); ch != "" {
 		args = append(args, ch)
 		where += " AND channel = $" + strconv.Itoa(len(args))
@@ -151,14 +153,14 @@ func NotificationLogs(ctx context.Context, c *app.RequestContext) {
 	if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 		args = append(args, "%"+kw+"%")
 		n := "$" + strconv.Itoa(len(args))
-		where += " AND (subject ILIKE " + n + " OR content ILIKE " + n + " OR recipient ILIKE " + n + " OR event ILIKE " + n + ")"
+		where += " AND (" + subject + " ILIKE " + n + " OR " + content + " ILIKE " + n + " OR recipient ILIKE " + n + " OR event ILIKE " + n + ")"
 	}
 	var total int64
 	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM notification_logs WHERE `+where, args...).Scan(&total)
 
 	list := []notifyLogRow{}
 	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT id, event, channel, recipient, subject, LEFT(content, 500), status, error, to_char(created_at, '`+timeFmt+`')
+		SELECT id, event, channel, recipient, `+subject+`, LEFT(`+content+`, 500), status, `+errText+`, to_char(created_at, '`+timeFmt+`')
 		  FROM notification_logs WHERE `+where+`
 		 ORDER BY id DESC LIMIT `+strconv.Itoa(limit)+` OFFSET `+strconv.Itoa((page-1)*limit), args...)
 	if err == nil {

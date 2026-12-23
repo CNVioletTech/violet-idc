@@ -3,7 +3,6 @@ package middleware
 import (
 	"context"
 	"net/netip"
-	"net/url"
 	"strings"
 	"sync"
 
@@ -46,20 +45,22 @@ func DBLog() app.HandlerFunc {
 		if len(reqBodyBytes) == 0 {
 			reqBodyBytes = c.GetRawData()
 		}
-		reqBodyAny := bodyToAny(reqBodyBytes, reqContentType, maskSensitive)
-		reqQueryAny := queryToAny(c, maskSensitive)
+		route := getRoute(c)
+		rules := newLogRules(route, string(c.URI().RequestURI()), maskSensitive)
+		var reqBodyAny, reqQueryAny types.ANY
+		if len(reqBodyBytes) > 0 {
+			reqBodyAny = types.ANY(rules.body(reqBodyBytes, reqContentType))
+		}
+		if q := rules.query(queryValues(c)); q != nil {
+			reqQueryAny = types.ANY(q)
+		}
 		reqAny := mergeRequestAny(reqBodyAny, reqQueryAny)
 
 		c.Next(ctx)
 
-		respContentType := string(c.Response.Header.ContentType())
-		respBodyAny := bodyToAny(c.Response.Body(), respContentType, maskSensitive)
-		if respBodyAny != nil {
-			normalized := normalizeEmbeddedJSONFields(any(respBodyAny))
-			if maskSensitive {
-				normalized = maskAny(normalized)
-			}
-			respBodyAny = types.ANY(normalized)
+		var respBodyAny types.ANY
+		if body := c.Response.Body(); len(body) > 0 {
+			respBodyAny = types.ANY(rules.response(body, string(c.Response.Header.ContentType())))
 		}
 
 		logEntity := &entity.Log{
@@ -68,7 +69,7 @@ func DBLog() app.HandlerFunc {
 			AdminId:   zeronull.Int8(utils.CurrentAdminID(c)),
 			Ip:        parseClientIP(c.ClientIP()),
 			Method:    strings.ToUpper(string(c.Method())),
-			Route:     getRoute(c),
+			Route:     maskEntryPath(route), // 没匹配上路由的地址会原样记下，后台入口地址里带着入口码
 			Headers:   types.ANY(reqHeaders),
 			Request:   reqAny,
 			Response:  respBodyAny,
@@ -94,36 +95,13 @@ func parseClientIP(ipStr string) netip.Addr {
 	return netip.IPv4Unspecified()
 }
 
-func queryToAny(c *app.RequestContext, maskSensitive bool) types.ANY {
-	if c == nil {
-		return types.ANY(nil)
-	}
+func queryValues(c *app.RequestContext) map[string][]string {
 	values := make(map[string][]string, 8)
 	c.VisitAllQueryArgs(func(key, value []byte) {
 		k := string(key)
 		values[k] = append(values[k], string(value))
 	})
-	if len(values) == 0 {
-		return types.ANY(nil)
-	}
-
-	out := make(map[string]any, len(values))
-	for k, vs := range values {
-		if maskSensitive && isSensitiveKey(k) {
-			out[k] = "***"
-			continue
-		}
-		if len(vs) == 1 {
-			out[k] = vs[0]
-			continue
-		}
-		arr := make([]any, 0, len(vs))
-		for _, v := range vs {
-			arr = append(arr, v)
-		}
-		out[k] = arr
-	}
-	return types.ANY(out)
+	return values
 }
 
 func mergeRequestAny(bodyAny types.ANY, queryAny types.ANY) types.ANY {
@@ -152,89 +130,12 @@ func extractHeaders(c *app.RequestContext) map[string][]string {
 func maskHeaders(headers map[string][]string) {
 	for k := range headers {
 		if isSensitiveKey(k) {
-			headers[k] = []string{"***"}
+			headers[k] = []string{logMasked}
+			continue
 		}
-	}
-}
-
-func bodyToAny(body []byte, contentType string, maskSensitive bool) types.ANY {
-	if len(body) == 0 {
-		return types.ANY(nil)
-	}
-
-	contentType = strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
-	switch {
-	case strings.HasPrefix(contentType, "multipart/form-data"):
-		return types.ANY(map[string]any{"multipart": true})
-	case strings.HasPrefix(contentType, "application/x-www-form-urlencoded"):
-		values, err := url.ParseQuery(string(body))
-		if err != nil {
-			break
+		for i, v := range headers[k] { // Referer 里会带后台入口地址
+			headers[k][i] = maskEntryPath(v)
 		}
-		m := make(map[string]any, len(values))
-		for k, vs := range values {
-			if maskSensitive && isSensitiveKey(k) {
-				m[k] = "***"
-				continue
-			}
-			if len(vs) == 1 {
-				m[k] = vs[0]
-				continue
-			}
-			arr := make([]any, 0, len(vs))
-			for _, v := range vs {
-				arr = append(arr, v)
-			}
-			m[k] = arr
-		}
-		return types.ANY(m)
-	}
-
-	var v any
-	if isLikelyJSON(contentType) && sonic.Unmarshal(body, &v) == nil {
-		if maskSensitive {
-			v = maskAny(v)
-		}
-		return types.ANY(v)
-	}
-
-	if sonic.Unmarshal(body, &v) == nil {
-		if maskSensitive {
-			v = maskAny(v)
-		}
-		return types.ANY(v)
-	}
-
-	return types.ANY(map[string]any{"raw": string(body)})
-}
-
-func isLikelyJSON(contentType string) bool {
-	if strings.HasSuffix(contentType, "+json") {
-		return true
-	}
-	return contentType == "application/json" || contentType == "text/json"
-}
-
-func maskAny(v any) any {
-	switch vv := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(vv))
-		for k, child := range vv {
-			if isSensitiveKey(k) {
-				out[k] = "***"
-				continue
-			}
-			out[k] = maskAny(child)
-		}
-		return out
-	case []any:
-		out := make([]any, 0, len(vv))
-		for _, child := range vv {
-			out = append(out, maskAny(child))
-		}
-		return out
-	default:
-		return v
 	}
 }
 
@@ -274,6 +175,14 @@ func normalizeEmbeddedJSONFieldsWithKey(key string, v any) any {
 	}
 }
 
+// identifierKeys 以 key 结尾、但装的是标识而不是密钥的字段（去掉分隔符、小写）。
+var identifierKeys = map[string]bool{
+	"key":         true, // 单独叫 key 的要看值，见 isSensitivePair
+	"templatekey": true, "solutionkey": true, "linekey": true, "productlinekey": true, "configkey": true,
+	"blockkey": true, "upstreamkey": true, "endpointkey": true, "metrickey": true, "groupkey": true,
+	"idempotencykey": true, "sortkey": true, "menukey": true, "rowkey": true, "publickey": true,
+}
+
 func isSensitiveKey(key string) bool {
 	normalized := strings.ToLower(key)
 	normalized = strings.ReplaceAll(normalized, "-", "")
@@ -291,6 +200,16 @@ func isSensitiveKey(key string) bool {
 	}
 	if strings.Contains(normalized, "apikey") || strings.Contains(normalized, "accesskey") {
 		return true
+	}
+	// private_key / api_v3_key / captcha_key …：以 key 结尾的默认当密钥，标识类的在 identifierKeys 里放行
+	if strings.Contains(normalized, "privatekey") || (strings.HasSuffix(normalized, "key") && !identifierKeys[normalized]) {
+		return true
+	}
+	// 域名转移码、授权编号、后台入口码（X-Admin-Entry）、OAuth 换票用的一次性码
+	for _, k := range []string{"authcode", "oauthcode", "codeverifier", "licenseid", "adminentry"} {
+		if strings.Contains(normalized, k) {
+			return true
+		}
 	}
 	// 个人敏感信息（PII）。审计/请求日志的访问面比业务库大得多（运维、日志采集、
 	// 备份都能看到），证件号、手机号、银行卡号原样落进去等于把加密存储的字段

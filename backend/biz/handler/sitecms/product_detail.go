@@ -227,7 +227,7 @@ func PublicProductQuote(ctx context.Context, c *app.RequestContext) {
 	}
 	cycle := req.BillingCycle
 	qty := req.Quantity
-	resp, ret := pricing_service.Get().CalculatePrice(ctx, c, &pricing.CalculatePriceReq{
+	resp, ret := pricing_service.Get().PurchaseQuote(ctx, c, &pricing.CalculatePriceReq{
 		ProductId: id, Specs: specs, BillingType: billingType, BillingCycle: &cycle, Quantity: &qty,
 	})
 	utils.Ok(ctx, c, ret, resp)

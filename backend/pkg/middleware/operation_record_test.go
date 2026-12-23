@@ -256,6 +256,8 @@ func TestSensitiveKeyCoverage(t *testing.T) {
 		"password", "Password", "old_password", "newPassword", "passwd", "pwd",
 		"token", "accessToken", "refresh_token", "Authorization", "cookie",
 		"secret", "client_secret", "apiKey", "api_key", "accessKey",
+		"private_key", "privateKey", "api_v3_key", "captcha_key", "alipay_public_key",
+		"auth_code", "license_id", "X-Admin-Entry",
 	}
 	for _, k := range sensitive {
 		t.Run(k, func(t *testing.T) {
@@ -264,7 +266,7 @@ func TestSensitiveKeyCoverage(t *testing.T) {
 			}
 		})
 	}
-	for _, k := range []string{"username", "nickname", "amount", "status", "id"} {
+	for _, k := range []string{"username", "nickname", "amount", "status", "id", "template_key", "line_key", "config_key", "keyword", "key_code", "entry_file", "Idempotency-Key"} {
 		t.Run("非敏感_"+k, func(t *testing.T) {
 			if isSensitiveKey(k) {
 				t.Fatalf("%q 不应被判为敏感字段", k)

@@ -354,6 +354,7 @@
     adminListSpecRules,
     PRODUCT_STATUS
   } from '@/api/smart/admin-catalog';
+  import { selectionOf, toRuleSpecs, visibleMap } from '@/utils/spec-rules';
   import { useSpecRules } from '@/utils/use-spec-rules';
   import { listResourceDomains } from '@/api/smart/admin-resource';
   import {
@@ -619,16 +620,19 @@
     }
   );
 
-  /** 带 when 条件的规格只在其它规格取到指定值时显示（如选了 2 号线路才显示那档带宽） */
-  const specVisible = (tpl: SpecTemplate) => {
-    if (routeHidden.value.has(tpl.code)) return false;
-    const w = tpl.when;
-    if (!w) return true;
-    return Object.keys(w).every((k) => String(specs[k] ?? '') === String(w[k]));
-  };
-  const visibleSpecTemplates = computed(() =>
-    specTemplates.value.filter(specVisible)
-  );
+  /**
+   * 带 when 条件的规格只在其它规格取到指定值时显示（如选了 2 号线路才显示那档带宽）；
+   * 条件引用的规格自己也藏着时，跟着一起藏（visibleMap）
+   */
+  const visibleSpecTemplates = computed(() => {
+    const shown = visibleMap(
+      toRuleSpecs(specTemplates.value),
+      selectionOf(specs)
+    );
+    return specTemplates.value.filter(
+      (tpl) => !routeHidden.value.has(tpl.code) && shown[tpl.code]
+    );
+  });
   /** 只带当前显示的规格去询价/下单 */
   // 组合规则联动：与购买页同一套（代客下单后端同样硬拦，这里让操作员选不出下不了单的组合）
   const {

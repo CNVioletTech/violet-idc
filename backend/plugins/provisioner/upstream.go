@@ -487,6 +487,11 @@ func (p *upstreamPlugin) RenewUntil(ctx context.Context, ref plugin.ResourceRef,
 	if n == 0 { // 只差不到容差（见 plugin.RenewTolerance），算已经够了
 		return &plugin.RenewOutcome{UpstreamBefore: due, UpstreamAfter: due}, nil
 	}
+	if why, err := target.AskStillWanted(ctx); err != nil {
+		return nil, fmt.Errorf("在上游下续费单之前没查到本地现在的状态，这次不续: %w", err)
+	} else if why != "" {
+		return &plugin.RenewOutcome{UpstreamBefore: due, UpstreamAfter: due, Stopped: why}, nil
+	}
 	if err := p.renewPeriods(ctx, ref.ExternalID, upCycle, n); err != nil {
 		return nil, err
 	}

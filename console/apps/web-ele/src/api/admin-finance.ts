@@ -1,3 +1,5 @@
+import type { RefundNotice } from '#/admin/refund-notices';
+
 import request from '#/adm/utils/request';
 
 /**
@@ -178,6 +180,8 @@ export interface ApprovalResult {
   id: number;
   next_step: number;
   next_step_name: string;
+  /** 退款最后一步通过才可能有：系统不会替管理员做的事（要自己打款、续费单退了机器不停……），见 admin/refund-notices.ts */
+  notices?: RefundNotice[];
   status: ApprovalStatus;
   step: number;
   total_steps: number;

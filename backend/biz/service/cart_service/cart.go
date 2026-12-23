@@ -26,6 +26,7 @@ import (
 	"Printf/backend_template/biz/service/product_service"
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/service_instance_service"
+	"Printf/backend_template/biz/service/specrules"
 	"Printf/backend_template/biz/service/zone_policy"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -217,8 +218,11 @@ func (s *CartService) pricedLine(ctx context.Context, c *app.RequestContext, ite
 	// pricing_items 挂在方案上，两者不是同一张时会出现"按别的方案校验规格"。
 	//
 	// 只在 strict（结算）路径上校验：列表展示要能把历史脏数据画出来给用户看见并删掉，
-	// 在那里报错等于整车打不开。ValidatePurchaseSpecs 会就地剔除 `_` 开头的内部键，
-	// 因此计价拿到的已经是清理过的 specs。
+	// 在那里报错等于整车打不开。ValidatePurchaseSpecs 会就地剔除 `_` 开头的内部键、补上没交的收费规格、
+	// 统一取值写法，因此计价拿到的已经是整理过的 specs。列表只补默认值，让看到的价和结算价一致。
+	if !strict {
+		specrules.FillForQuote(ctx, item.ProductId, resolved.Plan.Id, line.Specs)
+	}
 	if strict {
 		if vc := service_instance_service.ValidatePurchaseSpecs(ctx, item.ProductId, resolved.Plan, line.Specs); vc != code.Success {
 			return nil, &lineError{code: vc,

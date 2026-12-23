@@ -194,13 +194,17 @@ func authorizeAdmin(data any, ctx context.Context, c *app.RequestContext) bool {
 	}
 
 	// 账号已被禁用 / 删除：令牌再新也不能用（兜底，见 subject_active.go）。理由同上，在超管放行之前。
-	if !subjectActive(ctx, SubjectAdmin, identity.AdminID) {
+	active, roleID, known := adminCurrent(ctx, identity.AdminID)
+	if !active {
 		return denySession(c)
 	}
-
-	if identity.RoleID == globals.Cfg.Security.SuperAdminRoleID {
-		return true
+	// 角色以库里现在的为准，不用令牌里登录那一刻的：换了角色马上按新角色算。
+	// 写回身份里，后面的业务层（审批中心、AdminCan）看到的是同一个角色。
+	if known {
+		identity.RoleID = roleID
 	}
+
+	// 超管只认角色编码，不认角色编号：编号是自增的，站长建到那个号的角色一个权限不勾也会变成超管。
 	if isSuperAdminRole(ctx, identity.RoleID) {
 		return true
 	}
@@ -226,6 +230,10 @@ func authorizeAdmin(data any, ctx context.Context, c *app.RequestContext) bool {
 	return allowed[authority] || anyAlternativeAllowed(allowed, authority)
 }
 
+// SuperAdminRoleCode 超级管理员角色的编码。认超管只看它，所以这个编码不能随便建、随便改、随便删
+// （见 admin_role_service）。
+const SuperAdminRoleCode = "super_admin"
+
 // isSuperAdminRole 判断角色 code 是否为 super_admin（种子/约定角色，全量放行）。
 // 结果并入权限缓存体系：以特殊 authority 键缓存，避免每请求查库。
 func isSuperAdminRole(ctx context.Context, roleID int64) bool {
@@ -244,7 +252,7 @@ func isSuperAdminRole(ctx context.Context, roleID int64) bool {
 		return false
 	}
 	authSet := authoritiesOf(role.Menu)
-	if role.Code == "super_admin" {
+	if role.Code == SuperAdminRoleCode {
 		authSet["__super_admin__"] = true
 	}
 	SetCachedAuthorities(roleID, authSet)

@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"Printf/backend_template/biz/middleware"
+	"Printf/backend_template/biz/service/order_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -233,6 +235,13 @@ func SubmitPaymentVoucher(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		utils.Error(ctx, c, code.PaymentModNotFound)
+		return
+	}
+	// 告诉客户订单最多留到什么时候（传过凭证的单到付款时限不会取消，但也不会一直等，见 order_service/voucher_hold.go）
+	var orderID int64
+	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COALESCE(related_id, 0) FROM payments WHERE payment_no = $1 AND related_type = 'order'`, paymentNo).Scan(&orderID)
+	if at, ok := order_service.VoucherHoldUntil(ctx, []int64{orderID})[orderID]; ok {
+		utils.Ok(ctx, c, code.PaymentModSuccess, map[string]any{"hold_until": at.Local().Format(time.RFC3339)})
 		return
 	}
 	utils.Ok(ctx, c, code.PaymentModSuccess, nil)

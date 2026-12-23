@@ -20,7 +20,9 @@ import {
   BILLING_CYCLE as GEN_BILLING_CYCLE
 } from '@/api/smart/enums.generated';
 import { t as tr } from '#/admin/kit/i18n';
+import type { RefundNotice } from '#/admin/refund-notices';
 import { reasonBody, suspendBody } from '#/admin/suspend-form';
+import type { UnsuspendResult } from '#/admin/unsuspend-result';
 
 export interface PageData<T> {
   list: T[];
@@ -251,6 +253,10 @@ export type DuplicateRefundMethod = 'balance' | 'original';
 /** 「退回多收的钱」建出的退款单（待审核） */
 export interface DuplicateRefundResult {
   amount: string;
+  /** 选了原路退回、但渠道不会自动退钱：审批通过后要管理员自己打款 */
+  manual_payout?: boolean;
+  /** 通过以后系统不会替管理员做的事，见 admin/refund-notices.ts */
+  notices?: RefundNotice[];
   refund_id: number;
   refund_method: string;
   refund_no: string;
@@ -279,8 +285,14 @@ export const adminRefundDuplicatePayment = (
 // ============ 退款 ============
 export const listAdminRefunds = (params: Record<string, unknown>) =>
   pageList('/v1/admin/refunds', params);
-export const approveAdminRefund = (id: number, remark?: string) =>
-  doAction(`/v1/admin/refunds/${id}/approve`, remark ? { remark } : {});
+/** 返回后端拼好的结果：渠道不会自动退钱的（60847，也算成功）写着要管理员自己打款，在 data.msg 里 */
+export const approveAdminRefund = async (id: number, remark?: string) =>
+  (
+    await postData<{ msg?: string } | null>(
+      `/v1/admin/refunds/${id}/approve`,
+      remark ? { remark } : {}
+    )
+  )?.msg ?? '';
 /** 驳回：后端字段名是 reject_reason 且必填，传 remark 会被绑定校验直接拒掉 */
 export const rejectAdminRefund = (id: number, rejectReason: string) =>
   doAction(`/v1/admin/refunds/${id}/reject`, {
@@ -650,8 +662,19 @@ export async function adminUpdateSuspendReason(
     Object.assign(new Error(res.data.message), { code: res.data.code })
   );
 }
-export const adminUnsuspendInstance = (id: number) =>
-  doActionNotice(`/v1/admin/service-instances/${id}/unsuspend`);
+/** 恢复：欠费没一起清的（客户还有逾期账单、机器到期没续）回包带 overdue_kept，见 admin/unsuspend-result.ts */
+export async function adminUnsuspendInstance(
+  id: number
+): Promise<UnsuspendResult> {
+  const res = await request.post<ApiResult<null | UnsuspendResult>>(
+    `/v1/admin/service-instances/${id}/unsuspend`,
+    {}
+  );
+  if (res.data.code === 0) return res.data.data ?? {};
+  return Promise.reject(
+    Object.assign(new Error(res.data.message), { code: res.data.code })
+  );
+}
 export const adminTerminateInstance = (id: number, reason?: string) =>
   doActionNotice(
     `/v1/admin/service-instances/${id}/terminate`,

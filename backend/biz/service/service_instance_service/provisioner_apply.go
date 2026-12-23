@@ -279,29 +279,51 @@ func DispatchProvisioner(ctx context.Context, si *entity.ServiceInstance, verb, 
 				periods = int(n)
 			}
 		}
+		// 约了降配又提前续过费的，上游这一次不一定续到本地到期日（见 held_renew.go）
+		held, herr := heldRenewOf(ctx, si, time.Now())
+		if herr != nil {
+			return herr
+		}
+		params := provisionRequestOf(ctx, si).Extra
 		// 「先看上游到期日，不够才续」（复查 M3）：目标是本地实例此刻的到期时间（执行时重读，重试也是最新的），
 		// 上游已经不早于它就不续，不够才续、只续差的期数。上游自己续过的不会再续；续到一半失败、
 		// 付款成功但回包丢了，重试时先读到上游已经延长的到期日，只补剩下的。
 		if ru, ok := pp.(plugin.RenewerUntil); ok {
 			until := time.Time(si.ExpiresAt)
+			prev := newSpecs["prev_expires_at"]
+			if held != nil {
+				until, prev = held.until, held.due
+			}
 			if until.IsZero() {
 				err = fmt.Errorf("%w：本地实例没有到期时间，算不出上游要续到哪天", plugin.ErrNeedsManual)
 				break
 			}
 			var out *plugin.RenewOutcome
+			watch := &renewWatch{si: si, ref: ref, name: name, endpointID: endpointID, until: until}
 			out, err = ru.RenewUntil(ctx, ref, plugin.RenewTarget{Until: until, BillingCycle: reason, Periods: periods,
-				LocalFrom: renewLocalFrom(newSpecs["prev_expires_at"], until, reason, periods),
-				Params:    provisionRequestOf(ctx, si).Extra})
-			if err == nil {
+				LocalFrom: renewLocalFrom(prev, until, reason, periods), Params: params, StillWanted: watch.stillWanted})
+			switch {
+			case err == nil:
 				noteRenewOutcome(ctx, si.Id, out)
+				if held != nil && (out == nil || out.Stopped == "") { // 中途停下的没续满，标记不动
+					held.applied(ctx, out)
+				}
+				err = watch.settle(out)
+			case held != nil:
+				err = held.renewBlind(ctx, pp, ref, params, err)
 			}
 			break
 		}
-		// 转售类插件要把本地周期翻成上游周期，得带上商品开通参数（renew_cycle / upstream_cycle_id）
-		if rp, ok := pp.(plugin.RenewerWithParams); ok {
-			err = rp.RenewWithParams(ctx, ref, reason, periods, provisionRequestOf(ctx, si).Extra)
-		} else {
-			err = r.Renew(ctx, ref, reason, periods)
+		if held != nil {
+			if periods = held.periods(); periods == 0 && held.until.Before(held.expires) {
+				return nil
+			}
+		}
+		if periods > 0 {
+			err = renewByPeriods(ctx, r, ref, reason, periods, params)
+		}
+		if err == nil && held != nil {
+			held.renewed(ctx, addBillingCycle(held.due, held.cycle, int32(periods)), held.until.Equal(held.expires))
 		}
 	default:
 		hlog.CtxErrorf(ctx, "provisioner dispatch: unknown verb %q", verb)
@@ -347,6 +369,9 @@ func noteRenewOutcome(ctx context.Context, siID int64, out *plugin.RenewOutcome)
 	defer wcancel()
 	recordRenewOutcomeExpiry(wctx, siID, out)
 	switch {
+	case out.Stopped != "":
+		hlog.CtxWarnf(ctx, "renew sync: instance %d 续到第 %d 期时停下，上游到 %s：%s", siID,
+			out.Periods+1, out.UpstreamAfter.Format(time.RFC3339), out.Stopped)
 	case out.NoExpiry:
 		hlog.CtxInfof(ctx, "renew sync: instance %d 的上游不按到期管，不用续", siID)
 	case out.Periods == 0:
@@ -387,16 +412,19 @@ func renewOutcomeResult(out *plugin.RenewOutcome) map[string]any {
 		m["upstream_before"] = out.UpstreamBefore.Format(time.RFC3339)
 		m["upstream_after"] = out.UpstreamAfter.Format(time.RFC3339)
 	}
+	if out.Stopped != "" { // 没续够就停下：停在第几期、为什么（见 renewWatch）
+		m["stopped_at"], m["stop_reason"] = out.Periods+1, out.Stopped
+	}
 	return map[string]any{"renew": m}
 }
 
 // errChannelLookup 读接入点失败（库抖动等暂时性错误）：和渠道用不了一样，没发到上游。
 var errChannelLookup = errors.New("读取开通渠道失败")
 
-// notSentUpstream 这次动作是不是根本没发到上游（渠道用不了 / 读接入点失败）。
+// notSentUpstream 这次动作是不是根本没发到上游（渠道用不了 / 读接入点失败 / 排队没排到）。
 // 这种失败重试是安全的；暂停 / 解除暂停的「抵消」规则也靠它判断上游状态没被动过。
 func notSentUpstream(err error) bool {
-	return errors.Is(err, globals.ErrProvisionerUnavailable) || errors.Is(err, errChannelLookup)
+	return errors.Is(err, globals.ErrProvisionerUnavailable) || errors.Is(err, errChannelLookup) || errors.Is(err, plugin.ErrUpstreamBusy)
 }
 
 // verbNotNeeded 渠道用不了时，判断这个动作是不是本来就不用发上游（只看本地配置，不连上游）。
@@ -421,31 +449,42 @@ func verbNotNeeded(ctx context.Context, name string, endpointID int64, verb stri
 			return "渠道不需要续费同步"
 		}
 	case VerbSuspend, VerbUnsuspend:
-		inst := base
-		if endpointID > 0 {
-			conf, ok := base.(plugin.Configurable)
-			if !ok || globals.DB == nil || globals.DB.Pool == nil {
-				return ""
-			}
-			var (
-				pluginName string
-				raw        []byte
-			)
-			if err := globals.DB.Pool.QueryRow(ctx,
-				`SELECT plugin_name, config FROM provisioner_endpoints WHERE id = $1`, endpointID).Scan(&pluginName, &raw); err != nil || pluginName != name {
-				return ""
-			}
-			cfg := map[string]string{}
-			if len(raw) > 0 {
-				_ = sonic.Unmarshal(raw, &cfg)
-			}
-			inst = conf.WithConfig(cfg)
+		inst, err := configuredPlugin(ctx, base, name, endpointID)
+		if err != nil {
+			return ""
 		}
 		if f, ok := inst.(plugin.SuspendForwarder); ok && !f.ForwardsSuspend() {
 			return "渠道按配置不转发暂停"
 		}
 	}
 	return ""
+}
+
+// configuredPlugin 带上接入点配置的插件，只用来看配置（不看启用、授权，不连上游）。没有接入点的就是插件本身。
+func configuredPlugin(ctx context.Context, base plugin.Plugin, name string, endpointID int64) (plugin.Plugin, error) {
+	if endpointID <= 0 {
+		return base, nil
+	}
+	conf, ok := base.(plugin.Configurable)
+	if !ok || globals.DB == nil || globals.DB.Pool == nil {
+		return nil, errors.New("渠道不支持接入点配置")
+	}
+	var (
+		pluginName string
+		raw        []byte
+	)
+	if err := globals.DB.Pool.QueryRow(ctx,
+		`SELECT plugin_name, config FROM provisioner_endpoints WHERE id = $1`, endpointID).Scan(&pluginName, &raw); err != nil {
+		return nil, err
+	}
+	if pluginName != name {
+		return nil, fmt.Errorf("接入点 #%d 是 %s 的，不是 %s 的", endpointID, pluginName, name)
+	}
+	cfg := map[string]string{}
+	if len(raw) > 0 {
+		_ = sonic.Unmarshal(raw, &cfg)
+	}
+	return conf.WithConfig(cfg), nil
 }
 
 // PowerInstance 终端用户电源自助操作（start/stop/reboot）。

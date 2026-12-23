@@ -20,9 +20,11 @@ import (
 // 三条自我约束，避免把上游打挂：
 //   - 只挑运行中/已暂停且确实绑了渠道的实例；
 //   - 只挑 staleAfter 之前同步过的（默认 30 分钟），刚同步过的跳过；
-//   - 每轮最多 batchLimit 台（默认 50），按最久没同步的排前面，轮着来。
+//   - 每轮最多 batchLimit 台（默认 50），按最久没试过的排前面，轮着来。
 //
-// 单台失败只记日志：上游临时抽风不该影响其它实例，下一轮自然重试。
+// 单台失败只记日志，并把主机行的 updated_at 记成现在、排到队尾（last_synced_at 不动，后台照样看得出多久没同步上）。
+// 以前只按 last_synced_at 排，一直失败的永远排在最前面，有 batchLimit 台以上时其余机器再也轮不到——上游到期日、
+// IP 都停在很久以前（#124）。
 func AutoSyncHosts(ctx context.Context, staleAfter time.Duration, batchLimit int) {
 	if globals.DB == nil || globals.DB.Pool == nil {
 		return
@@ -43,7 +45,7 @@ func AutoSyncHosts(ctx context.Context, staleAfter time.Duration, batchLimit int
 		   AND h.external_id <> ''
 		   AND h.provision_status = $3
 		   AND (h.last_synced_at IS NULL OR h.last_synced_at < NOW() - $4::interval)
-		 ORDER BY h.last_synced_at NULLS FIRST
+		 ORDER BY GREATEST(h.last_synced_at, h.updated_at), h.service_instance_id
 		 LIMIT $5`,
 		repo.ServiceInstanceStatusActive, repo.ServiceInstanceStatusSuspended,
 		entity.ProvisionStatusActive, staleAfter.String(), batchLimit)
@@ -72,6 +74,9 @@ func AutoSyncHosts(ctx context.Context, staleAfter time.Duration, batchLimit int
 		if err := SyncHost(ctx, si); err != nil {
 			failed++
 			hlog.CtxWarnf(ctx, "auto sync hosts: instance %d: %v", id, err)
+			if _, e := globals.DB.Pool.Exec(ctx, `UPDATE service_instance_hosts SET updated_at = NOW() WHERE service_instance_id = $1`, id); e != nil {
+				hlog.CtxWarnf(ctx, "auto sync hosts: instance %d: 记这次试过了失败: %v", id, e)
+			}
 			continue
 		}
 		ok++

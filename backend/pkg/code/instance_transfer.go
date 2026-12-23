@@ -30,4 +30,5 @@ const (
 	TransferForbidden              = 72667 // 无权执行这个操作
 	TransferSettingsInvalid        = 72668 // 设置取值不合法
 	TransferIdentityMissing        = 72669 // 用户身份缺失
+	TransferRefundPending          = 72670 // 有还没处理的退款申请
 )

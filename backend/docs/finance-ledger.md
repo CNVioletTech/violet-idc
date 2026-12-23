@@ -210,7 +210,7 @@ HTTP `transaction_type` 数值 ↔ 字符串映射的**唯一定义**在
 
 因此账单支付现在：可退款（`CreateRefund` 按 `payment_id` 发起，
 `AdminApproveRefund` 的 `refundToBalance` 认 `payment_method='balance'`，
-退款原路回资产账户）、在「支付记录」页可见
+退款原路回资产账户，见下）、在「支付记录」页可见
 （`refund_mapper.fillPaymentRelatedOne` 把 `related_type='invoice'` 摊平成
 `invoice_id`）、这笔收入进对账。
 
@@ -219,6 +219,11 @@ HTTP `transaction_type` 数值 ↔ 字符串映射的**唯一定义**在
 payments 缺失 = 这张账单永远退不了款，属资金记账缺口，不能吞。
 
 `payable <= 0`（账单已付清）时不写 payments/TR —— 没有零额资金事件。
+
+**余额付的退回哪个账户**（`repo/refund_split.go`）：按这张支付单自己的扣款流水（说明里带支付单号的 `debit`）原路退，
+赠送的退赠送、现金的退现金。同一张订单里冻结过又退回的（组合支付没付成）、别的支付单扣的都不算进占比。
+流水没带支付单号的（账单付款）按原单据的净扣款算。流水没有或合计对不上的老数据：客户只有现金账户就退现金；
+有赠送账户的整笔先退到赠送（不能提现），在退款单 `extra.balance_unsure` 标出来，提醒管理员核对后调账。
 
 ---
 
