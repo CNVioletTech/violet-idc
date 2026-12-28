@@ -105,7 +105,7 @@ async function doReinstall() {
   try {
     await ElMessageBox.prompt(
       t(
-        '重装为「{image}」会清空系统盘上的全部数据，数据盘不受影响。确认的话，请输入实例名称 {name}',
+        '重装为「{image}」会清空系统盘上的全部数据。部分机型重装时会整机重建，这台机器的快照也会一起删除；重要数据请先备份到这台机器以外的地方。确认的话，请输入实例名称 {name}',
         { image: img.name, name: props.name },
       ),
       t('重装系统'),
@@ -247,14 +247,13 @@ onMounted(() => {
             {{ versionOf(v) }}
           </button>
         </div>
-        <!-- 「建议先创建快照」只在这台能建快照时写（#110 S2） -->
+        <!-- 不打包票：有的机型重装是整机销毁重建，快照、挂在机器上的盘一起没。页面分不出是哪种机型，所以不写哪块盘没事，也不劝人先建快照 -->
         <p class="sc-alert sc-alert--warn sy-warn">
-          <span
-            >{{ t('重装会清空系统盘上的全部数据，数据盘不受影响。')
-            }}<template v-if="caps.snapshot">{{
-              t('建议先创建快照。')
-            }}</template></span
-          >
+          <span>{{
+            t(
+              '重装会清空系统盘上的全部数据。部分机型重装时会整机重建，快照也会一起删除；重要数据请先备份到这台机器以外的地方。',
+            )
+          }}</span>
         </p>
         <p v-if="rescuing" class="sc-alert sc-alert--warn sy-warn sy-rescue">
           {{

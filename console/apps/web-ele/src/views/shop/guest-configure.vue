@@ -54,7 +54,6 @@ const {
   lo,
   load,
   loading,
-  MAX_QTY,
   missing,
   needRealname,
   offSale,
@@ -642,36 +641,30 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="gb-opt">
-            <span class="k">{{ t('数量') }}</span>
+          <!-- 新选购固定 1 台；旧暂存或购物车旧行带回的 >1 期数只许往下减 -->
+          <div v-if="form.quantity > 1" class="gb-opt">
+            <span class="k">{{ t('期数') }}</span>
             <div>
-              <span class="gb-qty">
+              <span class="gb-legacy-qty">
+                <span>{{
+                  t('× {n} 期，只开 1 台', { n: form.quantity })
+                }}</span>
                 <button
-                  :aria-label="t('减少数量')"
+                  :aria-label="t('减少期数')"
+                  class="gb-minus"
                   type="button"
                   @click="setQuantity(form.quantity - 1)"
                 >
                   −
                 </button>
-                <input
-                  :aria-label="t('数量')"
-                  inputmode="numeric"
-                  :value="form.quantity"
-                  @change="
-                    setQuantity(
-                      Number(($event.target as HTMLInputElement).value),
-                    )
-                  "
-                />
-                <button
-                  :aria-label="t('增加数量')"
-                  type="button"
-                  @click="setQuantity(form.quantity + 1)"
-                >
-                  +
-                </button>
               </span>
-              <span class="gb-unit">{{ t('最多 {n}', { n: MAX_QTY }) }}</span>
+              <p class="gb-hint">
+                {{
+                  t(
+                    '每次下单固定开 1 台；想一次多付几期，买完可在续费里续多期。',
+                  )
+                }}
+              </p>
             </div>
           </div>
         </div>
@@ -707,8 +700,14 @@ onMounted(() => {
                 <dt>{{ t('系统') }}</dt>
                 <dd>{{ imageVersion(pickedImage) }}</dd>
               </template>
-              <dt>{{ t('时长与数量') }}</dt>
-              <dd>{{ t(cycleText) || t('未选') }} × {{ form.quantity }}</dd>
+              <dt>{{ t('购买时长') }}</dt>
+              <dd>
+                {{ cycleText || t('未选')
+                }}<template v-if="form.quantity > 1">
+                  ·
+                  {{ t('× {n} 期，只开 1 台', { n: form.quantity }) }}</template
+                >
+              </dd>
             </dl>
             <dl v-if="price" class="gb-lines gb-fees">
               <template v-for="l in lines" :key="l.name">
@@ -1332,6 +1331,22 @@ onMounted(() => {
 .gb-unit {
   margin-left: 10px;
   color: var(--g-ink-3);
+}
+
+.gb-legacy-qty {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.gb-minus {
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
+  cursor: pointer;
+  background: var(--g-surface);
+  border: 1px solid var(--g-line-2);
+  border-radius: var(--sc-radius);
 }
 
 .gb-field {

@@ -182,13 +182,28 @@
     <kit-modal
       v-model="optionsVisible"
       :title="'规格选项 — ' + (optionTpl?.name || '')"
-      width="560px"
+      width="640px"
     >
-      <el-table :data="options" size="small" border v-loading="optionsLoading">
+      <load-gate-notice
+        :failed="optionsGate.failed.value"
+        :reason="optionsGate.error.value"
+        @retry="loadOptions"
+      />
+      <el-table
+        :data="options"
+        size="small"
+        border
+        v-loading="optionsGate.loading.value"
+      >
         <template #empty>
+          <!-- 没取到时不能写「还没有选项」：会让人以为没配过 -->
           <el-empty
             :image-size="60"
-            :description="$t('还没有选项，点下方“添加选项”开始配置')"
+            :description="
+              optionsGate.ready.value
+                ? $t('还没有选项，点下方“添加选项”开始配置')
+                : $t('选项还没取到')
+            "
           />
         </template>
         <el-table-column :label="$t('显示名称')" min-width="130"
@@ -212,6 +227,14 @@
               size="small"
               :placeholder="$t('选填')" /></template
         ></el-table-column>
+        <!-- 停用的选项（包括从老系统迁来的隐藏项）在这里看得到、也能再停回去 -->
+        <el-table-column :label="$t('启用')" width="70" align="center"
+          ><template #default="{ row }"
+            ><el-switch
+              size="small"
+              :model-value="optionOn(row)"
+              @update:model-value="(v) => setOptionOn(row, !!v)" /></template
+        ></el-table-column>
         <el-table-column :label="$t('操作')" width="70" align="center"
           ><template #default="{ $index }"
             ><el-button link type="danger" @click="options.splice($index, 1)">{{
@@ -223,14 +246,23 @@
       <el-button
         size="small"
         style="margin-top: 8px"
-        @click="options.push({ label: '', value: '', price_factor: '' })"
+        :disabled="!optionsGate.canSave.value"
+        @click="
+          options.push({ label: '', value: '', price_factor: '', status: 1 })
+        "
         >{{ $t('+ 添加选项') }}</el-button
       >
+      <div class="option-hint">
+        {{
+          $t('停用的选项在购买页不显示，客户选不了；需要时可以随时再启用。')
+        }}
+      </div>
       <template #footer>
         <el-button @click="optionsVisible = false">{{ $t('取消') }}</el-button>
         <el-button
           type="primary"
           :loading="savingOptions"
+          :disabled="!optionsGate.canSave.value"
           @click="submitOptions"
           >{{ $t('保存选项') }}</el-button
         >
@@ -258,6 +290,9 @@
     adminListSpecOptions,
     adminBatchSaveSpecOptions
   } from '@/api/smart/admin-catalog';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { confirmEmptyReplace } from '#/utils/confirm-empty';
+  import { createLoadGate } from '#/utils/load-gate';
 
   defineOptions({ name: 'AdminSpecs' });
 
@@ -464,41 +499,80 @@
 
   // ==================== 选项（select 类型） ====================
   const optionsVisible = ref(false);
-  const optionsLoading = ref(false);
   const savingOptions = ref(false);
   const optionTpl = ref<any>(null);
   const options = ref<any[]>([]);
+  /*
+   * 保存是整份替换：没交上来的选项会被删掉。所以一定要先取到才让存（闸门），
+   * 取不到时表格是空的，照样让存就把这项规格的选项全删了。
+   */
+  const optionsGate = createLoadGate<any[]>({
+    onBlocked: (why) => KitMessage.error(why || t('数据没取到，不能保存'))
+  });
 
-  const openOptions = async (row: any) => {
-    optionTpl.value = row;
-    options.value = [];
-    optionsVisible.value = true;
-    optionsLoading.value = true;
-    try {
-      const d = await adminListSpecOptions(row.id);
-      options.value = (d.list || []).map((o: any) => ({
-        label: o.label,
-        value: o.value,
-        price_factor: o.price_factor || ''
-      }));
-    } catch (e: any) {
-      KitMessage.error(e.message || t('加载选项失败'));
-    } finally {
-      optionsLoading.value = false;
-    }
+  /*
+   * 选项的状态：1 启用；0 和 2 都是停用（0 是从老系统迁来的隐藏项，2 是在这一页停用的）。
+   * 读回来是几就留着几，不动它就原样交回去；在这里新停用的存成 2，和规格本身的停用一致。
+   */
+  const optionOn = (row: any) => Number(row.status ?? 1) === 1;
+  const setOptionOn = (row: any, on: boolean) => {
+    row.status = on ? 1 : 2;
   };
 
-  const submitOptions = () => {
-    savingOptions.value = true;
+  const loadOptions = async () => {
+    const tpl = optionTpl.value;
+    if (!tpl) return;
+    // 先清空：取不到时表格里不能还摆着上一项规格的选项
+    options.value = [];
+    const r = await optionsGate.load(async () => {
+      const d = await adminListSpecOptions(tpl.id);
+      return d.list || [];
+    });
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载选项失败'));
+      return;
+    }
+    if (r.status !== 'ok') return;
+    options.value = r.data.map((o: any) => ({
+      // 编号要留着：改了取值后端才认得出是原来那一项（认不出会当成新加的，默认启用）
+      id: o.id,
+      label: o.label,
+      value: o.value,
+      price_factor: o.price_factor || '',
+      status: Number(o.status ?? 1)
+    }));
+  };
+  const openOptions = (row: any) => {
+    optionTpl.value = row;
+    optionsVisible.value = true;
+    loadOptions();
+  };
+
+  const submitOptions = async () => {
+    if (!optionsGate.assertReady()) return;
     const payload = options.value
       .filter((o) => o.label && o.value)
       .map((o, i) => ({
+        ...(o.id ? { id: o.id } : {}),
         label: o.label,
         value: o.value,
         ...(o.price_factor ? { price_factor: String(o.price_factor) } : {}),
-        sort_order: i
+        sort_order: i,
+        status: Number(o.status ?? 1)
       }));
-    adminBatchSaveSpecOptions(optionTpl.value.id, payload)
+    // 取回来有、现在一项都不剩：是真要清空还是手滑，先问一次；确认了才带清空标记
+    const loaded = optionsGate.data.value?.length ?? 0;
+    const sure = await confirmEmptyReplace(
+      loaded,
+      payload.length,
+      t(
+        '这次保存会把「{v2}」现有的 {v1} 个选项全部删掉，购买页上这一项就没得选了。确定要清空吗？',
+        { v1: loaded, v2: optionTpl.value?.name || '' }
+      )
+    );
+    if (sure === null) return;
+    savingOptions.value = true;
+    adminBatchSaveSpecOptions(optionTpl.value.id, payload, sure)
       .then(() => {
         KitMessage.success(t('已保存选项'));
         optionsVisible.value = false;
@@ -510,6 +584,14 @@
 </script>
 
 <style lang="scss" scoped>
+  // 选项弹窗里「启用」开关的说明
+  .option-hint {
+    margin-top: 8px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-secondary);
+  }
+
   // 「组合规则」面板和规格表格放在同一张卡里；卡片对表格是贴边的，面板自己留白
   .srp {
     padding: 16px;

@@ -18,6 +18,11 @@
 -->
 <template>
   <div class="ble">
+    <LoadGateNotice
+      :failed="!!failed"
+      :reason="error"
+      @retry="emit('retry')"
+    />
     <el-alert
       v-if="schema.tip"
       type="info"
@@ -28,7 +33,7 @@
       {{ $t(schema.tip) }}
     </el-alert>
 
-    <div v-if="!rows.length" class="ble-empty">
+    <div v-if="ready !== false && !rows.length" class="ble-empty">
       {{ $t('还没有内容，官网上这个栏目不会显示。') }}
     </div>
 
@@ -184,7 +189,7 @@
       <el-button
         v-if="!schema.single"
         :icon="Plus"
-        :disabled="rows.length >= schema.max"
+        :disabled="ready === false || rows.length >= schema.max"
         @click="add"
       >
         {{ $t('添加一条（最多 {v1} 条）', { v1: schema.max }) }}
@@ -192,12 +197,17 @@
       <el-button
         v-if="schema.single && !rows.length"
         :icon="Plus"
+        :disabled="ready === false"
         @click="add"
         >{{ $t('添加') }}</el-button
       >
-      <el-button type="primary" :loading="saving" @click="save">{{
-        $t('保存')
-      }}</el-button>
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="ready === false"
+        @click="save"
+        >{{ $t('保存') }}</el-button
+      >
     </div>
   </div>
 </template>
@@ -206,6 +216,7 @@
   import { ref, watch } from 'vue';
   import { Plus } from '@element-plus/icons-vue';
   import { KitMessage, useI18n } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
   import { saveBlock, type SiteBlock } from '@/api/smart/site-cms';
   import ImageField from './image-field.vue';
   import {
@@ -214,12 +225,19 @@
     type BlockSchema
   } from './block-schemas';
 
-  const props = defineProps<{
-    schema: BlockSchema;
-    /** 库里现有的这一块；没有就是还没配过 */
-    block?: SiteBlock;
-  }>();
-  const emit = defineEmits<{ (e: 'saved'): void }>();
+  const props = withDefaults(
+    defineProps<{
+      schema: BlockSchema;
+      /** 库里现有的这一块；没有就是还没配过 */
+      block?: SiteBlock;
+      /** 来自父页该栏目的 load-gate；未传时默认就绪（独立挂载/单测兼容） */
+      ready?: boolean;
+      failed?: boolean;
+      error?: string;
+    }>(),
+    { ready: true }
+  );
+  const emit = defineEmits<{ (e: 'saved'): void; (e: 'retry'): void }>();
   const { t } = useI18n();
 
   type Row = Record<string, any>;
@@ -282,8 +300,12 @@
   }
 
   watch(
-    () => props.block,
-    (b) => {
+    () => [props.block, props.ready] as const,
+    ([b, ready]) => {
+      if (ready === false) {
+        rows.value = [];
+        return;
+      }
       const p = b?.payload;
       if (props.schema.single) {
         const has = p && typeof p === 'object' && !Array.isArray(p);
@@ -324,6 +346,10 @@
   }
 
   async function save() {
+    if (props.ready === false) {
+      KitMessage.error(props.error || t('数据没取到，不能保存'));
+      return;
+    }
     // 必填项没填的行提示出来，不要悄悄丢掉
     for (let i = 0; i < rows.value.length; i++) {
       for (const f of props.schema.fields) {

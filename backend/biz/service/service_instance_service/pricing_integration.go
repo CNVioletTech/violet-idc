@@ -8,6 +8,7 @@ import (
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -56,12 +57,12 @@ func snapshotChange(ctx context.Context, si *entity.ServiceInstance, changeType,
 //	sum(items.unit_price * item.spec_quantity)。
 //
 // 找不到时返回 "0.00"。返回本位币，方案的币种没有可用汇率时回 ExchangeRateMissing。
-func computeCyclePrice(ctx context.Context, productID int64) (string, int) {
+func computeCyclePrice(ctx context.Context, q postgres.Querier, productID int64) (string, int) {
 	var (
 		planID int64
 		ccy    string
 	)
-	row := globals.DB.Pool.QueryRow(ctx, `
+	row := q.QueryRow(ctx, `
 		SELECT id, COALESCE(currency, '') FROM pricing_plans
 		WHERE product_id = $1 AND status = 1 AND deleted_at IS NULL
 		ORDER BY priority DESC, id DESC LIMIT 1`, productID)
@@ -70,12 +71,12 @@ func computeCyclePrice(ctx context.Context, productID int64) (string, int) {
 	}
 
 	var total string
-	row = globals.DB.Pool.QueryRow(ctx, `
+	row = q.QueryRow(ctx, `
 		SELECT COALESCE(SUM(unit_price::numeric * GREATEST(min_quantity,1)),0)::text
 		FROM pricing_items
 		WHERE plan_id = $1`, planID)
 	_ = row.Scan(&total)
-	price, _, err := currency.ToBase(ctx, globals.DB.Pool, total, ccy)
+	price, _, err := currency.ToBase(ctx, q, total, ccy)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "compute cycle price: product=%d 币种 %s 无可用汇率: %v", productID, ccy, err)
 		return "0.00", code.ExchangeRateMissing

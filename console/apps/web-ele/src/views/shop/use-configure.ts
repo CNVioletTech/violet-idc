@@ -516,21 +516,30 @@ export function useConfigure() {
   }
   const addonOn = (a: Addon) => a.required || form.addonIds.includes(a.id);
   const chosenAddons = computed(() => addons.value.filter((a) => addonOn(a)));
-  /** 附加项一行的金额：一次性的不乘数量，其余按台数算 */
+  /** 附加项一行的金额：一次性的不乘期数，其余按购买期数算 */
   const addonAmount = (a: { billing_type: number; price: string }) =>
     a.billing_type === 3 ? Number(a.price) : Number(a.price) * form.quantity;
   const addonTotal = computed(() =>
     chosenAddons.value.reduce((sum, a) => sum + (addonAmount(a) || 0), 0),
   );
 
-  /* ---------- 数量 ---------- */
+  /* ---------- 数量（固定 1 台；旧购物车行 / 草稿带回的 >1 只许往下减） ---------- */
   const MAX_QTY = 20;
-  function setQuantity(v: number) {
+  /** 从旧购物车行或登录前暂存的配置带回原有的期数（可能 > 1） */
+  function restoreQuantity(v: number) {
     form.quantity = Math.min(MAX_QTY, Math.max(1, Math.round(v) || 1));
+  }
+  /** 页面上只能把旧的 >1 往下减，不能往上加 */
+  function setQuantity(v: number) {
+    form.quantity = Math.min(form.quantity, Math.max(1, Math.round(v) || 1));
   }
 
   /* ---------- 试算 ---------- */
   const price = ref<null | Quote>(null);
+  /** 当前 price 是按哪份规格 / 周期 / 线路算出来的，提交前比对（webc1-02） */
+  const quotedKey = ref('');
+  /** 正在算价的那份 key：load() 里 watch 晚一拍触发时，看出来已经在算这份就不重复排防抖 */
+  let quotingKey = '';
   const quoting = ref(false);
   const quoteError = ref('');
   let seq = 0;
@@ -539,6 +548,22 @@ export function useConfigure() {
   let quotePending = false;
   /** 最近一次试算（不会 reject） */
   let lastQuote: Promise<void> | undefined;
+
+  function quoteInput() {
+    // 试算只看规格、周期、期数和线路：系统和客户填的内容不影响价格
+    return { ...draft(), specs: activeSpecs() };
+  }
+  function quoteKeyOf(d: OrderDraft) {
+    // 严格只包含 api/shop.ts::quote() 实际参与算价的字段（非线路模式的 domain_id 不进试算请求，切地域不该判为报价过期）
+    return JSON.stringify({
+      billing_cycle: d.billing_cycle,
+      billing_type: d.billing_type,
+      product_id: d.product_id,
+      quantity: d.quantity,
+      route_id: d.route_id ?? 0,
+      specs: d.specs,
+    });
+  }
 
   function draft(): OrderDraft {
     const filled = Object.fromEntries(
@@ -570,20 +595,29 @@ export function useConfigure() {
   }
   async function runQuote() {
     if (!product.value) return;
+    clearTimeout(timer);
+    quotePending = false;
+    const input = quoteInput();
+    const key = quoteKeyOf(input);
     const mine = ++seq;
+    quotingKey = key;
     quoting.value = true;
     try {
-      // 试算只看规格、周期和数量：系统和客户填的内容不影响价格
-      const d = await quote({ ...draft(), specs: activeSpecs() });
+      const d = await quote(input);
       if (mine !== seq) return;
       price.value = d;
+      quotedKey.value = key;
       quoteError.value = '';
     } catch (error: any) {
       if (mine !== seq) return;
       price.value = null;
+      quotedKey.value = '';
       quoteError.value = error?.message || t('暂时算不出价格');
     } finally {
-      if (mine === seq) quoting.value = false;
+      if (mine === seq) {
+        quoting.value = false;
+        quotingKey = '';
+      }
     }
   }
   watch(
@@ -596,7 +630,21 @@ export function useConfigure() {
       form.routeId,
     ],
     () => {
+      if (loading.value || !product.value) return;
       clearTimeout(timer);
+      const want = quoteKeyOf(quoteInput());
+      if (price.value && quotedKey.value === want) {
+        // 改回手里已报价的那份配置：作废在途试算、停掉转圈
+        ++seq;
+        quoting.value = false;
+        quotingKey = '';
+        quotePending = false;
+        return;
+      }
+      if (quoting.value && quotingKey === want) {
+        quotePending = false;
+        return;
+      }
       quotePending = true;
       timer = setTimeout(() => {
         quotePending = false;
@@ -606,7 +654,6 @@ export function useConfigure() {
   );
   /**
    * 等价格跟上现在的选择：防抖里的试算马上发，发出去的等它回来。
-   * 换线路（魔方 V10 的价格随线路变）后 300 毫秒内点加车，不然记进购物车的是上一条线路的价格。
    */
   async function settleQuote() {
     while (quotePending || quoting.value) {
@@ -629,8 +676,8 @@ export function useConfigure() {
     () => Number(price.value?.original_price ?? 0) + addonTotal.value,
   );
   /**
-   * 费用明细。试算接口的 details 是「一台」的各规格加价，不含基础价、不乘数量；
-   * original_price 才是乘过数量的总价。这里补出基础价一行，并把每行都乘上数量，
+   * 费用明细。试算接口的 details 是单期的各规格加价，不含基础价、不乘期数；
+   * original_price 才是乘过期数的总价。这里补出基础价一行，并把每行都乘上期数，
    * 让明细加起来等于原价。规格名优先用左侧配置区的名字，和用户看到的一致。
    */
   const lines = computed(() => {
@@ -658,7 +705,8 @@ export function useConfigure() {
   /** 现在是不是访客（没登录）。访客能加车，下单要先登录 */
   const guest = computed(() => isGuest());
 
-  function invalid(): string {
+  /** 和价格无关的前置检查：没取到线路、不可购买、没选线路/必填项等，先于试算拦截 */
+  function invalidBeforeQuote(): string {
     if (placementsFailed.value)
       return t('线路信息没有取到，暂时不能提交。请点「重试」，取到后再继续');
     if (offSale.value) return t(OFF_SALE_TEXT);
@@ -683,6 +731,12 @@ export function useConfigure() {
     }
     if (cycles.value.length === 0)
       return t('这个商品暂时没有可买的周期，请联系客服');
+    return '';
+  }
+
+  function invalid(): string {
+    const pre = invalidBeforeQuote();
+    if (pre) return pre;
     if (!price.value) return quoteError.value || t('价格还没算出来，请稍等');
     return '';
   }
@@ -750,7 +804,7 @@ export function useConfigure() {
       const v = d.inputs?.[f.key];
       if (f.type !== 'password' && typeof v === 'string') inputs[f.key] = v;
     }
-    setQuantity(d.quantity);
+    restoreQuantity(d.quantity);
     if (cycles.value.some((c) => c.value === d!.cycle)) form.cycle = d.cycle;
     if (routeMode.value) {
       // 登录后看得到的线路可能不一样（可见范围按客户身份）：选不回来就留着默认的
@@ -768,15 +822,37 @@ export function useConfigure() {
   }
 
   async function submit(mode: 'buy' | 'cart') {
-    // 勾了线路的商品：刚换了线路 / 规格、新价格还没算回来时，先等它回来再往下走。
-    // 没勾线路的老商品不走这里，和改造前一样
-    if (routeMode.value && (quotePending || quoting.value)) {
+    const pre = invalidBeforeQuote();
+    if (pre) {
+      ElMessage.warning(pre);
+      return;
+    }
+    // 报价对应的规格和当前要提交的不一致（比如刚改完规格 / 线路、防抖或试算还没回来）：
+    // 先把新价格算出来，不自动提交，让客户看清最新价格后再点一次（webc1-02）。
+    const wantKey = quoteKeyOf(quoteInput());
+    const stale =
+      quotePending ||
+      quoting.value ||
+      (price.value !== null && quotedKey.value !== wantKey);
+    if (stale) {
       busy.value = mode;
       try {
+        if (
+          quotedKey.value !== wantKey &&
+          !(quoting.value && quotingKey === wantKey)
+        ) {
+          clearTimeout(timer);
+          quotePending = false;
+          await requote();
+        }
         await settleQuote();
       } finally {
         busy.value = '';
       }
+      if (price.value)
+        ElMessage.info(t('配置刚改动，价格已更新，请确认后再点一次'));
+      else if (quoteError.value) ElMessage.warning(quoteError.value);
+      return;
     }
     const why = invalid();
     if (why) {
@@ -845,7 +921,7 @@ export function useConfigure() {
         if (f.type !== 'password' && typeof old[f.key] === 'string')
           inputs[f.key] = old[f.key] as string;
       }
-      setQuantity(line.quantity || 1);
+      restoreQuantity(line.quantity || 1);
       if (cycles.value.some((c) => c.value === line.billing_cycle))
         form.cycle = line.billing_cycle;
       // 这一行原来选的线路；后来不能买了（停售等）就留着默认的，并写明换成了哪条
@@ -866,11 +942,15 @@ export function useConfigure() {
   const resumed = ref(false);
 
   async function load() {
+    clearTimeout(timer);
+    quotePending = false;
+    quotingKey = '';
     loading.value = true;
     missing.value = false;
     resumed.value = false;
     routeChanged.value = '';
     price.value = null;
+    quotedKey.value = '';
     try {
       product.value = await getProduct(productId.value);
     } catch {

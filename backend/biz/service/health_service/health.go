@@ -5,7 +5,7 @@
 //   - 用量下降（instance_metrics，D1 采集）
 //   - 付款逾期次数（invoices.status=2）
 //   - 临期未续 / 关闭自动续费（service_instances）
-//   - 工单堆积与差评（tickets）
+//   - 工单堆积与差评（tickets，不含平台内部单）
 //   - 余额过低（asset_accounts）
 //   - 暂停/终止历史（service_instances.suspended_at/terminated_at）
 //   - 长期未登录（users.last_login_at，经 tenants.user_id 关联租户属主）
@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"time"
 
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/notify_service"
 	"Printf/backend_template/internal/globals"
 
@@ -86,7 +87,8 @@ func collectSignals(ctx context.Context) []tenantSignals {
 			SELECT tenant_id,
 				COUNT(*) FILTER (WHERE status IN (1,2,3)) AS open_cnt,
 				COUNT(*) FILTER (WHERE rating BETWEEN 1 AND 2) AS bad_cnt
-			FROM tickets WHERE deleted_at IS NULL AND created_at > now() - interval '90 days'
+			-- 平台自己建的回访单不算客户的未结工单
+			FROM tickets WHERE deleted_at IS NULL AND created_at > now() - interval '90 days' AND `+repo.CustomerTicketSQL("related_type")+`
 			GROUP BY tenant_id
 		) tk ON tk.tenant_id = t.id
 		LEFT JOIN (

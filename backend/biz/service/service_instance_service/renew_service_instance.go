@@ -5,12 +5,15 @@ import (
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/service/renewal_policy"
 	"Printf/backend_template/biz/service/route_policy"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -56,7 +59,7 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 		periods = *req.Periods
 	}
 
-	perCycle, from, rc := renewPerCycle(ctx, existing)
+	perCycle, from, rc := renewPerCycle(ctx, globals.DB.Pool, existing)
 	if rc != code.Success {
 		return resp, rc
 	}
@@ -91,12 +94,25 @@ func (s *ServiceInstanceService) RenewServiceInstance(ctx context.Context, c *ap
 	return resp, code.Success
 }
 
+// RenewPerCycle 按编号查这台机器续一个周期多少钱，和真续费收的是同一个数。算不出来返回空串。
+func RenewPerCycle(ctx context.Context, instanceID int64) string {
+	si := repo.NewServiceInstanceRepo().FindByID(ctx, instanceID)
+	if si == nil {
+		return ""
+	}
+	perCycle, _, rc := renewPerCycle(ctx, globals.DB.Pool, si)
+	if rc != code.Success {
+		return ""
+	}
+	return money.Normalize(perCycle)
+}
+
 // renewPerCycle 这台机器续一个周期多少钱：方案配了 renewal_price 就按续费价算（首年优惠价 + 续费恢复原价）；
 // 没配的，约了下周期降配按降配后的价（续的是降配以后的周期），没约沿用实例现价；
 // 现价也为 0 时才回退到计价方案推算。判定收敛在 renewal_policy 一处，与 RenewalPreview / 自动续费扣费同源，
 // 避免"试算价"和"下单价"对不上。from 是这个价哪来的（renewal_policy.From*）。
-func renewPerCycle(ctx context.Context, si *entity.ServiceInstance) (perCycle, from string, rc int) {
-	r := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+func renewPerCycle(ctx context.Context, q postgres.Querier, si *entity.ServiceInstance) (perCycle, from string, rc int) {
+	r := renewal_policy.ResolvePerCycleIn(ctx, q, renewal_policy.Input{
 		ProductID:    si.ProductId,
 		BillingType:  si.BillingType,
 		BillingCycle: string(si.BillingCycle),
@@ -104,7 +120,7 @@ func renewPerCycle(ctx context.Context, si *entity.ServiceInstance) (perCycle, f
 		PendingPrice: renewal_policy.PendingOf(any(si.Extra)).Price,
 	})
 	if !money.IsPositive(r.PerCycle) {
-		perCycle, rc = computeCyclePrice(ctx, si.ProductId)
+		perCycle, rc = computeCyclePrice(ctx, q, si.ProductId)
 		return perCycle, renewal_policy.FromCurrent, rc
 	}
 	return r.PerCycle, r.Source, code.Success

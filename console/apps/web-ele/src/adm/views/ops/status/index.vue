@@ -240,9 +240,15 @@
         <el-form-item :label="$t('说明')"
           ><el-input v-model="incForm.content" type="textarea" :rows="3"
         /></el-form-item>
-        <el-form-item :label="$t('通知客户')"
-          ><el-switch v-model="incForm.notify_users"
-        /></el-form-item>
+        <el-form-item :label="$t('通知客户')">
+          <el-switch v-model="incForm.notify_users" />
+          <!-- 发给谁、会不会花钱要写清楚：不按受影响组件筛，短信按条计费 -->
+          <kit-text type="placeholder" size="xs" style="display: block">{{
+            $t(
+              '打开后会通知所有名下有在用机器的客户，不按上面选的受影响组件筛选。站内信人人都有；邮件和短信按已启用的渠道发，短信会产生费用。'
+            )
+          }}</kit-text>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="incidentVisible = false">{{ $t('取消') }}</el-button>

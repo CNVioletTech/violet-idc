@@ -20,6 +20,7 @@ const (
 	MigrationJobRunning    = "running" // 导入中
 	MigrationJobSucceeded  = "succeeded"
 	MigrationJobFailed     = "failed"
+	MigrationJobCancelled  = "cancelled" // 执行中被取消；已写入的部分保留并已登记，可以接着执行或撤回
 	MigrationJobRolledBack = "rolled_back"
 )
 

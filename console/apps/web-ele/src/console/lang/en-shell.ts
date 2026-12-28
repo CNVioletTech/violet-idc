@@ -120,6 +120,14 @@ const en: Record<string, string> = {
     'Nothing found for "{v1}". Try another word, or open a ticket to ask us.',
   '共 {n} 项服务': '{n} services',
   '找不到服务？提交工单': "Can't find it? Open a ticket",
+
+  // ---- 同一个浏览器换了账号、管理员代登录（console/actor.ts、layouts/widgets/actor-bar.vue） ----
+  账号已切换: 'Account switched',
+  '这个浏览器已经换成另一个账号登录，页面已按现在登录的账号「{name}」重新打开。之前那个页面上还没提交的内容没有保存。':
+    'This browser is now signed in to a different account, so the page was reopened as "{name}". Anything you had not submitted on the previous page was not saved.',
+  代登录: 'Signed in by admin',
+  '正在以客户「{name}」的身份操作，在这里做的操作都记在这位客户名下。':
+    'You are acting as customer "{name}". Everything you do here is recorded under this customer.',
 };
 
 export default en;

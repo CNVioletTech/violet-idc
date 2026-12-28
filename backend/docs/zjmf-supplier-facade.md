@@ -60,7 +60,7 @@
 | `GET /api/v1/product`（无鉴权） | 上架产品 + 首个价目表周期的基价；跳过迁移占位产品 `mig-*-unknown` 和没有可下单周期的产品 |
 | `GET /api/v1/product/{id}` · `/resource`（无鉴权） | 产品详情；`resource` 固定回 `idcsmart_common 2.1.0`（对方自带的「通用产品」模块，版本不高于它就不会来要 zip） |
 | `GET .../reidcsmart_common/product/{id}/configoption`、`GET /console/v1/product/{id}/config_option` | `spec_templates` → `configoptions`（有选项的是 dropdown，数值型是 quantity）；`pricing_plans` → `custom_cycles`（id 就用本平台周期名 `monthly/quarterly/...`） |
-| `POST .../configoption/calculate`、`POST /console/v1/product/{id}/config_option` | `pricing_service.CalculatePrice`（自动套代理折扣）；回 `price/price_total/renew_price/base_price/billing_cycle/duration/preview[]` |
+| `POST .../configoption/calculate`、`POST /console/v1/product/{id}/config_option` | `pricing_service.CalculatePrice`（自动套代理折扣）；回 `price/price_total/renew_price/base_price/billing_cycle/duration/preview[]`。算不出价（配置没配价、取值不对）回 400，`msg` 写明是哪一项，不拿基础价顶上；算不出的周期不列 |
 | `DELETE /console/v1/cart` | 重复开通判定 + 占位（换上空购物车、记下下游身份）；前面有别的主机在开就等，最多 15 秒 |
 | `POST /console/v1/cart` → `POST /console/v1/cart/settle` | 加进占着位的购物车（已有别的商品就拒绝，不覆盖）；结算先核对下游主机是不是占位的那台，再 `order_service.CreateOrder`，回 `order_id/amount/host_ids[订单 id]` |
 | `POST /console/v1/pay {id,gateway=credit}` | `order_service.PayOrder(balance)`；成功回 `code:"Paid"`；已付订单幂等 |
@@ -97,7 +97,7 @@
 | `POST /zjmf_api_login` | 同上，但 `jwt` 在**顶层** |
 | `GET /api/product/list` · `/api/product/{id}` · `/api/product/{id}/resource` | 目录 / 详情（`pay_type: recurring`、`customfields: []`）/ `mf_finance_common 2.1.0` |
 | `GET /cart/set_config {pid, billingcycle}` | `option[]`（只有带选项的规格，`option_type:1`，`sub[].id` = 选项值）+ `product.cycle[]`（各周期 `product_price/setup_fee/duration`） |
-| `POST /cart/get_total {pid, billingcycle, qty, configoption}` | `products.sale_total / sale_signal_price / signal_price / product_sale_setup_fee / product_sale_price / billingcycle_zh / duration / child[]` |
+| `POST /cart/get_total {pid, billingcycle, qty, configoption}` | `products.sale_total / sale_signal_price / signal_price / product_sale_setup_fee / product_sale_price / billingcycle_zh / duration / child[]`；算不出价同上，回 400 |
 | `POST /cart/clear {downstream_url, downstream_token, downstream_id}` | 探针：未付 → `200 + hostid + invoiceid`；已付 → `400「订单已开通」+ hostid + domainstatus` |
 | `POST /cart/add_to_shop {pid, billingcycle, host, password, qty, configoption[], customfield[]}` | 购物车，回 `data.i`（位置，较新的下游结算时用 `pos[]` 带回来核对）（`configoption.host/password` 不当规格，记到自定义字段） |
 | `POST /cart/settle` | 建订单：有金额 → `200 + data{hostid:[订单 id], invoiceid:订单 id}`；0 元直接付掉 → **1001** |

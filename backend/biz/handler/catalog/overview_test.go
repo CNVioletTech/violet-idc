@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/internal/testsupport"
 
 	"github.com/bytedance/sonic"
 )
@@ -74,6 +75,7 @@ func TestBuildOverview_TwoLevelCategories(t *testing.T) {
 	sellable("p2", offChild)
 	sellable("p3", migrated)
 
+	testsupport.OneConn(t) // 官网首页不登录就能打开：查商品时不能再去取第二条数据库连接（#124 base-04）
 	out, errCode := buildOverview(ctx)
 	if errCode != 0 {
 		t.Fatalf("buildOverview: code %d", errCode)

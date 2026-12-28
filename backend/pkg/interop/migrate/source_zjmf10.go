@@ -316,6 +316,13 @@ func (s *zjmf10Source) Build(tables map[string]*mysqldump.Table, rows map[string
 			SrcID: r.Int("id"), HostSrcID: r.Int("host_id"), ProductSrcID: r.Int("product_id"), Type: r.Str("type"), Description: UnescapeHTMLText(r.Str("description")), Amount: money(r.Str("amount")),
 		})
 	}
+	// 订单上没有付款时间的，取它最后一笔收款流水的时间
+	paidByOrder := map[int64]int64{}
+	for _, r := range rows["idcsmart_transaction"] {
+		if oid, at := r.Int("order_id"), r.Int("create_time"); at > paidByOrder[oid] && !strings.HasPrefix(r.Str("amount"), "-") {
+			paidByOrder[oid] = at
+		}
+	}
 	for _, r := range rows["idcsmart_order"] {
 		if r.Int("is_recycle") == 1 {
 			continue
@@ -328,10 +335,15 @@ func (s *zjmf10Source) Build(tables map[string]*mysqldump.Table, rows map[string
 		switch r.Str("status") {
 		case "Paid":
 			o.Status = "Paid"
-		case "Unpaid":
+		case "Refunded":
+			o.Status = "Refunded"
+		case "Unpaid", "WaitUpload", "WaitReview", "ReviewFail": // 后三个是线下转账等凭证、等审核、审核没过
 			o.Status = "Unpaid"
 		default:
 			o.Status = "Cancelled"
+		}
+		if o.PaidAt <= 0 && (o.Status == "Paid" || o.Status == "Refunded") {
+			o.PaidAt = paidByOrder[o.SrcID]
 		}
 		if o.Type == "" {
 			o.Type = "new"

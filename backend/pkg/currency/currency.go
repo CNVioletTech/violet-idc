@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -102,14 +103,14 @@ func Invalidate() {
 	cacheMu.Unlock()
 }
 
-func load(ctx context.Context, db *pgxpool.Pool) (*cacheEntry, error) {
+func load(ctx context.Context, db postgres.Querier) (*cacheEntry, error) {
 	cacheMu.RLock()
 	c := cached
 	cacheMu.RUnlock()
 	if c != nil && time.Now().Before(c.expireAt) {
 		return c, nil
 	}
-	if db == nil {
+	if pool, ok := db.(*pgxpool.Pool); db == nil || ok && pool == nil {
 		return nil, ErrNoRate
 	}
 
@@ -174,7 +175,7 @@ func load(ctx context.Context, db *pgxpool.Pool) (*cacheEntry, error) {
 // ---------- 查询 ----------
 
 // List 返回币种字典（含未启用项，管理端用）。
-func List(ctx context.Context, db *pgxpool.Pool) []Info {
+func List(ctx context.Context, db postgres.Querier) []Info {
 	e, err := load(ctx, db)
 	if err != nil {
 		return nil
@@ -187,7 +188,7 @@ func List(ctx context.Context, db *pgxpool.Pool) []Info {
 }
 
 // Rate 返回 1 单位 code = 多少 CNY。本位币恒为 1。
-func Rate(ctx context.Context, db *pgxpool.Pool, code string) (decimal.Decimal, error) {
+func Rate(ctx context.Context, db postgres.Querier, code string) (decimal.Decimal, error) {
 	code = Normalize(code)
 	if code == Base() {
 		return decimal.NewFromInt(1), nil
@@ -211,7 +212,7 @@ func Rate(ctx context.Context, db *pgxpool.Pool, code string) (decimal.Decimal, 
 // 「启用」是给客户看的：控制客户结算时能选哪些币。支付网关只认某个币种
 // （支付宝只收人民币）是网关自己的事——本位币换成美元后运营把 CNY 停掉很自然
 // （"我们是美元站"），但支付宝照样得把美元换成人民币去收，不能因此充不了值。
-func rateAny(ctx context.Context, db *pgxpool.Pool, code string) (decimal.Decimal, error) {
+func rateAny(ctx context.Context, db postgres.Querier, code string) (decimal.Decimal, error) {
 	code = Normalize(code)
 	if code == Base() {
 		return decimal.NewFromInt(1), nil
@@ -231,7 +232,7 @@ func rateAny(ctx context.Context, db *pgxpool.Pool, code string) (decimal.Decima
 }
 
 // Decimals 返回该币种的小数位数，未知币种按 2 位。
-func Decimals(ctx context.Context, db *pgxpool.Pool, code string) int32 {
+func Decimals(ctx context.Context, db postgres.Querier, code string) int32 {
 	code = Normalize(code)
 	e, err := load(ctx, db)
 	if err != nil {
@@ -247,7 +248,7 @@ func Decimals(ctx context.Context, db *pgxpool.Pool, code string) int32 {
 
 // ToBase 把 amount(code) 折算为 CNY，同时返回所用汇率。
 // 本位币直接返回原值，不查库也不会因为没录汇率而失败。
-func ToBase(ctx context.Context, db *pgxpool.Pool, amount string, code string) (cny string, rate string, err error) {
+func ToBase(ctx context.Context, db postgres.Querier, amount string, code string) (cny string, rate string, err error) {
 	code = Normalize(code)
 	if code == Base() {
 		return money.Normalize(amount), "1", nil
@@ -261,7 +262,7 @@ func ToBase(ctx context.Context, db *pgxpool.Pool, amount string, code string) (
 
 // FromBase 把 CNY 金额折算为 code 的展示金额，按该币种小数位取整。
 // 只用于展示——折算回去再折过来不保证等于原值，不要用它算账。
-func FromBase(ctx context.Context, db *pgxpool.Pool, cny string, code string) (string, error) {
+func FromBase(ctx context.Context, db postgres.Querier, cny string, code string) (string, error) {
 	code = Normalize(code)
 	if code == Base() {
 		return money.Normalize(cny), nil
@@ -300,7 +301,7 @@ func ConvertAt(amount string, rate string) string {
 // Convert 把 amount(from) 换成 to 币种的金额：amount × rate(from) ÷ rate(to)，
 // 按 to 的小数位取整。支付插件把本位币/结算币金额换成网关只认的币种时用它
 // （支付宝只收人民币，本位币是美元时得先换）。
-func Convert(ctx context.Context, db *pgxpool.Pool, amount string, from, to string) (string, error) {
+func Convert(ctx context.Context, db postgres.Querier, amount string, from, to string) (string, error) {
 	from, to = Normalize(from), Normalize(to)
 	if from == to {
 		return money.Normalize(amount), nil
@@ -330,7 +331,7 @@ var ChargedTolerance = decimal.NewFromFloat(0.02)
 // 汇率折算，允许 ChargedTolerance 的浮动。回调核对比的正是这个值——不校验等于把
 // "这单该收多少"交给插件来定，插件（或路上的中间人）报一个 0.01 就能整笔入账。
 // 通过时返回规整后的币种与金额，调用方写进支付单的 currency / foreign_amount。
-func VerifyCharged(ctx context.Context, db *pgxpool.Pool, chargedAmount, chargedCurrency, baseAmount, gatewayAmount, gatewayCurrency string) (string, string, error) {
+func VerifyCharged(ctx context.Context, db postgres.Querier, chargedAmount, chargedCurrency, baseAmount, gatewayAmount, gatewayCurrency string) (string, string, error) {
 	charged, err := money.ParseStrict(chargedAmount)
 	if err != nil || !charged.IsPositive() {
 		return "", "", fmt.Errorf("网关返回的收款金额非法：%q", chargedAmount)

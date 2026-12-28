@@ -11,7 +11,13 @@ export interface BackupItem {
   version: string;
   /** manual 手动 / pre-upgrade 升级前自动 */
   reason: 'manual' | 'pre-upgrade' | string;
+  /**
+   * 有值 = 这份备份传过对象存储。值是指向后台的下载地址（由后台读回来转发），不是对象存储的网址；
+   * 页面不要直接用它（接口地址不是默认 /api 的部署会不对），用 backupOssDownloadUrl(name)。
+   */
   oss_url?: string;
+  /** 这一份是 2.6.3.2 及以前传的，在对象存储上没有设成私有 */
+  oss_public?: boolean;
 }
 
 export interface BackupList {
@@ -53,3 +59,23 @@ export const deleteBackup = (name: string) =>
 /** 下载地址：管理端凭证在 Cookie 里，直接开链接即可 */
 export const backupDownloadUrl = (name: string) =>
   `${import.meta.env.VITE_API_URL || '/api'}/v1/admin/backups/${encodeURIComponent(name)}`;
+
+/**
+ * 对象存储上那一份的下载地址：也走后台（登录后才能下，和「下载」同一个权限），由后台读回来转发。
+ * 出错时回的是平常的 JSON，message 里写了原因（读不到、没配对象存储……）。
+ */
+export const backupOssDownloadUrl = (name: string) =>
+  `${backupDownloadUrl(name)}?from=oss`;
+
+/**
+ * 对象存储那一栏怎么标：
+ *   none    没传过
+ *   private 传过，是私有的
+ *   public  旧版本传的，没设成私有（要站长到对象存储控制台删掉或改成私有；程序看不到他处理没处理，标记会一直在）
+ */
+export function backupOssState(
+  item: Pick<BackupItem, 'oss_public' | 'oss_url'>
+): 'none' | 'private' | 'public' {
+  if (!item.oss_url) return 'none';
+  return item.oss_public ? 'public' : 'private';
+}

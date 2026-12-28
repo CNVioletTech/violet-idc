@@ -84,7 +84,7 @@ func liveBrief(ctx context.Context, si *instRow) InstanceBrief {
 	b := InstanceBrief{
 		Id: si.ID, Name: si.Name, InstanceNo: si.instanceNo(), ProductName: si.ProductName,
 		ProductLine: lineOf(ctx, si.ResourceTypeID), Status: si.Status, BillingCycle: si.BillingCycle,
-		RenewalPrice: si.renewalPrice(ctx), ExpiresAt: fmtTime(si.ExpiresAt), AutoRenew: si.AutoRenew, Live: true,
+		RenewalPrice: si.renewalPrice(ctx, globals.DB.Pool), ExpiresAt: fmtTime(si.ExpiresAt), AutoRenew: si.AutoRenew, Live: true,
 	}
 	return b
 }

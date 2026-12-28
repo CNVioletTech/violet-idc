@@ -10,7 +10,6 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/jackc/pgx/v5/pgtype/zeronull"
 )
 
 // 实名状态: 0未实名 1已实名 2审核中 3认证失败
@@ -112,13 +111,18 @@ func (s *TenantService) SubmitRealName(ctx context.Context, c *app.RequestContex
 		hlog.CtxErrorf(ctx, "SubmitRealName: KYC 加密器未配置，拒绝提交(extra) user_id=%v", userID)
 		return &resp, code.TenantRealNameCipherUnavailable
 	}
+	// 实名表单里的联系电话顺手写进客户资料，也按改联系方式的规矩来。排在别的检查后面：核验会用掉验证码。
+	email, phone, ret := realNamePhone(ctx, existing, req.ContactPhone, bindContactCodes(c).Phone)
+	if ret != code.Success {
+		return &resp, ret
+	}
 	if buf, err := sonic.Marshal(extra); err == nil {
 		existing.Extra = string(buf)
 	}
+	setContact(existing, email, phone) // 在换掉 extra 之后写：「没核过」标记就在 extra 里
 
 	existing.Type = int16(req.TenantType)
 	existing.RealNameStatus = realNameStatusReview
-	existing.ContactPhone = zeronull.Text(req.ContactPhone)
 
 	if !s.tenantRepo.UpdateRealName(ctx, existing) {
 		hlog.CtxErrorf(ctx, "submit real name failed, user_id=%v", userID)

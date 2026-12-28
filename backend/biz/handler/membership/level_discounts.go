@@ -78,6 +78,7 @@ func ListLevelDiscounts(ctx context.Context, c *app.RequestContext) {
 
 // SaveLevelDiscounts PUT /v1/admin/level-discounts
 // body: {kind, level_id, items:[{target_type, target_id, discount}]} —— 整体替换。
+// 原来有、这次交空的，要再带 confirm_empty: true 才清空（见 utils.BlockReplaceToEmpty）。
 func SaveLevelDiscounts(ctx context.Context, c *app.RequestContext) {
 	var b struct {
 		Kind    int16               `json:"kind"`
@@ -120,6 +121,20 @@ func SaveLevelDiscounts(ctx context.Context, c *app.RequestContext) {
 			order = append(order, k)
 		}
 		clean[k] = rate.StringFixed(4)
+	}
+
+	// 库里原来有、这次交上来是空的：没带确认标记就拦下（页面没取到数据时交上来的就是空列表）
+	if len(order) == 0 {
+		var existing int64
+		if err := globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM level_product_discounts WHERE kind = $1 AND level_id = $2`, kind, levelID).Scan(&existing); err != nil {
+			hlog.CtxErrorf(ctx, "[LEVEL-DISCOUNT] count: %v", err)
+			utils.Error(ctx, c, code.LevelDiscountSaveFailed)
+			return
+		}
+		if utils.BlockReplaceToEmpty(ctx, c, 0, existing, "商品折扣") {
+			utils.Error(ctx, c, code.ReplaceToEmptyNeedsConfirm)
+			return
+		}
 	}
 
 	tx, err := globals.DB.Pool.Begin(ctx)

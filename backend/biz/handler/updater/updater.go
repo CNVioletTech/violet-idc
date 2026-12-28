@@ -74,8 +74,11 @@ func snapshotResult() updateResult {
 	return r
 }
 
-// selfPath 当前程序的路径（找备份、回滚用；测试换成临时目录里的假程序）。
-var selfPath = os.Executable
+// selfPath / doRollback 当前程序路径与回滚执行函数（测试替换用）。
+var (
+	selfPath   = os.Executable
+	doRollback = selfupdate.Rollback
+)
 
 // latestBackup 返回当前二进制旁最新的备份文件路径，没有则返回空串。
 // 备份名带 20060102-150405 时间戳，按名字排序即按时间排序。
@@ -505,7 +508,14 @@ func Rollback(ctx context.Context, c *app.RequestContext) {
 		utils.ErrorDetail(ctx, c, code.UpdateRollbackCrossVersion, detail)
 		return
 	}
-	if err := selfupdate.Rollback(backup, self); err != nil {
+	if err := doRollback(backup, self); err != nil {
+		// Docker 部署里镜像更新、又留不住这次回滚：说清楚要用安装包回滚，不要显示「已回滚」
+		var newer *selfupdate.ImageNewerError
+		if errors.As(err, &newer) {
+			hlog.Warnf("[UPDATE] 拒绝在线回滚到 %s：%v", backup, err)
+			utils.ErrorDetail(ctx, c, code.UpdateRollbackImageNewer, err.Error())
+			return
+		}
 		utils.BadRequest(ctx, c, err)
 		return
 	}

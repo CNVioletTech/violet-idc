@@ -2,6 +2,8 @@
   数据迁移：把魔方财务 3.x / 魔方业务管理系统 v10 的数据库备份导进本系统。
 
   一次导入是一条任务，四步走：探测（认来源、数表）→ 预演（不写库出报告）→ 执行 → 需要时撤回。
+  撤回不是什么时候都能撤：迁移之后只要有了新的充值、订单、续费、工单，后端就整批拒绝。
+  能不能撤、为什么不能撤只有详情接口给（rollback），所以列表上点「撤回」先拉详情再决定弹什么。
   备份文件两种来路：页面分片上传（切成 3 MiB 顺序传，绕过 4 MiB 请求体上限，几 GB 也行），
   或放到服务器本地存储的 migrations/ 目录后从下拉框选。所有写入都登记在 migration_links，
   重跑只补缺，撤回按任务删本批新建的行。
@@ -100,21 +102,21 @@
             <el-divider direction="vertical" />
             <el-link
               :underline="false"
-              :disabled="isBusy(row.status)"
+              :disabled="!rowActions(row).edit"
               @click="openEdit(row)"
               >{{ $t('导入口径') }}</el-link
             >
             <el-divider direction="vertical" />
             <el-link
               :underline="false"
-              :disabled="isBusy(row.status)"
+              :disabled="!rowActions(row).probe"
               @click="act(row, 'probe')"
               >{{ $t('探测') }}</el-link
             >
             <el-divider direction="vertical" />
             <el-link
               :underline="false"
-              :disabled="isBusy(row.status) || !row.source_system"
+              :disabled="!rowActions(row).dry"
               @click="act(row, 'dry')"
               >{{ $t('预演') }}</el-link
             >
@@ -122,28 +124,25 @@
             <el-link
               :underline="false"
               type="primary"
-              :disabled="
-                isBusy(row.status) ||
-                !row.source_system ||
-                row.status === 'rolled_back'
-              "
+              :disabled="!rowActions(row).run"
               @click="confirmRun(row)"
               >{{ $t('执行') }}</el-link
             >
             <el-divider direction="vertical" />
             <el-link
-              v-if="isBusy(row.status)"
+              v-if="rowActions(row).showCancel"
               :underline="false"
               type="warning"
-              @click="act(row, 'cancel')"
+              @click="confirmCancel(row)"
               >{{ $t('取消') }}</el-link
             >
+            <!-- 列表不知道能不能撤：点了先拉详情，能撤才弹确认，不能撤就打开详情看原因 -->
             <el-link
               v-else
               :underline="false"
               type="danger"
-              :disabled="row.status !== 'succeeded' && row.status !== 'failed'"
-              @click="confirmRollback(row)"
+              :disabled="!rowActions(row).rollback"
+              @click="askRollback(row)"
               >{{ $t('撤回') }}</el-link
             >
           </template>
@@ -367,6 +366,94 @@
           style="margin-top: 12px"
         />
 
+        <!-- 撤回：能不能撤、为什么不能撤，都以后端在详情里给的 rollback 为准 -->
+        <template v-if="rbView.kind !== 'hidden'">
+          <div class="sec-title">{{ $t('撤回导入') }}</div>
+          <div class="rb-row">
+            <el-button
+              v-if="rbView.kind === 'cancel'"
+              type="warning"
+              plain
+              size="small"
+              @click="detail && confirmCancel(detail)"
+              >{{ $t('取消') }}</el-button
+            >
+            <el-button
+              v-else
+              type="danger"
+              plain
+              size="small"
+              :disabled="!!rbBlocked"
+              :loading="rollingBack"
+              @click="detail && confirmRollback(detail)"
+              >{{ $t('撤回') }}</el-button
+            >
+            <el-button
+              v-if="rbBlocked"
+              link
+              type="primary"
+              :loading="detailLoading"
+              @click="refreshDetail"
+              >{{ $t('再查一次') }}</el-button
+            >
+            <kit-text
+              v-if="rbView.kind === 'cancel'"
+              type="secondary"
+              size="xs"
+              >{{
+                $t('任务正在执行，不能撤回；要停下来请点「取消」')
+              }}</kit-text
+            >
+            <kit-text
+              v-else-if="rbView.kind === 'allowed'"
+              type="secondary"
+              size="xs"
+              >{{
+                $t(
+                  '现在可以整批撤回。迁移之后只要有了新的充值、订单、续费、工单，就不能撤了'
+                )
+              }}</kit-text
+            >
+          </div>
+          <template v-if="rbBlocked">
+            <el-alert
+              type="warning"
+              :closable="false"
+              show-icon
+              :title="
+                rbBlocked.refreshable
+                  ? $t('暂时查不出能不能撤回')
+                  : $t('现在不能撤回')
+              "
+              :description="rbBlocked.reason"
+              style="margin-top: 8px"
+            />
+            <el-table
+              v-if="rbBlocked.blockers.length"
+              :data="rbBlocked.blockers"
+              border
+              size="small"
+              style="margin-top: 8px"
+            >
+              <el-table-column
+                :label="$t('挡住撤回的数据')"
+                prop="title"
+                width="170"
+              />
+              <el-table-column :label="$t('条数')" width="70" align="right">
+                <template #default="{ row }">{{
+                  row.count > 0 ? row.count : '-'
+                }}</template>
+              </el-table-column>
+              <el-table-column :label="$t('例子')" min-width="240">
+                <template #default="{ row }">
+                  <div v-for="x in row.samples || []" :key="x">{{ x }}</div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </template>
+        </template>
+
         <template v-if="detail.probe?.counts">
           <div class="sec-title">{{ $t('探测结果') }}</div>
           <el-descriptions :column="3" border size="small">
@@ -427,6 +514,32 @@
           <div class="sec-title">{{
             detail.report.dry_run ? $t('预演报告（未写库）') : $t('导入报告')
           }}</div>
+          <el-alert
+            v-if="driftText(detail.report)"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="driftText(detail.report)"
+            style="margin-bottom: 8px"
+          />
+          <el-alert
+            v-if="detail.report.errors_total"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="
+              detail.report.dry_run
+                ? $t(
+                    '预演发现 {v1} 条错误（下面清单里标成 error 的）。这些数据正式执行时不会导入，建议处理完再点执行。',
+                    { v1: detail.report.errors_total }
+                  )
+                : $t(
+                    '有 {v1} 条错误（下面清单里标成 error 的），这些数据没有导入或没有更新。',
+                    { v1: detail.report.errors_total }
+                  )
+            "
+            style="margin-bottom: 8px"
+          />
           <el-table :data="countRows(detail.report.counts)" border size="small">
             <el-table-column :label="$t('对象')" prop="label" width="140" />
             <el-table-column
@@ -469,10 +582,62 @@
           </div>
           <template v-if="detail.report.issues?.length">
             <div class="sec-title"
-              >{{ $t('需要关注') }}（{{ detail.report.issues_total }}）</div
+              >{{ $t('需要关注') }}（{{
+                $t('共 {v1} 条，其中错误 {v2} 条', {
+                  v1: detail.report.issues_total ?? detail.report.issues.length,
+                  v2: detail.report.errors_total ?? 0
+                })
+              }}）</div
             >
+            <!-- 清单最多 500 条：总数以后端给的为准，不数清单 -->
+            <kit-text
+              v-if="
+                (detail.report.issues_total ?? 0) > detail.report.issues.length
+              "
+              type="placeholder"
+              size="xs"
+            >
+              {{
+                $t('清单最多列 500 条，下面是其中 {v1} 条', {
+                  v1: detail.report.issues.length
+                })
+              }}
+            </kit-text>
+            <div class="issue-bar">
+              <!-- 「全部」的值是空串：告诉下拉框空串也是一个正常的选项，不然会显示成「请选择」 -->
+              <el-select
+                v-model="issueFilter"
+                size="small"
+                style="width: 260px"
+                :empty-values="[null, undefined]"
+              >
+                <el-option :label="$t('全部')" value="" />
+                <el-option :label="$t('只看错误')" value="level:error" />
+                <el-option
+                  v-for="g in issueGroups(detail.report.issues)"
+                  :key="g.code"
+                  :label="`${$t(g.label)}（${g.count}）`"
+                  :value="g.code"
+                />
+              </el-select>
+              <el-button size="small" @click="exportIssues">{{
+                $t('导出这一类')
+              }}</el-button>
+              <kit-text
+                v-if="renamedCount(detail.report.issues)"
+                type="warning"
+                size="xs"
+              >
+                {{
+                  $t(
+                    '有 {v1} 位客户的用户名和别人重了，换了名字新建，要通知到本人（筛出来可以导出）',
+                    { v1: renamedCount(detail.report.issues) }
+                  )
+                }}
+              </kit-text>
+            </div>
             <el-table
-              :data="detail.report.issues"
+              :data="filterIssues(detail.report.issues, issueFilter)"
               border
               size="small"
               max-height="320"
@@ -492,6 +657,11 @@
                   }}<span v-if="row.src_id"> #{{ row.src_id }}</span></template
                 >
               </el-table-column>
+              <el-table-column :label="$t('分类')" width="150">
+                <template #default="{ row }">{{
+                  row.code ? $t(issueLabel(row.code)) : ''
+                }}</template>
+              </el-table-column>
               <el-table-column
                 :label="$t('说明')"
                 prop="message"
@@ -504,6 +674,14 @@
         <template v-if="detail.report?.rolled_back">
           <div class="sec-title">{{ $t('已撤回') }}</div>
           <div class="sec-sub">{{ kv(detail.report.rolled_back) }}</div>
+          <div
+            v-if="Object.keys(detail.report.kept || {}).length"
+            class="sec-sub"
+          >
+            {{ $t('后来被别的数据用上、留着没删的公共配置') }}：{{
+              kv(detail.report.kept)
+            }}
+          </div>
         </template>
       </template>
     </el-drawer>
@@ -511,7 +689,7 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, reactive, onMounted, onBeforeUnmount } from 'vue';
+  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
   import { ElMessageBox } from 'element-plus';
@@ -528,11 +706,28 @@
     runMigrationJob,
     cancelMigrationJob,
     rollbackMigrationJob,
+    rollbackRefusal,
     type MigrationJob,
+    type MigrationIssue,
+    type MigrationReport,
     type MigrationOptions,
     type BackupFile,
     type MigrationCounter
   } from '@/api/smart/migration';
+  import { download } from '@/utils/common';
+  import {
+    filterIssues,
+    isBusy,
+    issueGroups,
+    issueLabel,
+    issuesToCsv,
+    mergeListItem,
+    rollbackView,
+    rowActions,
+    runConfirmKind,
+    statusTag,
+    statusText as statusTextOf
+  } from './job-view';
 
   defineOptions({ name: 'PlatformDataMigration' });
   const { t } = useI18n();
@@ -569,10 +764,25 @@
   };
   let defaults: MigrationOptions | null = null;
 
+  /**
+   * 列表刷新后，把打开着的详情也跟上：列表项并进详情（列表不带 rollback，原来的要留着）；
+   * 状态变了（开始跑、跑完、被取消、被撤回）就重拉一次详情，rollback 是按现状算的。
+   */
+  const syncDetail = () => {
+    const cur = detail.value;
+    if (!cur) return;
+    const fresh = jobs.value.find((j) => j.id === cur.id);
+    if (!fresh) return;
+    const changed = fresh.status !== cur.status;
+    detail.value = mergeListItem(cur, fresh);
+    if (changed) refreshDetail();
+  };
+
   const load = async () => {
     loading.value = true;
     try {
       jobs.value = (await listMigrationJobs(50)).list;
+      syncDetail();
     } catch (e: any) {
       KitMessage.error(e.message);
     } finally {
@@ -586,10 +796,7 @@
     if (!jobs.value.some((j) => isBusy(j.status))) return;
     try {
       jobs.value = (await listMigrationJobs(50)).list;
-      if (detail.value) {
-        const fresh = jobs.value.find((j) => j.id === detail.value!.id);
-        if (fresh) detail.value = fresh;
-      }
+      syncDetail();
     } catch {
       /* 轮询失败不打扰 */
     }
@@ -699,52 +906,131 @@
   };
 
   // ---- 动作 ----
-  const act = async (
-    job: MigrationJob,
-    what: 'probe' | 'dry' | 'run' | 'cancel'
-  ) => {
+  const act = async (job: MigrationJob, what: 'probe' | 'dry' | 'run') => {
     try {
       if (what === 'probe') await probeMigrationJob(job.id);
       else if (what === 'dry') await dryRunMigrationJob(job.id);
-      else if (what === 'run') await runMigrationJob(job.id);
-      else await cancelMigrationJob(job.id);
+      else await runMigrationJob(job.id);
+      await load();
+    } catch (e: any) {
+      // 被拒的原因照后端原文弹出来（比如「同一来源的迁移任务 #3 正在导入，等它结束再执行」），任务状态没变，过会儿能再点
+      KitMessage.error(e.message);
+    }
+  };
+
+  /** 导入之后什么时候还能撤，执行前说清楚 */
+  const CAN_ROLLBACK_NOTE =
+    '导入后只要还没有新的充值、订单、续费、工单，就能整批撤回；有了就不能撤了。';
+  const confirmRun = async (job: MigrationJob) => {
+    // 这条任务以前写没写进过数据，列表项看不全（导入后又预演过一遍的，报告已经换成预演的了），先拉一次详情
+    let cur = job;
+    try {
+      cur = await getMigrationJob(job.id);
+    } catch {
+      /* 拉不到就按列表项判断 */
+    }
+    const kind = runConfirmKind(cur);
+    let text: string;
+    if (kind === 'rerun') {
+      text = t(
+        '这个任务已经导入过。再执行一次只补还没导入的，已经导入的余额、到期日、状态不会更新。要用最新数据正式割接，请先撤回这次导入，再用最新的备份新建任务重新执行。确定再执行一次？'
+      );
+    } else if (kind === 'no_dry_run') {
+      // 没预演过也允许执行，但要说清楚
+      text =
+        t('还没有预演过。建议先「预演」看报告再执行。确定直接写入正式数据？') +
+        t(CAN_ROLLBACK_NOTE);
+    } else {
+      const errors = Number(cur.report?.errors_total || 0);
+      text =
+        (errors > 0
+          ? t(
+              '预演报告里有 {v1} 条错误，这些数据不会导入，建议处理完再执行。',
+              { v1: errors }
+            )
+          : '') +
+        t(
+          '将按预演报告写入正式数据（客户 / 商品 / 实例 / 订单 / 工单，并为客户入期初余额）。'
+        ) +
+        t(CAN_ROLLBACK_NOTE);
+    }
+    try {
+      await ElMessageBox.confirm(text, t('执行导入'), { type: 'warning' });
+    } catch {
+      return;
+    }
+    await act(job, 'run');
+  };
+
+  /** 取消：以前点一下就停，没有确认。正式导入跑到一半停下，已经写进去的不会自动撤掉，要先说清楚 */
+  const confirmCancel = async (job: MigrationJob) => {
+    try {
+      await ElMessageBox.confirm(
+        job.status === 'running'
+          ? t(
+              '导入停下以后，已经写入的数据会保留，可以再次执行补齐，也可以撤回。确定取消？'
+            )
+          : t('探测和预演不写正式数据，取消没有影响。确定取消？'),
+        t('取消任务'),
+        {
+          type: 'warning',
+          confirmButtonText: t('取消任务'),
+          cancelButtonText: t('先不取消')
+        }
+      );
+    } catch {
+      return;
+    }
+    try {
+      const r = await cancelMigrationJob(job.id);
+      if (r?.cancelled) {
+        // 只表示取消已经发出：手上那一条写完才停，页面接着轮询，等状态变成「已取消」
+        KitMessage.success(t('取消已发出，手上这一条写完就停'));
+      } else {
+        KitMessage.info(t('没有正在执行的任务可以取消，已刷新列表'));
+      }
       await load();
     } catch (e: any) {
       KitMessage.error(e.message);
     }
   };
-  const confirmRun = async (job: MigrationJob) => {
-    if (!job.report?.counts || !job.report.dry_run) {
-      // 没预演过也允许执行，但要说清楚
-      try {
-        await ElMessageBox.confirm(
-          t('还没有预演过。建议先「预演」看报告再执行。确定直接写入正式数据？'),
-          t('执行导入'),
-          { type: 'warning' }
-        );
-      } catch {
-        return;
-      }
-    } else {
-      try {
-        await ElMessageBox.confirm(
-          t(
-            '将按预演报告写入正式数据（客户 / 商品 / 实例 / 订单 / 工单，并为客户入期初余额）。可撤回。'
-          ),
-          t('执行导入'),
-          { type: 'warning' }
-        );
-      } catch {
-        return;
-      }
+
+  /**
+   * 列表上点「撤回」：列表不带 rollback，先拉详情再决定——
+   * 能撤才弹确认；不能撤就打开详情，原因和挡住撤回的数据都列在里面；不用撤的提示一句。
+   */
+  const askRollback = async (job: MigrationJob) => {
+    let cur: MigrationJob;
+    try {
+      cur = await getMigrationJob(job.id);
+    } catch (e: any) {
+      KitMessage.error(e.message);
+      return;
     }
-    await act(job, 'run');
+    const view = rollbackView(cur.rollback);
+    // 后端没给 rollback（不该发生）：照旧弹确认，能不能撤由后端把关
+    if (!cur.rollback || view.kind === 'allowed') {
+      await confirmRollback(cur);
+      return;
+    }
+    if (view.kind === 'hidden') {
+      KitMessage.info(cur.rollback.reason || t('这个任务现在不用撤回'));
+      return;
+    }
+    detail.value = cur;
+    issueFilter.value = '';
+    detailVisible.value = true;
+    if (view.kind === 'blocked') {
+      KitMessage.warning(t('现在不能撤回，原因和挡住撤回的数据见详情'));
+    }
   };
+
+  const rollingBack = ref(false);
   const confirmRollback = async (job: MigrationJob) => {
     try {
       await ElMessageBox.confirm(
         t(
-          '撤回会删除该任务本批新建的客户、商品、实例、订单、工单等，并反向调账。复用已有数据的部分不动。确定？'
+          '撤回会删掉这次导入新建的客户、余额、机器、订单、工单等，期初余额反向调回；复用已有数据的部分不动。迁移之后有了新的充值、订单、续费、工单时系统会拒绝，不会只删一半。确定撤回？'
         ),
         t('撤回导入'),
         { type: 'error', confirmButtonText: t('撤回') }
@@ -752,53 +1038,94 @@
     } catch {
       return;
     }
+    rollingBack.value = true;
     try {
       await rollbackMigrationJob(job.id);
       KitMessage.success(t('已撤回'));
       await load();
+      if (detail.value?.id === job.id) await refreshDetail();
     } catch (e: any) {
+      // 被拒 = 什么都没动。取详情之后又来了新数据时会这样：把最新的原因和明细换进详情给人看
+      const refused = rollbackRefusal(e);
+      if (refused) {
+        detail.value = {
+          ...(detail.value?.id === job.id ? detail.value : job),
+          rollback: refused
+        };
+        detailVisible.value = true;
+      }
       KitMessage.error(e.message);
+    } finally {
+      rollingBack.value = false;
     }
   };
 
   // ---- 详情 ----
   const detailVisible = ref(false);
+  const detailLoading = ref(false);
   const detail = ref<MigrationJob | null>(null);
+  /** 「需要关注」清单的筛选：'' 全部，'level:error' 只看错误，其余是分类编码 */
+  const issueFilter = ref('');
   const openDetail = async (job: MigrationJob) => {
     try {
       detail.value = await getMigrationJob(job.id);
+      issueFilter.value = '';
       detailVisible.value = true;
     } catch (e: any) {
       KitMessage.error(e.message);
     }
   };
+  /** 重拉打开着的那条详情（状态变了、点了「再查一次」）。中途换了别的任务就不要了 */
+  const refreshDetail = async () => {
+    const id = detail.value?.id;
+    if (!id) return;
+    detailLoading.value = true;
+    try {
+      const fresh = await getMigrationJob(id);
+      if (detail.value?.id === id) detail.value = fresh;
+    } catch (e: any) {
+      KitMessage.error(e.message);
+    } finally {
+      detailLoading.value = false;
+    }
+  };
+  const rbView = computed(() => rollbackView(detail.value?.rollback));
+  /** 不能撤回时的原因和明细；能撤、不显示时是 null */
+  const rbBlocked = computed(() =>
+    rbView.value.kind === 'blocked' ? rbView.value : null
+  );
+
+  /** 重跑时发现已经导入的余额、到期日和这份备份对不上（没有更新）：报告顶上的醒目提示 */
+  const driftText = (report?: Partial<MigrationReport>) => {
+    const balances = Number(report?.drift?.balances || 0);
+    const dues = Number(report?.drift?.dues || 0);
+    if (!balances && !dues) return '';
+    return t(
+      '有 {v1} 位客户的余额、{v2} 台机器的到期日和这份备份不一样，没有更新。正式割接请先撤回，再用最新备份重新执行。',
+      { v1: balances, v2: dues }
+    );
+  };
+  const renamedCount = (issues: MigrationIssue[]) =>
+    issues.filter((i) => i.code === 'username_renamed').length;
+  /** 把筛出来的这一类导出成表格（用户名改了的要逐个通知客户） */
+  const exportIssues = () => {
+    const d = detail.value;
+    const list = filterIssues(d?.report?.issues || [], issueFilter.value);
+    if (!d || !list.length) {
+      KitMessage.info(t('这一类没有可导出的'));
+      return;
+    }
+    // 开头加 BOM，Excel 才认得出是 UTF-8
+    download(
+      `\uFEFF${issuesToCsv(list)}`,
+      `migration-${d.id}-${issueFilter.value.replace(':', '-') || 'all'}.csv`,
+      'text/csv;charset=utf-8'
+    );
+  };
   defineExpose({ openEdit });
 
   // ---- 展示 ----
-  const isBusy = (s: string) =>
-    s === 'probing' || s === 'dry_running' || s === 'running';
-  const statusText = (s: string) =>
-    ({
-      created: t('待探测'),
-      probing: t('探测中'),
-      probed: t('已探测'),
-      dry_running: t('预演中'),
-      dry_run_done: t('预演完成'),
-      running: t('导入中'),
-      succeeded: t('已导入'),
-      failed: t('失败'),
-      rolled_back: t('已撤回')
-    })[s] || s;
-  const statusTag = (s: string) =>
-    s === 'succeeded'
-      ? 'success'
-      : s === 'failed'
-        ? 'danger'
-        : isBusy(s)
-          ? 'warning'
-          : s === 'rolled_back'
-            ? 'info'
-            : undefined;
+  const statusText = (s: string) => t(statusTextOf(s));
   const systemLabel = (s: string) =>
     systems.value.find((x) => x.value === s)?.label || s;
   const fileName = (p: string) => (p || '').split('/').pop() || '';
@@ -869,6 +1196,16 @@
   .sec-title {
     font-weight: 600;
     margin: 16px 0 8px;
+  }
+  .rb-row,
+  .issue-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .issue-bar {
+    margin: 6px 0 8px;
   }
   .sec-sub {
     font-size: 12px;

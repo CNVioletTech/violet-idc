@@ -20,6 +20,7 @@ import (
 	"Printf/backend_template/internal/config"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/selfupdate"
 
 	"github.com/bytedance/sonic"
 	hconfig "github.com/cloudwego/hertz/pkg/common/config"
@@ -126,5 +127,28 @@ func TestRollbackSameLineStillWorks(t *testing.T) {
 				t.Fatalf("回滚后当前程序应是备份那份: %q", programLine(t, self))
 			}
 		})
+	}
+}
+
+func TestRollbackRefusesWhenDockerImageNewer(t *testing.T) {
+	oldRollback := doRollback
+	doRollback = func(backupPath, targetBinary string) error {
+		return &selfupdate.ImageNewerError{Image: "2.6.3.2", Backup: "2.6.3.1"}
+	}
+	t.Cleanup(func() { doRollback = oldRollback })
+
+	rc, msg, self, backup := rollbackWith(t, "2.6.3.4", "smart 2.6.3.4 (abc123)", "smart 2.6.3.1 (def456)")
+	t.Logf("Docker 镜像比备份新：code=%d message=%s", rc, msg)
+	if rc != code.UpdateRollbackImageNewer {
+		t.Fatalf("应返回 UpdateRollbackImageNewer（%d），得到 %d %s", code.UpdateRollbackImageNewer, rc, msg)
+	}
+	if !strings.Contains(msg, "2.6.3.2") || !strings.Contains(msg, "2.6.3.1") {
+		t.Fatalf("提示应包含镜像和备份两个版本号，实际：%s", msg)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("拒绝时备份应原样留着: %v", err)
+	}
+	if !strings.Contains(programLine(t, self), "2.6.3.4") {
+		t.Fatalf("拒绝时当前程序不应被换掉: %q", programLine(t, self))
 	}
 }

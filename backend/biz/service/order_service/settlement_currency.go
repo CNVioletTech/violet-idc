@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -69,10 +69,10 @@ func settleIn(ctx context.Context, db *pgxpool.Pool, requested, fallbackCode, fa
 }
 
 // settledGatewayAmount 网关这次要收多少：订单还差的本位币金额按订单锁定的汇率折成结算币。
-func settledGatewayAmount(ctx context.Context, remainingBase, orderCurrency, orderRate string) (string, string) {
+func settledGatewayAmount(ctx context.Context, q postgres.Querier, remainingBase, orderCurrency, orderRate string) (string, string) {
 	code := currency.Normalize(orderCurrency)
 	if currency.IsBase(code) {
 		return money.Normalize(remainingBase), code
 	}
-	return currency.FromBaseAt(remainingBase, orderRate, currency.Decimals(ctx, globals.DB.Pool, code)), code
+	return currency.FromBaseAt(remainingBase, orderRate, currency.Decimals(ctx, q, code)), code
 }

@@ -28,6 +28,8 @@ const (
 	MailDomainRequired     = 72427 // 需要先绑定域名
 	MailDNSUnavailable     = 72428 // 不能一键添加解析（域名不在本平台 / 注册商不支持解析 / 没用默认 DNS）
 	MailExpired            = 72429 // 已过期：先续费再加用户或升级
+	MailOrderOutdated      = 72430 // 付款时：开单以后邮箱的用户数、版本或到期日变了，按旧情况算的价不能再付
+	MailChangeInProgress   = 72431 // 付款时：同一个邮箱刚付过的另一张变更单还没办完，稍后再付
 
 	// ---- 任务 / 管理端 72500-72549 ----
 	MailTaskNotFound     = 72500 // 任务不存在

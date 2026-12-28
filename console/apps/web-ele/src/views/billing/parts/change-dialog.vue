@@ -5,7 +5,7 @@ import type { DowngradeQuote, UpgradeQuote } from '#/api/billing';
 import type { Instance } from '#/api/instance';
 import type { SpecTemplate } from '#/api/shop';
 
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { ElDialog, ElMessage } from 'element-plus';
@@ -72,6 +72,8 @@ const specs = reactive<Record<string, number | string>>({});
 const start = ref<SpecStart>(startSpecs([], null));
 const up = ref<null | UpgradeQuote>(null);
 const down = ref<DowngradeQuote | null>(null);
+/** 当前这份报价是按哪份规格算的（JSON 串），提交前和现在选的比对，防旧报价提交新规格 */
+const quotedKey = ref('');
 const quoting = ref(false);
 const error = ref('');
 /** 试算失败的业务码：认得的旁边给一个能做的事（去续费、联系客服） */
@@ -161,6 +163,10 @@ function setNumber(sp: SpecTemplate, raw: number) {
 }
 
 const payload = () => specPayload(visible.value, specs);
+const currentKey = computed(() => JSON.stringify(payload()));
+const quoteMatches = computed(
+  () => quotedKey.value !== '' && quotedKey.value === currentKey.value,
+);
 function toRenew() {
   open.value = false;
   emit('renew');
@@ -168,28 +174,36 @@ function toRenew() {
 
 async function requote() {
   if (!props.instance || !changed.value) {
+    // 改回原样：序号加一作废在途试算，同时把转圈放下
+    ++seq;
+    quoting.value = false;
+    quotedKey.value = '';
     up.value = null;
     down.value = null;
     error.value = '';
     blockedBy.value = null;
     return;
   }
+  const req = payload();
+  const key = JSON.stringify(req);
   const mine = ++seq;
   quoting.value = true;
   try {
     if (isUp.value) {
-      const d = await previewUpgrade(props.instance.id, payload());
+      const d = await previewUpgrade(props.instance.id, req);
       if (mine !== seq) return;
       up.value = d;
     } else {
-      const d = await previewDowngrade(props.instance.id, payload());
+      const d = await previewDowngrade(props.instance.id, req);
       if (mine !== seq) return;
       down.value = d;
     }
+    quotedKey.value = key;
     error.value = '';
     blockedBy.value = null;
   } catch (error_: any) {
     if (mine !== seq) return;
+    quotedKey.value = '';
     up.value = null;
     down.value = null;
     blockedBy.value = changeBlockOf(error_, assigned.value, t);
@@ -206,11 +220,25 @@ watch(
   () => JSON.stringify(specs),
   () => {
     clearTimeout(timer);
+    if (!changed.value) {
+      requote();
+      return;
+    }
+    // 改回手里已经报过价的规格：停掉在途旧试算和转圈
+    if (quoteMatches.value && (isUp.value ? up.value : down.value)) {
+      ++seq;
+      quoting.value = false;
+      return;
+    }
     timer = setTimeout(requote, 300);
   },
 );
 
 watch(open, async (v) => {
+  clearTimeout(timer);
+  ++seq;
+  quoting.value = false;
+  quotedKey.value = '';
   if (!v || !props.instance) return;
   loading.value = true;
   up.value = null;
@@ -239,8 +267,17 @@ watch(open, async (v) => {
   }
 });
 
+onBeforeUnmount(() => clearTimeout(timer));
+
 async function submit() {
   if (!props.instance || !changed.value || error.value) return;
+  // 报价对应的规格和当前要提交的不一致（比如刚改完数字框直接点确认）：不提交，先算新报价让客户再点一次
+  if (!quoteMatches.value) {
+    clearTimeout(timer);
+    requote();
+    ElMessage.info(t('配置刚改动，正在重新算价，请看新价后再点一次'));
+    return;
+  }
   busy.value = true;
   try {
     if (isUp.value) {
@@ -418,7 +455,12 @@ async function submit() {
         <button
           class="sc-btn sc-btn--pri"
           :disabled="
-            busy || quoting || !changed || Boolean(error) || !(isUp ? up : down)
+            busy ||
+            quoting ||
+            !changed ||
+            Boolean(error) ||
+            !(isUp ? up : down) ||
+            !quoteMatches
           "
           type="button"
           @click="submit"

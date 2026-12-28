@@ -17,7 +17,8 @@ const en: Record<string, string> = {
   管理员: 'Admin',
   财务: 'Finance',
   只读: 'Read-only',
-  除了管理子账号以外都能做: 'Everything except managing members',
+  '除提现等少数操作外都能做，包括管理子账号':
+    'Everything except a few owner-only actions such as withdrawals, including managing members',
   '能充值、付款、开票，不能操作实例':
     'Top up, pay and request invoices; cannot operate instances',
   '只能看，不能改': 'View only',
@@ -28,7 +29,41 @@ const en: Record<string, string> = {
   名称不能为空: 'Name is required',
   邮箱格式不对: 'Invalid email address',
   手机号格式不对: 'Invalid phone number',
+  手机号或座机格式不对: 'Invalid mobile or landline number',
   资料已保存: 'Profile saved',
+  未验证: 'Unverified',
+  验证: 'Verify',
+  获取验证码: 'Get code',
+  短信验证码: 'SMS code',
+  邮箱验证码: 'Email code',
+  输入短信验证码: 'Enter SMS code',
+  输入邮箱验证码: 'Enter email code',
+  '输入短信验证码（选填）': 'Enter SMS code (optional)',
+  '座机收不到短信通知。': 'Landlines cannot receive SMS notifications.',
+  '未验证的联系手机不会收到通知，通知会发到登录手机。':
+    'Unverified contact phones do not receive notifications; notifications go to your sign-in phone.',
+  '未验证的联系邮箱不会收到通知，通知会发到登录邮箱。':
+    'Unverified contact emails do not receive notifications; notifications go to your sign-in email.',
+  '到期提醒、欠费通知的短信发到这里；也可填座机。':
+    'Expiry and overdue text messages are sent here; a landline number is also accepted.',
+  '无需验证，可以直接保存': 'No verification needed; you can save directly',
+  '{msg}，可以直接保存（保存后会标为未验证）':
+    '{msg}. You can save directly (it will be marked as unverified).',
+  '该验证渠道暂未启用，可以直接保存（保存后会标为未验证）':
+    'This verification channel is not enabled yet. You can save directly (it will be marked as unverified).',
+  '该验证渠道暂未启用，可以直接保存（保存后会标为未验证）。':
+    'This verification channel is not enabled yet. You can save directly (it will be marked as unverified).',
+  请先获取并填写邮箱验证码: 'Get and enter the email verification code first',
+  请先获取并填写短信验证码: 'Get and enter the SMS verification code first',
+  验证码错误或已过期: 'Verification code is invalid or expired',
+  '不验证也能提交，但短信通知不会发到这个号。':
+    'You can submit without verifying, but SMS notifications will not be sent to this number.',
+  '这个手机号无需验证，可以直接提交':
+    'This phone number does not need verification; you can submit directly',
+  '{msg}，可以直接提交审核，但短信通知不会发到这个号':
+    '{msg}. You can submit for review directly, but SMS notifications will not be sent to this number',
+  '短信验证暂未启用，可以直接提交审核，但短信通知不会发到这个号':
+    'SMS verification is not enabled yet. You can submit for review directly, but SMS notifications will not be sent to this number',
   '账号 {name}，ID {id}，{role}': 'Account {name}, ID {id}, {role}',
   去实名: 'Verify',
   联系资料: 'Contact details',

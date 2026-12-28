@@ -9,6 +9,7 @@ package migration
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/interop/migrate"
 
 	"github.com/bytedance/sonic"
@@ -130,12 +132,13 @@ func jobID(ctx context.Context, c *app.RequestContext) int64 {
 }
 
 // GetJob GET /api/v1/admin/migration/jobs/:id
+// 比列表多一个 rollback：现在能不能撤回、为什么、被哪些新数据挡住。
 func GetJob(ctx context.Context, c *app.RequestContext) {
 	id := jobID(ctx, c)
 	if id == 0 {
 		return
 	}
-	job, err := migration_service.GetJob(ctx, id)
+	job, err := migration_service.JobDetail(ctx, id)
 	if err != nil {
 		utils.Error(ctx, c, code.MigrationJobNotFound)
 		return
@@ -193,26 +196,34 @@ var (
 )
 
 // Cancel POST /api/v1/admin/migration/jobs/:id/cancel
+// cancelled=true 是已经发出取消，写完手上那一条才停；停下以后任务状态变成 cancelled。
 func Cancel(ctx context.Context, c *app.RequestContext) {
 	id := jobID(ctx, c)
 	if id == 0 {
 		return
 	}
-	utils.Ok(ctx, c, code.MigrationSuccess, map[string]any{"cancelled": migration_service.Cancel(id)})
+	utils.Ok(ctx, c, code.MigrationSuccess, map[string]any{"cancelled": migration_service.Cancel(ctx, id)})
 }
 
 // Rollback POST /api/v1/admin/migration/jobs/:id/rollback
+// 不允许撤回时什么都没动，data.rollback 里是原因和挡住撤回的数据，形状同详情接口。
 func Rollback(ctx context.Context, c *app.RequestContext) {
 	id := jobID(ctx, c)
 	if id == 0 {
 		return
 	}
-	deleted, err := migration_service.Rollback(ctx, id, utils.CurrentAdminID(c))
+	res, err := migration_service.Rollback(ctx, id, utils.CurrentAdminID(c))
 	if err != nil {
-		utils.ErrorDetail(ctx, c, code.MigrationRollbackFailed, err.Error())
+		data := map[string]any{"error": err.Error()}
+		var blocked *migration_service.RollbackBlockedError
+		if errors.As(err, &blocked) {
+			data["rollback"] = blocked.Check
+		}
+		errdetail.Set(ctx, err.Error())
+		utils.ErrorWithData(ctx, c, code.MigrationRollbackFailed, data)
 		return
 	}
-	utils.Ok(ctx, c, code.MigrationSuccess, map[string]any{"deleted": deleted})
+	utils.Ok(ctx, c, code.MigrationSuccess, res)
 }
 
 // LegacyRecords GET /api/v1/admin/tenants/:id/legacy-records?kind=&page=&limit=

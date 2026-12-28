@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/henvic/pgq"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -157,6 +158,16 @@ func HardDelete(pool *pgxpool.Pool, ctx context.Context, sb pgq.DeleteBuilder) b
 		return false
 	}
 	return true
+}
+
+// Querier 能查库的东西：连接池、事务、拿在手里的一条连接都是。
+//
+// 会在事务里（或占着一条连接时）被调到的函数要收这个参数，用调用方手里的那条连接，不要自己去连接池再取一条：
+// 取连接没有时限，占着一条又等第二条的请求多了，就会互相等着对方手里的连接，谁也做不完。
+type Querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // Tx 事务操作

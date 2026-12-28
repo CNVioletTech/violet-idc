@@ -58,7 +58,7 @@ func balanceAlertView(own string) map[string]any {
 }
 
 // GetBalanceAlert GET /v1/asset-accounts/balance-alert
-// 余额预警阈值：总可用余额低于它时按「消息接收设置」提醒一次（每天最多一次）。
+// 余额预警阈值：名下有在用机器、总可用余额低于它时按「消息接收设置」提醒一次；充值回到线上以后再重新算。
 func GetBalanceAlert(ctx context.Context, c *app.RequestContext) {
 	tid := tenantOf(c)
 	if tid <= 0 {

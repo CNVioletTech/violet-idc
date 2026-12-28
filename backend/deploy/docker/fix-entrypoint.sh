@@ -56,7 +56,7 @@ CFILES=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.c
 say "==> 后端容器 ${C}（镜像 ${IMG}，运行中：${RUNNING}）"
 say "    程序卷：$BIN → /app/storage/bin；入口脚本：$EP"
 case "$CFILES" in ""|"<no value>") CFILES="" ;; esac
-case "$PROJECT" in ""|"<no value>") ;; *) say "    compose 项目：${PROJECT}${CFILES:+（$CFILES）}" ;; esac
+case "$PROJECT" in ""|"<no value>") ;; *) say "    compose 项目：${PROJECT}${CFILES:+（${CFILES}）}" ;; esac
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$C" | grep -q '^APP_FORCE_IMAGE_BIN=1$' &&
   say "!! 容器设置了 APP_FORCE_IMAGE_BIN=1：每次启动都强制用镜像里的程序，在线更新永远落不了地。修完请从 .env / compose 里去掉它"
 
@@ -106,20 +106,30 @@ newer() {
 install_from_image() {
     cp "$IMAGE_BIN" "$RUN_BIN.tmp" && chmod 755 "$RUN_BIN.tmp" && mv "$RUN_BIN.tmp" "$RUN_BIN"
 }
+kept_by_rollback() {
+    [ -s "$KEEP_MARK" ] && [ -x "$RUN_BIN" ] || return 1
+    [ "$(cat "$KEEP_MARK")" = "$(sha256sum "$IMAGE_BIN" | awk '{print $1}')" ] || return 1
+    [ "$(version_of "$RUN_BIN")" != 0.0.0.0 ]
+}
 mkdir -p "$BIN_DIR"
 FORCE_MARK=$BIN_DIR/.use-image
+KEEP_MARK=$BIN_DIR/.keep-rollback
 if [ "${APP_FORCE_IMAGE_BIN:-0}" = 1 ]; then
     echo "[entrypoint] APP_FORCE_IMAGE_BIN=1，强制使用镜像里的 $(version_of "$IMAGE_BIN")（每次启动都会覆盖卷）"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ -f "$FORCE_MARK" ]; then
     echo "[entrypoint] 本次部署要求以镜像为准：装入 $(version_of "$IMAGE_BIN")，覆盖卷里的 $([ -x "$RUN_BIN" ] && version_of "$RUN_BIN" || echo 空)"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ ! -x "$RUN_BIN" ]; then
     echo "[entrypoint] 卷里没有二进制，从镜像放入 $(version_of "$IMAGE_BIN")"
     install_from_image
+    rm -f "$KEEP_MARK"
+elif kept_by_rollback; then
+    echo "[entrypoint] 后台回滚过，继续使用卷里的二进制 $(version_of "$RUN_BIN")（镜像 $(version_of "$IMAGE_BIN")）"
 else
+    rm -f "$KEEP_MARK"
     img=$(version_of "$IMAGE_BIN")
     cur=$(version_of "$RUN_BIN")
     if newer "$img" "$cur"; then
@@ -129,7 +139,7 @@ else
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image
     else
-        echo "[entrypoint] 使用卷里的二进制 $cur（镜像 $img）"
+        echo "[entrypoint] 使用卷里的二进制 ${cur}（镜像 ${img}）"
     fi
 fi
 exec "$RUN_BIN" "$@"

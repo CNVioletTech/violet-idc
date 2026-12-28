@@ -4,6 +4,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/data_transfer"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/htmlsan"
 	"context"
 	"encoding/json"
@@ -108,6 +109,7 @@ func (s *DataTransferService) ImportConfirm(ctx context.Context, c *app.RequestC
 	// 5. 逐行插入（带错误收集）
 	var successCount, failCount int32
 	var errors []string
+	rowLabel := excelRowLabels(c, len(rows))
 
 	for rowIdx, row := range rows {
 		// 官网内容表的富文本/链接列必须过和后台表单同一套净化器，
@@ -116,7 +118,7 @@ func (s *DataTransferService) ImportConfirm(ctx context.Context, c *app.RequestC
 			if err := sanitizeSiteRow(rule, row); err != nil {
 				failCount++
 				hlog.CtxWarnf(ctx, "ImportConfirm 第 %d 行净化拒绝 table=%s: %v", rowIdx+1, tpl.TableName, err)
-				errors = append(errors, fmt.Sprintf("第 %d 行: %v", rowIdx+1, err))
+				errors = append(errors, fmt.Sprintf("%s: %v", rowLabel(rowIdx), err))
 				continue
 			}
 		}
@@ -139,7 +141,7 @@ func (s *DataTransferService) ImportConfirm(ctx context.Context, c *app.RequestC
 		if err != nil {
 			failCount++
 			hlog.CtxErrorf(ctx, "ImportConfirm 第 %d 行构建 SQL 失败 table=%s: %v", rowIdx+1, tpl.TableName, err)
-			errors = append(errors, fmt.Sprintf("第 %d 行: 数据格式无法导入", rowIdx+1))
+			errors = append(errors, rowLabel(rowIdx)+": 数据格式无法导入")
 			continue
 		}
 
@@ -153,11 +155,11 @@ func (s *DataTransferService) ImportConfirm(ctx context.Context, c *app.RequestC
 			errMsg := err.Error()
 			switch {
 			case strings.Contains(errMsg, "unique"), strings.Contains(errMsg, "duplicate"):
-				errors = append(errors, fmt.Sprintf("第 %d 行: 数据重复", rowIdx+1))
+				errors = append(errors, rowLabel(rowIdx)+": 数据重复")
 			case strings.Contains(errMsg, "violates"):
-				errors = append(errors, fmt.Sprintf("第 %d 行: 约束校验失败", rowIdx+1))
+				errors = append(errors, rowLabel(rowIdx)+": 约束校验失败")
 			default:
-				errors = append(errors, fmt.Sprintf("第 %d 行: 写入失败，请核对该行数据", rowIdx+1))
+				errors = append(errors, rowLabel(rowIdx)+": 写入失败，请核对该行数据")
 			}
 			continue
 		}
@@ -170,7 +172,34 @@ func (s *DataTransferService) ImportConfirm(ctx context.Context, c *app.RequestC
 	resp.FailCount = failCount
 	resp.Errors = errors
 
+	// 一行都没写进去就是失败。写进去一部分的仍回成功码：回失败的话页面只剩一句话，
+	// 看不到已经写进去几行，整份重来又会全部撞上「数据重复」。
+	if successCount == 0 {
+		errdetail.Set(ctx, fmt.Sprintf("%d 行都没写进去，%s", failCount, errors[0]))
+		return &resp, code.FileImportNoneWritten
+	}
 	return &resp, code.Success
+}
+
+// excelRowLabels 失败明细里怎么称呼第 i 条数据。
+//
+// 页面会把预览标错的行先去掉再提交，所以「提交的第几条」和 Excel 里的行号对不上。
+// 页面在请求体里带上 row_numbers（和 data 逐条对应，取自预览返回的 row_number）就用它；
+// 没带或对不上数的，写成「提交的第 N 行」，不冒充 Excel 行号。
+// 字段从请求体直接读的原因同 requestedTenantID。
+func excelRowLabels(c *app.RequestContext, n int) func(i int) string {
+	var body struct {
+		RowNumbers []int `json:"row_numbers"`
+	}
+	if c != nil {
+		_ = sonic.Unmarshal(c.Request.Body(), &body)
+	}
+	return func(i int) string {
+		if len(body.RowNumbers) == n && body.RowNumbers[i] > 0 {
+			return fmt.Sprintf("第 %d 行", body.RowNumbers[i])
+		}
+		return fmt.Sprintf("提交的第 %d 行", i+1)
+	}
 }
 
 // requestedTenantID 取请求里显式声明的归属租户。

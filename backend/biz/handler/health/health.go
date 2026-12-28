@@ -123,7 +123,7 @@ func AdminTrend(ctx context.Context, c *app.RequestContext) {
 
 // AdminFollowUp POST /v1/admin/health/tenants/:id/follow-up
 // body: {"title":"回访主题","content":"..."}
-// 一键为高风险客户建一张回访工单（复用工单体系，客服可直接跟进）。
+// 一键为高风险客户建一张回访工单（复用工单体系，客服可直接跟进）。平台内部单，客户看不到。
 func AdminFollowUp(ctx context.Context, c *app.RequestContext) {
 	tid, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	if tid <= 0 {

@@ -662,7 +662,7 @@ export async function rescue(id: number, action: 'enter' | 'exit') {
   return data?.temp_password ?? '';
 }
 
-/** 退订：实例立即终止，按规则退款。不能恢复 */
+/** 退订：实例立即终止，不能恢复。后端只终止机器，不退款、也不生成退款申请 */
 export function terminateInstance(id: number) {
   return requestClient.delete(u(id));
 }

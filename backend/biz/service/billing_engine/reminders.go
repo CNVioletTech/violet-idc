@@ -110,28 +110,49 @@ func runExpiryReminder(ctx context.Context, cfg *config.BillingConfig) {
 	}
 }
 
-// lowBalanceAlertSQL $1 = 全局阈值（关闭时传 0），$2 = 今天（去重用）。
+// lowBalanceMark 「这次跌破预警线已经提醒过」的标记，写在客户资金账户的 extra 里，值是提醒时间。
+// 没有标记 = 还没提醒过（老数据、新客户都是这样）；充值回到线上时清掉。
+const lowBalanceMark = "low_balance_reminded_at"
+
+// lowBalanceTotalsCTE 每个客户的可用余额合计、生效的预警线、这次跌破提醒过没有。$1 = 全局阈值（关闭时传 0）。
 // 有效阈值 eff = 租户自设值（> 0 时）否则全局值；eff <= 0 的租户不提醒。
-const lowBalanceAlertSQL = `
-	SELECT t.tenant_id, t.total::text, t.first_account_id, t.eff::text FROM (
+// 标记看客户名下所有账户（包括停用的），停用一个账户不会让提醒重来一遍。
+const lowBalanceTotalsCTE = `
+	WITH t AS (
 		SELECT a.tenant_id,
-		       COALESCE(SUM(a.balance::numeric),0) AS total,
-		       MIN(a.id) AS first_account_id,
+		       COALESCE(SUM(a.balance::numeric) FILTER (WHERE a.status = 1), 0) AS total,
+		       MIN(a.id) FILTER (WHERE a.status = 1) AS first_account_id,
+		       COALESCE(BOOL_OR(a.extra ? '` + lowBalanceMark + `'), false) AS reminded,
 		       COALESCE(NULLIF(GREATEST(MAX(tn.balance_alert_threshold), 0), 0), $1::numeric) AS eff
 		FROM asset_accounts a
 		LEFT JOIN tenants tn ON tn.id = a.tenant_id
-		WHERE a.status = 1
 		GROUP BY a.tenant_id
-	) t
-	JOIN asset_accounts fa ON fa.id = t.first_account_id
-	WHERE t.eff > 0
-	  AND t.total < t.eff
-	  AND COALESCE(fa.extra->>'low_balance_notified_on', '') <> $2`
+	)`
+
+// lowBalanceResetSQL 余额回到预警线上的客户清掉标记，下次跌破重新提醒。
+// 预警线关着（eff <= 0）时不动标记：站长关了又开，不该把老客户再提醒一遍。
+const lowBalanceResetSQL = lowBalanceTotalsCTE + `
+	UPDATE asset_accounts x
+	SET extra = x.extra - '` + lowBalanceMark + `', updated_at = NOW()
+	FROM t
+	WHERE x.tenant_id = t.tenant_id AND x.extra ? '` + lowBalanceMark + `'
+	  AND t.first_account_id IS NOT NULL AND t.eff > 0 AND t.total >= t.eff`
+
+// lowBalanceAlertSQL 挑这一轮要提醒的客户：低于预警线、这次跌破还没提醒过、名下有在用机器。
+// 没有机器的客户余额低不影响什么（刚注册的余额就是 0），不提醒；以后买了机器仍低于预警线，那时再提醒。
+const lowBalanceAlertSQL = lowBalanceTotalsCTE + `
+	SELECT t.tenant_id, t.total::text, t.first_account_id, t.eff::text
+	FROM t
+	WHERE t.first_account_id IS NOT NULL AND t.eff > 0 AND t.total < t.eff AND NOT t.reminded
+	  AND EXISTS (
+		SELECT 1 FROM service_instances si
+		WHERE si.tenant_id = t.tenant_id AND si.deleted_at IS NULL AND si.status = 1)
+	ORDER BY t.tenant_id`
 
 // runLowBalanceAlert 余额不足预警 (附录 B low_balance_alert)：
-// 总可用余额低于阈值的活跃租户发 account.low_balance 事件。
-// 同一租户同一天只发一次：以租户首个资产账户的
-// extra->>'low_balance_notified_on' 去重。
+// 名下有在用机器、总可用余额低于预警线的客户发 account.low_balance 事件。
+// 跌破一次只提醒一次，充值回到线上以后再重新算（#124 plug-05）。以前按天去重、而且外发成功才算提醒过，
+// 没有外发渠道的客户每小时收一条站内信，余额一直为 0 的老客户永远收下去。
 //
 // 阈值：租户自己设了（tenants.balance_alert_threshold > 0）用自己的，否则用全局
 // LOW_BALANCE_THRESHOLD。这一列早就有，以前任务只读全局值，租户设多少都不生效。
@@ -142,8 +163,10 @@ func runLowBalanceAlert(ctx context.Context, cfg *config.BillingConfig) {
 	if global.IsPositive() {
 		globalArg = cfg.LowBalanceThreshold
 	}
-	today := time.Now().Format("2006-01-02")
-	rows, err := globals.DB.Pool.Query(ctx, lowBalanceAlertSQL, globalArg, today)
+	if _, err := globals.DB.Pool.Exec(ctx, lowBalanceResetSQL, globalArg); err != nil {
+		hlog.CtxErrorf(ctx, "low_balance_alert: reset recovered tenants failed: %v", err)
+	}
+	rows, err := globals.DB.Pool.Query(ctx, lowBalanceAlertSQL, globalArg)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "low_balance_alert: query failed: %v", err)
 		return
@@ -161,26 +184,28 @@ func runLowBalanceAlert(ctx context.Context, cfg *config.BillingConfig) {
 	}
 	rows.Close()
 
-	sent := 0
+	reminded := 0
 	for _, a := range alerts {
-		// 送达成功才写"已通知"标记，失败则下次运行重试
-		if !publishBillingEvent(ctx, mq.SubjectAccountLowBalance, map[string]any{
+		// 站内信写进去就算提醒过。邮件短信发不出去要看通知日志去修渠道，不能靠下一小时再发一遍来补：
+		// 那样站内信会一小时一条，发信服务器坏着时还会一小时对每个客户重试一次。
+		if !publishBillingEventReach(ctx, mq.SubjectAccountLowBalance, map[string]any{
 			"tenant_id": a.tenantID, "total_balance": money.Normalize(a.total),
 			"threshold": money.Normalize(a.threshold),
-		}) {
+		}).Reminded() {
 			continue
 		}
-		sent++
+		reminded++
 		if _, err := globals.DB.Pool.Exec(ctx, `
 			UPDATE asset_accounts
-			SET extra = jsonb_set(COALESCE(extra, '{}'::jsonb), '{low_balance_notified_on}', to_jsonb($2::text)),
+			SET extra = (CASE WHEN jsonb_typeof(extra) = 'object' THEN extra ELSE '{}'::jsonb END)
+			            || jsonb_build_object($2::text, $3::text),
 			    updated_at = NOW()
-			WHERE id = $1`, a.accountID, today); err != nil {
-			hlog.CtxErrorf(ctx, "low_balance_alert: mark notified tenant=%d failed: %v", a.tenantID, err)
+			WHERE id = $1`, a.accountID, lowBalanceMark, time.Now().Format(time.RFC3339)); err != nil {
+			hlog.CtxErrorf(ctx, "low_balance_alert: mark reminded tenant=%d failed: %v", a.tenantID, err)
 		}
 	}
 	if len(alerts) > 0 {
-		hlog.CtxInfof(ctx, "low_balance_alert: notified %d/%d tenants", sent, len(alerts))
+		hlog.CtxInfof(ctx, "low_balance_alert: reminded %d/%d tenants", reminded, len(alerts))
 	}
 }
 
@@ -193,6 +218,11 @@ func runLowBalanceAlert(ctx context.Context, cfg *config.BillingConfig) {
 //
 // MQ 仍然照发一份，供审计/外部集成等其它消费者使用，其成败不影响返回值。
 func publishBillingEvent(ctx context.Context, subject string, payload map[string]any) bool {
+	return publishBillingEventReach(ctx, subject, payload).Sent
+}
+
+// publishBillingEventReach 同 publishBillingEvent，返回站内信和外发各自的结果。
+func publishBillingEventReach(ctx context.Context, subject string, payload map[string]any) notify_service.Reach {
 	if envelope, err := mq.NewEventEnvelope(subject, subject, "billing_engine", "", payload); err == nil {
 		if err := mq.PublishEnvelope(ctx, globals.MQClient, envelope); err != nil {
 			hlog.CtxWarnf(ctx, "billing engine: publish %s event failed: %v", subject, err)
@@ -203,7 +233,7 @@ func publishBillingEvent(ctx context.Context, subject string, payload map[string
 
 	raw, err := sonic.Marshal(payload)
 	if err != nil {
-		return false
+		return notify_service.Reach{}
 	}
-	return notify_service.DispatchBillingEvent(ctx, subject, raw)
+	return notify_service.DispatchBillingEventReach(ctx, subject, raw)
 }

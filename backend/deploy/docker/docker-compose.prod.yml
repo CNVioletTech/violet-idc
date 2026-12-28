@@ -67,9 +67,8 @@ services:
   backend:
     build:
       # 两种构建方式共用这份 compose，由 .env 里的两个变量切换：
-      #   源码部署（deploy/remote-deploy.sh，默认）：上下文是 backend 与 web 的父目录，
-      #     控制台 SPA 与官网在镜像里一起编进后端二进制（internal/webassets）。
-      #     /opt/smart/.dockerignore 由部署脚本写，排除 data/、node_modules、.env。
+      #   源码部署（deploy/remote-deploy.sh 或开源仓库根，默认）：上下文是 backend 与 console 的父目录，
+      #     控制台 SPA 在镜像里一起编进后端二进制（internal/webassets）。
       #   客户离线包（make dist 产出的 install.sh）：上下文是解开的包目录，
       #     Dockerfile.runtime 只把预编译好的二进制放进 alpine，客户机器不需要 Go/Node。
       context: ${BACKEND_BUILD_CONTEXT:-${SMART_ROOT:-/opt/smart}}
@@ -89,17 +88,8 @@ services:
         RELEASE_PUBLIC_KEY: ${RELEASE_PUBLIC_KEY:-}
         # alpine 的 apk 镜像源（国内机器直连官方源会超时）。留空 = 官方源。
         APK_MIRROR: ${APK_MIRROR:-}
-        # 前端是**构建期**注入环境变量的（vite 把 import.meta.env.* 直接编译进产物），
-        # 运行时再改 environment 没有任何效果。而且前端仓的 .dockerignore 排掉了
-        # .env*，镜像里读不到默认值 —— 这几个 args 是产物里 VITE_* 的唯一来源。
-        # 值来自 /opt/smart/.env（compose 的 --env-file），由 deploy/remote-deploy.sh 生成占位。
-        # VITE_API_URL 必须与 nginx 里 /api/ 的反代前缀一致。
-        VITE_API_URL: ${VITE_API_URL:-/api}
-        VITE_APP_NAME: ${VITE_APP_NAME:-紫薇 IDC 业务管理系统}
-        # EleAdminPlus 构建期授权码。留空 → 控制台出试用水印。
-        VITE_LICENSE: ${VITE_LICENSE:-}
-        VITE_MAP_KEY: ${VITE_MAP_KEY:-}
-        VITE_MAP_SECRET: ${VITE_MAP_SECRET:-}
+        # 控制台前端目录名（相对构建上下文，开源仓库与 remote-deploy.sh 都是 console）与 npm 镜像源。
+        CONSOLE_DIR: ${CONSOLE_DIR:-console}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
     # 固定容器名：排障脚本要能精确定位这一个容器
     # （`docker ps -qf name=backend` 是子串匹配，会同时匹到别的容器）。
@@ -230,7 +220,7 @@ services:
   # 每 12 小时跑一次是官方推荐的节奏（证书 90 天有效，留足重试窗口）。
   # 没有证书时 renew 是空操作，所以未启用 TLS 的部署留着它也无害。
   certbot:
-    image: certbot/certbot:latest
+    image: certbot/certbot:v5.12.1
     container_name: smart-certbot
     restart: unless-stopped
     volumes:
@@ -238,7 +228,7 @@ services:
       - ${SMART_ROOT:-/opt/smart}/data/certbot-www:/var/www/certbot
     entrypoint: /bin/sh
     # --deploy-hook 只在**真的续期成功**后执行：把证书属主改成 nginx 容器里的
-    # uid 101（nginx:1.27-alpine 的 nginx 用户）。不改的话续期出来的 privkey.pem
+    # uid 101（nginx 官方 alpine 镜像的 nginx 用户）。不改的话续期出来的 privkey.pem
     # 是 root:root 0600，而 web 容器里的 nginx 以非 root 运行，读不到 —— 表现为
     # 续期当天服务突然起不来/reload 失败，最难排查的那类故障。
     # 权限收成 u=rwX,g=,o=：只有 uid 101 能读，别的容器/用户不行。

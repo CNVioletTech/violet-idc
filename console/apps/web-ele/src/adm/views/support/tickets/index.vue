@@ -77,6 +77,17 @@
           >
           <template v-else>{{ row.ticket_no }}</template>
         </template>
+        <!-- 平台内部单（回访工单这类）：客户看不到，标出来免得客服把它当成客户提的单 -->
+        <template #title="{ row }">
+          <el-tag
+            v-if="isInternalTicket(row)"
+            size="small"
+            type="warning"
+            effect="plain"
+            style="margin-right: 6px"
+            >{{ $t('内部') }}</el-tag
+          >{{ row.title }}
+        </template>
         <template #status="{ row }">
           <el-tag
             size="small"
@@ -189,6 +200,7 @@
     type TicketCategoryItem
   } from '@/api/smart/ticket';
   import { fmtTime } from '@/api/smart/finance';
+  import { isInternalTicket } from './internal';
 
   defineOptions({ name: 'AdminTickets' });
 
@@ -211,7 +223,7 @@
 
   const columns = computed<Columns>(() => [
     { prop: 'ticket_no', label: t('工单号'), width: 155, slot: 'ticketNo' },
-    { prop: 'title', label: t('标题'), minWidth: 180 },
+    { prop: 'title', label: t('标题'), minWidth: 180, slot: 'title' },
     {
       prop: 'user_name',
       label: t('用户'),

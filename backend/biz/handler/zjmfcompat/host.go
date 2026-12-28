@@ -5,18 +5,21 @@ import (
 	"strings"
 
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/service/pricing_service"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/money"
 
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
+// normCycle 机器上存的周期可能是老写法（half_yearly、6m…），统一成方案用的名字；两年付这类不在别名表里的照原样。
 func normCycle(c string) string {
-	if c == "semiannually" {
-		return "semi_annually"
+	if n := pricing_service.NormalizeCycle(c); n != "" {
+		return n
 	}
 	return c
 }
@@ -299,6 +302,15 @@ func RefundPage(ctx context.Context, c *app.RequestContext) {
 	ok(c, map[string]any{"config_option": []any{}, "host_id": h.OrderID, "status": h.mfStatus()})
 }
 
+// renewPrice 机器自己这个周期续费收多少，和真续费同一个算法（方案另配的续费价优先，再是机器现价）。
+// 迁移来的机器规格取值可能认不出来（「2核」）、算不出价，但续费不靠它算，不能因此不让下游续。
+func renewPrice(ctx context.Context, h *hostRef, pl planRow) string {
+	if v := service_instance_service.RenewPerCycle(ctx, h.InstanceID); money.IsPositive(v) {
+		return v
+	}
+	return pl.Price
+}
+
 // HostRenewPage GET /zjmf/console/v1/host/:hid/renew  → data.host = 各周期价目
 func HostRenewPage(ctx context.Context, c *app.RequestContext) {
 	h := mustHost(ctx, c, hidParam(c))
@@ -313,12 +325,24 @@ func HostRenewPage(ctx context.Context, c *app.RequestContext) {
 	specs := instanceSpecs(ctx, h.InstanceID)
 	current := normCycle(h.BillingCycle)
 	list := make([]map[string]any, 0, len(p.Plans))
+	noPrice := ""
 	for _, pl := range p.Plans {
-		final, base := quote(ctx, c, p, pl.Cycle, specs, 1)
+		final, base, why := quote(ctx, c, p, pl.Cycle, specs, 1)
+		if why != "" { // 算不出价的周期不列
+			if noPrice = why; pl.Cycle != current {
+				continue
+			}
+			final = renewPrice(ctx, h, pl)
+			base = final
+		}
 		list = append(list, map[string]any{
 			"billing_cycle": cycleZH[pl.Cycle], "cycle": pl.Cycle, "price": final, "price_save": final, "base_price": base,
 			"client_level_discount": "0", "duration": cycleDuration(pl.Cycle), "current": pl.Cycle == current,
 		})
+	}
+	if len(list) == 0 && noPrice != "" {
+		fail(c, noPrice)
+		return
 	}
 	ok(c, map[string]any{"host": list, "current": cycleZH[current], "due_time": unix(h.ExpiresAt)})
 }

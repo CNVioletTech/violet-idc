@@ -204,7 +204,10 @@ func createChangeDomainTask(ctx context.Context, mb *entity.MailMailbox, res *Do
 // hasBusy 该邮箱有没有同类任务在处理中。
 func hasBusy(ctx context.Context, mailboxID int64, actions ...string) bool {
 	var n int
-	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM mail_tasks WHERE mailbox_id = $1 AND action = ANY($2)
-		AND status IN ('queued','running','polling','suspended')`, mailboxID, actions).Scan(&n)
+	if err := globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM mail_tasks WHERE mailbox_id = $1 AND action = ANY($2)
+		AND status IN ('queued','running','polling','suspended')`, mailboxID, actions).Scan(&n); err != nil {
+		hlog.CtxErrorf(ctx, "mail hasBusy mailbox=%d: %v", mailboxID, err)
+		return true // 查不了按有任务在处理算，稍后再试
+	}
 	return n > 0
 }

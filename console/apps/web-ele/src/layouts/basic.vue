@@ -28,6 +28,7 @@ import { retitleTabs } from '#/console/tab-cache';
 import { useAuthStore } from '#/store';
 import LoginForm from '#/views/_core/authentication/login.vue';
 
+import ActorBar from './widgets/actor-bar.vue';
 import GlobalSearch from './widgets/global-search.vue';
 import ProductSwitcher from './widgets/product-switcher.vue';
 
@@ -215,6 +216,8 @@ watch(() => route.path, refreshCart);
         <LoginForm />
       </AuthenticationLoginExpiredModal>
       <ProductSwitcher v-if="!admin" ref="switcher" />
+      <!-- 管理员代登录进来的客户端：底部一条横幅写明现在是哪个客户 -->
+      <ActorBar v-if="!admin" />
       <component :is="LicenseBanner" v-if="admin" />
       <component :is="UpdateNotice" v-if="admin" />
       <component :is="ShellSettings" v-if="admin" />

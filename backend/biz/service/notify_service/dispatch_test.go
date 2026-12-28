@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/license"
 	"Printf/backend_template/pkg/plugin"
 )
 
@@ -202,5 +203,49 @@ func TestDispatch_NoEnabledPluginWritesSkippedLog(t *testing.T) {
 	}
 	if logs[1].Channel != "wecom" || logs[1].Status != pushSkipped || logs[1].Error != "通知插件未启用: wecom" {
 		t.Fatalf("指定渠道跳过日志不对: %+v", logs[1])
+	}
+}
+
+// 演示站保护（#124 cont-10）：演示模式下绝不调用任何外部通知插件 Send（含普通分发与模板测试），
+// 仅写跳过日志且保留站内信能力；非演示模式下恢复正常发送。
+func TestDispatch_DemoModeSkipsExternalSend(t *testing.T) {
+	ctx := needDB(t)
+	defer useFakeWecom(t, true)()
+	license.SetStatusForTest(&license.Status{State: license.StateActive, Features: []string{license.FeatureDemo}})
+	defer license.SetStatusForTest(nil)
+
+	event := EventNotifyTest
+	subj := "unit-test-demo-skip-" + time.Now().Format("150405.000")
+	defer globals.DB.Pool.Exec(ctx, `DELETE FROM notification_logs WHERE event = $1 AND subject = $2`, event, subj)
+
+	ok, results := DispatchResults(ctx, &Notice{
+		Event: event, Subject: subj, Content: "demo-body",
+		Channels: []string{"wecom"}, SkipNoRcp: true,
+	})
+	if ok {
+		t.Fatalf("演示模式下外发不应成功: %+v", results)
+	}
+	if fake.count() != 0 {
+		t.Fatalf("演示模式下绝不能调用插件 Send，实际调用 %d 次", fake.count())
+	}
+	if len(results) != 1 || !results[0].Skipped || results[0].Error != skipDemoMode {
+		t.Fatalf("演示模式结果明细不对: %+v", results)
+	}
+	var st int
+	var errMsg string
+	if err := globals.DB.Pool.QueryRow(ctx,
+		`SELECT status, error FROM notification_logs WHERE event = $1 AND subject = $2 ORDER BY id DESC LIMIT 1`,
+		event, subj).Scan(&st, &errMsg); err != nil {
+		t.Fatalf("演示模式应留跳过日志: %v", err)
+	}
+	if st != pushSkipped || errMsg != skipDemoMode {
+		t.Fatalf("演示模式日志不对: status=%d error=%q", st, errMsg)
+	}
+
+	if _, err := SendTemplateTest(ctx, 1, ChannelEmail, event, "test@example.com", ""); err == nil || err.Error() != skipDemoMode {
+		t.Fatalf("演示模式模板测试应直接拦截，实际 err=%v", err)
+	}
+	if fake.count() != 0 {
+		t.Fatalf("模板测试被拦截后插件 Send 仍应为 0 次，实际 %d", fake.count())
 	}
 }

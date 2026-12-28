@@ -9,6 +9,11 @@
 -->
 <template>
   <div>
+    <LoadGateNotice
+      :failed="!!failed"
+      :reason="error"
+      @retry="emit('retry')"
+    />
     <el-alert type="info" :closable="false" show-icon class="design-tip">
       {{
         $t(
@@ -302,9 +307,13 @@
         </div>
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" :loading="saving" @click="save">{{
-          $t('保存')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="ready === false"
+          @click="save"
+          >{{ $t('保存') }}</el-button
+        >
       </el-form-item>
     </el-form>
   </div>
@@ -315,6 +324,7 @@
   import { useI18n } from '#/admin/kit';
   import { Plus, Top, Bottom } from '@element-plus/icons-vue';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
   import {
     saveBlock,
     NAV_MENU_TYPES,
@@ -326,13 +336,20 @@
     type NavMenuType
   } from '@/api/smart/site-cms';
 
-  const props = defineProps<{
-    /** 库里的 nav 块；出厂就有（后端启动时种入），理论上不会为空 */
-    block?: SiteBlock;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      /** 库里的 nav 块；出厂就有（后端启动时种入），理论上不会为空 */
+      block?: SiteBlock;
+      ready?: boolean;
+      failed?: boolean;
+      error?: string;
+    }>(),
+    { ready: true }
+  );
 
   const emit = defineEmits<{
     (e: 'saved'): void;
+    (e: 'retry'): void;
   }>();
 
   const { t } = useI18n();
@@ -410,6 +427,15 @@
   }
 
   function load() {
+    if (props.ready === false) {
+      items.value = [];
+      keywords.value = [];
+      docs.label = '';
+      docs.link = '';
+      consoleLink.label = '';
+      consoleLink.link = '';
+      return;
+    }
     const p: Partial<NavConfig> =
       props.block?.payload && typeof props.block.payload === 'object'
         ? props.block.payload
@@ -423,7 +449,7 @@
     consoleLink.label = p.console?.label || '';
     consoleLink.link = p.console?.link || '';
   }
-  watch(() => props.block, load, { immediate: true });
+  watch(() => [props.block, props.ready], load, { immediate: true });
 
   function move<T>(list: T[], i: number, delta: number) {
     const j = i + delta;
@@ -445,6 +471,10 @@
   }
 
   async function save() {
+    if (props.ready === false) {
+      KitMessage.error(props.error || t('数据没取到，不能保存'));
+      return;
+    }
     const payload: NavConfig = {
       items: items.value.map((r) => {
         const it: NavItem = {

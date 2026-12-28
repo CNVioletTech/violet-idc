@@ -7,6 +7,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/service_instance"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/pricing_service"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
 
@@ -75,7 +76,7 @@ func (s *ServiceInstanceService) UpgradeServiceInstance(ctx context.Context, c *
 	}
 
 	// 差价：从现在到到期日，每一期补「新旧单周期价之差」；已经到期的先续费（见 UpgradeDiff）
-	diff, _, rc := pricing_service.UpgradeDiff(ctx, existing, quote.Price, quote.SetupFee, time.Now())
+	diff, _, rc := pricing_service.UpgradeDiff(ctx, globals.DB.Pool, existing, quote.Price, quote.SetupFee, time.Now())
 	if rc != code.Success {
 		return resp, rc
 	}

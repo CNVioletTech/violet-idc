@@ -111,28 +111,44 @@ func buildSpecPlan(p *migrate.Product, mofang bool) *specPlan {
 		used[code] = true
 		return code
 	}
+	aliases := map[string][]specTranslate{}
 	for _, co := range p.ConfigOptions {
-		code, name := migrate.SplitLabel(co.Name)
+		field, name := migrate.SplitLabel(co.Name)
 		if name == "" {
-			name, code = code, ""
-		}
-		if _, err := strconv.Atoi(code); err == nil {
-			code = "" // 纯数字不是字段名
+			name, field = field, ""
 		}
 		if name == "" {
 			continue
 		}
-		srcCode := code
-		if code == "" {
+		code := field
+		if _, err := strconv.Atoi(code); err == nil {
+			code = "" // 纯数字不是字段名
+		}
+		srcCode, hasCode := code, code != ""
+		if !hasCode {
 			code = specCode(name, co.SrcID)
 			srcCode = code
+		}
+		// register 登记这一项的翻译。实例快照里的键不一定是 srcCode：没有字段名的配置项，来源读取器写的是
+		// 显示名（「独立IP(100G)」）或竖线前那串数字；V10 写的是没拆开的整串「字段|显示名」。
+		register := func(tr specTranslate) {
+			key := srcCode
+			if hasCode {
+				pl.Translate[srcCode] = tr
+			} else {
+				key = firstNonBlank(field, name)
+				aliases[key] = append(aliases[key], tr)
+			}
+			if co.Name != key {
+				aliases[co.Name] = append(aliases[co.Name], tr)
+			}
 		}
 		sd := specDef{Code: code, Name: name, InputType: "select", Hidden: co.Hidden}
 		if co.Type == "quantity" {
 			quantitySpec(&sd, co, mofang)
 			sd.Code = unique(sd.Code, co.SrcID)
 			pl.Specs = append(pl.Specs, sd)
-			pl.Translate[srcCode] = specTranslate{Code: sd.Code}
+			register(specTranslate{Code: sd.Code})
 			continue
 		}
 		// 来源里同一配置项下的子项可以共用一个机器值（「1|E5-2650V2*2」「1|E5-2696V2*2」），
@@ -148,6 +164,7 @@ func buildSpecPlan(p *migrate.Product, mofang bool) *specPlan {
 			tr.Values = map[string]string{}
 		}
 		seen := map[string]bool{}
+		whole := map[string]string{} // 没拆开的整串子项名 → 竖线前那段（useIDs 时是子项 id）
 		for _, sub := range co.Options {
 			// 子项是「机器值|显示名」：2|2核、2048|2G、normal|经典网络、3|CN^十堰。
 			// 竖线前那段是渠道真正用的值，必须留作 value。
@@ -164,12 +181,16 @@ func buildSpecPlan(p *migrate.Product, mofang bool) *specPlan {
 			}
 			if useIDs {
 				id := strconv.FormatInt(sub.SrcID, 10)
+				if _, ok := whole[sub.Name]; !ok {
+					whole[sub.Name] = id
+				}
 				if _, ok := tr.Values[value]; !ok {
 					tr.Values[value] = id // 实例缺子项 id 时按机器值兜底到第一个
 				}
 				sd.Options = append(sd.Options, specOption{Label: migrate.DisplayLabel(display), Value: id, Hidden: sub.Hidden, Prices: priceMap(sub.Prices)})
 				continue
 			}
+			whole[sub.Name] = value
 			if seen[value] {
 				if hasNonZeroPrice(sub.Prices) {
 					pl.warn("「%s」有两个子项的取值都是 %s（「%s」），本平台同一规格的取值不能重复，只保留第一个；它的价格请在计价页核对", name, value, migrate.DisplayLabel(display))
@@ -181,14 +202,40 @@ func buildSpecPlan(p *migrate.Product, mofang bool) *specPlan {
 		}
 		if mofang {
 			if !mofangSpecRule(pl, &sd, &tr) {
-				pl.Translate[srcCode] = tr
+				register(tr)
 				continue // 进了开通参数，不再作为规格
+			}
+		}
+		for raw, value := range whole {
+			if v, ok := tr.Values[value]; ok && !useIDs {
+				value = v
+			}
+			if _, ok := tr.Values[raw]; !ok && raw != value {
+				if tr.Values == nil {
+					tr.Values = map[string]string{}
+				}
+				tr.Values[raw] = value
 			}
 		}
 		sd.Code = unique(sd.Code, co.SrcID)
 		tr.Code = sd.Code
 		pl.Specs = append(pl.Specs, sd)
-		pl.Translate[srcCode] = tr
+		register(tr)
+	}
+	keys := make([]string, 0, len(aliases))
+	for k := range aliases {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if _, ok := pl.Translate[k]; ok {
+			continue // 有真字段名就叫这个的，以它为准
+		}
+		if n := len(aliases[k]); n > 1 {
+			pl.warn("有 %d 个配置项都叫「%s」，机器上选的是哪一个分不清，这一项没有对到规格上，请核对", n, k)
+			continue
+		}
+		pl.Translate[k] = aliases[k][0]
 	}
 	return pl
 }
@@ -475,7 +522,7 @@ func hasNonZeroPrice(ps []migrate.Price) bool {
 	return false
 }
 
-// changesHostSpecs 这份映射会不会改动实例的规格快照（只有魔方云口径的翻译会）。
+// changesHostSpecs 这份映射可能会改动实例的规格快照（改键、翻译取值，或把没拆开的键对到编码上）。
 func (pl *specPlan) changesHostSpecs() bool {
 	for k, tr := range pl.Translate {
 		if tr.Code != k || len(tr.Values) > 0 || tr.BySubID {
@@ -512,7 +559,7 @@ func (pl *specPlan) hasQuantity() bool {
 // 不分青红皂白用备份覆盖过：「现值 = 备份值、但不等于最近一次变配后的值」就是被它改回去的，
 // 恢复成变配后的值。
 func rebuildHostSpecs(cur, src map[string]any, optIDs map[string]int64, pl *specPlan, changedHere bool, last map[string]any) (map[string]any, []string) {
-	next := translateHostSpecs(cur, optIDs, pl)
+	next, clashes := mergeHostSpecs(cur, optIDs, pl)
 	if pl == nil {
 		return next, nil
 	}
@@ -535,17 +582,23 @@ func rebuildHostSpecs(cur, src map[string]any, optIDs map[string]int64, pl *spec
 		srcCopy[k] = v
 	}
 	fresh := translateHostSpecs(srcCopy, optIDs, pl)
+	var notes []string
+	for _, c := range clashes {
+		// 导入以后在本平台动过的才会两个数不一样，哪个对只有人知道：保持现状，也不按来源重新取值
+		delete(resync, c.code)
+		notes = append(notes, fmt.Sprintf("%s 是 %v，改名前的键「%s」是 %v，两个数不一样，都没动", c.code, c.cur, c.oldKey, c.old))
+	}
 	keys := make([]string, 0, len(pl.Translate))
 	for k := range pl.Translate {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var notes []string
 	for _, k := range keys {
 		code := pl.Translate[k].Code
 		if code == "" || !resync[code] {
 			continue
 		}
+		delete(resync, code) // 几个键可能指向同一项，只看一次
 		fv, ok := fresh[code]
 		if !ok {
 			continue
@@ -576,31 +629,68 @@ func rebuildHostSpecs(cur, src map[string]any, optIDs map[string]int64, pl *spec
 // translateHostSpecs 实例规格快照按商品的映射表翻译；返回进了开通参数的项不再留在规格里。
 // optIDs 是实例在来源里选中的子项 id（键同 specs），按子项 id 取值的项优先用它。
 func translateHostSpecs(specs map[string]any, optIDs map[string]int64, pl *specPlan) map[string]any {
+	out, _ := mergeHostSpecs(specs, optIDs, pl)
+	return out
+}
+
+// specClash 改名前后两个键上都有值、又不一样。
+type specClash struct {
+	code, oldKey string
+	cur, old     any
+}
+
+// mergeHostSpecs 改键 + 翻译取值。改名前后两个键都在时：新键是空的或 0 才用旧键的值；两边一样就去掉旧键；
+// 都有值又不一样的，两个键都原样留着、列进 clashes。不能拿旧键盖新键：新键上的值多半是客户在本平台
+// 加过配置、付了钱的，盖掉就是悄悄改小。
+func mergeHostSpecs(specs map[string]any, optIDs map[string]int64, pl *specPlan) (map[string]any, []specClash) {
 	if pl == nil || len(pl.Translate) == 0 {
-		return specs
+		return specs, nil
 	}
 	out := make(map[string]any, len(specs))
+	var renamed []string
 	for k, v := range specs {
-		tr, ok := pl.Translate[k]
-		if !ok {
+		switch tr, ok := pl.Translate[k]; {
+		case !ok:
 			out[k] = v
-			continue
-		}
-		if tr.Code == "" {
-			continue // 区域/节点等已在商品开通参数上，实例这份不再重复
-		}
-		if tr.BySubID && optIDs[k] > 0 {
-			out[tr.Code] = strconv.FormatInt(optIDs[k], 10)
-			continue
-		}
-		s := fmt.Sprint(v)
-		if nv, ok := tr.Values[s]; ok {
-			out[tr.Code] = nv
-		} else {
-			out[tr.Code] = v
+		case tr.Code == k:
+			out[k] = translateSpecValue(tr, k, v, optIDs)
+		default:
+			renamed = append(renamed, k)
 		}
 	}
-	return out
+	sort.Strings(renamed) // map 顺序是随机的，几个旧键指向同一项时结果要固定
+	var clashes []specClash
+	for _, k := range renamed {
+		tr := pl.Translate[k]
+		if tr.Code == "" { // 区域/节点等已在商品开通参数上，实例这份不再重复
+			continue
+		}
+		old, cur := translateSpecValue(tr, k, specs[k], optIDs), out[tr.Code]
+		switch {
+		case specUnset(cur):
+			out[tr.Code] = old
+		case !specUnset(old) && fmt.Sprint(old) != fmt.Sprint(cur):
+			out[k] = specs[k]
+			clashes = append(clashes, specClash{code: tr.Code, oldKey: k, cur: cur, old: old})
+		}
+	}
+	return out, clashes
+}
+
+// specUnset 这一项等于没填：没有、空串或 0。
+func specUnset(v any) bool {
+	s := fmt.Sprint(v)
+	return v == nil || s == "" || s == "0"
+}
+
+func translateSpecValue(tr specTranslate, key string, v any, optIDs map[string]int64) any {
+	if tr.BySubID && optIDs[key] > 0 {
+		return strconv.FormatInt(optIDs[key], 10)
+	}
+	if nv, ok := tr.Values[fmt.Sprint(v)]; ok {
+		return nv
+	}
+	return v
 }
 
 // tieredOption 写阶梯用：数值化后的取值。

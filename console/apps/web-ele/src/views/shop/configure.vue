@@ -46,7 +46,6 @@ const {
   lo,
   load,
   loading,
-  MAX_QTY,
   missing,
   needRealname,
   offSale,
@@ -538,7 +537,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="sc-card cf-sec">
-          <h2>{{ t('购买量') }}</h2>
+          <h2>{{ t('购买时长') }}</h2>
           <div class="cf-row">
             <label>{{ t('时长') }}</label>
             <div>
@@ -559,36 +558,30 @@ onBeforeUnmount(() => {
               </p>
             </div>
           </div>
-          <div class="cf-row">
-            <label>{{ t('数量') }}</label>
+          <!-- 新选购固定 1 台，不再给数量加减；从旧购物车行 / 登录前暂存带回的 >1 期数只允许往下减 -->
+          <div v-if="form.quantity > 1" class="cf-row">
+            <label>{{ t('期数') }}</label>
             <div>
-              <span class="cf-stepper">
+              <span class="cf-legacy-qty">
+                <span>{{
+                  t('× {n} 期，只开 1 台', { n: form.quantity })
+                }}</span>
                 <button
-                  :aria-label="t('减少数量')"
+                  :aria-label="t('减少期数')"
+                  class="cf-minus"
                   type="button"
                   @click="setQuantity(form.quantity - 1)"
                 >
                   −
                 </button>
-                <input
-                  :aria-label="t('数量')"
-                  inputmode="numeric"
-                  :value="form.quantity"
-                  @change="
-                    setQuantity(
-                      Number(($event.target as HTMLInputElement).value),
-                    )
-                  "
-                />
-                <button
-                  :aria-label="t('增加数量')"
-                  type="button"
-                  @click="setQuantity(form.quantity + 1)"
-                >
-                  +
-                </button>
               </span>
-              <span class="cf-unit">{{ t('最多 {n}', { n: MAX_QTY }) }}</span>
+              <p class="cf-hint">
+                {{
+                  t(
+                    '每次下单固定开 1 台；想一次多付几期，买完可在续费里续多期。',
+                  )
+                }}
+              </p>
             </div>
           </div>
         </section>
@@ -648,14 +641,14 @@ onBeforeUnmount(() => {
               </span>
             </dd>
           </template>
-          <dt>{{ t('购买量') }}</dt>
+          <dt>{{ t('购买时长') }}</dt>
           <dd>
             <span>{{ t('时长') }}</span
             ><span>{{ cycleText || t('未选') }}</span>
           </dd>
-          <dd>
-            <span>{{ t('数量') }}</span
-            ><span>{{ form.quantity }}</span>
+          <dd v-if="form.quantity > 1">
+            <span>{{ t('期数') }}</span
+            ><span>{{ t('× {n} 期，只开 1 台', { n: form.quantity }) }}</span>
           </dd>
           <template v-if="price">
             <dt>{{ t('费用明细') }}</dt>
@@ -1096,6 +1089,21 @@ onBeforeUnmount(() => {
 .cf-addon-price small {
   font-weight: 400;
   color: hsl(var(--muted-foreground));
+}
+
+.cf-legacy-qty {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cf-minus {
+  width: 30px;
+  height: 30px;
+  cursor: pointer;
+  background: var(--sc-fill, #fafafa);
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
 }
 
 /* 配置概要 */

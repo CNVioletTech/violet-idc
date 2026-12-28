@@ -61,6 +61,8 @@ const en: Record<string, string> = {
   '有适用于企业邮箱的券就填，没有留空':
     'Enter a coupon valid for business email, or leave blank',
   '报价没有取到，请稍后再试': 'Could not get a quote. Please try again later.',
+  '数量刚改动，正在重新算价，请看新价后再点一次':
+    'The user count just changed. Recalculating the price — check the new price and click again.',
   '上一次没有开通成功：{reason}。换一个域名再绑定。':
     'The last attempt failed: {reason}. Bind a different domain.',
 

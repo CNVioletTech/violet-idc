@@ -1,3 +1,10 @@
+import type {
+  SpecBelowCost,
+  SpecHold,
+  SpecPriceDuplicate,
+  SpecPriceNote,
+} from '#/admin/sync-specs-result';
+
 import { call } from '#/api/admin-delivery';
 
 /**
@@ -207,16 +214,26 @@ export interface BatchCyclePrice {
 
 /** 「更新价格和规格」时一个已导入的本地商品 */
 export interface BatchUpdate {
+  /** 导入：这次放开的数量按站长自己写的价卖会低于上游成本（价没有替他改） */
+  below_cost?: SpecBelowCost[];
   /** 预览：价格会变几处；-1 = 预览时算不了，导入时再算 */
   changes: number;
+  /** 导入：自定价商品这次按上游成本价补上的地方，要到计价页改成自己的售价 */
+  cost_priced?: SpecPriceNote[];
+  /** 导入：同一项在一个方案里写重了 */
+  duplicates?: SpecPriceDuplicate[];
   endpoint_id: number;
   error?: string;
+  /** 导入：上游有、但有方案定不了价，先没放开的地方 */
+  held?: SpecHold[];
   mode: 'custom' | 'follow';
   name: string;
   note: string;
   /** 导入：这一个更新成功了 */
   ok?: boolean;
   product_id: number;
+  /** 导入：上面几项的原话，加上别的提示（和单个「同步上游规格」的 warnings 一个意思） */
+  warnings?: string[];
 }
 
 /**

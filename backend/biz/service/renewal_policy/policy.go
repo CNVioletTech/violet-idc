@@ -24,6 +24,7 @@ import (
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
@@ -66,12 +67,27 @@ const (
 // 按 priority 降序取第一条；billing_type / billing_cycle 非空时参与过滤。
 // 任何一步查不到都安全回退到现价（约了降配的是降配后的价）—— 续费是钱路径，宁可按老价格收，
 // 也不能因为查询失败把价格算成 0。
+//
+// 从连接池取连接。在事务里（或占着一条连接时）用 ResolvePerCycleIn。
 func ResolvePerCycle(ctx context.Context, in Input) Result {
-	fallback := Result{PerCycle: money.Normalize(in.CurrentPrice), Source: FromCurrent}
-	if in.PendingPrice != "" {
-		fallback.PerCycle, fallback.Source = money.Normalize(in.PendingPrice), FromDowngrade
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return fallbackOf(in)
 	}
-	if in.ProductID <= 0 || globals.DB == nil || globals.DB.Pool == nil {
+	return ResolvePerCycleIn(ctx, globals.DB.Pool, in)
+}
+
+// fallbackOf 查不到续费价时用的价：现价；约了降配的是降配后的价。
+func fallbackOf(in Input) Result {
+	if in.PendingPrice != "" {
+		return Result{PerCycle: money.Normalize(in.PendingPrice), Source: FromDowngrade}
+	}
+	return Result{PerCycle: money.Normalize(in.CurrentPrice), Source: FromCurrent}
+}
+
+// ResolvePerCycleIn 同 ResolvePerCycle，用调用方手里的连接查。
+func ResolvePerCycleIn(ctx context.Context, q postgres.Querier, in Input) Result {
+	fallback := fallbackOf(in)
+	if in.ProductID <= 0 {
 		return fallback
 	}
 
@@ -79,7 +95,7 @@ func ResolvePerCycle(ctx context.Context, in Input) Result {
 		planID        int64
 		priceStr, ccy string
 	)
-	err := globals.DB.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id, renewal_price::numeric::text, COALESCE(currency, '')
 		FROM pricing_plans
 		WHERE product_id = $1 AND status = 1 AND deleted_at IS NULL
@@ -96,7 +112,7 @@ func ResolvePerCycle(ctx context.Context, in Input) Result {
 		return fallback
 	}
 
-	price, _, err := currency.ToBase(ctx, globals.DB.Pool, priceStr, ccy)
+	price, _, err := currency.ToBase(ctx, q, priceStr, ccy)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "renewal_policy: product=%d 方案 %d 的续费价是 %s，没有可用汇率，沿用现价 %s: %v",
 			in.ProductID, planID, ccy, fallback.PerCycle, err)

@@ -82,6 +82,11 @@ const en: Record<string, string> = {
   '这个商品暂时没有可买的周期，请联系客服。':
     'This product has no terms on sale right now. Please contact support.',
   数量: 'Quantity',
+  期数: 'Terms',
+  减少期数: 'Decrease terms',
+  '× {n} 期，只开 1 台': '× {n} terms, 1 instance only',
+  '每次下单固定开 1 台；想一次多付几期，买完可在续费里续多期。':
+    'Each order provisions 1 instance. To prepay multiple terms, renew after purchase.',
   减少数量: 'Decrease quantity',
   增加数量: 'Increase quantity',
   '最多 {n}': 'Max {n}',
@@ -125,6 +130,8 @@ const en: Record<string, string> = {
   '这个商品暂时没有可买的周期，请联系客服':
     'No billing term is available for this product right now. Please contact support.',
   '价格还没算出来，请稍等': 'Still calculating the price. Please wait.',
+  '配置刚改动，价格已更新，请确认后再点一次':
+    'Your selection just changed and the price has updated. Check the new price and click again.',
   配置已更新: 'Configuration updated',
   '已加入购物车，可以继续选购': 'Added to cart. You can keep shopping.',
 
@@ -150,6 +157,7 @@ const en: Record<string, string> = {
   按量: 'Pay-as-you-go',
   '商品 #{id}': 'Product #{id}',
   所选线路已不在选购页上: 'The selected route is no longer offered',
+  '减少 {name} 的期数': 'Decrease terms of {name}',
   '减少 {name} 的数量': 'Decrease quantity of {name}',
   '{name} 的数量': 'Quantity of {name}',
   '增加 {name} 的数量': 'Increase quantity of {name}',

@@ -157,6 +157,14 @@ type BatchUpdate struct {
 	Note       string `json:"note"`
 	OK         bool   `json:"ok,omitempty"`    // 导入：这一个更新成功了
 	Error      string `json:"error,omitempty"` // 预览 / 导入：出了什么问题
+	// 导入：自定价商品这次按上游成本价补上的地方、先没放开的地方、放开了但低于成本的地方、写重了的价，
+	// 和单个「从上游同步规格」的结果同一个意思；
+	// Warnings 是同一件事给人看的话（加上别的提示）。
+	Warnings   []string             `json:"warnings,omitempty"`
+	CostPriced []SpecPriceNote      `json:"cost_priced,omitempty"`
+	Held       []SpecHold           `json:"held,omitempty"`
+	BelowCost  []SpecBelowCost      `json:"below_cost,omitempty"`
+	Duplicates []SpecPriceDuplicate `json:"duplicates,omitempty"`
 }
 
 // BatchPlanItem 任务里的一个上游商品。
@@ -771,7 +779,7 @@ func previewUpdates(ctx context.Context, plan *batchPlan, existing []BatchLinked
 		u := BatchUpdate{ProductID: lp.ID, Name: lp.Name, Mode: lp.Mode, EndpointID: lp.EndpointID, Changes: -1}
 		switch {
 		case lp.Mode != "follow":
-			u.Note = "自定价商品：只同步规格，价格是运营自己定的，不动（上游新增了带价的档位时这个商品不更新，结果里会写明）"
+			u.Note = "自定价商品：同步规格，已有的售价不动；上游新增的档位、放大的数量范围按上游成本价补上，结果里会列出来，请到计价页改成你的售价"
 		case lp.EndpointID != plan.src.EndpointID:
 			u.Note = fmt.Sprintf("跟随上游，但用的是另一个接入点（#%d）：导入时按它自己的接入点重新读上游再同步", lp.EndpointID)
 		default:
@@ -1028,7 +1036,11 @@ func (r *batchImportRun) update(ctx context.Context, out BatchPlanItem, up *plug
 	ok := 0
 	updates := make([]BatchUpdate, 0, len(out.Updates))
 	for _, u := range out.Updates {
-		err := r.updateOne(ctx, u.ProductID, up)
+		res, err := r.updateOne(ctx, u.ProductID, up)
+		if res != nil {
+			u.Warnings, u.CostPriced, u.Held = res.Warnings, res.CostPriced, res.Held
+			u.BelowCost, u.Duplicates = res.BelowCost, res.Duplicates
+		}
 		if err != nil {
 			u.OK, u.Error = false, err.Error()
 			errs = append(errs, fmt.Sprintf("商品 #%d：%s", u.ProductID, err.Error()))
@@ -1052,17 +1064,15 @@ func (r *batchImportRun) update(ctx context.Context, out BatchPlanItem, up *plug
 
 // updateOne 「更新价格和规格」一个已导入的商品：跟随上游且同一个接入点 → 用预览读到的全貌同步；
 // 跟随上游但别的接入点 → 按它自己的接入点重新读上游同步（进货价跟着账号走，不能拿这个接入点的价）；
-// 自定价 → 只同步规格。
-func (r *batchImportRun) updateOne(ctx context.Context, productID int64, up *plugin.UpstreamProduct) error {
+// 自定价 → 同步规格，已有的售价不动，新增的补成本价（第一个返回值里点名；跟随上游的为 nil）。
+func (r *batchImportRun) updateOne(ctx context.Context, productID int64, up *plugin.UpstreamProduct) (*SyncUpstreamSpecsResult, error) {
 	prod := repo.NewProductRepo().FindByID(ctx, productID)
 	if prod == nil {
-		return fmt.Errorf("商品已被删除")
+		return nil, fmt.Errorf("商品已被删除")
 	}
 	st, ok := loadFollowState(prod)
 	if !ok || st.Mode != "follow" {
-		// 自定价：只同步规格，价格是运营自己定的，不动（预览里就是这么写的）
-		_, err := syncUpstreamSpecsKeepPrices(ctx, productID)
-		return err
+		return syncUpstreamSpecsBatch(ctx, productID)
 	}
 	var mk *Markup
 	if r.plan.updateMarkup {
@@ -1072,17 +1082,17 @@ func (r *batchImportRun) updateOne(ctx context.Context, productID int64, up *plu
 	params := productParams(prod)
 	if paramEndpointID(params) == r.plan.src.EndpointID && up != nil {
 		_, err := resyncFollow(ctx, prod, st, r.plan.src.src, params, up, true, mk)
-		return err
+		return nil, err
 	}
 	if _, err := ResyncUpstreamProduct(ctx, productID, true); err != nil {
-		return err
+		return nil, err
 	}
 	if mk != nil {
 		if _, err := SetFollowMarkup(ctx, productID, mk.Map()); err != nil {
-			return fmt.Errorf("规格和价格同步了，但加价规则没换成：%w", err)
+			return nil, fmt.Errorf("规格和价格同步了，但加价规则没换成：%w", err)
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // resourceType 这种商品进哪个资源类型；要新建的第一次用到时建。

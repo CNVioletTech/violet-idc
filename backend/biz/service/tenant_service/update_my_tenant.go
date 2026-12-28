@@ -8,7 +8,6 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
-	"github.com/jackc/pgx/v5/pgtype/zeronull"
 )
 
 func (s *TenantService) UpdateMyTenant(ctx context.Context, c *app.RequestContext, req *tenant.UpdateMyTenantReq) (*tenant.CommonResp, int) {
@@ -44,11 +43,9 @@ func (s *TenantService) UpdateMyTenant(ctx context.Context, c *app.RequestContex
 	if req.Name != nil {
 		existing.Name = *req.Name
 	}
-	if req.ContactPhone != nil {
-		existing.ContactPhone = zeronull.Text(*req.ContactPhone)
-	}
-	if req.ContactEmail != nil {
-		existing.ContactEmail = zeronull.Text(*req.ContactEmail)
+	// 联系方式是通知的收件人，改成新的要收验证码（见 contact_change.go）；不通过整个请求都不保存
+	if ret := applyMyContact(ctx, existing, req.ContactEmail, req.ContactPhone, bindContactCodes(c)); ret != code.Success {
+		return &resp, ret
 	}
 	// ContactName 与 Address 没有直接列, 跳过 (落地需扩展 entity 或入 extra)
 

@@ -87,7 +87,12 @@
             >
             <el-divider direction="vertical" />
             <el-popconfirm
-              :title="$t('将创建一张高优先级回访工单，确认？')"
+              :title="
+                $t(
+                  '将创建一张高优先级回访工单，只有后台看得到，客户看不到。确认？'
+                )
+              "
+              width="260"
               @confirm="followUp(row)"
             >
               <template #reference

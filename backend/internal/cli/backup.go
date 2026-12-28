@@ -2,6 +2,7 @@
 //
 //	smart backup            备份到数据目录下的 storage/backups
 //	smart backup --keep 30  只保留最近 30 份，更早的删掉
+//	smart backup --oss      另外传一份到对象存储；传不上去时本机备份仍然保留、旧备份照常清理，以失败退出
 //
 // 与后台「运维 → 备份」用的是同一段代码（biz/handler/backup），
 // 产物也是同一批文件：后台能看到、能下载命令行跑出来的这份，反之亦然。
@@ -34,18 +35,32 @@ func Backup(keep int, uploadOSS bool) int {
 		fmt.Fprintf(os.Stderr, "读取配置失败: %v\n", err)
 		return 1
 	}
-	globals.Adopt(&globals.Resources{Cfg: cfg})
+	res := &globals.Resources{Cfg: cfg}
+	if uploadOSS && cfg.Storage.Driver == "oss" {
+		// 只补建上传要用的存储客户端。建不起来也先把本机这份备份做完，上传那步会报失败
+		if res.StorageClient, err = globals.NewStorage(cfg.Storage); err != nil {
+			fmt.Fprintf(os.Stderr, "对象存储用不了: %v\n", err)
+		}
+	}
+	globals.Adopt(res)
 
+	exit := 0
 	opts := backup.Options{Reason: "manual", UploadOSS: uploadOSS}
 	it, err := backup.Create(context.Background(), opts)
-	if err != nil {
+	if it == nil {
 		fmt.Fprintf(os.Stderr, "备份失败: %v\n", err)
 		return 1
 	}
+	if err != nil {
+		// 本机这份是好的，只是没传上去：旧备份照常清理（不然天天失败的站磁盘会被堆满），
+		// 最后以失败退出，让定时任务看得见
+		fmt.Fprintln(os.Stderr, err)
+		exit = 1
+	}
 	fmt.Printf("备份完成: %s (%.1f MB)\n", filepath.Join(backup.Dir(), it.Name),
 		float64(it.Size)/(1<<20))
-	if it.OSSURL != "" {
-		fmt.Printf("已上传对象存储: %s\n", it.OSSURL)
+	if it.OSSKey != "" {
+		fmt.Printf("已上传对象存储（私有）: %s\n", it.OSSKey)
 	}
 
 	if keep > 0 {
@@ -55,7 +70,7 @@ func Backup(keep int, uploadOSS bool) int {
 	}
 	fmt.Println("提醒：数据库备份只是一半。上传文件与配置文件（含密钥）在数据目录 " +
 		cfg.DataDir + "，要一起备走，并至少放一份到另一台机器上。")
-	return 0
+	return exit
 }
 
 // pruneBackups 只保留最近 keep 份数据库备份。

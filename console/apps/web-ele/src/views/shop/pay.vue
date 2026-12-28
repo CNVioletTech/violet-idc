@@ -170,19 +170,22 @@ async function load() {
       ? ms.value.filter((m) => m.name !== 'balance')
       : [];
   balance.value = bal.status === 'fulfilled' ? bal.value : 0;
-  // 余额不够时默认选第一个在这台设备上能用的；置灰的不选
-  method.value =
-    enough.value || usable.value.length === 0
-      ? 'balance'
-      : usable.value[0]!.name;
-  // 待支付里没有：可能已经付过了（刷新、在线支付回来走错了地址），付过的去开通结果页
+  // 待支付列表只取最近 20 张：不在这里面时按订单号再查一次——
+  // 已付过的去开通结果页；仍是待支付（前面有超过 20 张更新的待支付单）直接拿来付（webc1-11）
   if (!order.value) {
     const o = await findOrderByNo(orderNo.value).catch(() => null);
     if (o && (o.status === 1 || o.paid_at)) {
       router.replace(`/pay/${encodeURIComponent(orderNo.value)}/result`);
       return;
     }
+    if (o && o.status === 0)
+      order.value = { total_amount: o.payable_amount, ...o };
   }
+  // 余额不够时默认选第一个在这台设备上能用的；置灰的不选（放到确定 order 之后再算）
+  method.value =
+    enough.value || usable.value.length === 0
+      ? 'balance'
+      : usable.value[0]!.name;
   loading.value = false;
   // 不等它：晚一点出来不挡付款
   loadRejected();

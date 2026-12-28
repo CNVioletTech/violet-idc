@@ -309,7 +309,7 @@ type Order struct {
 	ClientSrcID int64
 	No          string
 	Type        string // new / renew / upgrade / artificial / recharge
-	Status      string // Paid / Unpaid / Cancelled / Pending / Refunded
+	Status      string // Paid / Unpaid / Cancelled / Refunded
 	Amount      string
 	Gateway     string
 	PromoCode   string

@@ -4,7 +4,8 @@
  * 订单还待支付时也能退。
  *
  * 认法以支付单的 extra 为准：打标时后端在 extra 里一起写 duplicate_of（只有 order_paid 时是已付清订单的那几张支付单号，
- * 别的原因是空串）、duplicate_reason（order_paid / order_closed / amount_mismatch / coupon_failed / instance_changed 订单开好后机器变了）、
+ * 别的原因是空串）、duplicate_reason（order_paid / order_closed / amount_mismatch / coupon_failed / instance_changed 订单开好后机器或邮箱变了：
+ * 2.6.3.4 起企业邮箱的续费、加用户、升级单付款时邮箱变了也记成这个）、
  * duplicate_at。
  * 后台支付记录的列表、详情接口把 extra 原样带出（JSON 对象，没有就是 null）；后端自己也按「有没有 duplicate_of 这个键」认。
  * 接口带了 extra 就只看它：备注里追加的「…，这笔待退款]」后端会按定稿改说法，不靠它。

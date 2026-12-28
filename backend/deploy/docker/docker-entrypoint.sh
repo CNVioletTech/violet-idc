@@ -24,9 +24,17 @@
 #
 #   $BIN_DIR/.use-image   一次性标记文件，装完即删。remote-deploy.sh 每次部署都放一个，
 #                         正是它要表达的意思——源码部署 = 以我这次构建的为准。
+#                         install.sh 回滚（ROLLBACK=1）时也放，旧镜像才压得过卷里的新程序。
 #   APP_FORCE_IMAGE_BIN=1 环境变量，**每次启动都强制**。等于关掉在线更新的落地
 #                         （更新完的二进制在下次重启时会被镜像覆盖回去），
 #                         排障时临时用，不要长期留在 .env 里。
+#
+# 反过来还有「我就是要用卷里这份旧的」：后台「在线更新 › 回滚到上一版本」把卷里的换回旧版，
+# 镜像要是比它新，按版本号选就会一重启又盖回新版。所以回滚时程序会放一个标记（pkg/selfupdate 的 KeepRollback）：
+#
+#   $BIN_DIR/.keep-rollback   内容是回滚那一刻镜像里那份程序的 sha256。镜像还是那一份就继续用卷里的；
+#                             镜像换过了（又装了新的安装包）标记作废，照常按版本号选。
+#                             卷里的程序坏了（读不出版本号）也不认，用镜像里的顶上。
 #
 # 更新后的重启：selfupdate 换完文件后进程自行退出（APP_UPDATE_AUTO_RESTART=true），
 # compose 的 restart: unless-stopped 把容器拉起来，再次经过这里 → 用卷里的新二进制。
@@ -56,22 +64,34 @@ install_from_image() {
     cp "$IMAGE_BIN" "$RUN_BIN.tmp" && chmod 755 "$RUN_BIN.tmp" && mv "$RUN_BIN.tmp" "$RUN_BIN"
 }
 
+# kept_by_rollback：后台回滚过、镜像还是当时那份、卷里的程序也是好的，返回 0
+kept_by_rollback() {
+    [ -s "$KEEP_MARK" ] && [ -x "$RUN_BIN" ] || return 1
+    [ "$(cat "$KEEP_MARK")" = "$(sha256sum "$IMAGE_BIN" | awk '{print $1}')" ] || return 1
+    [ "$(version_of "$RUN_BIN")" != 0.0.0.0 ]
+}
+
 mkdir -p "$BIN_DIR"
 FORCE_MARK=$BIN_DIR/.use-image
+KEEP_MARK=$BIN_DIR/.keep-rollback
 if [ "${APP_FORCE_IMAGE_BIN:-0}" = 1 ]; then
     echo "[entrypoint] APP_FORCE_IMAGE_BIN=1，强制使用镜像里的 $(version_of "$IMAGE_BIN")（每次启动都会覆盖卷）"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ -f "$FORCE_MARK" ]; then
     # 一次性：装完就把标记删掉，之后恢复按版本号比较，
     # 否则每次重启都覆盖，在线更新永远落不了地。
     echo "[entrypoint] 本次部署要求以镜像为准：装入 $(version_of "$IMAGE_BIN")，覆盖卷里的 $([ -x "$RUN_BIN" ] && version_of "$RUN_BIN" || echo 空)"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ ! -x "$RUN_BIN" ]; then
     echo "[entrypoint] 卷里没有二进制，从镜像放入 $(version_of "$IMAGE_BIN")"
     install_from_image
+    rm -f "$KEEP_MARK"
+elif kept_by_rollback; then
+    echo "[entrypoint] 后台回滚过，继续使用卷里的二进制 $(version_of "$RUN_BIN")（镜像 $(version_of "$IMAGE_BIN")）"
 else
+    rm -f "$KEEP_MARK"
     img=$(version_of "$IMAGE_BIN")
     cur=$(version_of "$RUN_BIN")
     if newer "$img" "$cur"; then
@@ -81,7 +101,7 @@ else
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image
     else
-        echo "[entrypoint] 使用卷里的二进制 $cur（镜像 $img）"
+        echo "[entrypoint] 使用卷里的二进制 ${cur}（镜像 ${img}）"
     fi
 fi
 exec "$RUN_BIN" "$@"

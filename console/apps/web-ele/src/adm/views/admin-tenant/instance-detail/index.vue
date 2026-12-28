@@ -239,11 +239,19 @@
                 size="small"
                 type="primary"
                 :loading="savingHost"
+                :disabled="!hostGate.canSave.value"
                 @click="saveHost"
                 >{{ $t('保存更改') }}</el-button
               >
             </el-space>
           </template>
+          <!-- 主机信息没取到：写明原因，保存点不了（表单是空的，存上去会把上游编号、IP 清掉） -->
+          <load-gate-notice
+            :failed="hostGate.failed.value"
+            :reason="hostGate.error.value"
+            :title="$t('主机信息没取到，不能保存')"
+            @retry="loadHost"
+          />
           <el-form label-position="top" size="default" class="host-form">
             <el-row :gutter="16">
               <el-col :xs="12" :sm="8" :md="6">
@@ -643,6 +651,14 @@
                     value-format="YYYY-MM-DD HH:mm:ss"
                     style="width: 100%"
                   />
+                  <!-- 按量（后付费）的机器：改到期时间只改到期时间，扣到哪了不跟着变 -->
+                  <kit-text
+                    v-if="inst.billing_type === 2"
+                    type="placeholder"
+                    size="xs"
+                    class="expire-hint"
+                    >{{ $t('按量计费的机器：改到期时间不影响按量扣费') }}</kit-text
+                  >
                 </el-form-item>
               </el-col>
               <el-col :xs="12" :sm="8" :md="5">
@@ -1176,6 +1192,13 @@
           :title="$t('手工激活')"
           width="560px"
         >
+          <!-- 主机信息没取到：表单里不是这台机器现在的值，不能提交 -->
+          <load-gate-notice
+            :failed="hostGate.failed.value"
+            :reason="hostGate.error.value"
+            :title="$t('主机信息没取到，不能激活')"
+            @retry="retryActivateHost"
+          />
           <el-alert
             type="info"
             :closable="false"
@@ -1242,6 +1265,7 @@
             <el-button
               type="primary"
               :loading="acting"
+              :disabled="!hostGate.canSave.value"
               @click="submitActivate"
               >{{ $t('激活') }}</el-button
             >
@@ -1269,6 +1293,9 @@
   import { useRoute, useRouter } from 'vue-router';
   import { ElMessageBox } from 'element-plus';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate, pickChanged } from '#/utils/load-gate';
+  import dayjs from 'dayjs';
   import { suspendedByDownstream } from '#/admin/suspend-form';
   import { showSyncResult } from '#/admin/sync-notice';
   import { showUnsuspendResult } from '#/admin/unsuspend-result';
@@ -1434,33 +1461,56 @@
     os_name: '',
     remark: ''
   });
+  /*
+   * 主机信息「先取到，才能存」（utils/load-gate.ts）。
+   * 以前取失败不报错、表单是空的、「保存更改」照样能点，交上去的是空的上游编号、IP、主机名，
+   * 后端「带了就改」，这台机器和上游的对应关系就被清掉，之后暂停、续费同步、释放都被悄悄跳过。
+   * 现在没取到就不能保存；保存只交改过的字段（后端是「没带的不改」）。
+   * 还没有主机记录的实例取回来是 null，算取到了：表单是空的，填了哪项交哪项。
+   */
+  const hostGate = createLoadGate<HostView | null>({
+    onBlocked: () => KitMessage.error(t('主机信息没取到，不能保存'))
+  });
+  /** 主机信息整理成比较用的形状：取回来的原值和表单现在的值都过这一遍，才比得出哪几项改过 */
+  const hostShape = (h: Partial<HostView> | null | undefined) => ({
+    external_id: h?.external_id || '',
+    main_ip: h?.main_ip || '',
+    port: h?.port || 0,
+    extra_ips: [...(h?.extra_ips || [])],
+    hostname: h?.hostname || '',
+    username: h?.username || '',
+    os_name: h?.os_name || ''
+  });
+  /** 表单是照哪一份主机信息填的（取数、拉取信息、保存之后都会重填）：保存时拿它比 */
+  let hostBase = hostShape(null);
   const fillHostForm = () => {
     const h = host.value;
-    hostForm.external_id = h?.external_id || '';
-    hostForm.main_ip = h?.main_ip || '';
-    hostForm.port = h?.port || 0;
-    hostForm.extra_ips_text = (h?.extra_ips || []).join(', ');
-    hostForm.hostname = h?.hostname || '';
-    hostForm.username = h?.username || '';
+    hostBase = hostShape(h);
+    hostForm.external_id = hostBase.external_id;
+    hostForm.main_ip = hostBase.main_ip;
+    hostForm.port = hostBase.port;
+    hostForm.extra_ips_text = hostBase.extra_ips.join(', ');
+    hostForm.hostname = hostBase.hostname;
+    hostForm.username = hostBase.username;
     hostForm.password = '';
-    hostForm.os_name = h?.os_name || '';
+    hostForm.os_name = hostBase.os_name;
     hostForm.remark = inst.value?.remark || '';
     pwdVisible.value = false;
   };
   const loadHost = async () => {
-    try {
-      host.value = await adminGetInstanceHost(instanceId);
-    } catch {
-      host.value = null;
-    }
+    const r = await hostGate.load(() => adminGetInstanceHost(instanceId));
+    if (r.status === 'stale') return;
+    host.value = r.status === 'ok' ? r.data : null;
     fillHostForm();
   };
 
   const savingHost = ref(false);
   const saveHost = async () => {
-    savingHost.value = true;
-    try {
-      const body: Record<string, any> = {
+    // 没取到主机信息就不发请求：按钮禁用是给人看的，这一行才是保险
+    if (!hostGate.assertReady()) return;
+    const body: Record<string, any> = pickChanged(
+      hostBase,
+      hostShape({
         external_id: hostForm.external_id,
         main_ip: hostForm.main_ip,
         port: hostForm.port || 0,
@@ -1471,10 +1521,20 @@
         hostname: hostForm.hostname,
         username: hostForm.username,
         os_name: hostForm.os_name
-      };
-      if (hostForm.password) body.password = hostForm.password;
-      host.value = await adminUpdateInstanceHost(instanceId, body);
-      if ((inst.value?.remark || '') !== hostForm.remark) {
+      })
+    );
+    if (hostForm.password) body.password = hostForm.password;
+    const remarkChanged = (inst.value?.remark || '') !== hostForm.remark;
+    if (!Object.keys(body).length && !remarkChanged) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    savingHost.value = true;
+    try {
+      if (Object.keys(body).length) {
+        host.value = await adminUpdateInstanceHost(instanceId, body);
+      }
+      if (remarkChanged) {
         await adminUpdateInstance(instanceId, {
           remark: hostForm.remark || ' '
         });
@@ -1564,8 +1624,13 @@
   const doSync = async () => {
     syncing.value = true;
     try {
-      host.value = await adminSyncInstance(instanceId);
-      fillHostForm();
+      const synced = await adminSyncInstance(instanceId);
+      // 首次取主机失败后点「拉取信息」成功时，把主机门禁同步置为就绪，免得保存按钮仍禁用
+      const r = await hostGate.load(() => Promise.resolve(synced));
+      if (r.status === 'ok') {
+        host.value = r.data;
+        fillHostForm();
+      }
       KitMessage.success(t('已拉取远端信息'));
       loadRemote();
       // 拉取时后端顺带读了上游到期，返回的主机信息里不带，重新取一次实例
@@ -1627,6 +1692,13 @@
     billing_cycle: 'monthly',
     auto_renew: false
   });
+  /** 财务表单是照哪一份实例填的：保存时拿它比，只交改过的字段 */
+  let billingBase = {
+    expire_at: '',
+    current_price: '',
+    billing_cycle: 'monthly',
+    auto_renew: false
+  };
   const fillBillingForm = () => {
     const i = inst.value;
     if (!i) return;
@@ -1637,18 +1709,44 @@
         ? CYCLE_CODE_BY_INT[i.billing_cycle] || 'monthly'
         : i.billing_cycle || 'monthly';
     billingForm.auto_renew = !!i.auto_renew;
+    billingBase = { ...billingForm };
+  };
+  /** 两个时间是不是同一秒（写法不同也算：带不带 T、带不带毫秒） */
+  const sameSecond = (a: string, b: string) => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    const x = dayjs(a);
+    const y = dayjs(b);
+    return x.isValid() && y.isValid() && x.unix() === y.unix();
   };
   const savingBilling = ref(false);
+  /*
+   * 只交改过的字段（后端是「没带的不改」）。以前不管改没改都把到期时间、周期一起交上去：
+   * 页面开着的时候机器刚好续了费，存回去会把到期时间改回旧的；只想关掉自动续费，也顺带「改」了一次到期时间。
+   */
   const saveBilling = async () => {
+    const body: Record<string, any> = {};
+    // 清空到期时间、清空金额不算改动：这两项不能改成空
+    if (
+      billingForm.expire_at &&
+      !sameSecond(billingForm.expire_at, billingBase.expire_at)
+    )
+      body.expire_at = billingForm.expire_at;
+    if (
+      billingForm.current_price !== '' &&
+      String(billingForm.current_price) !== String(billingBase.current_price)
+    )
+      body.current_price = String(billingForm.current_price);
+    if (billingForm.billing_cycle !== billingBase.billing_cycle)
+      body.billing_cycle = billingForm.billing_cycle;
+    if (billingForm.auto_renew !== billingBase.auto_renew)
+      body.auto_renew = billingForm.auto_renew;
+    if (!Object.keys(body).length) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
     savingBilling.value = true;
     try {
-      const body: Record<string, any> = {
-        expire_at: billingForm.expire_at || undefined,
-        billing_cycle: billingForm.billing_cycle,
-        auto_renew: billingForm.auto_renew
-      };
-      if (billingForm.current_price !== '')
-        body.current_price = String(billingForm.current_price);
       await adminUpdateInstanceBilling(instanceId, body);
       KitMessage.success(t('已保存'));
       load();
@@ -2004,7 +2102,18 @@
     provisioner: '',
     external_id: ''
   });
-  const openActivate = () => {
+  /** 激活表单里和主机信息对应的那几项，整理成比较用的形状（渠道 manual 在表单里显示成空） */
+  const activateShape = (h: Partial<HostView> | null | undefined) => ({
+    main_ip: h?.main_ip || '',
+    port: h?.port || 0,
+    username: h?.username || '',
+    hostname: h?.hostname || '',
+    os_name: h?.os_name || '',
+    provisioner:
+      h?.provisioner && h.provisioner !== 'manual' ? h.provisioner : '',
+    external_id: h?.external_id || ''
+  });
+  const fillActivateForm = () => {
     const h = host.value;
     activateForm.main_ip = h?.main_ip || '';
     activateForm.port = h?.port || 22;
@@ -2015,14 +2124,27 @@
     activateForm.provisioner =
       h?.provisioner && h.provisioner !== 'manual' ? h.provisioner : '';
     activateForm.external_id = h?.external_id || '';
+  };
+  const openActivate = () => {
+    fillActivateForm();
     activateVisible.value = true;
   };
+  /** 激活弹窗里点「重试」：重新取主机信息，取到了按它重填表单 */
+  const retryActivateHost = async () => {
+    await loadHost();
+    if (hostGate.ready.value) fillActivateForm();
+  };
   const submitActivate = async () => {
+    // 主机信息没取到时，表单里的端口 22、root 这些只是默认值，交上去会盖掉机器现有的信息
+    if (!hostGate.assertReady()) return;
     acting.value = true;
     try {
-      const body: Record<string, any> = { ...activateForm };
-      if (!body.password) delete body.password;
-      if (!body.provisioner) body.provisioner = 'manual';
+      // 只带和现有主机信息不一样的字段（后端是「没带的不改」；渠道留空时后端自己记成 manual）
+      const body: Record<string, any> = pickChanged(
+        activateShape(host.value),
+        activateShape(activateForm)
+      );
+      if (activateForm.password) body.password = activateForm.password;
       host.value = await adminActivateInstance(instanceId, body);
       activateVisible.value = false;
       KitMessage.success(t('已激活'));
@@ -2167,6 +2289,12 @@
     .kit-facts {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+  }
+  /* 到期时间下面的小字说明：单独占一行 */
+  .expire-hint {
+    display: block;
+    line-height: 1.4;
+    margin-top: 4px;
   }
   .host-form :deep(.el-form-item) {
     margin-bottom: 12px;

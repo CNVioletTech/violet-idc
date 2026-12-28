@@ -60,6 +60,10 @@ const (
 	TenantRealNameStatusSetFailed    = 60057 // 设置实名状态失败
 	TenantRealNameReasonTooLong      = 60058 // 原因太长
 
+	// 客户自己改联系方式：新的邮箱 / 手机要先收验证码（见 tenant_service/contact_change.go）
+	TenantContactEmailNeedCode = 60059 // 联系邮箱要验证码
+	TenantContactPhoneNeedCode = 60060 // 联系电话要验证码
+
 	// 用户身份
 	TenantUserIdentityMissing = 60050 // 用户身份缺失
 )

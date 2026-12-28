@@ -350,6 +350,7 @@ describe('购物车：线路注入的规格、可用区变化、60724', () => {
       line({
         domain_id: 47,
         domain_name: '香港一区',
+        quantity: 2,
         route_id: 12,
         route_name: '香港 BGP 国际',
         specs: { cpu: 2, line_id: '59' },
@@ -359,10 +360,8 @@ describe('购物车：线路注入的规格、可用区变化、60724', () => {
     expect(lineText()).toContain('CPU 2 核');
     expect(lineText()).toContain('线路：香港一区 › 香港 BGP 国际');
     expect(msg.error).not.toHaveBeenCalled();
-    // 改一下数量，页面重新取购物车：这次取到了，注入的规格藏起来
-    (
-      lineEl().querySelector('.ca-stepper button:last-child') as HTMLElement
-    ).click();
+    // 减一期触发重新取购物车：这次取到了，注入的规格藏起来
+    (lineEl().querySelector('.ca-minus') as HTMLElement).click();
     await tick();
     expect(shop.getPlacements).toHaveBeenCalledTimes(2);
     expect(lineText()).not.toContain('线路 香港 BGP');

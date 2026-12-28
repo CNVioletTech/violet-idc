@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/configrows"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
@@ -437,7 +438,7 @@ func load(ctx context.Context, id int64) (*entity.TicketAttachment, error) {
 }
 
 // CheckUser 客户能不能看这个附件：
-//   - 已挂到工单上：工单属于本租户，受限子账号还得是自己提的；
+//   - 已挂到工单上：工单属于本租户、不是平台内部单，受限子账号还得是自己提的；
 //   - 还没挂上：只有上传人自己（上传后、提交前预览）。
 //
 // 看不了一律回"不存在"，不暴露附件 ID 是否有效。
@@ -456,7 +457,7 @@ func CheckUser(ctx context.Context, v UserViewer, id int64) (*entity.TicketAttac
 		return nil, code.TicketAttachmentNotFound
 	}
 	var tenantID, ownerID int64
-	if err := globals.DB.Pool.QueryRow(ctx, `SELECT tenant_id, user_id FROM tickets WHERE id = $1 AND deleted_at IS NULL`,
+	if err := globals.DB.Pool.QueryRow(ctx, `SELECT tenant_id, user_id FROM tickets WHERE id = $1 AND deleted_at IS NULL AND `+repo.CustomerTicketSQL("related_type"),
 		a.TicketId).Scan(&tenantID, &ownerID); err != nil {
 		return nil, code.TicketAttachmentNotFound
 	}

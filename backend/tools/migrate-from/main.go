@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -49,11 +50,17 @@ func main() {
 			log.Fatalf("初始化失败: %v", err)
 		}
 		defer globals.Close()
-		deleted, err := migration_service.Rollback(context.Background(), *rollback, *operator)
+		res, err := migration_service.Rollback(context.Background(), *rollback, *operator)
 		if err != nil {
-			log.Fatalf("撤回失败: %v", err)
+			var blocked *migration_service.RollbackBlockedError
+			if errors.As(err, &blocked) {
+				for _, b := range blocked.Check.Blockers {
+					fmt.Printf("  %s %d 条：%s\n", b.Title, b.Count, strings.Join(b.Samples, " | "))
+				}
+			}
+			log.Fatalf("撤回失败，什么都没动: %v", err)
 		}
-		fmt.Printf("任务 %d 已撤回：%v\n", *rollback, deleted)
+		fmt.Printf("任务 %d 已撤回：删除 %v，留着没删（后来被别的数据用上了）%v\n", *rollback, res.Deleted, res.Kept)
 		return
 	}
 	if *file == "" {

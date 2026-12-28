@@ -132,9 +132,9 @@ func (r *instRow) instanceNo() string {
 	return service_instance_service.InstanceNoOf(&entity.ServiceInstance{Name: r.Name, Identifier: toText(r.Identifier)})
 }
 
-// renewalPrice 续费单周期价（与手工续费 / 自动续费同一入口）。
-func (r *instRow) renewalPrice(ctx context.Context) string {
-	return money.Normalize(renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{
+// renewalPrice 续费单周期价（与手工续费 / 自动续费同一入口）。事务里传 tx。
+func (r *instRow) renewalPrice(ctx context.Context, q querier) string {
+	return money.Normalize(renewal_policy.ResolvePerCycleIn(ctx, q, renewal_policy.Input{
 		ProductID: r.ProductID, BillingType: r.BillingType, BillingCycle: r.BillingCycle, CurrentPrice: r.CurrentPrice,
 	}).PerCycle)
 }

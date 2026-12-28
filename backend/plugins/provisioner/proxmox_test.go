@@ -714,3 +714,58 @@ func TestProxmoxReinstallChecksOwner(t *testing.T) {
 		}
 	}
 }
+
+// 规格不全时重装：先报错，不停机、不销毁，原机器照常。
+func TestProxmoxReinstallChecksSpecsFirst(t *testing.T) {
+	pveOwnVM105(t)
+	srv, calls, _ := newPVEServer(t)
+	defer srv.Close()
+	_, err := newTestProxmox(srv.URL).Reinstall(context.Background(),
+		plugin.ResourceRef{InstanceNo: "SI-TEST-1", ExternalID: "pve1/105"}, "100",
+		plugin.ProvisionRequest{InstanceNo: "SI-TEST-1", Specs: map[string]any{}, Extra: map[string]any{"node": "pve1", "template": "100"}})
+	if err == nil {
+		t.Fatal("规格不全应报错")
+	}
+	t.Logf("报错：%v", err)
+	for _, c := range *calls {
+		if !strings.HasPrefix(c, "GET ") {
+			t.Errorf("规格不全时不该动机器，却发了：%s", c)
+		}
+	}
+	if !errors.Is(err, plugin.ErrReinstallNotStarted) {
+		t.Errorf("应说明没有动过机器（ErrReinstallNotStarted），得到：%v", err)
+	}
+}
+
+// 模板在这个节点上不在：不能动机器，还要说明没动过，平台才会把实例恢复成运行中。
+// 对照：模板在、但这个 VMID 已经不是本实例的机器，不带这个标记——那台机器确实不在了，要人去核对。
+func TestProxmoxReinstallMissingTemplateLeavesMachine(t *testing.T) {
+	reinstall := func(t *testing.T, template string) error {
+		srv, calls, _ := newPVEServer(t)
+		defer srv.Close()
+		_, err := newTestProxmox(srv.URL).Reinstall(context.Background(),
+			plugin.ResourceRef{InstanceNo: "SI-TEST-1", ExternalID: "pve1/105"}, template,
+			plugin.ProvisionRequest{InstanceNo: "SI-TEST-1", Specs: map[string]any{"cpu": "2", "memory_gb": "4"}, Extra: map[string]any{"node": "pve1", "template": template}})
+		if err == nil {
+			t.Fatal("应报错")
+		}
+		for _, c := range *calls {
+			if !strings.HasPrefix(c, "GET ") {
+				t.Errorf("不该动机器，却发了：%s", c)
+			}
+		}
+		return err
+	}
+	t.Run("模板不在", func(t *testing.T) {
+		pveOwnVM105(t)
+		err := reinstall(t, "999")
+		if !errors.Is(err, plugin.ErrReinstallNotStarted) || !strings.Contains(err.Error(), "999") {
+			t.Errorf("应说明没有动过机器、是哪个模板，得到：%v", err)
+		}
+	})
+	t.Run("机器已经不是它的", func(t *testing.T) {
+		if err := reinstall(t, "100"); errors.Is(err, plugin.ErrReinstallNotStarted) {
+			t.Errorf("机器不在了，不该标成「原机器没有改动」：%v", err)
+		}
+	})
+}

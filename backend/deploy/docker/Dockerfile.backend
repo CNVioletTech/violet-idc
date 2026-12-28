@@ -1,59 +1,42 @@
-# 后端镜像：多阶段构建，产出单二进制（内嵌控制台 SPA 与官网）+ 运行所需静态资源
+# 后端镜像：多阶段构建，产出单二进制（内嵌控制台 SPA）+ 运行所需静态资源
 #
-# 构建上下文是 /opt/smart（backend/ 与 web/ 的父目录），因为 Docker 不允许 COPY
-# 上下文之外的路径，而前端源码要在这里一起编进二进制。
-# 上下文里的 data/、node_modules、.env 由部署脚本写的 /opt/smart/.dockerignore 排除。
+# 构建上下文是 backend/ 与 console/ 的父目录（开源仓库根目录或 /opt/smart），
+# 因为 Docker 不允许 COPY 上下文之外的路径，而前端控制台源码要在这里一起编进二进制。
+# 上下文里的 data/、node_modules、.env 由 .dockerignore 排除。
 
-# ---- 阶段 1：前端（控制台 SPA） ----
-FROM node:20-alpine AS webbuilder
+# ---- 阶段 1：前端（控制台 SPA，Vue Vben Admin 5 / pnpm monorepo） ----
+# node 用还在维护的 LTS 里写死的小版本（console/package.json 要求 Node 22.18+ 或 24，pnpm 10+；
+# Node 24 维护到 2028 年 4 月，且自带 corepack）。
+FROM node:24.24.0-alpine3.24 AS webbuilder
 WORKDIR /src
+ARG CONSOLE_DIR=console
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-RUN npm config set registry "$NPM_REGISTRY"
-COPY web/package.json web/package-lock.json* ./
-RUN npm install --legacy-peer-deps
-COPY web/ .
-# 项目含 monaco/echarts 等大依赖, 默认 Node 堆内存不足以完成构建
-ENV NODE_OPTIONS=--max-old-space-size=6144
-
-# ---- 构建期注入 VITE_* ----
-# 前端仓的 .dockerignore 排除了 .env / .env.production（避免把 EleAdminPlus 授权码
-# 之类的私密值随上下文进镜像），所以镜像里 `vite build` **读不到任何 .env 文件**。
-# 不注入的后果是静默的：import.meta.env.VITE_API_URL === undefined
-#   → src/utils/request.ts 的 axios baseURL 为 undefined
-#   → 登录打到 /v1/admin/login（正确是 /api/v1/admin/login）→ 405，控制台完全不可用；
-# VITE_LICENSE 缺失则 EleAdminPlus 退回试用授权，界面出水印。
-#
-# Vite 的 loadEnv 会把 process.env 里带 VITE_ 前缀的变量并进 import.meta.env，
-# 所以这里 ARG → ENV 即可让 build 读到。默认值对齐 .env.production。
-#
-# 注意：VITE_LICENSE 是敏感值，用 ARG 传会留在 `docker history` 里。
-# 装了 buildx 的机器建议改成 --mount=type=secret；当前部署机只有 legacy builder。
-ARG VITE_API_URL=/api
-ARG VITE_APP_NAME="紫薇 IDC 业务管理系统"
-ARG VITE_LICENSE=
-ARG VITE_MAP_KEY=
-ARG VITE_MAP_SECRET=
-# 仅开发期的接口代理目标，生产必须为空（非空会让 vite 配置进入代理分支）。
-ARG VITE_API_PROXY_URL=
-ENV VITE_API_URL=$VITE_API_URL \
-    VITE_APP_NAME=$VITE_APP_NAME \
-    VITE_LICENSE=$VITE_LICENSE \
-    VITE_MAP_KEY=$VITE_MAP_KEY \
-    VITE_MAP_SECRET=$VITE_MAP_SECRET \
-    VITE_API_PROXY_URL=$VITE_API_PROXY_URL
-RUN test -n "$VITE_API_URL" || { echo "VITE_API_URL 为空：产物的 axios baseURL 会是 undefined，登录必然 405" >&2; exit 1; }
-RUN npx vite build
+ARG APP_VERSION=0.0.0
+# corepack 按 console/package.json 的 packageManager 装对应版本的 pnpm；
+# CI=true 让 pnpm 按非交互方式跑，不弹确认也不装 git hook。
+# 项目含 echarts/tinymce 等大依赖，默认 Node 堆内存不足以完成构建。
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    CI=true \
+    NODE_OPTIONS=--max-old-space-size=6144
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi
+COPY ${CONSOLE_DIR}/package.json ./
+RUN if [ -n "$NPM_REGISTRY" ]; then export COREPACK_NPM_REGISTRY="$NPM_REGISTRY"; fi \
+ && corepack enable && corepack prepare --activate
+COPY ${CONSOLE_DIR}/ ./
+# --frozen-lockfile：锁文件与 package.json 对不上就报错；fetch-timeout 放宽防镜像源偶发超时。
+RUN if [ -n "$NPM_REGISTRY" ]; then pnpm config set registry "$NPM_REGISTRY"; fi \
+ && pnpm install --frozen-lockfile --fetch-timeout 600000 --fetch-retries 5 \
+ && APP_VERSION="$APP_VERSION" pnpm run build:ele
 
 # ---- 阶段 2：后端 ----
-FROM golang:1.25-alpine AS builder
+FROM golang:1.27.5-alpine3.24 AS builder
 WORKDIR /src
 ENV GOPROXY=https://goproxy.cn,direct CGO_ENABLED=0
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ .
-# 前端产物放进 go:embed 目录（internal/webassets）。仓库里这两个目录只有 .keep。
-COPY --from=webbuilder /src/dist ./internal/webassets/console/
-COPY web/homepage ./internal/webassets/homepage/
+# 前端产物放进 go:embed 目录（internal/webassets）。仓库里这个目录只有 .keep。
+COPY --from=webbuilder /src/apps/web-ele/dist ./internal/webassets/console/
 
 # 版本号必须注入。不注入的话二进制自报 "dev"，而 dev 版**不参与在线更新**
 # （开发机上的程序不该被自动替换掉，且 "dev" 跟任何语义化版本比较都没意义）——
@@ -84,7 +67,8 @@ RUN LD="-s -w \
  && go build -tags "${BUILD_TAGS}" -ldflags "-s -w" -o /out/seed ./tools/seed \
  && /out/server --version
 
-FROM alpine:3.20
+# 和 Dockerfile.runtime 同一个底包，为什么是这个版本见那边的注释
+FROM alpine:3.24.4
 # APK_MIRROR 非空时把 apk 源换成镜像站（如 mirrors.aliyun.com）。
 # 国内服务器直连 dl-cdn.alpinelinux.org 会一直挂到超时，构建看起来像"卡死"，
 # 实际是这一行 apk add 在等。由 compose 的 build.args 从 /opt/smart/.env 透传。

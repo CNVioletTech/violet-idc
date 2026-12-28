@@ -178,6 +178,10 @@ const allChecked = computed(
     rows.value.length > 0 &&
     rows.value.every((it) => selected.value.has(it.id)),
 );
+/** 当前看得见又勾着的机器：工具条计数和批量电源操作都只认这一份（webc1-03） */
+const visibleSelected = computed(() =>
+  rows.value.filter((it) => selected.value.has(it.id)),
+);
 
 function toggle(id: number, on: boolean) {
   const next = new Set(selected.value);
@@ -271,9 +275,9 @@ async function rowPower(it: Instance) {
   }
 }
 
-/** 批量电源操作：逐台执行，状态不符的跳过，最后汇总成功、跳过、失败各几台 */
+/** 批量电源操作：只对看得见又勾着的机器逐台执行，确认框列出机器名（超过 5 台列前 5 台加「等 N 台」） */
 async function batchPower(action: 'reboot' | 'start' | 'stop') {
-  const picked = all.value.filter((it) => selected.value.has(it.id));
+  const picked = visibleSelected.value;
   const fits = (it: Instance) => {
     const s = stateOf(it);
     return action === 'start' ? s === 'off' : s === 'running';
@@ -289,12 +293,25 @@ async function batchPower(action: 'reboot' | 'start' | 'stop') {
     );
     return;
   }
+  const names = todo
+    .slice(0, 5)
+    .map((it) => it.name || `#${it.id}`)
+    .join(t('、'));
+  const ask =
+    todo.length > 5
+      ? t('对 {names} 等 {n} 台实例执行「{action}」？', {
+          action: t(POWER_TEXT[action]!),
+          n: todo.length,
+          names,
+        })
+      : t('对 {n} 台实例（{names}）执行「{action}」？', {
+          action: t(POWER_TEXT[action]!),
+          n: todo.length,
+          names,
+        });
   try {
     await ElMessageBox.confirm(
-      t('对 {n} 台实例执行「{action}」？', {
-        action: t(POWER_TEXT[action]!),
-        n: todo.length,
-      }) +
+      ask +
         (skipped > 0 ? t('另有 {n} 台状态不符，会跳过。', { n: skipped }) : ''),
       t('批量{action}', { action: actionWord(action) }),
       {
@@ -424,12 +441,17 @@ watch(lineKey, () => {
         />
         <span class="il-sp"></span>
         <template v-if="machine">
-          <span v-if="selected.size > 0" class="sc-muted sc-small">
-            {{ t('已选 {n} {unit}', { n: selected.size, unit: t(unit) }) }}
+          <span v-if="visibleSelected.length > 0" class="sc-muted sc-small">
+            {{
+              t('已选 {n} {unit}', {
+                n: visibleSelected.length,
+                unit: t(unit),
+              })
+            }}
           </span>
           <button
             class="sc-btn sc-btn--sm"
-            :disabled="selected.size === 0"
+            :disabled="visibleSelected.length === 0"
             type="button"
             @click="batchPower('start')"
           >
@@ -437,7 +459,7 @@ watch(lineKey, () => {
           </button>
           <button
             class="sc-btn sc-btn--sm"
-            :disabled="selected.size === 0"
+            :disabled="visibleSelected.length === 0"
             type="button"
             @click="batchPower('stop')"
           >
@@ -445,7 +467,7 @@ watch(lineKey, () => {
           </button>
           <button
             class="sc-btn sc-btn--sm"
-            :disabled="selected.size === 0"
+            :disabled="visibleSelected.length === 0"
             type="button"
             @click="batchPower('reboot')"
           >

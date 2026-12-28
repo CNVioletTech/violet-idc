@@ -37,6 +37,7 @@ import (
 	spechandler "Printf/backend_template/biz/handler/spec"
 	"Printf/backend_template/biz/handler/statuspage"
 	"Printf/backend_template/biz/handler/taxrate"
+	tenanthandler "Printf/backend_template/biz/handler/tenant"
 	"Printf/backend_template/biz/handler/tenantmember"
 	"Printf/backend_template/biz/handler/tenantmsg"
 	"Printf/backend_template/biz/handler/updater"
@@ -358,6 +359,9 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	tenantMsg.GET("/asset-accounts/balance-alert", tenantmsg.GetBalanceAlert)
 	tenantMsg.PUT("/asset-accounts/balance-alert", tenantmsg.SetBalanceAlert)
 
+	// 改联系邮箱 / 手机前收验证码（保存走 PUT /api/v1/tenant）；和设置密码的发码接口一样挂登录限流
+	tenantMsg.POST("/tenant/contact/send-code", middleware.LoginRateLimit(), tenanthandler.SendContactCode)
+
 	// 租户子账号（团队成员）：仅 owner/admin 可管理；角色限权在 TenantResolver 内
 	tenantMsg.GET("/tenant/my-role", tenantmember.MyRole)
 	tenantMsg.GET("/tenant/members", tenantmember.List)
@@ -412,6 +416,8 @@ func RegisterCommonRoutes(r *server.Hertz) {
 	adminSite.DELETE("/solutions/:id", sitecms.AdminDeleteSolution)
 	adminSite.GET("/articles", sitecms.AdminListArticles)
 	adminSite.POST("/articles", sitecms.AdminSaveArticle)
+	// 取单篇（带正文、封面）：编辑弹窗打开前先取。权限沿用「官网新闻-查看」（见 middleware.adminAuthorityAliases）
+	adminSite.GET("/articles/:id", sitecms.AdminGetArticle)
 	adminSite.DELETE("/articles/:id", sitecms.AdminDeleteArticle)
 	adminSite.GET("/blocks", sitecms.AdminListBlocks)
 	adminSite.POST("/blocks", sitecms.AdminSaveBlock)

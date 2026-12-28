@@ -27,13 +27,25 @@
       <el-tabs v-model="tab">
         <!-- ============ 顶部导航（官网所有页面共用） ============ -->
         <el-tab-pane :label="$t('顶部导航')" name="nav">
-          <div v-loading="loading">
-            <NavEditor :block="blockOf('nav')" @saved="reload" />
+          <div v-loading="navGate.loading.value">
+            <NavEditor
+              :block="navGate.data.value ?? undefined"
+              :ready="navGate.canSave.value"
+              :failed="navGate.failed.value"
+              :error="navGate.error.value"
+              @retry="reloadNav"
+              @saved="reloadNav"
+            />
           </div>
         </el-tab-pane>
 
         <!-- ============ 首屏轮播 ============ -->
         <el-tab-pane :label="$t('首屏轮播')" name="banner">
+          <LoadGateNotice
+            :failed="bannerGate.failed.value"
+            :reason="bannerGate.error.value"
+            @retry="reloadBanners"
+          />
           <el-alert type="info" :closable="false" show-icon class="design-tip">
             {{
               $t(
@@ -57,7 +69,7 @@
             <span class="design-count">{{ $t('官网最多显示 5 张') }}</span>
           </div>
 
-          <div v-loading="loading" class="banner-grid">
+          <div v-loading="bannerGate.loading.value" class="banner-grid">
             <div v-for="(b, i) in banners" :key="b.id" class="banner-card">
               <div class="banner-cover">
                 <!-- 2.5.0.0 起官网不播视频，这一屏用的是内置插画 -->
@@ -107,7 +119,10 @@
                 </div>
               </div>
             </div>
-            <div v-if="!loading && !banners.length" class="design-empty">
+            <div
+              v-if="!bannerGate.loading.value && !bannerGate.failed.value && !banners.length"
+              class="design-empty"
+            >
               {{ $t('还没有轮播。官网首屏按在售的商品分类自动生成一屏。') }}
             </div>
           </div>
@@ -115,6 +130,11 @@
 
         <!-- ============ 快捷入口 ============ -->
         <el-tab-pane :label="$t('快捷入口')" name="entries">
+          <LoadGateNotice
+            :failed="entriesGate.failed.value"
+            :reason="entriesGate.error.value"
+            @retry="reloadEntries"
+          />
           <el-alert type="info" :closable="false" show-icon class="design-tip">
             {{
               $t(
@@ -122,7 +142,7 @@
               )
             }}
           </el-alert>
-          <el-table :data="entries" v-loading="loading" border>
+          <el-table :data="entries" v-loading="entriesGate.loading.value" border>
             <el-table-column :label="$t('图标')" width="130">
               <template #default="{ row }">
                 <el-select v-model="row.icon" size="small">
@@ -168,21 +188,30 @@
           <div class="design-bar design-bar-foot">
             <el-button
               :icon="Plus"
-              :disabled="entries.length >= 8"
+              :disabled="!entriesGate.canSave.value || entries.length >= 8"
               @click="
                 entries.push({ icon: 'cart', title: '', desc: '', link: '' })
               "
             >
               {{ $t('添加一行') }}
             </el-button>
-            <el-button type="primary" :loading="saving" @click="saveEntries">{{
-              $t('保存')
-            }}</el-button>
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="!entriesGate.canSave.value"
+              @click="saveEntries"
+              >{{ $t('保存') }}</el-button
+            >
           </div>
         </el-tab-pane>
 
         <!-- ============ 数据指标 ============ -->
         <el-tab-pane :label="$t('数据指标')" name="stats">
+          <LoadGateNotice
+            :failed="statsGate.failed.value"
+            :reason="statsGate.error.value"
+            @retry="reloadStats"
+          />
           <el-alert
             type="warning"
             :closable="false"
@@ -197,10 +226,10 @@
           </el-alert>
           <el-form inline class="design-switch">
             <el-form-item :label="$t('在官网显示')">
-              <el-switch v-model="statsOn" />
+              <el-switch v-model="statsOn" :disabled="!statsGate.canSave.value" />
             </el-form-item>
           </el-form>
-          <el-table :data="stats" v-loading="loading" border>
+          <el-table :data="stats" v-loading="statsGate.loading.value" border>
             <el-table-column :label="$t('数值')" width="150">
               <template #default="{ row }">
                 <el-input v-model="row.value" size="small" placeholder="99.9" />
@@ -243,21 +272,30 @@
           <div class="design-bar design-bar-foot">
             <el-button
               :icon="Plus"
-              :disabled="stats.length >= 6"
+              :disabled="!statsGate.canSave.value || stats.length >= 6"
               @click="
                 stats.push({ value: '', suffix: '', label: '', desc: '' })
               "
             >
               {{ $t('添加一项') }}
             </el-button>
-            <el-button type="primary" :loading="saving" @click="saveStats">{{
-              $t('保存')
-            }}</el-button>
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="!statsGate.canSave.value"
+              @click="saveStats"
+              >{{ $t('保存') }}</el-button
+            >
           </div>
         </el-tab-pane>
 
         <!-- ============ 合作伙伴 ============ -->
         <el-tab-pane :label="$t('合作伙伴')" name="partners">
+          <LoadGateNotice
+            :failed="partnersGate.failed.value"
+            :reason="partnersGate.error.value"
+            @retry="reloadPartners"
+          />
           <el-alert
             type="warning"
             :closable="false"
@@ -270,7 +308,7 @@
               )
             }}
           </el-alert>
-          <el-form inline class="design-switch">
+          <el-form inline class="design-switch" :disabled="!partnersGate.canSave.value">
             <el-form-item :label="$t('在官网显示')">
               <el-switch v-model="partnersOn" />
             </el-form-item>
@@ -286,7 +324,7 @@
             </el-form-item>
           </el-form>
 
-          <div v-loading="loading" class="partner-grid">
+          <div v-loading="partnersGate.loading.value" class="partner-grid">
             <div v-for="(p, i) in partners" :key="i" class="partner-card">
               <ImageField
                 v-model="p.logo"
@@ -312,19 +350,49 @@
           <div class="design-bar design-bar-foot">
             <el-button
               :icon="Plus"
-              :disabled="partners.length >= 24"
+              :disabled="!partnersGate.canSave.value || partners.length >= 24"
               @click="partners.push({ name: '', logo: '' })"
             >
               {{ $t('添加一个') }}
             </el-button>
-            <el-button type="primary" :loading="saving" @click="savePartners">{{
-              $t('保存')
-            }}</el-button>
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="!partnersGate.canSave.value"
+              @click="savePartners"
+              >{{ $t('保存') }}</el-button
+            >
           </div>
         </el-tab-pane>
 
         <!-- ============ 区块文案 ============ -->
         <el-tab-pane :label="$t('官网商品')" name="products">
+          <LoadGateNotice
+            :failed="productsGate.failed.value"
+            :reason="productsGate.error.value"
+            @retry="reloadProducts"
+          />
+          <el-alert
+            v-if="catalogError"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="design-tip"
+          >
+            {{
+              $t(
+                '商品或分类列表没取到（{v1}），下拉里暂选不到商品；已有的官网配置照常能改和保存。',
+                { v1: catalogError }
+              )
+            }}
+            <el-button
+              link
+              type="primary"
+              style="margin-left: 8px"
+              @click="loadCatalog(true)"
+              >{{ $t('重试') }}</el-button
+            >
+          </el-alert>
           <el-alert type="info" :closable="false" show-icon class="design-tip">
             {{
               $t(
@@ -333,7 +401,12 @@
             }}
           </el-alert>
 
-          <el-form label-width="120px" class="design-products">
+          <el-form
+            label-width="120px"
+            class="design-products"
+            v-loading="productsGate.loading.value"
+            :disabled="!productsGate.canSave.value"
+          >
             <div class="section-row">
               <div class="section-name">
                 {{ $t('热门推荐')
@@ -514,17 +587,47 @@
               <el-button
                 type="primary"
                 :loading="saving"
+                :disabled="!productsGate.canSave.value"
                 @click="saveHomeProducts"
                 >{{ $t('保存') }}</el-button
               >
-              <el-button v-if="hasAnyHomeProducts" @click="clearHomeProducts">{{
-                $t('清空（官网自动展示已上架商品）')
-              }}</el-button>
+              <el-button
+                v-if="hasAnyHomeProducts"
+                :disabled="!productsGate.canSave.value"
+                @click="clearHomeProducts"
+                >{{ $t('清空（官网自动展示已上架商品）') }}</el-button
+              >
             </el-form-item>
           </el-form>
         </el-tab-pane>
         <!-- ============ 最新活动（顶栏 HOT 菜单） ============ -->
         <el-tab-pane :label="$t('最新活动')" name="activities">
+          <LoadGateNotice
+            :failed="activitiesGate.failed.value"
+            :reason="activitiesGate.error.value"
+            @retry="reloadActivities"
+          />
+          <el-alert
+            v-if="catalogError"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="design-tip"
+          >
+            {{
+              $t(
+                '商品或分类列表没取到（{v1}），下拉里暂选不到商品；已有的官网配置照常能改和保存。',
+                { v1: catalogError }
+              )
+            }}
+            <el-button
+              link
+              type="primary"
+              style="margin-left: 8px"
+              @click="loadCatalog(true)"
+              >{{ $t('重试') }}</el-button
+            >
+          </el-alert>
           <el-alert type="info" :closable="false" show-icon class="design-tip">
             {{
               $t(
@@ -532,7 +635,8 @@
               )
             }}
           </el-alert>
-          <el-form inline style="margin-bottom: 8px">
+          <div v-loading="activitiesGate.loading.value">
+          <el-form inline style="margin-bottom: 8px" :disabled="!activitiesGate.canSave.value">
             <el-form-item :label="$t('侧栏标题')">
               <el-input v-model="actSummary.title" style="width: 220px" />
             </el-form-item>
@@ -693,8 +797,20 @@
             </el-tab-pane>
           </el-tabs>
           <div class="design-bar design-bar-foot">
-            <el-button :icon="Plus" :disabled="actTabs.length >= 6" @click="addActTab">{{ $t('添加分类') }}</el-button>
-            <el-button type="primary" :loading="saving" @click="saveActivities">{{ $t('保存') }}</el-button>
+            <el-button
+              :icon="Plus"
+              :disabled="!activitiesGate.canSave.value || actTabs.length >= 6"
+              @click="addActTab"
+              >{{ $t('添加分类') }}</el-button
+            >
+            <el-button
+              type="primary"
+              :loading="saving"
+              :disabled="!activitiesGate.canSave.value"
+              @click="saveActivities"
+              >{{ $t('保存') }}</el-button
+            >
+          </div>
           </div>
         </el-tab-pane>
         <!-- ============ 更多栏目（2.5.0.0 新官网的栏目，按字段定义生成表单） ============ -->
@@ -711,15 +827,19 @@
                   <i v-if="hasContent(sc.key)" class="design-more-dot"></i>
                 </span>
               </template>
-              <div v-loading="loading">
+              <div v-loading="moreGateOf(sc.key).loading.value">
                 <div class="design-more-where">
                   {{ $t('显示位置') }}：{{ $t(sc.where) }}
                 </div>
                 <BlockListEditor
                   v-if="moreTab === sc.key"
                   :schema="sc"
-                  :block="blockOf(sc.key)"
-                  @saved="reload"
+                  :block="moreGateOf(sc.key).data.value ?? undefined"
+                  :ready="moreGateOf(sc.key).canSave.value"
+                  :failed="moreGateOf(sc.key).failed.value"
+                  :error="moreGateOf(sc.key).error.value"
+                  @retry="reloadMore(sc.key)"
+                  @saved="reloadMore(sc.key)"
                 />
               </div>
             </el-tab-pane>
@@ -731,6 +851,11 @@
           :label="$t('区块文案')"
           name="sections"
         >
+          <LoadGateNotice
+            :failed="sectionsGate.failed.value"
+            :reason="sectionsGate.error.value"
+            @retry="reloadSections"
+          />
           <el-alert type="info" :closable="false" show-icon class="design-tip">
             {{
               $t(
@@ -758,6 +883,7 @@
               <el-button
                 type="primary"
                 :loading="saving"
+                :disabled="!sectionsGate.canSave.value"
                 @click="saveSections"
                 >{{ $t('保存') }}</el-button
               >
@@ -858,6 +984,8 @@
   import { useI18n } from '#/admin/kit';
   import { Plus, View, Top, Bottom } from '@element-plus/icons-vue';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate, sameValue, type LoadGate } from '#/utils/load-gate';
   import { ElMessageBox } from 'element-plus';
   import ImageField from './components/image-field.vue';
   import NavEditor from './components/nav-editor.vue';
@@ -889,11 +1017,35 @@
   const { t } = useI18n();
 
   const tab = ref('banner');
-  const loading = ref(false);
   /** 旧官网的「区块文案」页签：新官网不用这些标题了 */
   const SHOW_LEGACY_SECTIONS = false;
   /** 「更多栏目」里当前选中的栏目 */
   const moreTab = ref(BLOCK_SCHEMAS[0].key);
+  /**
+   * 首页装修一块一个 load-gate（#124 2.7 / weba3-08）：
+   * 某一块取数失败只拦这一块的保存，不影响其他页签独立取数和保存；
+   * 没取到时按钮禁用且保存首行 assertReady() 拦下，不会把空默认值写回去覆盖官网配置。
+   */
+  const onBlocked = (why: string) =>
+    KitMessage.error(why || t('数据没取到，不能保存'));
+  const bannerGate = createLoadGate<SiteBanner[]>({ onBlocked });
+  const navGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const entriesGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const statsGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const partnersGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const productsGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const activitiesGate = createLoadGate<SiteBlock | null>({ onBlocked });
+  const sectionsGate = createLoadGate<SiteBlock[]>({ onBlocked });
+  const moreGates = new Map<string, LoadGate<SiteBlock | null>>();
+  function moreGateOf(key: string): LoadGate<SiteBlock | null> {
+    let g = moreGates.get(key);
+    if (!g) {
+      g = createLoadGate<SiteBlock | null>({ onBlocked });
+      moreGates.set(key, g);
+    }
+    return g;
+  }
+
   /** 这个栏目配没配内容：左侧栏目名后面的小圆点 */
   function hasContent(key: string) {
     const p = blockOf(key)?.payload;
@@ -901,6 +1053,8 @@
     return !!p && typeof p === 'object' && Object.values(p).some((v) => !!v);
   }
   const saving = ref(false);
+  /** 商品/分类目录取数失败时的非阻断提醒（无商品查看权限的角色照样可以改官网文字配置） */
+  const catalogError = ref('');
 
   const banners = ref<SiteBanner[]>([]);
   const blocks = ref<SiteBlock[]>([]);
@@ -974,63 +1128,108 @@
     if (!row.desc) row.desc = String(pr.description || pr.desc || '').replace(/<[^>]+>/g, '').slice(0, 60);
     row.link = '';
   }
-  function loadActivities() {
-    const b = blockOf('activities');
+  let activitiesBase: Record<string, any> | null = null;
+  function buildActivitiesSnapshot() {
+    const tabs = actTabs.value
+      .map((t) => ({
+        key: t.key,
+        name: t.name.trim(),
+        desc: t.desc.trim(),
+        more_link: t.more_link.trim(),
+        items: t.items
+          .filter((x) => x.title.trim())
+          .map((x) => ({
+            ...x,
+            product_id: x.product_id ? Number(x.product_id) : 0,
+            products: (x.products || []).map(Number),
+            limit: Number(x.limit) > 0 ? Number(x.limit) : 0
+          }))
+      }))
+      .filter((t) => t.name && t.items.length);
+    return {
+      title: actSummary.title,
+      subtitle: actSummary.subtitle,
+      payload: {
+        tabs,
+        ends_at: actSummary.ends_at || '',
+        starts_at: actSummary.starts_at || '',
+        rules: actSummary.rules || '',
+        coupons: [...actSummary.coupons]
+      }
+    };
+  }
+  function loadActivities(b?: SiteBlock | null) {
     const pl: any = b?.payload && !Array.isArray(b.payload) ? b.payload : {};
     actSummary.title = b?.title ?? '';
     actSummary.subtitle = b?.subtitle ?? '';
     actSummary.ends_at = typeof pl.ends_at === 'string' ? pl.ends_at : '';
     actSummary.starts_at = typeof pl.starts_at === 'string' ? pl.starts_at : '';
     actSummary.rules = typeof pl.rules === 'string' ? pl.rules : '';
-    actSummary.coupons = Array.isArray(pl.coupons) ? pl.coupons.map(Number).filter((v: number) => v > 0) : [];
+    actSummary.coupons = Array.isArray(pl.coupons)
+      ? pl.coupons.map(Number).filter((v: number) => v > 0)
+      : [];
     loadCouponTemplates();
-    actTabs.value = (Array.isArray(pl.tabs) ? pl.tabs : []).map((t: any, i: number) => ({
-      key: t.key || 'tab' + i,
-      name: t.name || '',
-      desc: t.desc || '',
-      more_link: t.more_link || '',
-      items: (Array.isArray(t.items) ? t.items : []).map((x: any, j: number) => ({
-        // 出厂数据没有 key：按「分类-序号」补一个稳定的，保存后落库
-        key: x.key || `${t.key || 'tab' + i}-${j + 1}`,
-        tag: x.tag || '', status: x.status || '', title: x.title || '', desc: x.desc || '',
-        note: x.note || '', link: x.link || '', product_id: x.product_id ? Number(x.product_id) : '',
-        products: Array.isArray(x.products) ? x.products.map((v: any) => Number(v)).filter((v: number) => v > 0) : [],
-        content: x.content || '',
-        // 限量台数：填了且关联了单个商品，官网卡片显示「已抢 xx%」
-        limit: Number(x.limit) > 0 ? Number(x.limit) : 0
-      }))
-    }));
+    actTabs.value = (Array.isArray(pl.tabs) ? pl.tabs : []).map(
+      (t: any, i: number) => ({
+        key: t.key || 'tab' + i,
+        name: t.name || '',
+        desc: t.desc || '',
+        more_link: t.more_link || '',
+        items: (Array.isArray(t.items) ? t.items : []).map(
+          (x: any, j: number) => ({
+            // 出厂数据没有 key：按「分类-序号」补一个稳定的，保存后落库
+            key: x.key || `${t.key || 'tab' + i}-${j + 1}`,
+            tag: x.tag || '',
+            status: x.status || '',
+            title: x.title || '',
+            desc: x.desc || '',
+            note: x.note || '',
+            link: x.link || '',
+            product_id: x.product_id ? Number(x.product_id) : '',
+            products: Array.isArray(x.products)
+              ? x.products
+                  .map((v: any) => Number(v))
+                  .filter((v: number) => v > 0)
+              : [],
+            content: x.content || '',
+            // 限量台数：填了且关联了单个商品，官网卡片显示「已抢 xx%」
+            limit: Number(x.limit) > 0 ? Number(x.limit) : 0
+          })
+        )
+      })
+    );
     if (!actTabs.value.length) addActTab();
-    if (!actTabs.value.some((t) => t.key === actTab.value)) actTab.value = actTabs.value[0].key;
+    if (!actTabs.value.some((t) => t.key === actTab.value))
+      actTab.value = actTabs.value[0].key;
+    activitiesBase = buildActivitiesSnapshot();
   }
   function saveActivities() {
-    const tabs = actTabs.value
-      .map((t) => ({
-        key: t.key, name: t.name.trim(), desc: t.desc.trim(), more_link: t.more_link.trim(),
-        items: t.items.filter((x) => x.title.trim()).map((x) => ({ ...x, product_id: x.product_id ? Number(x.product_id) : 0, products: (x.products || []).map(Number), limit: Number(x.limit) > 0 ? Number(x.limit) : 0 }))
-      }))
-      .filter((t) => t.name && t.items.length);
-    if (!tabs.length) {
+    if (!activitiesGate.assertReady()) return;
+    const snap = buildActivitiesSnapshot();
+    if (!snap.payload.tabs.length) {
       KitMessage.error(t('至少保留一个有活动的分类'));
       return;
     }
-    persist({
-      block_key: 'activities',
-      name: '最新活动',
-      title: actSummary.title,
-      subtitle: actSummary.subtitle,
-      // ends_at：首页「限时特惠」的倒计时（2.5.0.0），空 = 不显示
-      payload: {
-        tabs,
-        ends_at: actSummary.ends_at || '',
-        starts_at: actSummary.starts_at || '',
-        rules: actSummary.rules || '',
-        coupons: actSummary.coupons
+    if (activitiesBase && sameValue(activitiesBase, snap)) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    const b = activitiesGate.data.value;
+    persist(
+      {
+        id: b?.id,
+        block_key: 'activities',
+        name: '最新活动',
+        title: snap.title,
+        subtitle: snap.subtitle,
+        // ends_at：首页「限时特惠」的倒计时（2.5.0.0），空 = 不显示
+        payload: snap.payload,
+        scope: 'home',
+        sort: b?.sort ?? 3,
+        status: 1
       },
-      scope: 'home',
-      sort: 3,
-      status: 1
-    });
+      reloadActivities
+    );
   }
   /* 分类是两级的：接口回来的是树（一级在外层，二级在 children）。
    * 只让勾一级——二级分类和它们的商品由后端跟着一级一起带上；
@@ -1084,20 +1283,60 @@
     }
   );
 
-  async function loadCatalog() {
-    if (allCategories.value.length) return;
-    const [c, p] = await Promise.all([
-      adminListCategories({ page: 1, limit: 500 }),
-      // 500 是后端 postgres.MaxPageLimit：传更大的数会被静默截到 500，
-      // 那样这里会以为"取全了"其实没有
-      adminListProducts({ page: 1, limit: 500 })
-    ]);
-    allCategories.value = (c as any).list ?? c ?? [];
-    allProducts.value = (p as any).list ?? p ?? [];
+  async function loadCatalog(force = false) {
+    if (!force && allCategories.value.length && allProducts.value.length) return;
+    catalogError.value = '';
+    try {
+      const [c, p] = await Promise.all([
+        adminListCategories({ page: 1, limit: 500 }),
+        // 500 是后端 postgres.MaxPageLimit：传更大的数会被静默截到 500，
+        // 那样这里会以为"取全了"其实没有
+        adminListProducts({ page: 1, limit: 500 })
+      ]);
+      allCategories.value = (c as any).list ?? c ?? [];
+      allProducts.value = (p as any).list ?? p ?? [];
+    } catch (e: any) {
+      // 目录接口失败（例如只有官网权限、没有商品查看权限）只影响商品下拉，
+      // 绝不阻断或跳过官网商品 / 最新活动配置本身的回填与保存
+      catalogError.value = e?.message || t('加载失败');
+    }
   }
 
-  function loadHomeProducts() {
-    const b = blockOf('home_products');
+  let productsBase: Record<string, any> | null = null;
+  function buildHomeProductsPayload() {
+    const f = hp.hot.feature;
+    const tags = f.tags.map((t) => t.trim()).filter(Boolean);
+    const metrics = f.metrics
+      .filter((m) => m[0].trim() || m[1].trim())
+      .map((m) => [m[0].trim(), m[1].trim()]);
+    return {
+      limit: hp.limit,
+      categories: hp.categoryIds.map((id) => ({
+        id,
+        name: hp.cat[id]?.name || undefined,
+        // 多行：第一行说明，后面每行一条要点；换行原样存进去
+        tagline: normalizeTagline(hp.cat[id]?.tagline) || undefined,
+        products: hp.cat[id]?.products?.length
+          ? [...hp.cat[id].products]
+          : undefined
+      })),
+      hot: hp.hot.products.length
+        ? {
+            products: [...hp.hot.products],
+            feature: {
+              label: f.label.trim() || undefined,
+              title: f.title.trim() || undefined,
+              description: f.description.trim() || undefined,
+              tags: tags.length ? tags : undefined,
+              metrics: metrics.length ? metrics : undefined
+            }
+          }
+        : undefined,
+      featured: hp.featured.length ? [...hp.featured] : undefined
+    };
+  }
+
+  function loadHomeProducts(b?: SiteBlock | null) {
     const pl =
       b?.payload && typeof b.payload === 'object' && !Array.isArray(b.payload)
         ? b.payload
@@ -1128,52 +1367,49 @@
     });
     hp.hot = { products: (pl.hot?.products ?? []).map(Number), feature: f };
     hp.featured = (pl.featured ?? []).map(Number);
+    productsBase = buildHomeProductsPayload();
   }
 
   function saveHomeProducts() {
-    const b = blockOf('home_products');
-    const f = hp.hot.feature;
-    const tags = f.tags.map((t) => t.trim()).filter(Boolean);
-    const metrics = f.metrics
-      .filter((m) => m[0].trim() || m[1].trim())
-      .map((m) => [m[0].trim(), m[1].trim()]);
-    persist({
-      id: b?.id,
-      block_key: 'home_products',
-      name: '官网商品',
-      scope: 'home',
-      sort: b?.sort ?? 0,
-      status: 1,
-      payload: {
-        limit: hp.limit,
-        categories: hp.categoryIds.map((id) => ({
-          id,
-          name: hp.cat[id]?.name || undefined,
-          // 多行：第一行说明，后面每行一条要点；换行原样存进去
-          tagline: normalizeTagline(hp.cat[id]?.tagline) || undefined,
-          products: hp.cat[id]?.products?.length
-            ? hp.cat[id].products
-            : undefined
-        })),
-        hot: hp.hot.products.length
-          ? {
-              products: hp.hot.products,
-              feature: {
-                label: f.label.trim() || undefined,
-                title: f.title.trim() || undefined,
-                description: f.description.trim() || undefined,
-                tags: tags.length ? tags : undefined,
-                metrics: metrics.length ? metrics : undefined
-              }
-            }
-          : undefined,
-        featured: hp.featured.length ? hp.featured : undefined
-      }
-    });
+    if (!productsGate.assertReady()) return;
+    const payload = buildHomeProductsPayload();
+    if (productsBase && sameValue(productsBase, payload)) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    const b = productsGate.data.value;
+    persist(
+      {
+        id: b?.id,
+        block_key: 'home_products',
+        name: '官网商品',
+        scope: 'home',
+        sort: b?.sort ?? 0,
+        status: 1,
+        payload
+      },
+      reloadProducts
+    );
   }
 
   async function clearHomeProducts() {
-    const b = blockOf('home_products');
+    if (!productsGate.assertReady()) return;
+    try {
+      await ElMessageBox.confirm(
+        t(
+          '确定清空官网商品配置？分类说明、热门推荐和核心产品设置都会删掉，清空后官网将自动展示已上架商品。'
+        ),
+        t('确认清空'),
+        {
+          type: 'warning',
+          confirmButtonText: t('确定清空'),
+          cancelButtonText: t('取消')
+        }
+      );
+    } catch {
+      return;
+    }
+    const b = productsGate.data.value;
     if (!b?.id) {
       hp.categoryIds = [];
       hp.hot.products = [];
@@ -1184,7 +1420,7 @@
     try {
       await deleteBlock(b.id);
       KitMessage.success(t('已清空，官网自动展示已上架商品'));
-      reload();
+      reloadProducts();
     } catch (e: any) {
       KitMessage.error(e.message || t('操作失败'));
     } finally {
@@ -1221,7 +1457,7 @@
     window.open('/', '_blank');
   }
 
-  /* ---------- 加载 ---------- */
+  /* ---------- 加载（一块一个门，各取各的） ---------- */
 
   function blockOf(key: string): SiteBlock | undefined {
     return blocks.value.find((b) => b.block_key === key);
@@ -1233,61 +1469,183 @@
     return [];
   }
 
-  async function reload() {
-    loading.value = true;
-    try {
-      if (tab.value === 'banner') {
-        banners.value = (await listBanners()).list || [];
-        return;
-      }
-      // 其余几个标签页都读同一份内容块，一次拿全
-      blocks.value = (await listBlocks('home')).list || [];
-      if (tab.value === 'products' || tab.value === 'activities') {
-        await loadCatalog();
-      }
-      if (tab.value === 'products') loadHomeProducts();
-      loadActivities();
+  async function fetchHomeBlock(key: string): Promise<SiteBlock | null> {
+    const list = (await listBlocks('home')).list || [];
+    blocks.value = list;
+    return list.find((b) => b.block_key === key) ?? null;
+  }
 
-      const he = blockOf('hero_cards');
-      entries.value = asArray(he?.payload).map((x) => ({
-        icon: x.icon || 'cart',
-        title: x.title || '',
-        desc: x.desc || '',
-        link: x.link || ''
-      }));
-
-      const st = blockOf('stats');
-      stats.value = asArray(st?.payload).map((x) => ({
-        value: x.value ?? '',
-        suffix: x.suffix ?? '',
-        label: x.label ?? '',
-        desc: x.desc ?? ''
-      }));
-      statsOn.value = st?.status === 1;
-
-      const pt = blockOf('partners');
-      partners.value = asArray(pt?.payload).map((x) =>
-        typeof x === 'string'
-          ? { name: x, logo: '' }
-          : { name: x.name || '', logo: x.logo || '' }
-      );
-      partnersOn.value = pt?.status === 1;
-      partnersTitle.value = pt?.title || '';
-      partnersSubtitle.value = pt?.subtitle || '';
-
-      HOME_SECTIONS.forEach((s) => {
-        const b = blockOf(s.key);
-        sections[s.key].title = b?.title || '';
-        sections[s.key].subtitle = b?.subtitle || '';
-      });
-    } catch (e: any) {
-      KitMessage.error(e.message || t('加载失败'));
-    } finally {
-      loading.value = false;
+  async function reloadBanners() {
+    const r = await bannerGate.load(async () => (await listBanners()).list || []);
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      banners.value = [];
+      KitMessage.error(r.message || t('加载失败'));
+      return;
     }
+    banners.value = r.data;
+  }
+
+  async function reloadNav() {
+    const r = await navGate.load(() => fetchHomeBlock('nav'));
+    if (r.status === 'failed') KitMessage.error(r.message || t('加载失败'));
+  }
+
+  let entriesBase: any[] | null = null;
+  async function reloadEntries() {
+    entries.value = [];
+    entriesBase = null;
+    const r = await entriesGate.load(() => fetchHomeBlock('hero_cards'));
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    entries.value = asArray(r.data?.payload).map((x) => ({
+      icon: x.icon || 'cart',
+      title: x.title || '',
+      desc: x.desc || '',
+      link: x.link || ''
+    }));
+    entriesBase = entries.value.filter((x) => x.title.trim()).map((x) => ({ ...x }));
+  }
+
+  let statsBase: { on: boolean; rows: any[] } | null = null;
+  async function reloadStats() {
+    stats.value = [];
+    statsOn.value = false;
+    statsBase = null;
+    const r = await statsGate.load(() => fetchHomeBlock('stats'));
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    stats.value = asArray(r.data?.payload).map((x) => ({
+      value: x.value ?? '',
+      suffix: x.suffix ?? '',
+      label: x.label ?? '',
+      desc: x.desc ?? ''
+    }));
+    statsOn.value = r.data?.status === 1;
+    statsBase = {
+      on: statsOn.value,
+      rows: stats.value
+        .filter((x) => String(x.value).trim() && x.label.trim())
+        .map((x) => ({ ...x }))
+    };
+  }
+
+  let partnersBase: {
+    on: boolean;
+    title: string;
+    subtitle: string;
+    rows: { name: string; logo: string }[];
+  } | null = null;
+  async function reloadPartners() {
+    partners.value = [];
+    partnersOn.value = false;
+    partnersTitle.value = '';
+    partnersSubtitle.value = '';
+    partnersBase = null;
+    const r = await partnersGate.load(() => fetchHomeBlock('partners'));
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    partners.value = asArray(r.data?.payload).map((x) =>
+      typeof x === 'string'
+        ? { name: x, logo: '' }
+        : { name: x.name || '', logo: x.logo || '' }
+    );
+    partnersOn.value = r.data?.status === 1;
+    partnersTitle.value = r.data?.title || '';
+    partnersSubtitle.value = r.data?.subtitle || '';
+    partnersBase = {
+      on: partnersOn.value,
+      title: partnersTitle.value,
+      subtitle: partnersSubtitle.value,
+      rows: partners.value
+        .filter((x) => x.name.trim() || x.logo)
+        .map((x) => ({ name: x.name.trim(), logo: x.logo }))
+    };
+  }
+
+  async function reloadProducts() {
+    productsBase = null;
+    const [r] = await Promise.all([
+      productsGate.load(() => fetchHomeBlock('home_products')),
+      loadCatalog()
+    ]);
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      hp.limit = 4;
+      hp.categoryIds = [];
+      hp.cat = {};
+      hp.hot = { products: [], feature: emptyFeature() };
+      hp.featured = [];
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    loadHomeProducts(r.data);
+  }
+
+  async function reloadActivities() {
+    activitiesBase = null;
+    const [r] = await Promise.all([
+      activitiesGate.load(() => fetchHomeBlock('activities')),
+      loadCatalog()
+    ]);
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      actTabs.value = [];
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    loadActivities(r.data);
+  }
+
+  async function reloadMore(key = moreTab.value) {
+    const gate = moreGateOf(key);
+    const r = await gate.load(() => fetchHomeBlock(key));
+    if (r.status === 'failed') KitMessage.error(r.message || t('加载失败'));
+  }
+
+  async function reloadSections() {
+    const r = await sectionsGate.load(async () => {
+      const list = (await listBlocks('home')).list || [];
+      blocks.value = list;
+      return list;
+    });
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载失败'));
+      return;
+    }
+    HOME_SECTIONS.forEach((s) => {
+      const b = r.data.find((x) => x.block_key === s.key);
+      sections[s.key].title = b?.title || '';
+      sections[s.key].subtitle = b?.subtitle || '';
+    });
+  }
+
+  async function reload() {
+    if (tab.value === 'banner') return reloadBanners();
+    if (tab.value === 'nav') return reloadNav();
+    if (tab.value === 'entries') return reloadEntries();
+    if (tab.value === 'stats') return reloadStats();
+    if (tab.value === 'partners') return reloadPartners();
+    if (tab.value === 'products') return reloadProducts();
+    if (tab.value === 'activities') return reloadActivities();
+    if (tab.value === 'more') return reloadMore(moreTab.value);
+    if (tab.value === 'sections') return reloadSections();
   }
 
   watch(tab, reload);
+  watch(moreTab, (k) => {
+    if (tab.value === 'more') void reloadMore(k);
+  });
   onMounted(reload);
   // 页签 keep-alive：分类/商品在别的页签改过之后切回来要能看到 → 重新激活时再拉
   let activatedOnce = false;
@@ -1300,10 +1658,12 @@
 
   const bannerVisible = ref(false);
   const bannerActive = ref(true);
-  const bannerForm = reactive<SiteBanner>(emptyBanner());
+  // 每次打开弹窗换成全新的表单对象，避免先编辑再新增带走上一条的 id（1.6 / weba3-01）
+  const bannerForm = ref<SiteBanner>(emptyBanner());
 
   function emptyBanner(): SiteBanner {
     return {
+      id: undefined,
       label: '',
       title: '',
       describe: '',
@@ -1317,32 +1677,55 @@
   }
 
   function openBanner(row?: SiteBanner) {
-    Object.assign(
-      bannerForm,
-      row ? { ...emptyBanner(), ...row } : emptyBanner()
-    );
-    // 老数据的 theme 可能还是 blue/purple 这类色名，下拉框里没有对应项，
-    // 不归一化的话这一项显示成空白，保存时又把老值原样写回去
-    bannerForm.theme = normalizeBannerArt(bannerForm.theme);
-    if (row == null) {
-      // 新增时排到最后，省得插到中间还要手动改所有人的序号
-      bannerForm.sort = banners.value.length;
-    }
+    bannerForm.value = row
+      ? {
+          ...emptyBanner(),
+          id: row.id,
+          label: row.label ?? '',
+          title: row.title ?? '',
+          describe: row.describe ?? '',
+          btn_text: row.btn_text ?? '',
+          btn_link: row.btn_link ?? '',
+          // 老数据的 theme 可能还是 blue/purple 这类色名，下拉框里没有对应项，
+          // 不归一化的话这一项显示成空白，保存时又把老值原样写回去
+          theme: normalizeBannerArt(row.theme),
+          image_url: row.image_url ?? '',
+          sort: row.sort ?? 0,
+          status: row.status ?? 1
+        }
+      : {
+          ...emptyBanner(),
+          // 新增时排到最后，省得插到中间还要手动改所有人的序号
+          sort: banners.value.length
+        };
     bannerActive.value = (row?.status ?? 1) === 1;
     bannerVisible.value = true;
   }
 
   async function onSaveBanner() {
-    if (!bannerForm.title.trim()) {
+    if (!bannerForm.value.title.trim()) {
       KitMessage.error(t('标题不能为空'));
       return;
     }
     saving.value = true;
     try {
-      await saveBanner({ ...bannerForm, status: bannerActive.value ? 1 : 0 });
+      const f = bannerForm.value;
+      const payload: SiteBanner = {
+        label: f.label,
+        title: f.title,
+        describe: f.describe,
+        btn_text: f.btn_text,
+        btn_link: f.btn_link,
+        theme: f.theme,
+        image_url: f.image_url,
+        sort: f.sort,
+        status: bannerActive.value ? 1 : 0
+      };
+      if (f.id) payload.id = f.id;
+      await saveBanner(payload);
       KitMessage.success(t('已保存，官网刷新即生效'));
       bannerVisible.value = false;
-      reload();
+      reloadBanners();
     } catch (e: any) {
       KitMessage.error(e.message || t('保存失败'));
     } finally {
@@ -1362,7 +1745,7 @@
         try {
           await deleteBanner(row.id!);
           KitMessage.success(t('已删除'));
-          reload();
+          reloadBanners();
         } catch (e: any) {
           KitMessage.error(e.message || t('删除失败'));
         }
@@ -1395,18 +1778,22 @@
       KitMessage.error(e.message || t('排序失败，已恢复为服务端的顺序'));
     } finally {
       saving.value = false;
-      reload();
+      reloadBanners();
     }
   }
 
   /* ---------- 内容块保存 ---------- */
 
-  async function persist(block: SiteBlock, okText = '已保存，官网刷新即生效') {
+  async function persist(
+    block: SiteBlock,
+    afterSave: () => Promise<void> = reload,
+    okText = '已保存，官网刷新即生效'
+  ) {
     saving.value = true;
     try {
       await saveBlock(block);
-      KitMessage.success(okText);
-      reload();
+      KitMessage.success(t(okText));
+      await afterSave();
     } catch (e: any) {
       KitMessage.error(e.message || t('保存失败'));
     } finally {
@@ -1415,19 +1802,30 @@
   }
 
   function saveEntries() {
+    if (!entriesGate.assertReady()) return;
     const rows = entries.value.filter((x) => x.title.trim());
-    persist({
-      block_key: 'hero_cards',
-      name: '首屏快捷入口',
-      payload: rows,
-      scope: 'home',
-      sort: 0,
-      // 一行都没有时置为停用，官网会保留内置的四个入口而不是空一片
-      status: rows.length ? 1 : 0
-    });
+    if (entriesBase && sameValue(entriesBase, rows)) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    const b = entriesGate.data.value;
+    persist(
+      {
+        id: b?.id,
+        block_key: 'hero_cards',
+        name: '首屏快捷入口',
+        payload: rows,
+        scope: 'home',
+        sort: b?.sort ?? 0,
+        // 一行都没有时置为停用，官网会保留内置的四个入口而不是空一片
+        status: rows.length ? 1 : 0
+      },
+      reloadEntries
+    );
   }
 
   function saveStats() {
+    if (!statsGate.assertReady()) return;
     const rows = stats.value.filter(
       (x) => String(x.value).trim() && x.label.trim()
     );
@@ -1435,40 +1833,69 @@
       KitMessage.error(t('至少填一项有效指标，或关掉「在官网显示」'));
       return;
     }
-    persist({
-      block_key: 'stats',
-      name: '数据指标',
-      payload: rows,
-      scope: 'home',
-      sort: 1,
-      status: statsOn.value && rows.length ? 1 : 0
-    });
+    const snap = { on: statsOn.value, rows };
+    if (statsBase && sameValue(statsBase, snap)) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    const b = statsGate.data.value;
+    persist(
+      {
+        id: b?.id,
+        block_key: 'stats',
+        name: '数据指标',
+        payload: rows,
+        scope: 'home',
+        sort: b?.sort ?? 1,
+        status: statsOn.value && rows.length ? 1 : 0
+      },
+      reloadStats
+    );
   }
 
   function savePartners() {
-    const rows = partners.value.filter((x) => x.name.trim() || x.logo);
+    if (!partnersGate.assertReady()) return;
+    const rows = partners.value
+      .filter((x) => x.name.trim() || x.logo)
+      .map((x) => ({ name: x.name.trim(), logo: x.logo }));
     if (partnersOn.value && !rows.length) {
       KitMessage.error(t('至少填一个伙伴，或关掉「在官网显示」'));
       return;
     }
-    persist({
-      block_key: 'partners',
-      name: '合作伙伴',
+    const snap = {
+      on: partnersOn.value,
       title: partnersTitle.value,
       subtitle: partnersSubtitle.value,
-      payload: rows.map((x) => ({ name: x.name.trim(), logo: x.logo })),
-      scope: 'home',
-      sort: 2,
-      status: partnersOn.value && rows.length ? 1 : 0
-    });
+      rows
+    };
+    if (partnersBase && sameValue(partnersBase, snap)) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
+    const b = partnersGate.data.value;
+    persist(
+      {
+        id: b?.id,
+        block_key: 'partners',
+        name: '合作伙伴',
+        title: partnersTitle.value,
+        subtitle: partnersSubtitle.value,
+        payload: rows,
+        scope: 'home',
+        sort: b?.sort ?? 2,
+        status: partnersOn.value && rows.length ? 1 : 0
+      },
+      reloadPartners
+    );
   }
 
   async function saveSections() {
+    if (!sectionsGate.assertReady()) return;
     saving.value = true;
     try {
       for (const s of HOME_SECTIONS) {
         const v = sections[s.key];
-        const old = blockOf(s.key);
+        const old = sectionsGate.data.value?.find((x) => x.block_key === s.key);
         // 没改过、库里也没有的区块不必写一条空记录进去
         if (!v.title && !v.subtitle && !old) continue;
         // 后端把空标题存成 NULL，列表接口回来是 ''，表单里也是 ''。
@@ -1482,6 +1909,7 @@
           continue;
         }
         await saveBlock({
+          id: old?.id,
           block_key: s.key,
           name: s.name,
           title: v.title,
@@ -1493,7 +1921,7 @@
         });
       }
       KitMessage.success(t('已保存，官网刷新即生效'));
-      reload();
+      reloadSections();
     } catch (e: any) {
       KitMessage.error(e.message || t('保存失败'));
     } finally {

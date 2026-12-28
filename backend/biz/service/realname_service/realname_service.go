@@ -33,6 +33,7 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/plugin"
+	"Printf/backend_template/pkg/postgres"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -73,10 +74,17 @@ var (
 	ErrCipherUnavailable = errors.New("realname: 证件号加密未配置，无法留存实名信息")
 	// ErrAlreadyVerified 租户已经实名认证过了，不必也不该再发起（会白扣一次服务费）。
 	ErrAlreadyVerified = errors.New("realname: 该租户已完成实名认证")
+	errNoDB            = errors.New("realname: 数据库未初始化")
 	// ErrCertifyInProgress 同一租户已有一个发起流程正在跑（拿不到串行锁）。
 	// 用户连点两下就会撞上，提示"处理中"即可，不是错误。
 	ErrCertifyInProgress = errors.New("realname: 该租户已有进行中的核验发起请求")
 )
+
+// querier 连接池或拿在手里的一条连接；扣费、退费要在它上面开事务。
+type querier interface {
+	postgres.Querier
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
 
 // certifyLockKey 把租户 id 映射成发起流程的 advisory-lock key。
 // 加固定命名空间前缀，避免与 billing_engine 的任务锁等其它 advisory lock 撞键。
@@ -254,7 +262,10 @@ type Verification struct {
 
 // latestVerification 取租户最近一条核验流水；没有返回 nil。
 func latestVerification(ctx context.Context, tenantID int64) (*Verification, error) {
-	return scanOne(ctx, `
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return nil, errNoDB
+	}
+	return scanOne(ctx, globals.DB.Pool, `
 		SELECT id, tenant_id, source, provider,
 		       COALESCE(certify_id,''), COALESCE(cert_name,''), COALESCE(cert_no_mask,''),
 		       status, COALESCE(reason,''), reviewed_by, finished_at, created_at
@@ -264,8 +275,8 @@ func latestVerification(ctx context.Context, tenantID int64) (*Verification, err
 }
 
 // reusablePending 取窗口内可复用的进行中核验单；没有返回 nil。
-func reusablePending(ctx context.Context, tenantID int64, provider string) (*Verification, error) {
-	return scanOne(ctx, `
+func reusablePending(ctx context.Context, q querier, tenantID int64, provider string) (*Verification, error) {
+	return scanOne(ctx, q, `
 		SELECT id, tenant_id, source, provider,
 		       COALESCE(certify_id,''), COALESCE(cert_name,''), COALESCE(cert_no_mask,''),
 		       status, COALESCE(reason,''), reviewed_by, finished_at, created_at
@@ -278,13 +289,10 @@ func reusablePending(ctx context.Context, tenantID int64, provider string) (*Ver
 		pendingReuseWindow.Seconds())
 }
 
-func scanOne(ctx context.Context, sql string, args ...any) (*Verification, error) {
-	if globals.DB == nil || globals.DB.Pool == nil {
-		return nil, errors.New("realname: 数据库未初始化")
-	}
+func scanOne(ctx context.Context, q querier, sql string, args ...any) (*Verification, error) {
 	var v Verification
 	var finishedAt, createdAt *time.Time
-	err := globals.DB.Pool.QueryRow(ctx, sql, args...).Scan(
+	err := q.QueryRow(ctx, sql, args...).Scan(
 		&v.Id, &v.TenantId, &v.Source, &v.Provider,
 		&v.CertifyId, &v.CertName, &v.CertNoMask,
 		&v.Status, &v.Reason, &v.ReviewedBy, &finishedAt, &createdAt)
@@ -309,8 +317,8 @@ func fmtTime(t *time.Time) string {
 
 // setTenantRealNameStatus 只改 tenants.real_name_status，不碰其它任何字段。
 // 显式 Set updated_at：APP_DATABASE_AUTO_MIGRATE=false 的环境没有触发器（见 CLAUDE.md）。
-func setTenantRealNameStatus(ctx context.Context, tenantID int64, status int16) error {
-	_, err := globals.DB.Pool.Exec(ctx,
+func setTenantRealNameStatus(ctx context.Context, q querier, tenantID int64, status int16) error {
+	_, err := q.Exec(ctx,
 		`UPDATE tenants SET real_name_status = $2, updated_at = NOW()
 		  WHERE id = $1 AND deleted_at IS NULL`, tenantID, status)
 	return err

@@ -66,6 +66,10 @@ const en: Record<string, string> = {
   '选中的 {n} 台都不能{action}（状态不符）':
     'None of the {n} selected can {action} (wrong state)',
   '对 {n} 台实例执行「{action}」？': '{action} {n} instance(s)?',
+  '对 {n} 台实例（{names}）执行「{action}」？':
+    '{action} {n} instance(s) ({names})?',
+  '对 {names} 等 {n} 台实例执行「{action}」？':
+    '{action} {n} instances ({names}, etc.)?',
   '另有 {n} 台状态不符，会跳过。': ' {n} more will be skipped (wrong state).',
   '批量{action}': 'Batch {action}',
   '{n} 台已{action}': '{n} done ({action})',
@@ -139,8 +143,8 @@ const en: Record<string, string> = {
   复制并关闭: 'Copy and close',
   '上游没有提供密码，可以用「重置密码」生成一个':
     'No password was provided by the upstream. Use "Reset password" to generate one',
-  '退订后「{name}」立即终止，上面的数据全部删除，不能恢复。退款按商品的退款规则计算。确认的话，请输入实例名称 {name}':
-    'Cancelling terminates "{name}" immediately. All data on it is deleted and cannot be recovered. Any refund follows the product\'s refund rules. To confirm, type the instance name {name}',
+  '退订后「{name}」立即终止，上面的数据全部删除，不能恢复。退订不会自动退款；需要退款请先联系客服，不要先退订。确认的话，请输入实例名称 {name}':
+    'Cancelling terminates "{name}" immediately. All data on it is deleted and cannot be recovered. Cancelling does not refund anything automatically; if you need a refund, contact support first and do not cancel yet. To confirm, type the instance name {name}',
   退订实例: 'Cancel instance',
   不退订: 'Keep it',
   退订并删除数据: 'Cancel and delete data',
@@ -473,8 +477,8 @@ const en: Record<string, string> = {
     'Leave empty for any; e.g. 198.51.100.0/24',
   '选填，方便以后认出这条规则': 'Optional, helps you recognize this rule later',
   先选一个系统版本: 'Pick an OS version first',
-  '重装为「{image}」会清空系统盘上的全部数据，数据盘不受影响。确认的话，请输入实例名称 {name}':
-    'Reinstalling with "{image}" erases everything on the system disk; data disks are not affected. To confirm, enter the instance name {name}',
+  '重装为「{image}」会清空系统盘上的全部数据。部分机型重装时会整机重建，这台机器的快照也会一起删除；重要数据请先备份到这台机器以外的地方。确认的话，请输入实例名称 {name}':
+    'Reinstalling with "{image}" erases everything on the system disk. On some machine types the whole machine is rebuilt and its snapshots are deleted too; back up important data somewhere outside this machine first. To confirm, enter the instance name {name}',
   清空系统盘并重装: 'Erase system disk and reinstall',
   '已开始重装。新系统的密码（只显示这一次）':
     'Reinstall started. Password for the new system (shown only once)',
@@ -495,9 +499,8 @@ const en: Record<string, string> = {
   已发送进入救援指令: 'Enter-rescue command sent',
   已发送退出救援指令: 'Exit-rescue command sent',
   当前系统: 'Current OS',
-  '重装会清空系统盘上的全部数据，数据盘不受影响。':
-    'Reinstalling erases everything on the system disk; data disks are not affected. ',
-  '建议先创建快照。': 'Take a snapshot first.',
+  '重装会清空系统盘上的全部数据。部分机型重装时会整机重建，快照也会一起删除；重要数据请先备份到这台机器以外的地方。':
+    'Reinstalling erases everything on the system disk. On some machine types the whole machine is rebuilt and its snapshots are deleted too; back up important data somewhere outside this machine first.',
   '救援中，先退出救援：在救援系统里不能重装，先在下面退出救援。':
     'In rescue mode — exit rescue first: reinstall is not available in rescue mode. Exit rescue below first.',
   '没有取到可用的系统镜像，请稍后再试或提交工单。':

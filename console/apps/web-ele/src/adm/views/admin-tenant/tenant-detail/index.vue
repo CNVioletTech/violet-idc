@@ -364,13 +364,32 @@
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('联系电话')"
-                      ><el-input v-model="editForm.contact_phone"
-                    /></el-form-item>
+                      ><el-input v-model="editForm.contact_phone" />
+                      <!-- 客户自己在资料里填、还没收验证码核过的（没有这个标记就是核过的） -->
+                      <kit-text
+                        v-if="contactUnverified.phone"
+                        type="warning"
+                        size="xs"
+                        class="pf-unverified"
+                        >{{
+                          $t('客户自己填的，还没验证；验证前通知不会发到这里')
+                        }}</kit-text
+                      ></el-form-item
+                    >
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('联系邮箱')"
-                      ><el-input v-model="editForm.contact_email"
-                    /></el-form-item>
+                      ><el-input v-model="editForm.contact_email" />
+                      <kit-text
+                        v-if="contactUnverified.email"
+                        type="warning"
+                        size="xs"
+                        class="pf-unverified"
+                        >{{
+                          $t('客户自己填的，还没验证；验证前通知不会发到这里')
+                        }}</kit-text
+                      ></el-form-item
+                    >
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('信用等级')"
@@ -396,11 +415,19 @@
                 </el-row>
 
                 <div class="pf-section">{{ $t('CRM 设置') }}</div>
+                <!-- CRM 这几项是另一次请求取的：没取到就锁住这几项，保存时也不交它们；上面的基础信息照常能存 -->
+                <load-gate-notice
+                  :failed="summaryGate.failed.value"
+                  :reason="summaryGate.error.value"
+                  :title="$t('CRM 设置没取到，这几项先不能改')"
+                  @retry="loadSummary"
+                />
                 <el-row :gutter="16">
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('销售归属')">
                       <el-select
                         v-model="crmForm.sales_admin_id"
+                        :disabled="!summaryGate.canSave.value"
                         filterable
                         clearable
                         :placeholder="$t('未分配')"
@@ -420,6 +447,7 @@
                     <el-form-item :label="$t('客户分组')">
                       <el-select
                         v-model="crmForm.group_id"
+                        :disabled="!summaryGate.canSave.value"
                         clearable
                         :placeholder="$t('未分组')"
                         style="width: 100%"
@@ -438,18 +466,25 @@
                     <el-form-item :label="$t('了解途径')"
                       ><el-input
                         v-model="crmForm.source"
+                        :disabled="!summaryGate.canSave.value"
                         maxlength="64"
                         :placeholder="$t('搜索引擎 / 朋友推荐 / 广告 …')"
                     /></el-form-item>
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('接收营销信息')">
-                      <el-switch v-model="crmForm.marketing_opt_in" />
+                      <el-switch
+                        v-model="crmForm.marketing_opt_in"
+                        :disabled="!summaryGate.canSave.value"
+                      />
                     </el-form-item>
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('关闭邮件短信')">
-                      <el-switch v-model="crmForm.notify_muted" />
+                      <el-switch
+                        v-model="crmForm.notify_muted"
+                        :disabled="!summaryGate.canSave.value"
+                      />
                       <kit-text
                         type="placeholder"
                         size="xs"
@@ -460,7 +495,10 @@
                   </el-col>
                   <el-col :xs="24" :md="8">
                     <el-form-item :label="$t('内部/测试账号')">
-                      <el-switch v-model="crmForm.is_internal" />
+                      <el-switch
+                        v-model="crmForm.is_internal"
+                        :disabled="!summaryGate.canSave.value"
+                      />
                       <kit-text
                         type="placeholder"
                         size="xs"
@@ -525,6 +563,7 @@
                 <el-button
                   type="primary"
                   :loading="saving"
+                  :disabled="!tenantGate.canSave.value"
                   @click="submitProfile"
                   >{{ $t('保存更改') }}</el-button
                 >
@@ -1814,6 +1853,8 @@
   import type { Component } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate, pickChanged } from '#/utils/load-gate';
   import { orderPayCheckFailed } from '#/admin/order-pay-check';
   import { ElMessageBox } from 'element-plus';
   import {
@@ -1965,16 +2006,26 @@
     name && moduleOn(MODULE_TABS[name]) ? name : 'overview';
   const tab = ref(tabOf(route.query.tab as string));
 
+  /*
+   * 「资料」页签的两块各有一个门（utils/load-gate.ts）：基础信息跟着客户资料取，CRM 设置跟着客户摘要取。
+   * 以前摘要没取到时 CRM 这几项是默认值（未分配、免打扰关、内部账号关），点保存就把原来的冲掉。
+   * 现在哪块没取到就不交哪块；保存只交改过的字段（两个接口都是「没带的不改」）。
+   */
+  const tenantGate = createLoadGate<any>({
+    onBlocked: () => KitMessage.error(t('数据没取到，不能保存'))
+  });
+  const summaryGate = createLoadGate<TenantSummary>();
   const load = async () => {
     loading.value = true;
-    try {
-      tenant.value = await adminGetTenant(tenantId);
+    const r = await tenantGate.load(() => adminGetTenant(tenantId));
+    if (r.status === 'stale') return;
+    if (r.status === 'ok') {
+      tenant.value = r.data;
       resetProfile();
-    } catch {
+    } else {
       tenant.value = null;
-    } finally {
-      loading.value = false;
     }
+    loading.value = false;
   };
 
   // ==================== 客户摘要 ====================
@@ -1982,14 +2033,15 @@
   const summary = ref<TenantSummary | null>(null);
   const loadSummary = async () => {
     summaryLoading.value = true;
-    try {
-      summary.value = await getTenantSummary(tenantId);
+    const r = await summaryGate.load(() => getTenantSummary(tenantId));
+    if (r.status === 'stale') return;
+    if (r.status === 'ok') {
+      summary.value = r.data;
       resetCrmForm();
-    } catch (e: any) {
-      KitMessage.error(e.message || t('加载客户摘要失败'));
-    } finally {
-      summaryLoading.value = false;
+    } else {
+      KitMessage.error(r.message || t('加载客户摘要失败'));
     }
+    summaryLoading.value = false;
   };
 
   const financeCards = computed<StatItem[]>(() => {
@@ -2159,45 +2211,85 @@
     is_internal: false
   });
 
+  /** 基础信息整理成交给后端的样子：取回来的原值和表单现在的值都过这一遍，才比得出哪几项改过 */
+  const profileBody = (x: any) => ({
+    name: x?.name || '',
+    contact_name: x?.contact_name || '',
+    contact_phone: x?.contact_phone || '',
+    contact_email: x?.contact_email || '',
+    address: x?.address || '',
+    credit_level: String(Number(x?.credit_level || 0)),
+    remark: x?.remark || ''
+  });
+  /** CRM 设置整理成交给后端的样子 */
+  const crmBody = (c: {
+    sales_admin_id?: number;
+    group_id?: number;
+    source?: string;
+    marketing_opt_in?: boolean | number;
+    notify_muted?: boolean | number;
+    is_internal?: boolean | number;
+  }) => ({
+    sales_admin_id: c.sales_admin_id || 0,
+    group_id: c.group_id || 0,
+    source: c.source || '',
+    marketing_opt_in: c.marketing_opt_in ? 1 : 0,
+    notify_muted: c.notify_muted ? 1 : 0,
+    is_internal: c.is_internal ? 1 : 0
+  });
+  /** 两块表单各是照哪一份数据填的：保存时拿它们比 */
+  let profileBase = profileBody(null);
+  let crmBase = crmBody({});
+
+  /**
+   * 客户自己在资料里填、还没收验证码核过的联系方式（后端放在 extra.contact_unverified 里，只列没核过的那几项；
+   * 没有这个键就是都核过：老客户、管理员填的都没有）。只在和现在存着的值对得上时才提示
+   */
+  const contactUnverified = computed(() => {
+    const u = tenant.value?.extra?.contact_unverified || {};
+    return {
+      email: !!u.email && u.email === (tenant.value?.contact_email || ''),
+      phone: !!u.phone && u.phone === (tenant.value?.contact_phone || '')
+    };
+  });
+
   const resetProfile = () => {
+    profileBase = profileBody(tenant.value);
     Object.assign(editForm, {
-      name: tenant.value?.name || '',
-      contact_name: tenant.value?.contact_name || '',
-      contact_phone: tenant.value?.contact_phone || '',
-      contact_email: tenant.value?.contact_email || '',
-      address: tenant.value?.address || '',
-      credit_level: Number(tenant.value?.credit_level || 0),
-      remark: tenant.value?.remark || ''
+      ...profileBase,
+      credit_level: Number(profileBase.credit_level)
     });
     resetCrmForm();
   };
   const resetCrmForm = () => {
     const c = summary.value?.crm;
     if (!c) return;
+    crmBase = crmBody(c);
     Object.assign(crmForm, {
-      sales_admin_id: c.sales_admin_id || 0,
-      group_id: c.group_id || 0,
-      source: c.source || '',
-      marketing_opt_in: !!c.marketing_opt_in,
-      notify_muted: !!c.notify_muted,
-      is_internal: !!c.is_internal
+      sales_admin_id: crmBase.sales_admin_id,
+      group_id: crmBase.group_id,
+      source: crmBase.source,
+      marketing_opt_in: !!crmBase.marketing_opt_in,
+      notify_muted: !!crmBase.notify_muted,
+      is_internal: !!crmBase.is_internal
     });
   };
   const submitProfile = async () => {
+    // 客户资料没取到就不发请求：按钮禁用是给人看的，这一行才是保险
+    if (!tenantGate.assertReady()) return;
+    const basic = pickChanged(profileBase, profileBody(editForm));
+    // CRM 设置没取到时，表单里的是默认值，不能交
+    const crm = summaryGate.canSave.value
+      ? pickChanged(crmBase, crmBody(crmForm))
+      : {};
+    if (!Object.keys(basic).length && !Object.keys(crm).length) {
+      KitMessage.info(t('没有改动，不用保存'));
+      return;
+    }
     saving.value = true;
     try {
-      await adminUpdateTenant(tenantId, {
-        ...editForm,
-        credit_level: String(editForm.credit_level)
-      });
-      await updateTenantProfile(tenantId, {
-        sales_admin_id: crmForm.sales_admin_id || 0,
-        group_id: crmForm.group_id || 0,
-        source: crmForm.source,
-        marketing_opt_in: crmForm.marketing_opt_in ? 1 : 0,
-        notify_muted: crmForm.notify_muted ? 1 : 0,
-        is_internal: crmForm.is_internal ? 1 : 0
-      });
+      if (Object.keys(basic).length) await adminUpdateTenant(tenantId, basic);
+      if (Object.keys(crm).length) await updateTenantProfile(tenantId, crm);
       KitMessage.success(t('已保存'));
       await load();
       await loadSummary();
@@ -2913,6 +3005,13 @@
     font-size: 14px;
     font-weight: 600;
     border-bottom: 1px solid #eef0f4;
+  }
+  // 联系电话 / 邮箱下面的「还没验证」小字：单独占一行
+  .pf-unverified {
+    display: block;
+    width: 100%;
+    line-height: 1.4;
+    margin-top: 4px;
   }
   .pf-actions {
     padding-top: 12px;

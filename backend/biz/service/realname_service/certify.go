@@ -141,9 +141,19 @@ type certifyPrep struct {
 //     ErrCertifyInProgress 返回，不会二次扣费；
 //   - 占位单带 created_at，卡死的（网关超时后进程死了）会随复用窗口自然过期，
 //     不会把租户永久锁死——这正是原来那版注释里担心的"状态永远停在 2"。
+//
+// 锁里的每一步都用 conn 这一条连接，不再去连接池另取：取连接没有时限，几个租户同时发起、
+// 各占着一条又等第二条，会把整个连接池卡死。
 func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plugin.RealNamePlugin,
 	certName, certNo string, certNoEnc []byte) (*certifyPrep, error) {
 
+	// 扣了费、单没建成时退钱：等 conn 还回去以后再退（defer 后进先出），建单失败可能就是这条连接断了。
+	var refund func()
+	defer func() {
+		if refund != nil {
+			refund()
+		}
+	}()
 	conn, err := globals.DB.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("发起实名核验失败: %w", err)
@@ -187,7 +197,7 @@ func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plu
 	// 「审核中」的租户绝大多数会在这里直接返回旧单的跳转链接，不进扣费分支。
 	// 复用不了才继续新建：审核中一律硬拒会把"渠道那边超时/用户中途放弃、
 	// 状态永远停在 2"的租户彻底锁死，他们连人工审批的材料都还没提交。
-	if pending, perr := reusablePending(ctx, tenantID, provider); perr == nil && pending != nil {
+	if pending, perr := reusablePending(ctx, conn, tenantID, provider); perr == nil && pending != nil {
 		if u, uerr := rp.CertifyURL(ctx, pending.CertifyId); uerr == nil && u != "" {
 			return &certifyPrep{reuse: &StartResult{
 				CertifyURL: u, VerificationId: pending.Id, Reused: true,
@@ -203,7 +213,7 @@ func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plu
 	// 这是把 Initialize 挪到锁外之后新出现的窗口：A 放锁 → A 调渠道（几秒）→
 	// B 拿到锁。B 看到的 status 已经是 2，但 reusablePending 查不到 A 的单子
 	// （certify_id 还没回填）。没有这一步，B 会照常扣一次费、再建一张单。
-	if inflight, ierr := inflightCertify(ctx, tenantID, provider); ierr == nil && inflight {
+	if inflight, ierr := inflightCertify(ctx, conn, tenantID, provider); ierr == nil && inflight {
 		hlog.CtxWarnf(ctx, "realname: 该租户已有发起中的核验单，拒绝并发发起, tenant_id=%d", tenantID)
 		return nil, ErrCertifyInProgress
 	}
@@ -211,12 +221,12 @@ func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plu
 	prep := &certifyPrep{outerNo: newOuterOrderNo(), prevStatus: curStatus}
 
 	// 2) 收费判定 + 扣费，必须在 initialize 之前完成
-	prep.fee, err = nextCertifyFee(ctx, tenantID, provider)
+	prep.fee, err = nextCertifyFee(ctx, conn, tenantID, provider)
 	if err != nil {
 		return nil, err
 	}
 	if prep.fee.IsPositive() {
-		prep.splits, err = chargeCertifyFee(ctx, tenantID, prep.fee, prep.outerNo)
+		prep.splits, err = chargeCertifyFee(ctx, conn, tenantID, prep.fee, prep.outerNo)
 		if err != nil {
 			// 余额不足：直接拒绝，一步都不往下走
 			if errors.Is(err, ErrInsufficientBalance) {
@@ -246,16 +256,18 @@ func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plu
 		certName, maskCertNo(certNo), certNoEnc, entity.RealNameVerifyStatusPending).Scan(&prep.vid); err != nil {
 		hlog.CtxErrorf(ctx, "realname: 核验单落库失败, tenant_id=%d: %v", tenantID, err)
 		// 钱已经扣了但单没建成，原路退回
-		if rerr := refundCertifyFee(ctx, tenantID, prep.splits, prep.outerNo); rerr != nil {
-			hlog.CtxErrorf(ctx, "realname: 服务费退回失败(需人工核对), tenant_id=%d outer_no=%s: %v",
-				tenantID, prep.outerNo, rerr)
+		refund = func() {
+			if rerr := refundCertifyFee(context.WithoutCancel(ctx), globals.DB.Pool, tenantID, prep.splits, prep.outerNo); rerr != nil {
+				hlog.CtxErrorf(ctx, "realname: 服务费退回失败(需人工核对), tenant_id=%d outer_no=%s: %v",
+					tenantID, prep.outerNo, rerr)
+			}
 		}
 		return nil, fmt.Errorf("核验单落库失败: %w", err)
 	}
 
 	// 2.6) 租户置为「审核中」——用户此刻还没完成核验，不能置 1。
 	// 这一步也在锁内：它是放锁之后那段（外部调用窗口）的并发闸门本身。
-	if err := setTenantRealNameStatus(ctx, tenantID, TenantRealNameReview); err != nil {
+	if err := setTenantRealNameStatus(ctx, conn, tenantID, TenantRealNameReview); err != nil {
 		hlog.CtxErrorf(ctx, "realname: 置审核中失败, tenant_id=%d: %v", tenantID, err)
 	}
 	return prep, nil
@@ -266,9 +278,9 @@ func prepareCertify(ctx context.Context, tenantID int64, provider string, rp plu
 // 判据是 certify_id 为空且还在复用窗口内：certify_id 一旦回填，
 // 后续请求就该走 reusablePending 的复用路径，而不是被这里挡住。
 // 超出窗口的空 certify_id 单是残骸（进程在调渠道时死了），不再拦人。
-func inflightCertify(ctx context.Context, tenantID int64, provider string) (bool, error) {
+func inflightCertify(ctx context.Context, q querier, tenantID int64, provider string) (bool, error) {
 	var n int
-	err := globals.DB.Pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT COUNT(*) FROM real_name_verifications
 		 WHERE tenant_id = $1 AND provider = $2 AND source = $3 AND status = $4
 		   AND COALESCE(certify_id, '') = ''
@@ -285,7 +297,7 @@ func inflightCertify(ctx context.Context, tenantID int64, provider string) (bool
 func rollbackCertify(ctx context.Context, tenantID int64, prep *certifyPrep) {
 	bg := context.WithoutCancel(ctx)
 	// 渠道没建单 = 平台没花钱，刚收的服务费必须原路退回，否则是白收租户的钱
-	if rerr := refundCertifyFee(bg, tenantID, prep.splits, prep.outerNo); rerr != nil {
+	if rerr := refundCertifyFee(bg, globals.DB.Pool, tenantID, prep.splits, prep.outerNo); rerr != nil {
 		hlog.CtxErrorf(ctx, "realname: 服务费退回失败(需人工核对), tenant_id=%d outer_no=%s: %v",
 			tenantID, prep.outerNo, rerr)
 	}
@@ -300,7 +312,7 @@ func rollbackCertify(ctx context.Context, tenantID int64, prep *certifyPrep) {
 	}
 	// 状态还原：不是这次发起把它变成 2 的就别动（它本来就在审核中）
 	if prep.prevStatus != TenantRealNameReview {
-		if serr := setTenantRealNameStatus(bg, tenantID, prep.prevStatus); serr != nil {
+		if serr := setTenantRealNameStatus(bg, globals.DB.Pool, tenantID, prep.prevStatus); serr != nil {
 			hlog.CtxErrorf(ctx, "realname: 回滚实名状态失败, tenant_id=%d: %v", tenantID, serr)
 		}
 	}
@@ -318,7 +330,10 @@ func Refresh(ctx context.Context, tenantID int64) (*Verification, error) {
 	if tenantID <= 0 {
 		return nil, ErrNoPending
 	}
-	pending, err := scanOne(ctx, `
+	if globals.DB == nil || globals.DB.Pool == nil {
+		return nil, errNoDB
+	}
+	pending, err := scanOne(ctx, globals.DB.Pool, `
 		SELECT id, tenant_id, source, provider,
 		       COALESCE(certify_id,''), COALESCE(cert_name,''), COALESCE(cert_no_mask,''),
 		       status, COALESCE(reason,''), reviewed_by, finished_at, created_at
@@ -366,7 +381,7 @@ func Refresh(ctx context.Context, tenantID int64) (*Verification, error) {
 		pending.Id, newStatus, res.FailReason, entity.RealNameVerifyStatusPending); err != nil {
 		return nil, err
 	}
-	if err := setTenantRealNameStatus(ctx, tenantID, tenantStatus); err != nil {
+	if err := setTenantRealNameStatus(ctx, globals.DB.Pool, tenantID, tenantStatus); err != nil {
 		return nil, err
 	}
 
@@ -448,18 +463,18 @@ func Status(ctx context.Context, tenantID int64) (*StatusView, error) {
 	out.Latest = latest
 
 	if ok {
-		if n, cerr := pluginVerifyCount(ctx, tenantID); cerr == nil {
+		if n, cerr := pluginVerifyCount(ctx, globals.DB.Pool, tenantID); cerr == nil {
 			out.UsedTimes = n
 		}
 		// 与 Start 用同一个判定函数，保证「告知的金额」和「实际扣的金额」不会分叉
-		fee, ferr := nextCertifyFee(ctx, tenantID, provider)
+		fee, ferr := nextCertifyFee(ctx, globals.DB.Pool, tenantID, provider)
 		if ferr != nil {
 			return nil, ferr
 		}
 		// 复用窗口内有可复用的核验单时 Start 会走复用路径、不收费，这里也报 0，
 		// 否则会吓唬用户"要收 1 元"而实际不收
 		if fee.IsPositive() {
-			if pending, perr := reusablePending(ctx, tenantID, provider); perr == nil && pending != nil {
+			if pending, perr := reusablePending(ctx, globals.DB.Pool, tenantID, provider); perr == nil && pending != nil {
 				fee = decimal.Zero
 			}
 		}

@@ -2,6 +2,7 @@ package product_service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/specrules"
 	"Printf/backend_template/internal/globals"
-	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/plugin"
 	"Printf/backend_template/pkg/specrule"
@@ -28,7 +28,19 @@ type SyncUpstreamSpecsResult struct {
 	// Rules 同步下来的上游组合规则条数（渠道不支持或读取失败时为 0，库里原有的上游规则不动）
 	Rules    int      `json:"rules"`
 	Warnings []string `json:"warnings"`
+	// CostPriced 自定价商品：这次按上游成本价补上的地方（新增的档位、放大的数量范围…），已有的售价没动。
+	// 要提醒运营去计价页改成自己的售价；Warnings 里有同一件事给人看的话。
+	CostPriced []SpecPriceNote `json:"cost_priced,omitempty"`
+	// Held 上游有、但有方案定不了价，这次先没放开的档位 / 数量范围
+	Held []SpecHold `json:"held,omitempty"`
+	// BelowCost 这次放开的部分落在站长自己写的价里、按它卖低于成本的：价没动，点名
+	BelowCost []SpecBelowCost `json:"below_cost,omitempty"`
+	// Duplicates 方案里写重了的价：收成一条的，和分不出来、要站长自己删的
+	Duplicates []SpecPriceDuplicate `json:"duplicates,omitempty"`
 }
+
+// customCostMarkup 自定价商品补的是成本价：不加价，四舍五入到分。
+var customCostMarkup = Markup{Type: "fixed", Value: "0", Rounding: "cent"}
 
 // SyncUpstreamSpecs 「从上游同步规格」：把转售商品在上游的可选配置项拉下来，
 // 建成本地规格模板，并把 spec_map（本地规格 code → 上游配置项键）写回商品开通参数。
@@ -39,10 +51,11 @@ type SyncUpstreamSpecsResult struct {
 // 同步是**覆盖式**的：先软删该商品现有的规格模板再重建，避免上游改档位后本地留下
 // 已经不存在的选项。已下单实例的规格快照存在实例上，不受影响。
 //
-// 档位价一并写：渠道能读上游全貌（zjmf / 老财务）时，顺手把每个档位在每个周期下的
-// 上游价按方案周期写成计价项（成本价，不加价）。内测客户踩的坑正是这里——同步完规格
-// 购买页能选 2 核到 32 核，但计价方案下一条计价项都没有，选 16 核价格纹丝不动，
-// 等于把 16 核按 2 核的价卖。运营手工配过的计价项不覆盖。
+// 档位价一并处理：渠道能读上游全貌（zjmf / 老财务）时，第一次同步顺手把每个档位在每个周期下的
+// 上游价按方案周期写成计价项（成本价，不加价）；以后再同步，已有的价一个不动，只给上游新增的档位、
+// 放大的数量范围补成本价，结果里点名（规则见 custom_price_fill.go）。内测客户踩的坑正是没有价这里——
+// 同步完规格购买页能选 2 核到 32 核，但计价方案下一条计价项都没有，选 16 核价格纹丝不动，
+// 等于把 16 核按 2 核的价卖。
 //
 // 「跟随上游」商品的规格和价格是一体的：只换规格不重算价，新规格会落不进旧档位（老财务数量型
 // 配置项从「子项 id」改成「数量」后，旧的按 id 分档的阶梯一个都命中不了，等于白送），
@@ -51,17 +64,13 @@ func SyncUpstreamSpecs(ctx context.Context, productID int64) (*SyncUpstreamSpecs
 	return syncUpstreamSpecs(ctx, productID, true)
 }
 
-// syncUpstreamSpecsKeepPrices 批量「更新已导入」对自定价商品用：只同步规格和组合规则，档位价一个不写
-// （预览里写的是「价格是运营自己定的，不动」；运营在计价页改过的档位价还带着 source=upstream，
-// 走 SyncUpstreamSpecs 会被按上游成本价重写）。
-//
-// 上游新增了带价的档位 / 规格时不改价，新档位就落进低一档的阶梯按低价卖（新规格没有计价项等于白送）：
-// 这种情况整个不做（规格、价格都不动），报清楚是哪几档，让运营对这个商品单独「从上游同步规格」。
-func syncUpstreamSpecsKeepPrices(ctx context.Context, productID int64) (*SyncUpstreamSpecsResult, error) {
+// syncUpstreamSpecsBatch 批量「更新已导入」对自定价商品用。价格规则和单个同步一样（已有的不动，新增的补成本价并点名），
+// 只少做两件要运营自己看着做的事：第一次生成整套档位价、把旧口径的价整项重写——碰到就报错，请运营单独同步那个商品。
+func syncUpstreamSpecsBatch(ctx context.Context, productID int64) (*SyncUpstreamSpecsResult, error) {
 	return syncUpstreamSpecs(ctx, productID, false)
 }
 
-func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (*SyncUpstreamSpecsResult, error) {
+func syncUpstreamSpecs(ctx context.Context, productID int64, single bool) (*SyncUpstreamSpecsResult, error) {
 	product := repo.NewProductRepo().FindByID(ctx, productID)
 	if product == nil {
 		return nil, fmt.Errorf("商品不存在")
@@ -111,35 +120,56 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 	// 先在事务外把上游读完：全貌接口要逐档位调几十次算价，几秒钟，不该拿着事务等。
 	var specs []plugin.ProductSpec
 	var fp *FollowPlan
+	charged := map[string]bool{} // 上游收钱的规格
+	turnedNote := ""
 	noPrice := "" // 档位价没生成的原因（fp == nil 时）
+	// 临时没读到价（再同步一次可能就有了）：本地没有的先不放开。unreadAll = 连哪几项收钱都不知道
+	unreadWhy, unreadAll := "", false
+	var conv func(string) string
 	if cat, ok := pp.(plugin.ProductCatalogSource); ok {
 		up, err := fetchUpstream(ctx, cat, product.ResourceTypeId, params, false)
 		switch {
-		case err != nil:
-			// 全貌读不到（渠道对这类商品不支持档位价之类）不拦规格同步，退回只拉配置项
+		case errors.Is(err, plugin.ErrCatalogUnsupported):
+			// 渠道对这类商品本来就读不了档位价：不拦规格同步，退回只拉配置项，价由运营手填
 			noPrice = "上游档位价未能读取：" + err.Error()
 			res.Warnings = append(res.Warnings, "上游档位价未能读取，只同步了规格："+err.Error())
+		case err != nil:
+			noPrice = "上游档位价未能读取：" + err.Error()
+			unreadWhy, unreadAll = noPrice, true
+			res.Warnings = append(res.Warnings, "上游档位价未能读取，这次没有生成任何价格："+err.Error())
 		case upstreamPriceIncomplete(up) != nil:
 			// 缺价的档位写进去就是那一档免费，宁可整个不写
 			noPrice = upstreamPriceIncomplete(up).Error()
+			unreadWhy, unreadAll = noPrice, true
 			res.Warnings = append(res.Warnings, "上游报价不全，档位价未生成，请稍后再同步一次："+noPrice)
 			specs = up.Specs
+			for _, pr := range up.Prices {
+				charged[pr.SpecCode] = true
+			}
 		default:
 			specs = up.Specs
-			conv, _, cerr := upstreamConverter(ctx, up.Currency)
-			if cerr != nil {
-				noPrice = cerr.Error()
+			var cerr error
+			if conv, _, cerr = upstreamConverter(ctx, up.Currency); cerr != nil {
+				noPrice, unreadWhy = cerr.Error(), cerr.Error()
+				for _, pr := range up.Prices {
+					charged[pr.SpecCode] = true
+				}
 				res.Warnings = append(res.Warnings, "档位价未生成："+cerr.Error())
 			} else {
 				prices := absoluteUpstreamPrices(up)
 				if fromFollow {
 					prices = up
-					if writePrices && hasUpstreamRefs(up) {
-						res.Warnings = append(res.Warnings, followTurnedCustomNote)
+					if hasUpstreamRefs(up) {
+						turnedNote = followTurnedCustomNote
 					}
 				}
-				fp = BuildFollowPlan(prices, Markup{Type: "fixed", Value: "0", Rounding: "cent"}, conv)
+				fp = BuildFollowPlan(prices, customCostMarkup, conv)
 				res.Warnings = append(res.Warnings, fp.Warnings...)
+				for _, sp := range fp.Specs {
+					if sp.Priced {
+						charged[sp.Code] = true
+					}
+				}
 			}
 		}
 	} else {
@@ -163,20 +193,50 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if !writePrices && fp != nil {
-		added, err := newPricedOptions(ctx, tx, productID, fp)
-		if err != nil {
-			return nil, err
-		}
-		if len(added) > 0 {
-			return nil, fmt.Errorf("上游新增了带价的档位（%s），自定价商品的价格由你定，批量更新不改价，新档位没价会按低一档卖，"+
-				"所以这个商品这次没更新：请对它单独点「从上游同步规格」（会加上新档位，并把上次同步生成的档位价按上游成本价重写），再到计价页调价",
-				strings.Join(added, "、"))
-		}
+	extra, err := lockProductForSync(ctx, tx, productID) // 第一句：锁到以后再读本地的规格和方案
+	if err != nil {
+		return nil, err
 	}
 	toQty, err := recordLegacySpecValues(ctx, tx, productID, specs)
 	if err != nil {
 		return nil, err
+	}
+	ps := &customPriceSync{single: single, fp: fp, charged: charged, specs: specs, toQty: toQty,
+		unreadWhy: unreadWhy, unreadAll: unreadAll, conv: conv, markups: []Markup{customCostMarkup},
+		legacyAll: versionLess(specSyncVersion(extra), customResyncRequiredSince[name])}
+	if fromFollow {
+		ps.markups = append(ps.markups, st.Markup)
+	}
+	if ps.local, err = loadLocalSpecs(ctx, tx, productID); err != nil {
+		return nil, err
+	}
+	if !single && len(ps.local) == 0 && (len(charged) > 0 || unreadAll) {
+		return nil, fmt.Errorf("这个商品还没有同步过规格：第一次同步会按上游成本价生成整套档位价，批量更新不替你做，请对它单独点「从上游同步规格」，再到计价页调价")
+	}
+	var warns []string
+	if ps.plans, warns, err = loadPricePlans(ctx, tx, productID, fp, noPrice); err != nil {
+		return nil, err
+	}
+	res.Warnings = append(res.Warnings, warns...)
+	skipped, err := ps.rewriteLegacy(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if err := ps.mergeDuplicates(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := ps.uncover(ctx, tx); err != nil {
+		return nil, err
+	}
+	if err := ps.settle(); err != nil {
+		return nil, err
+	}
+	specs = ps.specs
+	if unreadWhy != "" && len(ps.held) > 0 && (len(specs) == 0 || len(ps.local) == 0) {
+		return nil, fmt.Errorf("这次同步没有保存：没读到上游的价（%s），现在放开会按 0 元卖。请处理好以后再同步一次；想先同步规格、自己配价的，先停用这个商品的计价方案", unreadWhy)
+	}
+	if len(specs) == 0 {
+		return nil, fmt.Errorf("这次同步没有保存：有方案定不了上游这些配置项的价：%s。%s", holdPlansText(ps.held[0].Plans), holdAdvice(false, "给这个方案补上价"))
 	}
 	if _, err := writeUpstreamSpecs(ctx, tx, productID, specs); err != nil {
 		return nil, err
@@ -190,25 +250,34 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 		}
 		res.Rules = len(rules)
 	}
-	var skipped map[int64]string
-	if !writePrices {
-		noPrice = "批量「更新已导入」不改自定价商品的价格"
+	if err := ps.fill(ctx, tx); err != nil {
+		return nil, err
 	}
-	if fp != nil && writePrices {
-		n, warns, sk, err := writeCustomSpecPricing(ctx, tx, productID, fp, toQty)
-		if err != nil {
-			return nil, err
-		}
-		res.Priced, skipped = n, sk
-		res.Warnings = append(res.Warnings, warns...)
+	res.Priced, res.CostPriced, res.Held, res.BelowCost, res.Duplicates = ps.total, ps.priced, ps.held, ps.below, ps.dups
+	if len(ps.priced) > 0 && turnedNote != "" {
+		res.Warnings = append(res.Warnings, turnedNote)
+	}
+	if single && fp != nil && ps.total == 0 && !ps.anyEnabledPlan() {
+		res.Warnings = append(res.Warnings, "商品还没有启用的计价方案，档位价未生成；建好方案后再同步一次即可")
 	}
 	// 上次的档位价是旧口径时（规格刚从下拉改成数量 / 上次是旧版插件同步的），这次必须全部重写：
 	// 留着的话按子项 id 分档的阶梯一档都命不中，数量型配置按 0 元卖，上游照扣。重写不了就整个不做。
-	if len(toQty) > 0 || versionLess(specSyncVersion(productExtra(product)), customResyncRequiredSince[name]) {
-		if err := checkNoStaleUpstreamPricing(ctx, tx, productID, fp != nil && writePrices, noPrice, skipped); err != nil {
+	if len(toQty) > 0 || ps.legacyAll {
+		if !single {
+			noPrice = "批量更新不重写档位价，请对这个商品单独点「从上游同步规格」"
+		}
+		var codes []string // 空 = 全部
+		if !ps.legacyAll {
+			for code := range toQty {
+				codes = append(codes, code)
+			}
+		}
+		if err := checkNoStaleUpstreamPricing(ctx, tx, productID, codes, fp != nil && single, noPrice, skipped); err != nil {
 			return nil, err
 		}
 	}
+	// 点名放最前面：老财务的提示有时很长，要运营去改价的不能淹在里面
+	res.Warnings = append(ps.messages(), res.Warnings...)
 	res.Warnings = uniqueStrings(res.Warnings)
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
@@ -216,55 +285,6 @@ func syncUpstreamSpecs(ctx context.Context, productID int64, writePrices bool) (
 	res.Specs = len(specs)
 	hlog.CtxInfof(ctx, "sync upstream specs: product %d 同步 %d 项规格，写入 %d 个档位计价项", productID, len(specs), res.Priced)
 	return res, nil
-}
-
-// newPricedOptions 上游带价、本地商品现在还没有的规格 / 档位（「CPU 4核」「数据盘（新规格）」）。
-// 只看下拉类档位和整个新规格；按量规格的范围变化不在这里管。
-func newPricedOptions(ctx context.Context, tx pgx.Tx, productID int64, fp *FollowPlan) ([]string, error) {
-	rows, err := tx.Query(ctx, `SELECT st.code, COALESCE(so.value, '') FROM spec_templates st
-		LEFT JOIN spec_options so ON so.template_id = st.id
-		WHERE st.product_id = $1 AND st.deleted_at IS NULL`, productID)
-	if err != nil {
-		return nil, err
-	}
-	have := map[string]map[string]bool{}
-	for rows.Next() {
-		var code, value string
-		if err := rows.Scan(&code, &value); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if have[code] == nil {
-			have[code] = map[string]bool{}
-		}
-		if value != "" {
-			have[code][value] = true
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, sp := range fp.Specs {
-		if !sp.Priced {
-			continue
-		}
-		cur, ok := have[sp.Code]
-		if !ok {
-			out = append(out, fmt.Sprintf("「%s」（新规格）", sp.Name))
-			continue
-		}
-		if sp.Tiered || sp.PerUnit {
-			continue
-		}
-		for _, o := range sp.Options {
-			if len(o.Prices) > 0 && !cur[o.Value] {
-				out = append(out, fmt.Sprintf("「%s」%s", sp.Name, o.Label))
-			}
-		}
-	}
-	return out, nil
 }
 
 // fetchUpstreamRules 渠道支持时读上游的规格组合规则（魔方云「高级规则」）。
@@ -282,96 +302,6 @@ func fetchUpstreamRules(ctx context.Context, src any, params map[string]any, spe
 		return nil, []string{"上游组合规则未能读取，保留了原有的上游规则：" + err.Error()}, false
 	}
 	return rules, warns, true
-}
-
-// writeCustomSpecPricing 自定价商品：把上游档位价写进商品**已有**的计价方案。
-//
-// 方案按周期对上（月付方案收上游月付档位价）；方案币种不是本位币时按汇率折成方案币种，
-// 否则美元方案里会躺着人民币数字。上次自动生成的（metadata.source=upstream）先清掉再写，
-// 运营手工加的计价项（没有 source 标记）保留且同名规格不再自动写——手改的价是有意的。
-// toQty 是这次从下拉改成数量的规格：它们的手工计价项多半还按旧选项值分档，提醒运营去改。
-// skipped 是没写成的方案（方案 id → 原因：缺汇率、周期上游没有），它们上次自动生成的计价项原样留着。
-func writeCustomSpecPricing(ctx context.Context, tx pgx.Tx, productID int64, fp *FollowPlan, toQty map[string]bool) (total int, warns []string, skipped map[int64]string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id, name, COALESCE(billing_cycle,''), COALESCE(currency,'')
-		FROM pricing_plans WHERE product_id = $1 AND deleted_at IS NULL AND status = 1`, productID)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	type planRow struct {
-		id       int64
-		name     string
-		cycle    string
-		currency string
-	}
-	var plans []planRow
-	for rows.Next() {
-		var r planRow
-		if err := rows.Scan(&r.id, &r.name, &r.cycle, &r.currency); err != nil {
-			rows.Close()
-			return 0, nil, nil, err
-		}
-		// billing_cycle 为空的方案是隐式月付（计价引擎同一口径）
-		if r.cycle == "" {
-			r.cycle = localCycleKeys[1]
-		}
-		plans = append(plans, r)
-	}
-	rows.Close()
-	if len(plans) == 0 {
-		return 0, []string{"商品还没有启用的计价方案，档位价未生成；建好方案后再同步一次即可"}, nil, nil
-	}
-
-	skipped = map[int64]string{}
-	for _, pl := range plans {
-		skipped[pl.id] = "上游没有这个计费周期的价"
-	}
-	for _, cy := range fp.Cycles {
-		cycKey := localCycleKeys[cy.Cycle]
-		for _, pl := range plans {
-			if pl.cycle != cycKey {
-				continue
-			}
-			var scale func(string) string
-			if pl.currency != "" && !currency.IsBase(pl.currency) {
-				rate, err := currency.Rate(ctx, globals.DB.Pool, pl.currency)
-				if err != nil || !rate.IsPositive() {
-					warns = append(warns, fmt.Sprintf("方案「%s」按 %s 定价但没有可用汇率，档位价未生成", pl.name, pl.currency))
-					skipped[pl.id] = pl.currency + " 没有可用汇率"
-					continue
-				}
-				// 1 方案币 = rate 本位币 → 方案币金额 = 本位币金额 / rate
-				scale = func(s string) string { return money.Format4(money.Parse(s).Div(rate)) }
-			}
-			delete(skipped, pl.id)
-			if _, err := tx.Exec(ctx, `DELETE FROM pricing_items WHERE plan_id = $1 AND metadata->>'source' = 'upstream'`, pl.id); err != nil {
-				return total, warns, skipped, err
-			}
-			manual := map[string]bool{}
-			mrows, err := tx.Query(ctx, `SELECT spec_code FROM pricing_items WHERE plan_id = $1`, pl.id)
-			if err != nil {
-				return total, warns, skipped, err
-			}
-			for mrows.Next() {
-				var code string
-				if mrows.Scan(&code) == nil {
-					manual[code] = true
-				}
-			}
-			mrows.Close()
-			for _, sp := range fp.Specs {
-				if toQty[sp.Code] && manual[sp.Code] {
-					warns = append(warns, fmt.Sprintf("「%s」改成了按数量计价，方案「%s」里有手工配的同名计价项，没有自动覆盖：它多半还按旧的选项值分档，请到计价页改成按数量的阶梯",
-						sp.Name, pl.name))
-				}
-			}
-			n, err := insertFollowItems(ctx, tx, pl.id, cy.Cycle, fp.Specs, manual, scale)
-			if err != nil {
-				return total, warns, skipped, err
-			}
-			total += n
-		}
-	}
-	return total, warns, skipped, nil
 }
 
 // absoluteUpstreamPrices 自定价用的上游报价：渠道并进整机价的默认部分（UpstreamPrice.Refs）加回每一档，
@@ -425,15 +355,16 @@ func hasUpstreamRefs(up *plugin.UpstreamProduct) bool {
 // 没重写成的方案（这次上游报价不全 / 方案缺汇率 / 周期上游没有）会带着按子项 id 分档的旧阶梯留下来：
 // 规格已经改成数量，那些阶梯一档都命不中，数量型配置按 0 元成交，上游照扣。
 // 宁可整个同步不做（事务回滚，规格、价格、同步戳都不动，商品继续留在待同步列表里），报清楚原因。
-// priced=false 是这次一档都没写（报价不全等，原因在 noPrice）；否则只看 skipped 里的方案。
-func checkNoStaleUpstreamPricing(ctx context.Context, tx pgx.Tx, productID int64, priced bool, noPrice string, skipped map[int64]string) error {
+// codes 是要重写的规格（空 = 全部）；priced=false 是这次一档都没写（报价不全等，原因在 noPrice），否则只看 skipped 里的方案。
+func checkNoStaleUpstreamPricing(ctx context.Context, tx pgx.Tx, productID int64, codes []string, priced bool, noPrice string, skipped map[int64]string) error {
 	if priced && len(skipped) == 0 {
 		return nil
 	}
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT pp.id, pp.name FROM pricing_items pi JOIN pricing_plans pp ON pp.id = pi.plan_id
 		 WHERE pp.product_id = $1 AND pp.deleted_at IS NULL AND pp.status = 1 AND pi.metadata->>'source' = 'upstream'
-		 ORDER BY pp.id`, productID)
+		   AND ($2::text[] IS NULL OR pi.spec_code = ANY($2::text[]))
+		 ORDER BY pp.id`, productID, codes)
 	if err != nil {
 		return err
 	}
@@ -466,8 +397,27 @@ func checkNoStaleUpstreamPricing(ctx context.Context, tx pgx.Tx, productID int64
 
 // writeUpstreamSpecs 在事务里用上游配置项重建商品的规格模板，并把 spec_map
 // 写回开通参数。返回本地 code → 上游键的映射。导入与重同步共用。
+//
+// 运营停用的规格、档位同步后还是停用（按规格编码、档位取值认），上游新增的照常启用。
 func writeUpstreamSpecs(ctx context.Context, tx pgx.Tx, productID int64, specs []plugin.ProductSpec) (map[string]any, error) {
 	specMap := map[string]any{}
+	oldDefault := map[string]string{}
+	drows, err := tx.Query(ctx, `SELECT code, COALESCE(default_value,'') FROM spec_templates WHERE product_id = $1 AND deleted_at IS NULL`, productID)
+	if err != nil {
+		return nil, err
+	}
+	for drows.Next() {
+		var c, d string
+		if err := drows.Scan(&c, &d); err != nil {
+			drows.Close()
+			return nil, err
+		}
+		oldDefault[c] = d
+	}
+	drows.Close()
+	if err := drows.Err(); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE spec_templates SET deleted_at = NOW() WHERE product_id = $1 AND deleted_at IS NULL`, productID); err != nil {
 		return nil, err
@@ -505,7 +455,7 @@ func writeUpstreamSpecs(ctx context.Context, tx pgx.Tx, productID int64, specs [
 				name = EXCLUDED.name, input_type = EXCLUDED.input_type, unit = EXCLUDED.unit,
 				min_value = EXCLUDED.min_value, max_value = EXCLUDED.max_value, step = EXCLUDED.step,
 				default_value = EXCLUDED.default_value, depends_on = EXCLUDED.depends_on, sort_order = EXCLUDED.sort_order,
-				status = 1, deleted_at = NULL, updated_at = NOW()
+				deleted_at = NULL, updated_at = NOW()
 			RETURNING id`,
 			productID, sp.Name, sp.Code, inputType, sp.Unit, minV, maxV, nullIfEmpty(sp.Default), i, stepV, dependsOn).Scan(&tplID); err != nil {
 			return nil, err
@@ -513,17 +463,22 @@ func writeUpstreamSpecs(ctx context.Context, tx pgx.Tx, productID int64, specs [
 		// 选项以上游为准整体重建：复活的模板下可能还挂着上一轮的旧选项。
 		// 运营在规格页给选项设的价格系数（计价引擎拿它给 Windows 授权费之类加价）按取值带过去，不重置成 1
 		factors := map[string]string{}
-		frows, err := tx.Query(ctx, `SELECT value, COALESCE(price_factor::text, '') FROM spec_options WHERE template_id = $1`, tplID)
+		disabled := map[string]int16{} // 停用的档位：取值 → 原来的状态
+		frows, err := tx.Query(ctx, `SELECT value, COALESCE(price_factor::text, ''), COALESCE(status, 1) FROM spec_options WHERE template_id = $1`, tplID)
 		if err != nil {
 			return nil, err
 		}
 		for frows.Next() {
 			var v, f string
-			if err := frows.Scan(&v, &f); err != nil {
+			var st int16
+			if err := frows.Scan(&v, &f, &st); err != nil {
 				frows.Close()
 				return nil, err
 			}
 			factors[v] = f
+			if st != 1 {
+				disabled[v] = st
+			}
 		}
 		frows.Close()
 		if _, err := tx.Exec(ctx, `DELETE FROM spec_options WHERE template_id = $1`, tplID); err != nil {
@@ -534,9 +489,18 @@ func writeUpstreamSpecs(ctx context.Context, tx pgx.Tx, productID int64, specs [
 			if f, ok := factors[opt.Value]; ok && strings.TrimSpace(f) != "" {
 				factor = f
 			}
+			status := int16(1)
+			if st, ok := disabled[opt.Value]; ok {
+				status = st
+			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO spec_options (template_id, label, value, price_factor, sort_order, status, created_at, updated_at)
-				VALUES ($1, $2, $3, $5::numeric, $4, 1, NOW(), NOW())`, tplID, opt.Label, opt.Value, j, factor); err != nil {
+				VALUES ($1, $2, $3, $5::numeric, $4, $6, NOW(), NOW())`, tplID, opt.Label, opt.Value, j, factor, status); err != nil {
+				return nil, err
+			}
+		}
+		if def := usableDefault(sp, oldDefault[sp.Code], disabled); def != sp.Default {
+			if _, err := tx.Exec(ctx, `UPDATE spec_templates SET default_value = $2, updated_at = NOW() WHERE id = $1`, tplID, nullIfEmpty(def)); err != nil {
 				return nil, err
 			}
 		}
@@ -555,6 +519,29 @@ func writeUpstreamSpecs(ctx context.Context, tx pgx.Tx, productID int64, specs [
 		return nil, err
 	}
 	return specMap, nil
+}
+
+// usableDefault 上游的默认档被运营停用时换一个能选的：原来的默认档还能选就用它，否则取第一个没停用的。
+func usableDefault(sp plugin.ProductSpec, old string, disabled map[string]int16) string {
+	if _, off := disabled[sp.Default]; !off {
+		return sp.Default
+	}
+	first := ""
+	for _, o := range sp.Options {
+		if _, off := disabled[o.Value]; off {
+			continue
+		}
+		if o.Value == old {
+			return old
+		}
+		if first == "" {
+			first = o.Value
+		}
+	}
+	if first == "" {
+		return sp.Default // 全停用了，等于这一项不卖，默认值留着没有影响
+	}
+	return first
 }
 
 func nullIfEmpty(s string) any {

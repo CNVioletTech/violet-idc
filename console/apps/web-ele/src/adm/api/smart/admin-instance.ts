@@ -127,9 +127,14 @@ export interface BillingPatch {
   reason?: string;
 }
 
-/** 主机信息 */
+/**
+ * 主机信息。还没有主机记录的实例（待开通、手工录入之前）后端回的是成功加 null，这不是失败：
+ * 这里返回 null，页面当成「取到了，还是空的」。以前走 getDetail，会把它和接口失败混在一起。
+ */
 export const adminGetInstanceHost = (id: number) =>
-  getDetail<HostView>(`${base(id)}/host`);
+  unwrap<HostView | null>(request.get(`${base(id)}/host`)).then(
+    (v) => v ?? null
+  );
 
 /** 手改主机信息 */
 export const adminUpdateInstanceHost = (id: number, body: HostPatchInput) =>

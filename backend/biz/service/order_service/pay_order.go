@@ -342,7 +342,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			return resp, code.OrderPayFailed
 		}
 		// 网关这次要收多少、什么币：订单结算币种按锁定汇率折算（组合支付时是差额）
-		gatewayAmount, gatewayCurrency := settledGatewayAmount(ctx, amountStr, current.Currency, current.ExchangeRate)
+		gatewayAmount, gatewayCurrency := settledGatewayAmount(ctx, globals.DB.Pool, amountStr, current.Currency, current.ExchangeRate)
 		product, payerKey := plan.Keys()
 		// 网关支付：同一订单 + 同一渠道 + 同一种支付产品（+ 同一付款人）已有待支付的支付单时复用它，不再新建。
 		//
@@ -373,7 +373,7 @@ func (s *OrderService) PayOrder(ctx context.Context, c *app.RequestContext, req 
 			if money.Cmp(remaining, amountStr) != 0 {
 				hlog.CtxWarnf(ctx, "PayOrder: order_no=%s 锁内还差 %s，和锁外读的 %s 不一样，按锁内的下单", current.OrderNo, remaining, amountStr)
 				amountStr = remaining
-				gatewayAmount, gatewayCurrency = settledGatewayAmount(ctx, amountStr, current.Currency, current.ExchangeRate)
+				gatewayAmount, gatewayCurrency = settledGatewayAmount(ctx, tx, amountStr, current.Currency, current.ExchangeRate)
 			}
 			if reusedNo != "" {
 				var same bool

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"Printf/backend_template/biz/service/contact_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 
@@ -75,22 +76,24 @@ func CheckRegister(ctx context.Context, ip, email, phone string) int {
 }
 
 // CheckOrder 下单前置检查：来源 IP / 租户联系方式命中黑名单则拒绝。
+// 资料里填的和团队主账号绑定的联系方式一并核对。
 func CheckOrder(ctx context.Context, tenantID int64, ip string) int {
 	if hitBlacklist(ctx, "ip", ip) {
 		recordEvent(ctx, "order", ip, 0, true, "ip 命中黑名单")
 		return code.RiskBlacklisted
 	}
 	if tenantID > 0 {
-		var email, phone *string
-		_ = globals.DB.Pool.QueryRow(ctx,
-			`SELECT contact_email, contact_phone FROM tenants WHERE id = $1`, tenantID).Scan(&email, &phone)
-		if email != nil && hitBlacklist(ctx, "email", *email) {
+		c, _ := contact_service.Load(ctx, nil, tenantID)
+		if hitBlacklist(ctx, "email", c.Email) || hitBlacklist(ctx, "email", c.AccountEmail) {
 			recordEvent(ctx, "order", ip, 0, true, "租户邮箱命中黑名单")
 			return code.RiskBlacklisted
 		}
-		if phone != nil && hitBlacklist(ctx, "phone", *phone) {
-			recordEvent(ctx, "order", ip, 0, true, "租户手机号命中黑名单")
-			return code.RiskBlacklisted
+		// 手机号另外按归一化后的写法（去空格、横线）查一遍，和注册时比的是同一种写法
+		for _, phone := range []string{c.Phone, contact_service.CanonPhone(c.Phone), c.AccountPhone, contact_service.CanonPhone(c.AccountPhone)} {
+			if hitBlacklist(ctx, "phone", phone) {
+				recordEvent(ctx, "order", ip, 0, true, "租户手机号命中黑名单")
+				return code.RiskBlacklisted
+			}
 		}
 	}
 	return code.Success

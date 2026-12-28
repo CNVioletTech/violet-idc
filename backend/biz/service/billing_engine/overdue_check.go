@@ -40,8 +40,8 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 		hlog.CtxErrorf(ctx, "overdue_check: mark overdue invoices failed: %v", err)
 	} else {
 		type overdueInv struct {
-			id     int64
-			amount string
+			id, tenantID int64
+			no, amount   string
 		}
 		var overdueInvoices []overdueInv
 		overdueTenants := map[int64]bool{}
@@ -53,13 +53,16 @@ func runOverdueCheck(ctx context.Context, cfg *config.BillingConfig) {
 			)
 			if err := rows.Scan(&id, &invoiceNo, &tenantID, &totalAmount); err == nil {
 				overdueTenants[tenantID] = true
-				overdueInvoices = append(overdueInvoices, overdueInv{id: id, amount: totalAmount})
-				publishBillingEvent(ctx, mq.SubjectInvoiceOverdue, map[string]any{
-					"invoice_id": id, "invoice_no": invoiceNo, "tenant_id": tenantID,
-				})
+				overdueInvoices = append(overdueInvoices, overdueInv{id: id, tenantID: tenantID, no: invoiceNo, amount: totalAmount})
 			}
 		}
 		rows.Close()
+		// 结果集读完、连接还回去以后再发通知：发通知要另查库
+		for _, inv := range overdueInvoices {
+			publishBillingEvent(ctx, mq.SubjectInvoiceOverdue, map[string]any{
+				"invoice_id": inv.id, "invoice_no": inv.no, "tenant_id": inv.tenantID,
+			})
+		}
 		// 滞纳金：逾期即一次性加收（幂等），默认 none 不收
 		for _, inv := range overdueInvoices {
 			applyLateFee(ctx, ds, inv.id, inv.amount)

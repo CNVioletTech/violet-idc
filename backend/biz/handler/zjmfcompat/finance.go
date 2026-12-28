@@ -349,7 +349,9 @@ func FinanceProductList(ctx context.Context, c *app.RequestContext) {
 			continue
 		}
 		item := financeProductItem(p)
-		applyPriceBasis(ctx, c, p, item)
+		if applyPriceBasis(ctx, c, p, item) != "" {
+			continue
+		}
 		list = append(list, item)
 	}
 	ok(c, map[string]any{"list": list, "count": len(list), "currency_code": financeCurrency, "currency": financeCurrency})
@@ -372,7 +374,10 @@ func FinanceProductDetail(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	item := financeProductItem(p)
-	applyPriceBasis(ctx, c, p, item)
+	if why := applyPriceBasis(ctx, c, p, item); why != "" {
+		fail(c, why)
+		return
+	}
 	fields := productCustomFields(ctx, p.ID)
 	item["customfields"] = fields
 	ok(c, map[string]any{"product": item, "customfields": fields, "currency": financeCurrency, "currency_code": financeCurrency})
@@ -473,11 +478,14 @@ func numOrZero(s string) float64 {
 	return f
 }
 
-// financeCycleList product.cycle[]：各周期价格（真站字段名）。
+// financeCycleList product.cycle[]：各周期价格（真站字段名）。算不出价的周期不列。
 func financeCycleList(ctx context.Context, c *app.RequestContext, p *productRow) []map[string]any {
 	out := make([]map[string]any, 0, len(p.Plans))
 	for _, pl := range p.Plans {
-		final, _ := quote(ctx, c, p, pl.Cycle, map[string]any{}, 1)
+		final, _, why := quote(ctx, c, p, pl.Cycle, map[string]any{}, 1)
+		if why != "" {
+			continue
+		}
 		out = append(out, map[string]any{
 			"product_price": final, "setup_fee": "0.00",
 			"billingcycle": localCycleToFinance(pl.Cycle), "billingcycle_zh": cycleZH[pl.Cycle],
@@ -553,7 +561,15 @@ func FinanceGetTotal(ctx context.Context, c *app.RequestContext) {
 	for k, v := range sub(f, "configoption") {
 		specs[k] = v
 	}
-	final, _ := purchaseQuote(ctx, c, p, cycle, specs, qty)
+	if why := stoppedSpec(ctx, p, specs); why != "" {
+		fail(c, why)
+		return
+	}
+	final, _, why := purchaseQuote(ctx, c, p, cycle, specs, qty)
+	if why != "" {
+		fail(c, why)
+		return
+	}
 	child := []map[string]any{}
 	for _, t := range loadSpecs(ctx, p.ID) {
 		if v := str(specs, t.Code); v != "" {
@@ -846,12 +862,23 @@ func FinanceRenewPage(ctx context.Context, c *app.RequestContext) {
 	}
 	specs := instanceSpecs(ctx, h.InstanceID)
 	cycles := make([]map[string]any, 0, len(p.Plans))
+	noPrice := ""
 	for _, pl := range p.Plans {
-		final, _ := quote(ctx, c, p, pl.Cycle, specs, 1)
+		final, _, why := quote(ctx, c, p, pl.Cycle, specs, 1)
+		if why != "" { // 同 HostRenewPage：机器自己这个周期按现价续
+			if noPrice = why; pl.Cycle != normCycle(h.BillingCycle) {
+				continue
+			}
+			final = renewPrice(ctx, h, pl)
+		}
 		cycles = append(cycles, map[string]any{
 			"billingcycle": localCycleToFinance(pl.Cycle), "billingcycle_zh": cycleZH[pl.Cycle], "name": cycleZH[pl.Cycle],
 			"amount": final, "duration": cycleDuration(pl.Cycle),
 		})
+	}
+	if len(cycles) == 0 && noPrice != "" {
+		fail(c, noPrice)
+		return
 	}
 	ok(c, map[string]any{"cycle": cycles, "hostid": h.OrderID, "nextduedate": unix(h.ExpiresAt)})
 }

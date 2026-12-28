@@ -60,6 +60,8 @@ var adminAuthorityAliases = map[string]string{
 	"admin:tenants::real-name-status:logs:get": "admin:tenants::get",
 	// 后台「退回多收的钱」（2.6.3.1）：代客户发起一笔退款、进退款审批；能审批退款就能发起，老站升级后不用再去勾新权限
 	"admin:payments::duplicate-refund:post": "admin:refunds::approve:post",
+	// 取单篇新闻（2.6.3.4）：编辑弹窗要先取全文。能看新闻列表就能取，角色里不多一项
+	"admin:site:articles::get": "admin:site:articles:get",
 }
 
 // CanonicalAuthority 权限点归一：别名换成它沿用的旧权限点，其余原样。

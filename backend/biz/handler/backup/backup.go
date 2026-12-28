@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +30,7 @@ import (
 	"Printf/backend_template/internal/buildinfo"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/storage"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -51,6 +54,12 @@ func Dir() string {
 // dumpTimeout pg_dump 的时间上限。几十 GB 的库也在这个范围内；超时多半是库锁死了。
 const dumpTimeout = 30 * time.Minute
 
+// uploadTimeout 上传一份备份的时间上限：2 分钟起，另按每秒 100KB（约 1M 上行）估。
+// 存储客户端默认的 2 分钟是给配图、附件用的，几百兆的备份在小水管上传不完。
+func uploadTimeout(size int64) time.Duration {
+	return 2*time.Minute + time.Duration(size/(100<<10))*time.Second
+}
+
 var (
 	mu      sync.Mutex // 同一时间只跑一个备份：两个 pg_dump 并发只会互相拖慢
 	running bool
@@ -65,8 +74,30 @@ type Item struct {
 	Version string `json:"version"`
 	// Reason manual / pre-upgrade
 	Reason string `json:"reason"`
-	// OSSURL 上传到对象存储后的地址；没传为空
+	// OSSURL 对象存储上那一份的下载地址；没传为空。
+	// 指向本后台的下载接口（登录后由后台带签名读回来），不是对象存储的网址
 	OSSURL string `json:"oss_url,omitempty"`
+	// OSSPublic 这一份是 2.6.3.2 及以前传的：没有设成私有，桶公开读的话，知道网址的人都能下载
+	OSSPublic bool `json:"oss_public,omitempty"`
+	// OSSKey 在对象存储里的路径，给命令行打印用，不出接口
+	OSSKey string `json:"-"`
+}
+
+// ossPrefix 备份在对象存储里的目录。
+const ossPrefix = "backups/"
+
+// setOSS 按旁路文件（<备份文件名>.oss）的内容填对象存储那几项。
+// 现在写的是对象的路径；以前写的是公开网址，那时的路径就是「目录 + 备份文件名」。
+func (it *Item) setOSS(record string) {
+	record = strings.TrimSpace(record)
+	if record == "" {
+		return
+	}
+	it.OSSKey = record
+	if !strings.HasPrefix(record, ossPrefix) {
+		it.OSSKey, it.OSSPublic = ossPrefix+it.Name, true
+	}
+	it.OSSURL = "/api/v1/admin/backups/" + url.PathEscape(it.Name) + "?from=oss"
 }
 
 // Options 备份选项。
@@ -187,14 +218,17 @@ func Create(ctx context.Context, opt Options) (*Item, error) {
 	hlog.CtxInfof(ctx, "[BACKUP] 数据库备份完成 %s (%d bytes, 原始 %d bytes)", name, st.Size(), n)
 
 	if opt.UploadOSS {
-		if !OSSAvailable() {
-			return it, errors.New("备份已完成，但未配置对象存储（APP_STORAGE_DRIVER=oss），未上传")
+		switch {
+		case globals.Cfg.Storage.Driver != "oss":
+			return it, errors.New("备份已完成，但没有配置对象存储（APP_STORAGE_DRIVER=oss），没有上传")
+		case globals.StorageClient == nil:
+			return it, errors.New("备份已完成，对象存储已配置但连不上（检查 APP_STORAGE_OSS_ 开头的几项配置），没有上传")
 		}
-		url, err := uploadOSS(ctx, dest, name)
+		key, err := uploadOSS(ctx, dest, name)
 		if err != nil {
 			return it, fmt.Errorf("备份已完成，但上传对象存储失败: %w", err)
 		}
-		it.OSSURL = url
+		it.setOSS(key)
 	}
 	return it, nil
 }
@@ -225,7 +259,20 @@ func libpqDSN(dsn string) string {
 	return u.String()
 }
 
+// uploadOSS 上传一份备份，返回它在对象存储里的路径。
+//
+// 备份里有整站数据，而桶里还放着官网配图，多半是公开读的。所以两道都要：这个对象单独设成私有；
+// 路径里加一段随机数，桶前面挂了能读私有对象的 CDN 时也猜不到。
 func uploadOSS(ctx context.Context, path, name string) (string, error) {
+	up, ok := globals.StorageClient.(storage.PrivateUploader)
+	if !ok {
+		return "", errors.New("这种存储不能把文件设成私有")
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return "", err
+	}
+	key := ossPrefix + strings.TrimSuffix(name, ".sql.gz") + "-" + hex.EncodeToString(random) + ".sql.gz"
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -235,20 +282,16 @@ func uploadOSS(ctx context.Context, path, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := globals.StorageClient.Upload(ctx, "backups/"+name, f, st.Size(), "application/gzip")
-	if err != nil {
+	ctx, cancel := context.WithTimeout(ctx, uploadTimeout(st.Size()))
+	defer cancel()
+	if _, err := up.UploadPrivate(ctx, key, f, st.Size(), "application/gzip"); err != nil {
 		return "", err
 	}
-	url := ""
-	if info != nil {
-		url = info.URL
+	// 旁路文件记住已上传到哪里，列表和下载都靠它
+	if err := os.WriteFile(path+".oss", []byte(key), 0o640); err != nil {
+		hlog.CtxErrorf(ctx, "[BACKUP] 备份 %s 已上传对象存储，但上传记录没写成，后台列表里不会显示: %v", name, err)
 	}
-	if url == "" {
-		url = globals.StorageClient.GetURL("backups/" + name)
-	}
-	// 旁路文件记住已上传到哪里，列表时带出来
-	_ = os.WriteFile(path+".oss", []byte(url), 0o640)
-	return url, nil
+	return key, nil
 }
 
 // List 列出备份，新的在前。
@@ -272,7 +315,7 @@ func List() ([]Item, error) {
 		}
 		it := Item{Name: e.Name(), Size: st.Size(), CreatedAt: st.ModTime().Format("2006-01-02 15:04:05"), Version: m[2], Reason: m[3]}
 		if b, err := os.ReadFile(filepath.Join(Dir(), e.Name()+".oss")); err == nil {
-			it.OSSURL = strings.TrimSpace(string(b))
+			it.setOSS(string(b))
 		}
 		list = append(list, it)
 	}
@@ -324,6 +367,8 @@ func CreateHandler(ctx context.Context, c *app.RequestContext) {
 }
 
 // DownloadHandler GET /v1/admin/backups/:name
+//
+// 带 ?from=oss 时下载对象存储上的那一份，权限和下载本机这份是同一个。
 func DownloadHandler(ctx context.Context, c *app.RequestContext) {
 	name := c.Param("name")
 	if !validName(name) {
@@ -331,11 +376,56 @@ func DownloadHandler(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	path := filepath.Join(Dir(), name)
-	if st, err := os.Stat(path); err != nil || st.IsDir() {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
 		c.AbortWithStatus(404)
 		return
 	}
+	if c.Query("from") == "oss" {
+		downloadOSS(ctx, c, name, st.Size())
+		return
+	}
 	c.FileAttachment(path, name)
+}
+
+// downloadOSS 由后台带签名从对象存储读回来转发：对象是私有的，浏览器直接打开它的网址只会被拒。
+func downloadOSS(ctx context.Context, c *app.RequestContext, name string, size int64) {
+	record, err := os.ReadFile(filepath.Join(Dir(), name+".oss"))
+	it := Item{Name: name}
+	it.setOSS(string(record))
+	op, ok := globals.StorageClient.(storage.Opener)
+	switch {
+	case err != nil || it.OSSKey == "":
+		c.AbortWithStatus(404)
+		return
+	case !OSSAvailable() || !ok:
+		utils.BadRequest(ctx, c, errors.New("现在没有配置对象存储，或者连不上，读不到这份备份"))
+		return
+	}
+	// 时限管到内容发完为止，所以跟着响应体一起放掉，不能在这里 defer
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uploadTimeout(size))
+	r, err := op.Open(rctx, it.OSSKey)
+	if err != nil {
+		cancel()
+		utils.BadRequest(ctx, c, fmt.Errorf("从对象存储读备份失败: %w", err))
+		return
+	}
+	c.Response.Header.Set("Content-Type", "application/gzip")
+	c.Response.Header.Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Response.Header.Set("X-Content-Type-Options", "nosniff")
+	c.Response.Header.Set("Cache-Control", "private, no-store")
+	c.SetStatusCode(200)
+	c.Response.SetBodyStream(&ossBody{ReadCloser: r, cancel: cancel}, -1) // 写完后由 Hertz Close
+}
+
+type ossBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *ossBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 // DeleteHandler DELETE /v1/admin/backups/:name

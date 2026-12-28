@@ -25,7 +25,25 @@
         )
       }}
     </el-alert>
-    <el-table :data="rows" v-loading="loading" size="small" border>
+    <load-gate-notice
+      :failed="gate.failed.value"
+      :reason="gate.error.value"
+      @retry="load"
+    />
+    <!-- 商品、分类目录取不到只影响下拉：折扣照常显示、能改能删，只是加不了新的 -->
+    <el-alert
+      v-if="catalogError"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+    >
+      {{ catalogError }}
+      <el-button link type="primary" @click="loadOptions">{{
+        $t('重试')
+      }}</el-button>
+    </el-alert>
+    <el-table :data="rows" v-loading="gate.loading.value" size="small" border>
       <el-table-column :label="$t('类型')" width="110">
         <template #default="{ row }">
           <el-select
@@ -47,7 +65,7 @@
             style="width: 100%"
           >
             <el-option
-              v-for="o in products"
+              v-for="o in productOptions"
               :key="o.id"
               :label="o.name"
               :value="o.id"
@@ -57,7 +75,7 @@
           <CategorySelect
             v-else
             v-model="row.target_id"
-            :data="categories"
+            :data="categoryOptions"
             :placeholder="t('选择分类')"
           />
         </template>
@@ -86,35 +104,53 @@
         </template>
       </el-table-column>
       <template #empty>
+        <!-- 没取到时不能写「还没有专属折扣」：会让人以为没配过 -->
         <el-empty
           :image-size="50"
-          :description="$t('还没有专属折扣，全部按等级默认折扣')"
+          :description="
+            gate.ready.value
+              ? $t('还没有专属折扣，全部按等级默认折扣')
+              : $t('折扣还没取到')
+          "
         />
       </template>
     </el-table>
     <div style="margin-top: 10px">
-      <el-button size="small" @click="addRow(1)">{{
-        $t('添加商品')
-      }}</el-button>
-      <el-button size="small" @click="addRow(2)">{{
-        $t('添加分类')
-      }}</el-button>
+      <el-button
+        size="small"
+        :disabled="!gate.canSave.value"
+        @click="addRow(1)"
+        >{{ $t('添加商品') }}</el-button
+      >
+      <el-button
+        size="small"
+        :disabled="!gate.canSave.value"
+        @click="addRow(2)"
+        >{{ $t('添加分类') }}</el-button
+      >
     </div>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">{{
         $t('取消')
       }}</el-button>
-      <el-button type="primary" :loading="saving" @click="save">{{
-        $t('保存')
-      }}</el-button>
+      <el-button
+        type="primary"
+        :loading="saving"
+        :disabled="!gate.canSave.value"
+        @click="save"
+        >{{ $t('保存') }}</el-button
+      >
     </template>
   </kit-modal>
 </template>
 
 <script setup lang="ts">
-  import { ref, watch } from 'vue';
+  import { computed, ref, watch } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { confirmEmptyReplace } from '#/utils/confirm-empty';
+  import { createLoadGate } from '#/utils/load-gate';
   import {
     listLevelDiscounts,
     saveLevelDiscounts,
@@ -145,11 +181,44 @@
     zhe: number;
   }
   const rows = ref<Row[]>([]);
-  const loading = ref(false);
   const saving = ref(false);
   const products = ref<{ id: number; name: string }[]>([]);
   /** 分类树（一级带 children），选择器里一级、二级都能选 */
   const categories = ref<AdminCategoryNode[]>([]);
+  /** 商品、分类目录没取到时的说明（空 = 都取到了）。只影响下拉，不拦保存 */
+  const catalogError = ref('');
+
+  /*
+   * 保存是整份替换：交上去什么，这个等级就只剩什么。所以折扣一定要先取到才让存（闸门）。
+   * 以前取之前不清表格：先看过「钻石」、再打开「普通」时没取到，表格里还是钻石的折扣，
+   * 一点保存就按普通等级存进去了。闸门里留着的是这个等级取回来的那份。
+   */
+  const gate = createLoadGate<LevelDiscountItem[]>({
+    onBlocked: (why) => KitMessage.error(why || t('数据没取到，不能保存'))
+  });
+
+  /** 目录没取到时，已有的折扣行用接口带回来的名字顶上，不至于只显示一个编号 */
+  const loadedOf = (type: 1 | 2) =>
+    (gate.data.value || [])
+      .filter((i) => i.target_type === type)
+      .map((i) => ({
+        id: i.target_id,
+        name: i.target_name || `#${i.target_id}`
+      }));
+  const productOptions = computed(() =>
+    products.value.length ? products.value : loadedOf(1)
+  );
+  const categoryOptions = computed<AdminCategoryNode[]>(() =>
+    categories.value.length
+      ? categories.value
+      : loadedOf(2).map((c) => ({
+          ...c,
+          parent_id: 0,
+          code: '',
+          sort_order: 0,
+          status: 1
+        }))
+  );
 
   /** 折扣率 → 折（0.85 → 8.5） */
   const zhe = (rate?: string) => {
@@ -162,40 +231,71 @@
   const addRow = (type: 1 | 2) =>
     rows.value.push({ target_type: type, zhe: 10 });
 
+  /*
+   * 商品、分类目录各取各的，取不到的那个只影响它自己的下拉，不连累折扣取数：
+   * 以前和取折扣写在同一段里，角色没有商品查看权限时折扣永远取不到。
+   */
   const loadOptions = async () => {
-    if (products.value.length && categories.value.length) return;
     // 商品和分类量都不大（几百级），一次拉完在前端筛选，不做远程搜索
-    const [p, c] = await Promise.all([
-      adminListProducts({ page: 1, limit: 1000 }),
-      adminListCategories({ page: 1, limit: 500 })
+    const [p, c] = await Promise.allSettled([
+      products.value.length
+        ? null
+        : adminListProducts({ page: 1, limit: 1000 }),
+      categories.value.length
+        ? null
+        : adminListCategories({ page: 1, limit: 500 })
     ]);
-    products.value = (p.list || []).map((x: any) => ({
-      id: x.id,
-      name: x.name
-    }));
-    categories.value = c.list || [];
+    const failed: string[] = [];
+    if (p.status === 'fulfilled') {
+      if (p.value) {
+        products.value = (p.value.list || []).map((x: any) => ({
+          id: x.id,
+          name: x.name
+        }));
+      }
+    } else {
+      failed.push(
+        t('商品列表没取到（{v1}），下拉里选不到商品', {
+          v1: p.reason?.message || t('加载失败')
+        })
+      );
+    }
+    if (c.status === 'fulfilled') {
+      if (c.value) categories.value = c.value.list || [];
+    } else {
+      failed.push(
+        t('分类列表没取到（{v1}），下拉里选不到分类', {
+          v1: c.reason?.message || t('加载失败')
+        })
+      );
+    }
+    catalogError.value = failed.length
+      ? failed.join('；') + '。' + t('已有的折扣照常能改、能删。')
+      : '';
   };
 
   const load = async () => {
-    if (!props.level) return;
-    loading.value = true;
-    try {
-      await loadOptions();
-      const list = await listLevelDiscounts(props.kind, props.level.id);
-      rows.value = list.map((i) => ({
-        target_type: i.target_type,
-        target_id: i.target_id,
-        zhe: Math.round(Number(i.discount) * 1000) / 100
-      }));
-    } catch (e: any) {
-      KitMessage.error(e.message);
-    } finally {
-      loading.value = false;
+    const level = props.level;
+    if (!level) return;
+    // 先清空：取不到时表格里不能还摆着上一个等级的折扣
+    rows.value = [];
+    loadOptions();
+    const r = await gate.load(() => listLevelDiscounts(props.kind, level.id));
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载失败'));
+      return;
     }
+    if (r.status !== 'ok') return;
+    rows.value = r.data.map((i) => ({
+      target_type: i.target_type,
+      target_id: i.target_id,
+      zhe: Math.round(Number(i.discount) * 1000) / 100
+    }));
   };
 
   const save = async () => {
     if (!props.level) return;
+    if (!gate.assertReady()) return;
     const items: LevelDiscountItem[] = [];
     for (const r of rows.value) {
       if (!r.target_id) {
@@ -208,9 +308,20 @@
         discount: (r.zhe / 10).toFixed(4)
       });
     }
+    // 取回来有、现在一条都不剩：是真要清空还是手滑，先问一次；确认了才带清空标记
+    const loaded = gate.data.value?.length ?? 0;
+    const sure = await confirmEmptyReplace(
+      loaded,
+      items.length,
+      t(
+        '这次保存会把「{v2}」现有的 {v1} 条商品折扣全部删掉，之后这些商品都按这个等级的默认折扣算。确定要清空吗？',
+        { v1: loaded, v2: props.level.name || '' }
+      )
+    );
+    if (sure === null) return;
     saving.value = true;
     try {
-      await saveLevelDiscounts(props.kind, props.level.id, items);
+      await saveLevelDiscounts(props.kind, props.level.id, items, sure);
       KitMessage.success(t('已保存'));
       emit('saved');
       emit('update:modelValue', false);
@@ -224,7 +335,13 @@
   watch(
     () => props.modelValue,
     (v) => {
-      if (v) load();
+      if (v) {
+        load();
+      } else {
+        // 关掉以后：没回来的请求回来也不算数，表格清掉
+        gate.reset();
+        rows.value = [];
+      }
     }
   );
 </script>

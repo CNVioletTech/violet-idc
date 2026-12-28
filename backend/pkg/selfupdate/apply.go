@@ -95,12 +95,21 @@ func PruneBackups(targetBinary string, keep int) []string {
 	return removed
 }
 
-// Rollback 把备份换回来。
+// Rollback 把备份换回来。Docker 部署里还要让容器重启后继续用它，见 keepRollback；
+// 留不住时返回 *ImageNewerError，什么都不动。
 func Rollback(backupPath, targetBinary string) error {
 	if _, err := os.Stat(backupPath); err != nil {
 		return fmt.Errorf("备份不存在: %w", err)
 	}
-	return os.Rename(backupPath, targetBinary)
+	if err := keepRollback(backupPath, targetBinary); err != nil {
+		return err
+	}
+	if err := os.Rename(backupPath, targetBinary); err != nil {
+		// 没换成，标记不能留着：不然下次用安装包升级同一个版本时会被它挡住
+		_ = os.Remove(filepath.Join(filepath.Dir(targetBinary), keepRollbackMark))
+		return err
+	}
+	return nil
 }
 
 // extractBinary 从 .tar.gz 里取出可执行文件。

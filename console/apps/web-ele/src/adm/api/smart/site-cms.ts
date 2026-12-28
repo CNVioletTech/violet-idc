@@ -91,6 +91,7 @@ export interface SiteArticle {
   title: string;
   summary: string;
   content?: string;
+  clear_content?: boolean;
   cover_url?: string;
   published_at?: string;
   views?: number;
@@ -166,6 +167,14 @@ export function listArticles(page = 1, limit = 20) {
   return get<{ list: SiteArticle[]; count: number }>(
     `${BASE}/articles?page=${page}&limit=${limit}`
   );
+}
+/** 取单篇新闻完整内容（正文、封面、带时分的发布时间），编辑弹窗打开前先取全文 */
+export async function getArticle(id: number): Promise<SiteArticle> {
+  const res = await get<{ article?: SiteArticle }>(`${BASE}/articles/${id}`);
+  if (!res?.article) {
+    return Promise.reject(new Error('文章不存在'));
+  }
+  return res.article;
 }
 export function saveArticle(data: SiteArticle) {
   return post(`${BASE}/articles`, data as any);

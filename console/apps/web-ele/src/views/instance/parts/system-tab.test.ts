@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * 系统页签在救援中（#110 B2，电源态 rescue）：重装停用并写原因，「进入救援」停用，「退出救援」能点；
- * 不在救援中时「退出救援」停用（S8）。重装提示里「建议先创建快照」只在能建快照时写（S2）。
+ * 不在救援中时「退出救援」停用（S8）。重装提示不打「数据盘不受影响」的包票、不劝人先建快照（webc1-17，原来的 S2 作废）。
  */
 const h0 = vi.hoisted(() => ({ rescue: vi.fn() }));
 vi.mock('element-plus', async (orig) => ({
@@ -96,15 +96,13 @@ describe('系统页签：救援中（B2）', () => {
     expect(text(el)).not.toContain('救援中');
   });
 
-  it('重装提示：能建快照才写「建议先创建快照」（S2）', async () => {
+  it('重装提示：不管能不能建快照，都不写「数据盘不受影响」「建议先创建快照」——有的机型重装是整机重建，快照一起删（webc1-17）', async () => {
+    const WARN =
+      '重装会清空系统盘上的全部数据。部分机型重装时会整机重建，快照也会一起删除；重要数据请先备份到这台机器以外的地方。';
     let el = await mount(false, { snapshot: true });
-    expect(text(el.querySelector('.sy-warn'))).toBe(
-      '重装会清空系统盘上的全部数据，数据盘不受影响。建议先创建快照。',
-    );
+    expect(text(el.querySelector('.sy-warn'))).toBe(WARN);
     unmount?.();
     el = await mount(false, { snapshot: false });
-    expect(text(el.querySelector('.sy-warn'))).toBe(
-      '重装会清空系统盘上的全部数据，数据盘不受影响。',
-    );
+    expect(text(el.querySelector('.sy-warn'))).toBe(WARN);
   });
 });

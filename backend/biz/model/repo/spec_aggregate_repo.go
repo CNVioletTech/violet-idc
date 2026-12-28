@@ -239,9 +239,14 @@ func (r *SpecRepoImpl) FindSpecOptionByID(ctx context.Context, id int64) *entity
 	return result
 }
 
+// SpecOptionStatusKeep 给 BatchSaveSpecOption 的状态值：调用方没指定状态，沿用这一项原来的，新加的启用。
+// 不能拿 0 当「没指定」：0 是真实的停用状态（数据迁移来的老系统隐藏项就是 0）。
+const SpecOptionStatusKeep int16 = -1
+
 // BatchSaveSpecOption 在事务内替换某模板下的全部选项：先 DELETE，再 INSERT。
 //
 // 行为：
+//   - 状态原样存；SpecOptionStatusKeep 的按原来的那一项定（带 Id 的按 Id 认，否则按取值认）。
 //   - 删除 spec_options.template_id = templateID 的所有现存行（硬删，因 spec_options 无软删字段）。
 //   - 按入参顺序批量插入新行。
 //   - 任一步失败回滚整个事务。
@@ -252,6 +257,26 @@ func (r *SpecRepoImpl) BatchSaveSpecOption(ctx context.Context, templateID int64
 	}
 
 	return postgres.Tx(globals.DB.Pool, ctx, func(tx pgx.Tx) error {
+		oldByID, oldByValue := map[int64]int16{}, map[string]int16{}
+		rows, err := tx.Query(ctx, "SELECT id, value, status FROM spec_options WHERE template_id = $1 FOR UPDATE", templateID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			var value string
+			var status int16
+			if err := rows.Scan(&id, &value, &status); err != nil {
+				rows.Close()
+				return err
+			}
+			oldByID[id], oldByValue[value] = status, status
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
 		// 1) 清空当前模板下的全部选项
 		if _, err := tx.Exec(ctx, "DELETE FROM spec_options WHERE template_id = $1", templateID); err != nil {
 			return err
@@ -275,8 +300,13 @@ func (r *SpecRepoImpl) BatchSaveSpecOption(ctx context.Context, templateID int64
 				priceFactor = "1"
 			}
 			status := opt.Status
-			if status == 0 {
+			if status == SpecOptionStatusKeep {
 				status = 1
+				if st, ok := oldByID[opt.Id]; ok {
+					status = st
+				} else if st, ok := oldByValue[opt.Value]; ok {
+					status = st
+				}
 			}
 			ib = ib.Values(templateID, opt.Label, opt.Value, priceFactor, opt.SortOrder, status)
 		}

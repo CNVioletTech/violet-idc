@@ -122,7 +122,7 @@ var events = []EventDef{
 	{Key: "account.low_balance", Label: "余额不足", Category: "account", Vars: []VarDef{
 		{Name: "balance", Label: "当前余额"}}},
 	{Key: EventVerifyCode, Label: "验证码", Category: "account", Vars: []VarDef{
-		{Name: "code", Label: "验证码"}, {Name: "ttl_minutes", Label: "有效分钟数"}, {Name: "purpose", Label: "用途（登录/注册/绑定/重置密码/设置密码）"}}},
+		{Name: "code", Label: "验证码"}, {Name: "ttl_minutes", Label: "有效分钟数"}, {Name: "purpose", Label: "用途（登录/注册/绑定/重置密码/设置密码/联系方式）"}}},
 	{Key: EventRealNameApproved, Label: "实名认证通过", Category: "account"},
 	{Key: EventRealNameRejected, Label: "实名认证驳回", Category: "account", Vars: []VarDef{
 		{Name: "reason", Label: "驳回原因"}}},

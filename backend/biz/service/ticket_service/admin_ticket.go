@@ -1,7 +1,6 @@
 package ticket_service
 
 import (
-	"Printf/backend_template/pkg/live"
 	"context"
 	"time"
 
@@ -60,7 +59,7 @@ func (s *TicketService) AdminGetTicket(ctx context.Context, c *app.RequestContex
 	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	replies := s.listReplies(ctx, t.Id)
 	e := s.buildEnrich(ctx, []entity.Ticket{*t})
 	resp.Ticket = toTicketInfo(t, e, int32(len(replies)))
@@ -77,7 +76,7 @@ func (s *TicketService) AdminReplyTicket(ctx context.Context, c *app.RequestCont
 	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status == statusClosed {
 		return &resp, code.TicketClosed
 	}
@@ -131,7 +130,7 @@ func (s *TicketService) AdminAssignTicket(ctx context.Context, c *app.RequestCon
 	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status == statusClosed {
 		return &resp, code.TicketClosed
 	}
@@ -159,7 +158,7 @@ func (s *TicketService) AdminUpdateTicket(ctx context.Context, c *app.RequestCon
 	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if req.Status != nil && *req.Status >= statusOpen && *req.Status <= statusClosed {
 		t.Status = int16(*req.Status)
 		if t.Status == statusClosed {
@@ -186,7 +185,7 @@ func (s *TicketService) AdminCloseTicket(ctx context.Context, c *app.RequestCont
 	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status == statusClosed {
 		return &resp, code.TicketClosed
 	}

@@ -5,6 +5,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/pricing"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/route_policy"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/errdetail"
@@ -48,7 +49,7 @@ func (s *PricingService) UpgradePreview(ctx context.Context, c *app.RequestConte
 	if rc != code.PricingSuccess {
 		return resp, rc
 	}
-	diff, remaining, rc := UpgradeDiff(ctx, si, quote.Price, quote.SetupFee, time.Now())
+	diff, remaining, rc := UpgradeDiff(ctx, globals.DB.Pool, si, quote.Price, quote.SetupFee, time.Now())
 	if rc != code.Success {
 		return resp, rc
 	}

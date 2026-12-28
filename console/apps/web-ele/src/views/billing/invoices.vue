@@ -27,6 +27,7 @@ import { usePaged } from './parts/use-paged';
 
 /**
  * 发票管理：按已支付的账单申请开票，管理发票抬头。
+ * 账单只有按量、后付费的服务才出（还有管理员手工出的）；包年包月是付订单，不出账单，现在开不了票，页面上照实写。
  * 两个页签：开票记录、发票抬头。
  */
 const tab = ref<'requests' | 'titles'>('requests');
@@ -75,7 +76,11 @@ async function openApply() {
     paidBills.value = [];
   }
   if (paidBills.value.length === 0) {
-    ElMessage.info(t('还没有已支付的账单可以开票'));
+    ElMessage.info(
+      t(
+        '目前只支持按量、后付费的账单开票，你还没有已支付的账单。包年包月的订单要开票，请联系客服。',
+      ),
+    );
     return;
   }
   Object.assign(apply, {
@@ -358,7 +363,11 @@ onDeactivated(() => {
           <img :src="iconUrl('icons-promo-5')" alt="" />
           <p>{{ t('还没有开票记录') }}</p>
           <p class="sc-small">
-            {{ t('账单支付之后，可以按账单申请开票。') }}
+            {{
+              t(
+                '目前只支持按量、后付费的账单开票：账单支付之后，可以按账单申请开票。包年包月的订单要开票，请联系客服。',
+              )
+            }}
           </p>
         </div>
         <Pager v-model:page="page" :limit="limit" :total="total" />

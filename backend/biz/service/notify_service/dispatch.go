@@ -11,7 +11,9 @@ import (
 	"regexp"
 	"strings"
 
+	"Printf/backend_template/biz/service/contact_service"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/license"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -32,6 +34,7 @@ const (
 const (
 	skipNoEnabledPlugin = "没有已启用的通知插件"
 	skipOpsNotWanted    = "事件不在运营推送白名单 notify.ops_events"
+	skipDemoMode        = "演示站禁止外发通知"
 )
 
 // ChannelResult 单个渠道的分发结果。后台「通知测试」把它原样回给前端，
@@ -53,28 +56,35 @@ type Notice struct {
 	Content   string            // 正文（已渲染）
 	Vars      map[string]string // 模板变量（短信等自带模板的渠道用）
 	Extra     map[string]any    // 渠道扩展，如 sms_template_code
-	ToEmail   string            // 指定收件邮箱；留空则取租户联系邮箱
-	ToPhone   string            // 指定收信手机号；留空则取租户联系电话
+	ToEmail   string            // 指定收件邮箱；留空则取客户核过的邮箱（见 contacts）
+	ToPhone   string            // 指定收信手机号；留空则取客户核过的手机号
 	Channels  []string          // 指定渠道；留空则用全部已启用的通知渠道
 	SkipNoRcp bool              // 无收件人时静默跳过（默认记一条失败便于排查）
+
+	// 下面三个把一条通知拆开发：站内信、客户的外发渠道（邮件 / 短信 / 公众号）、运营渠道（钉钉 / 企微 / Webhook）
+	SkipInbox    bool
+	SkipCustomer bool
+	SkipOps      bool
+	// Tail 只接在客户外发渠道正文后面的一句话（站内信、运营渠道不带），如「后面的新订单不再逐条发」
+	Tail string
 }
 
-// contacts 取租户联系方式（优先 Notice 指定值）。
+// contacts 取收件方式（优先 Notice 指定值）：客户资料里填的、核过的联系方式，没有就用团队主账号绑定的
+// （见 contact_service）。客户通知发给谁只在这里决定，别处不要自己按「联系邮箱不为空」筛客户。
 func (n *Notice) contacts(ctx context.Context) (email, phone string) {
 	email, phone = n.ToEmail, n.ToPhone
-	if (email != "" && phone != "") || n.TenantID <= 0 || globals.DB == nil || globals.DB.Pool == nil {
+	if (email != "" && phone != "") || n.TenantID <= 0 {
 		return
 	}
-	var e, p *string
-	if err := globals.DB.Pool.QueryRow(ctx,
-		`SELECT contact_email, contact_phone FROM tenants WHERE id = $1`, n.TenantID).Scan(&e, &p); err != nil {
+	c, err := contact_service.Load(ctx, nil, n.TenantID)
+	if err != nil {
 		return
 	}
-	if email == "" && e != nil {
-		email = strings.TrimSpace(*e)
+	if email == "" {
+		email = c.NotifyEmail()
 	}
-	if phone == "" && p != nil {
-		phone = strings.TrimSpace(*p)
+	if phone == "" {
+		phone = c.NotifyPhone()
 	}
 	return
 }
@@ -116,17 +126,47 @@ func Dispatch(ctx context.Context, n *Notice) bool {
 	return ok
 }
 
+// Reach 一条通知实际到了哪里。Dispatch 只回外发渠道成没成功，站内信写没写进去要看这里。
+type Reach struct {
+	// Inbox 站内信写进去了，客户登录就看得到
+	Inbox bool
+	// OptedOut 客户关了这类事件的提醒，站内信按他的设置没有写
+	OptedOut bool
+	// Sent 至少有一个外发渠道发送成功
+	Sent bool
+}
+
+// Reminded 这条提醒算不算已经办过：站内信写进去了，或者外发成功，或者客户自己关了这类提醒。
+// 只有「一样都没办成」（比如写库出错）才该下一轮再来；外发失败不算，不然站内信会一轮一条地堆。
+func (r Reach) Reminded() bool { return r.Inbox || r.OptedOut || r.Sent }
+
 // DispatchResults 同 Dispatch，另外返回每个渠道的结果明细（供通知测试接口回显）。
 func DispatchResults(ctx context.Context, n *Notice) (bool, []ChannelResult) {
+	reach, results := dispatch(ctx, n)
+	return reach.Sent, results
+}
+
+func dispatch(ctx context.Context, n *Notice) (reach Reach, results []ChannelResult) {
 	if n == nil {
-		return false, nil
+		return reach, nil
 	}
-	var results []ChannelResult
 	// 站内消息不依赖渠道启用，但**事件级**偏好要尊重：客户把「余额不足提醒」关了，
 	// 铃铛里每天还弹一条，他只会觉得开关是坏的（内测反馈）。渠道级偏好只管外发渠道。
 	prefs := LoadPrefs(ctx, n.TenantID)
-	if n.TenantID <= 0 || prefAllows(prefs, n.Event) {
-		insertTenantMessage(ctx, n)
+	if !n.SkipInbox {
+		reach.Inbox, reach.OptedOut = writeInbox(ctx, n, prefs)
+	}
+
+	// 演示站保护（#124 cont-10）：公开演示环境禁止任何外部通道外发（邮件/短信/公众号/钉钉/企微/Webhook），
+	// 防止被利用发送垃圾邮件、轰炸短信或刷屏运营群；站内信照常落库供体验，外发只留跳过日志。
+	if license.DemoMode() {
+		hlog.CtxDebugf(ctx, "notify: [DEMO] skip external send for event %s", n.Event)
+		chName := "-"
+		if len(n.Channels) > 0 {
+			chName = strings.Join(n.Channels, ",")
+		}
+		record(ctx, n, chName, "", outbound{Subject: n.Subject, Content: n.Content}, pushSkipped, skipDemoMode)
+		return reach, append(results, ChannelResult{Channel: chName, Skipped: true, Error: skipDemoMode})
 	}
 
 	channels := enabledChannels(n.Channels)
@@ -140,7 +180,7 @@ func DispatchResults(ctx context.Context, n *Notice) (bool, []ChannelResult) {
 			reason = "通知插件未启用: " + chName
 		}
 		record(ctx, n, chName, "", outbound{Subject: n.Subject, Content: n.Content}, pushSkipped, reason)
-		return false, append(results, ChannelResult{Channel: chName, Skipped: true, Error: reason})
+		return reach, append(results, ChannelResult{Channel: chName, Skipped: true, Error: reason})
 	}
 	email, phone := n.contacts(ctx)
 	// 管理员侧「发送设置」与模板：只管邮件/短信两个渠道
@@ -159,9 +199,12 @@ func DispatchResults(ctx context.Context, n *Notice) (bool, []ChannelResult) {
 	extra["event"] = n.Event
 	extra["tenant_id"] = n.TenantID
 
-	anySuccess := false
 	for _, ch := range channels {
 		name := ch.Manifest().Name
+		if (IsOpsChannel(name) && n.SkipOps) || (!IsOpsChannel(name) && n.SkipCustomer) {
+			results = append(results, ChannelResult{Channel: name, Skipped: true, Error: "这条通知不走该渠道"})
+			continue
+		}
 		// 客户侧渠道尊重租户偏好（渠道级 + 事件级，缺省开启）
 		if !IsOpsChannel(name) && n.TenantID > 0 &&
 			(!prefAllows(prefs, name) || !prefAllows(prefs, n.Event)) {
@@ -181,6 +224,9 @@ func DispatchResults(ctx context.Context, n *Notice) (bool, []ChannelResult) {
 			hlog.CtxDebugf(ctx, "notify: event %s disabled on %s by send settings", n.Event, name)
 			results = append(results, ChannelResult{Channel: name, Skipped: true, Error: "发送设置里已关闭该事件的此渠道"})
 			continue
+		}
+		if n.Tail != "" && !IsOpsChannel(name) {
+			out.Content = appendLine(out.Content, n.Tail, out.HTML)
 		}
 		// 推到运营群里的是客户事件时，先说清是哪个客户——正文是写给客户看的"您的订单…"
 		if IsOpsChannel(name) && n.TenantID > 0 {
@@ -227,25 +273,35 @@ func DispatchResults(ctx context.Context, n *Notice) (bool, []ChannelResult) {
 			results = append(results, ChannelResult{Channel: name, Error: redactURLsIn(err.Error())})
 			continue
 		}
-		anySuccess = true
+		reach.Sent = true
 		record(ctx, n, name, to, out, pushSuccess, "")
 		results = append(results, ChannelResult{Channel: name, OK: true})
 	}
-	return anySuccess, results
+	return reach, results
 }
 
-// insertTenantMessage 客户事件落租户站内消息（失败不影响主流程）。
+// writeInbox 写站内信；客户关了这类事件的提醒时不写，optedOut 回 true。
+func writeInbox(ctx context.Context, n *Notice, prefs map[string]bool) (written, optedOut bool) {
+	if n.TenantID > 0 && !prefAllows(prefs, n.Event) {
+		return false, true
+	}
+	return insertTenantMessage(ctx, n), false
+}
+
+// insertTenantMessage 客户事件落租户站内消息（失败不影响主流程），返回写没写进去。
 // notify.test 等无租户上下文的通知不落。
-func insertTenantMessage(ctx context.Context, n *Notice) {
+func insertTenantMessage(ctx context.Context, n *Notice) bool {
 	if n.TenantID <= 0 || globals.DB == nil || globals.DB.Pool == nil {
-		return
+		return false
 	}
 	if _, err := globals.DB.Pool.Exec(ctx, `
 		INSERT INTO tenant_messages (tenant_id, event, title, content, created_at)
 		VALUES ($1, $2, $3, $4, NOW())`,
 		n.TenantID, n.Event, n.Subject, n.Content); err != nil {
 		hlog.CtxWarnf(ctx, "notify: write tenant message failed: %v", err)
+		return false
 	}
+	return true
 }
 
 // recipientFor 按渠道取对应的收件方式。

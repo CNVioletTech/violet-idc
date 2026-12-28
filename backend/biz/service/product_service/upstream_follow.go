@@ -865,6 +865,9 @@ func applyFollowPlan(ctx context.Context, productID int64, billingType string, f
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := lockProductForSync(ctx, tx, productID); err != nil { // 同时点两次同步：后一个等前一个写完再读
+		return 0, err
+	}
 	toQty, err := recordLegacySpecValues(ctx, tx, productID, fp.Upstream.Specs)
 	if err != nil {
 		return 0, err
@@ -894,6 +897,9 @@ func applyFollowPricing(ctx context.Context, productID int64, billingType string
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := lockProductForSync(ctx, tx, productID); err != nil {
+		return 0, err
+	}
 	n, err := writeFollowPricing(ctx, tx, productID, billingType, fp, nil)
 	if err != nil {
 		return 0, err
@@ -909,7 +915,7 @@ func applyFollowPricing(ctx context.Context, productID int64, billingType string
 //
 // 运营的手工设置不动：
 //   - 计价页手工加的计价项（没有 source 标记：付费镜像这类「要手填价格」的规格）留着，同名规格不再按上游写，
-//     和自定价商品的同步（writeCustomSpecPricing）同一口径。整条删掉的话上游照收钱、我们这边白送；
+//     和自定价商品的同步（customPriceSync）同一口径。整条删掉的话上游照收钱、我们这边白送；
 //   - 运营停用的方案（status=2）不重新启用；只有上次同步因为上游没有这个周期而停掉的（status=0）
 //     在上游又有了时重新启用。
 //

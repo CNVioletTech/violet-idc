@@ -458,27 +458,60 @@ func RechargeInTx(ctx context.Context, tx pgx.Tx, req *RechargeAggregateReq) err
 }
 
 // AdminAdjustAssetAccount 管理员调账: 正数加款 / 负数扣款
-// 同样使用 FOR UPDATE 锁行 + 事务保证一致性
+// 自开事务；要和别的写入放进同一个事务时用 AdminAdjustAssetAccountInTx。
 func (r *AssetRepoImpl) AdminAdjustAssetAccount(ctx context.Context, req *AdjustAggregateReq) bool {
-	if req == nil {
+	if err := validateAdjustReq(req); err != nil {
+		hlog.CtxWarnf(ctx, "Adjust: %v", err)
 		return false
 	}
-	amt, err := parseAssetAmount(req.Amount)
-	if err != nil || amt.IsZero() {
-		hlog.CtxWarnf(ctx, "Adjust: invalid amount %q: %v", req.Amount, err)
-		return false
-	}
-	if req.OperatorID <= 0 {
-		hlog.CtxWarnf(ctx, "Adjust: missing operator")
-		return false
-	}
-
 	tx, err := globals.DB.Pool.Begin(ctx)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "Adjust: begin tx failed: %v", err)
 		return false
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := AdminAdjustAssetAccountInTx(ctx, tx, req); err != nil {
+		if errors.Is(err, ErrAdjustInsufficient) {
+			hlog.CtxWarnf(ctx, "Adjust: %v", err)
+		} else {
+			hlog.CtxErrorf(ctx, "Adjust: %v", err)
+		}
+		return false
+	}
+	if err := tx.Commit(ctx); err != nil {
+		hlog.CtxErrorf(ctx, "Adjust: commit failed: %v", err)
+		return false
+	}
+	return true
+}
+
+// ErrAdjustInsufficient 调账扣款后余额会变成负数。
+var ErrAdjustInsufficient = errors.New("insufficient balance")
+
+func validateAdjustReq(req *AdjustAggregateReq) error {
+	if req == nil {
+		return errors.New("nil req")
+	}
+	amt, err := parseAssetAmount(req.Amount)
+	if err != nil {
+		return fmt.Errorf("invalid amount %q: %w", req.Amount, err)
+	}
+	if amt.IsZero() {
+		return fmt.Errorf("invalid amount %q: zero", req.Amount)
+	}
+	if req.OperatorID <= 0 {
+		return errors.New("missing operator")
+	}
+	return nil
+}
+
+// AdminAdjustAssetAccountInTx 在调用方的事务里调账：锁账户行 → 改余额 → 写 asset_transactions
+// 和 transaction_records。返回错误时由调用方回滚。
+func AdminAdjustAssetAccountInTx(ctx context.Context, tx pgx.Tx, req *AdjustAggregateReq) error {
+	if err := validateAdjustReq(req); err != nil {
+		return err
+	}
 
 	var (
 		balanceBefore string
@@ -489,8 +522,7 @@ func (r *AssetRepoImpl) AdminAdjustAssetAccount(ctx context.Context, req *Adjust
 		"SELECT balance, status, tenant_id FROM asset_accounts WHERE id = $1 FOR UPDATE",
 		req.AccountId,
 	).Scan(&balanceBefore, &status, &tenantID); err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: lock account %d failed: %v", req.AccountId, err)
-		return false
+		return fmt.Errorf("lock account %d failed: %w", req.AccountId, err)
 	}
 
 	// 取 decimal 形式一并判符号。原先写作 `balAfterF, _ := ParseFloat(balanceAfter)`，
@@ -502,21 +534,18 @@ func (r *AssetRepoImpl) AdminAdjustAssetAccount(ctx context.Context, req *Adjust
 	// 或换个不做校验的驱动，这里就是最后一道拦截。变异测试会报这行"存活"，是预期的。
 	balanceAfter, balAfterDec, err := addAssetAmountDec(balanceBefore, req.Amount)
 	if err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: add balance failed: %v", err)
-		return false
+		return fmt.Errorf("add balance failed: %w", err)
 	}
 	// 扣款不能扣成负数。
 	if balAfterDec.IsNegative() {
-		hlog.CtxWarnf(ctx, "Adjust: insufficient balance, after=%s", balanceAfter)
-		return false
+		return fmt.Errorf("%w: after=%s", ErrAdjustInsufficient, balanceAfter)
 	}
 
 	if _, err := tx.Exec(ctx,
 		"UPDATE asset_accounts SET balance = $1, updated_at = NOW() WHERE id = $2",
 		balanceAfter, req.AccountId,
 	); err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: update account failed: %v", err)
-		return false
+		return fmt.Errorf("update account failed: %w", err)
 	}
 
 	// 描述拼接 reason + remark
@@ -532,8 +561,7 @@ func (r *AssetRepoImpl) AdminAdjustAssetAccount(ctx context.Context, req *Adjust
 		req.AccountId, AssetTxTypeAdjust, req.Amount, balanceBefore, balanceAfter,
 		AssetRelatedManual, desc, req.OperatorID,
 	); err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: insert transaction failed: %v", err)
-		return false
+		return fmt.Errorf("insert transaction failed: %w", err)
 	}
 
 	// 交易流水：调账此前只写 asset_transactions，管理端「交易流水」页（读
@@ -548,13 +576,7 @@ func (r *AssetRepoImpl) AdminAdjustAssetAccount(ctx context.Context, req *Adjust
 		Description:    "管理员调账: " + desc,
 		OperatorId:     req.OperatorID,
 	}); err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: insert transaction_record failed: %v", err)
-		return false
+		return fmt.Errorf("insert transaction_record failed: %w", err)
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		hlog.CtxErrorf(ctx, "Adjust: commit failed: %v", err)
-		return false
-	}
-	return true
+	return nil
 }

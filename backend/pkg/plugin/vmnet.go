@@ -55,6 +55,11 @@ type OSImage struct {
 	OS   string `json:"os"`   // 系统族，可空
 }
 
+// ErrReinstallNotStarted 重装前的检查没过，**还没有对原机器做任何事**。平台据此把实例恢复成运行中；
+// 没包它的错误一律当成「可能已经动过机器」，实例挂着等人工核对。
+// 插件返回时包一层写清原因：fmt.Errorf("%w：规格缺 CPU/内存", plugin.ErrReinstallNotStarted)。
+var ErrReinstallNotStarted = errors.New("已取消重装，原机器没有任何改动")
+
 // OSReinstaller 重装系统。
 //
 // 重装等于把系统盘整个换掉，**原有数据全部丢失**，调用方必须二次确认。
@@ -68,9 +73,6 @@ type OSReinstaller interface {
 	ListOSImages(ctx context.Context) ([]OSImage, error)
 	Reinstall(ctx context.Context, ref ResourceRef, imageID string, req ProvisionRequest) (*ProvisionResult, error)
 }
-
-// ErrReinstallNotStarted 重装没有开始，机器还是原样、在运行：平台把实例放回运行中，不按失败锁住。
-var ErrReinstallNotStarted = errors.New("重装没有开始")
 
 // ErrReinstallUnsettled 重装可能已经在做，但还不知道结果：平台让实例继续停在「重装中」，
 // 之后由对账任务问 ReinstallSettler。只有实现了 ReinstallSettler 的插件才能返回它。

@@ -90,4 +90,7 @@ const (
 	OwnRoleNotEditable     = 30075 // 不能改自己所在的角色
 	SuperAdminCodeReserved = 30076 // super_admin 是超管角色的固定编码，不能新建、改名、删除
 	LastSuperAdminRequired = 30077 // 至少要保留一个启用的超级管理员
+	// 请求自报的身份（X-Smart-Actor）和 Cookie 里登录着的人不是同一个：这个浏览器已经换了账号登录。
+	// 配 HTTP 409，不是登录过期（401），页面收到后整页重进，不去清登录状态。
+	ActorMismatch = 30078 // 这个浏览器已换成另一个账号登录
 )

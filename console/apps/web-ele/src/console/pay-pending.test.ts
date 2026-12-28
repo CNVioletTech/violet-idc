@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   isOrderAlreadyPaid,
+  isOrderBusy,
+  isOrderDead,
   ORDER_ALREADY_PAID,
   paidViaTitle,
   PREV_PAYMENT_PENDING,
@@ -78,6 +80,22 @@ describe('付款接口回 110007：订单已支付', () => {
       isOrderAlreadyPaid(Object.assign(new Error('x'), { code: 60_712 })),
     ).toBe(false);
     expect(isOrderAlreadyPaid(null)).toBe(false);
+  });
+});
+
+describe('企业邮箱变更单付款错误码（2.6.3.4 甲路约定五）', () => {
+  const err = (code: number) => Object.assign(new Error('msg'), { code });
+
+  it('72430 / 72429 / 72421 按「付不了了」处理', () => {
+    for (const c of [72_430, 72_429, 72_421]) {
+      expect(isOrderDead(err(c))).toBe(true);
+      expect(isOrderBusy(err(c))).toBe(false);
+    }
+  });
+
+  it('72431 按「另一张单还在处理」处理', () => {
+    expect(isOrderBusy(err(72_431))).toBe(true);
+    expect(isOrderDead(err(72_431))).toBe(false);
   });
 });
 

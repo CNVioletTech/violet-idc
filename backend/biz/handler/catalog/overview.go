@@ -75,6 +75,7 @@ func buildOverview(ctx context.Context) (*overview, int) {
 	}
 	out := &overview{Categories: []category{}, Products: []item{}}
 
+	hot := hotProductIDs(ctx) // 要另查库，得在下面的结果集打开之前
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT p.id, p.name, p.code, COALESCE(p.description,''), COALESCE(p.category_id,0),
 		       COALESCE(c.name,''), COALESCE(p.cover_image,''),
@@ -95,7 +96,6 @@ func buildOverview(ctx context.Context) (*overview, int) {
 		hlog.CtxErrorf(ctx, "catalog overview: 查询商品失败: %v", err)
 		return nil, code.SystemError
 	}
-	hot := hotProductIDs(ctx)
 	catCount := map[int64]int{}
 	var ids []int64
 	for rows.Next() {

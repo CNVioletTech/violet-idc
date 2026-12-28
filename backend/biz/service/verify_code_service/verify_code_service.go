@@ -46,6 +46,9 @@ const (
 	// SceneSetPassword 无密码账号（验证码 / 第三方注册）在个人中心设置登录密码。
 	// 只由已登录接口使用，ParseScene 不认它：公开发码接口不该能发这个场景的码。
 	SceneSetPassword Scene = "set_password"
+	// SceneContact 客户在资料里改联系邮箱 / 手机。同样只由已登录接口使用，ParseScene 不认它；
+	// 和 SceneBind 分开：绑定登录方式的码不能拿来改联系方式，反过来也不行。
+	SceneContact Scene = "contact"
 )
 
 // EventVerifyCode 通知事件键（notify_service 目录里登记，后台可配模板）。
@@ -64,6 +67,8 @@ func SceneLabel(s Scene) string {
 		return "重置密码"
 	case SceneSetPassword:
 		return "设置密码"
+	case SceneContact:
+		return "联系方式"
 	}
 	return "验证"
 }

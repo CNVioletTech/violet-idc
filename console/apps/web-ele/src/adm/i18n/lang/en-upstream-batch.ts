@@ -262,4 +262,10 @@ export default {
   "计价": "Pricing",
   "规格": "Spec",
   "已更新": "Updated",
+  "查看": "View",
+  "同步上游规格": "Sync upstream specs",
+  "知道了": "Got it",
+  "要核对 {v1} 处": "{v1} to check",
+  "同步规格后有 {v1} 处要处理": "{v1} item(s) need attention after the spec sync",
+  "同步规格时有 {v1} 条提示": "{v1} message(s) from the spec sync",
 };

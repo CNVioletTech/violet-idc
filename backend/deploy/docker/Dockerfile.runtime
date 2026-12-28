@@ -8,7 +8,11 @@
 #   deploy/docker-entrypoint.sh
 #
 # 与 Dockerfile.backend 的运行阶段保持一致（用户、目录、入口）。改那边记得改这边。
-FROM alpine:3.20
+#
+# alpine 用还在维护的分支里最新的小版本，写死。升级前先确认那个分支的软件源里还有 postgresql16-client：
+# 数据库是 PostgreSQL 16，备份工具得跟它同一个大版本，17 起的 pg_dump 导出来的文件 16 恢复不了。
+# alpine 3.25 起只有 17、18，所以停在 3.24（维护到 2028 年 6 月）。
+FROM alpine:3.24.4
 ARG APK_MIRROR=""
 RUN if [ -n "$APK_MIRROR" ]; then sed -i "s|dl-cdn.alpinelinux.org|$APK_MIRROR|g" /etc/apk/repositories; fi \
  && apk add --no-cache ca-certificates tzdata postgresql16-client && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime

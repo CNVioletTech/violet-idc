@@ -76,6 +76,12 @@ func whyInstanceChanged(rc int) string {
 		return "升配单付款时机器已经到期"
 	case code.UpgradeNotAllowed, code.ServiceInstanceTerminated, code.ServiceInstanceNotFound:
 		return "付款时机器已经停用或终止"
+	case code.MailOrderOutdated:
+		return "这张单开好以后邮箱的用户数、版本或到期日变了，不能再按原价办"
+	case code.MailChangeInProgress:
+		return "同一个邮箱刚付过的另一张续费、加用户或升级单还没办完，这张单的价钱已经不准"
+	case code.MailExpired, code.MailStatusInvalid, code.MailNotFound:
+		return "付款时邮箱已经到期或停用"
 	}
 	return "这张单开好以后机器的配置、价格或到期日变了，不能再按原价办"
 }

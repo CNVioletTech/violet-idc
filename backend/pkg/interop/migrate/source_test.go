@@ -2,6 +2,8 @@ package migrate
 
 import (
 	"encoding/base64"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -417,5 +419,63 @@ func TestLooksLikeToken(t *testing.T) {
 	}
 	if LooksLikeToken("short") {
 		t.Fatal("太短不算")
+	}
+}
+
+// 老财务的订单付没付、什么时候付的，要看关联账单：订单状态只说开没开通，付款时间整列都可能是空的。
+func TestMofang3OrderState(t *testing.T) {
+	inv := func(status string, paidAt int64) *Invoice { return &Invoice{Status: status, PaidAt: paidAt} }
+	for _, c := range []struct {
+		name    string
+		status  string
+		payTime int64
+		inv     *Invoice
+		want    string
+		paidAt  int64
+	}{
+		{"开通了，付款时间在账单上", "Active", 0, inv("Paid", 1700000100), "Paid", 1700000100},
+		{"订单自己有付款时间就用自己的", "Completed", 1700000050, inv("Paid", 1700000100), "Paid", 1700000050},
+		{"付了还没开通", "Pending", 0, inv("Paid", 1700000100), "Paid", 1700000100},
+		{"没收钱就开通了", "Active", 0, inv("Unpaid", 0), "Unpaid", 0},
+		{"没付", "Pending", 0, inv("Unpaid", 0), "Unpaid", 0},
+		{"没有关联账单，按订单自己的算", "Active", 0, nil, "Paid", 0},
+		{"没有关联账单、待处理", "Pending", 0, nil, "Unpaid", 0},
+		{"退款了", "Active", 1700000050, inv("Refunded", 1700000100), "Refunded", 1700000050},
+		{"取消后退款", "Cancelled", 0, inv("Refunded", 1700000100), "Refunded", 1700000100},
+		{"取消", "Cancelled", 0, inv("Cancelled", 0), "Cancelled", 0},
+		{"欺诈", "Fraud", 0, inv("Unpaid", 0), "Cancelled", 0},
+	} {
+		if got, at := mofang3OrderState(c.status, c.payTime, c.inv); got != c.want || at != c.paidAt {
+			t.Errorf("%s：得到 %s %d，想要 %s %d", c.name, got, at, c.want, c.paidAt)
+		}
+	}
+	// 从备份读：Pending 的 901 账单没付、Active 的 900 已付
+	src, _ := NewSource(SystemMofang3)
+	ds, err := Load(strings.NewReader(miniMofang3), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ds.Orders[0].Status != "Paid" || ds.Orders[0].PaidAt != 1700000100 || ds.Orders[1].Status != "Unpaid" {
+		t.Errorf("orders = %+v %+v", ds.Orders[0], ds.Orders[1])
+	}
+}
+
+func TestZJMF10OrderState(t *testing.T) {
+	src, _ := NewSource(SystemZJMF10)
+	ds, err := Load(strings.NewReader(miniZJMF10+
+		"INSERT INTO `idcsmart_order` VALUES (19,1,'renew','Refunded',5.00,'x','微信','',1700000200,1700000000,0),(20,1,'renew','Paid',6.00,'x','微信','',0,1700000000,0),"+
+		"(21,1,'new','WaitReview',7.00,'x','线下','',0,1700000000,0),(22,1,'new','Cancelled',8.00,'x','微信','',0,1700000000,0);\n"+
+		"CREATE TABLE `idcsmart_transaction` (`id` int(11), `order_id` int(11), `client_id` int(11), `amount` decimal(10,2), `gateway` varchar(50), `gateway_name` varchar(50), `transaction_number` varchar(50), `create_time` int(11));\n"+
+		"INSERT INTO `idcsmart_transaction` VALUES (1,20,1,3.00,'x','微信','T1',1700000300),(2,20,1,3.00,'x','微信','T2',1700000400),(3,20,1,-1.00,'x','微信','T3',1700000500),(4,22,1,8.00,'x','微信','T4',1700000600);\n"), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]string{}
+	for _, o := range ds.Orders {
+		got[o.SrcID] = fmt.Sprintf("%s %d", o.Status, o.PaidAt)
+	}
+	want := map[int64]string{18: "Paid 1700000100", 19: "Refunded 1700000200", 20: "Paid 1700000400", 21: "Unpaid 0", 22: "Cancelled 0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("订单 %v，想要 %v", got, want)
 	}
 }

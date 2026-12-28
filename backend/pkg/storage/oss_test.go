@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 假 OSS 服务端：按同一套规则独立算一遍签名并比对。
@@ -19,6 +20,9 @@ func fakeOSS(t *testing.T, bucket, ak, sk string, store map[string][]byte) *http
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/")
 		resource := "/" + bucket + "/" + key
+		if acl := r.Header.Get("x-oss-object-acl"); acl != "" {
+			resource = "x-oss-object-acl:" + acl + "\n" + resource
+		}
 		toSign := strings.Join([]string{
 			r.Method, "", r.Header.Get("Content-Type"), r.Header.Get("Date"), resource,
 		}, "\n")
@@ -94,6 +98,35 @@ func TestOSSUploadDelete(t *testing.T) {
 	}
 }
 
+// 私有上传：权限头和内容在同一个请求里，并且算进签名；普通上传不带这个头，跟着桶的权限走。
+func TestOSSUploadPrivate(t *testing.T) {
+	const bucket, ak, sk = "smart-test", "AK123", "SK456"
+	store, acls := map[string][]byte{}, map[string]string{}
+	inner := fakeOSS(t, bucket, ak, sk, store)
+	defer inner.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		acls[strings.TrimPrefix(r.URL.Path, "/")] = r.Header.Get("x-oss-object-acl")
+		inner.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	o := newTestOSS(t, srv, bucket, ak, sk)
+	var up PrivateUploader = o
+	if _, err := up.UploadPrivate(context.Background(), "backups/a.gz", strings.NewReader("x"), 1, "application/gzip"); err != nil {
+		t.Fatalf("私有上传失败（多半是权限头没算进签名）: %v", err)
+	}
+	if _, err := o.Upload(context.Background(), "uploads/b.png", strings.NewReader("y"), 1, "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if string(store["backups/a.gz"]) != "x" || acls["backups/a.gz"] != "private" || acls["uploads/b.png"] != "" {
+		t.Errorf("权限头：%v", acls)
+	}
+	// 连不上时，错误里不带对象的地址
+	srv.Close()
+	if _, err := up.UploadPrivate(context.Background(), "backups/secret-name.gz", strings.NewReader("x"), 1, "application/gzip"); err == nil || strings.Contains(err.Error(), "secret-name") {
+		t.Errorf("错误里不该带对象地址：%v", err)
+	}
+}
+
 // 含中文/空格的文件名：签名用未转义路径、请求用转义路径，
 // 两者搞混时服务端只回一个 SignatureDoesNotMatch，很难查。
 func TestOSSUploadNonASCIIKey(t *testing.T) {
@@ -155,4 +188,50 @@ func keysOf(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// 默认 2 分钟的时限只给没带截止时间的调用；数据库备份这种大文件由调用方按大小给时限（#124 base-02）。
+func TestOSSTimeout_CallerDeadlineWins(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(150 * time.Millisecond)
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, "part1")
+			w.(http.Flusher).Flush()
+			time.Sleep(150 * time.Millisecond)
+			_, _ = io.WriteString(w, "part2")
+		}
+	}))
+	defer srv.Close()
+	o := newTestOSS(t, srv, "b", "ak", "sk")
+	old := defaultTimeout
+	defaultTimeout = 50 * time.Millisecond
+	defer func() { defaultTimeout = old }()
+
+	if _, err := o.Upload(context.Background(), "a.txt", strings.NewReader("x"), 1, "text/plain"); err == nil {
+		t.Error("没带截止时间的应该按默认时限超时")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := o.Upload(ctx, "a.txt", strings.NewReader("x"), 1, "text/plain"); err != nil {
+		t.Errorf("调用方给了 5 秒，不该按默认时限断掉：%v", err)
+	}
+	r, err := o.Open(ctx, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if b, err := io.ReadAll(r); err != nil || string(b) != "part1part2" {
+		t.Errorf("读回内容也按调用方的时限：%q %v", b, err)
+	}
+	// 没带截止时间：读内容的过程也算在默认时限里，不能永远挂着
+	defaultTimeout = 220 * time.Millisecond
+	if r, err := o.Open(context.Background(), "a.txt"); err != nil {
+		t.Errorf("还没到时限：%v", err)
+	} else {
+		if _, err := io.ReadAll(r); err == nil {
+			t.Error("读内容超过默认时限应该报错")
+		}
+		_ = r.Close()
+	}
 }

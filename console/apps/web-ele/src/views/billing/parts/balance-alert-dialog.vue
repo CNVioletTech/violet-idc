@@ -16,7 +16,8 @@ import { iconUrl } from '#/console/lines';
  * 费用总览和控制台总览两处共用；保存成功后把后端回的新设置交给页面显示。
  *
  * 后端把 0 当作「没单独设置」，所以「用平台默认值」存的就是 0，
- * 平台以后改了默认值，这边跟着变。提醒每天最多一次，用「消息接收设置」里开着的方式发。
+ * 平台以后改了默认值，这边跟着变。余额跌破预警线时提醒一次，充值回到线上以后再重新算；名下没有在用的机器时不提醒。
+ * 用「消息接收设置」里开着的方式发。
  * 子账号能不能改由后端判（只读子账号会被拒），前端不预先拦，被拒时在弹窗里说明。
  */
 const props = defineProps<{ alert: BalanceAlert | null }>();
@@ -208,7 +209,10 @@ async function submit() {
       <p v-if="failed" class="fm-err">{{ failed }}</p>
 
       <p class="fm-hint ba-note">
-        {{ t('每天最多提醒一次，用「')
+        {{
+          t(
+            '余额跌破预警线时提醒一次，充值回到预警线以上以后再重新算；名下没有在用的机器时不提醒。提醒用「',
+          )
         }}<RouterLink to="/account/notify" @click="open = false">{{
           t('消息接收设置')
         }}</RouterLink

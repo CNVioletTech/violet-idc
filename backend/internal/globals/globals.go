@@ -51,6 +51,23 @@ type BuildOptions struct {
 	BeforeConnect func(*config.Config)
 }
 
+// NewStorage 按配置建文件存储客户端。主程序启动和 smart backup --oss 共用，
+// 免得两边建法不一样。
+func NewStorage(cfg config.StorageConfig) (storage.Storage, error) {
+	if cfg.Driver == "oss" {
+		o, err := storage.NewOSS(cfg.OSS.Endpoint, cfg.OSS.Bucket, cfg.OSS.AccessKeyID, cfg.OSS.AccessKeySecret, cfg.OSS.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
+	l, err := storage.NewLocal(cfg.Local.RootPath, cfg.Local.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
 // Build 构建一组运行时资源，但不自动写回全局变量。
 func Build() (*Resources, error) {
 	return BuildWithOptions(BuildOptions{})
@@ -109,39 +126,16 @@ func BuildWithOptions(opts BuildOptions) (*Resources, error) {
 		hlog.Info("内存缓存已启用")
 	}
 
-	switch cfg.Storage.Driver {
-	case "oss":
-		resources.StorageClient, err = storage.NewOSS(
-			cfg.Storage.OSS.Endpoint,
-			cfg.Storage.OSS.Bucket,
-			cfg.Storage.OSS.AccessKeyID,
-			cfg.Storage.OSS.AccessKeySecret,
-			cfg.Storage.OSS.BaseURL,
-		)
-		if err != nil {
-			if resources.CacheClient != nil {
-				_ = resources.CacheClient.Close()
-			}
-			db.Close()
-			hlog.Errorf("OSS 存储初始化失败: %v", err)
-			return nil, err
+	resources.StorageClient, err = NewStorage(cfg.Storage)
+	if err != nil {
+		if resources.CacheClient != nil {
+			_ = resources.CacheClient.Close()
 		}
-		hlog.Info("OSS 存储已启用")
-	default:
-		resources.StorageClient, err = storage.NewLocal(
-			cfg.Storage.Local.RootPath,
-			cfg.Storage.Local.BaseURL,
-		)
-		if err != nil {
-			if resources.CacheClient != nil {
-				_ = resources.CacheClient.Close()
-			}
-			db.Close()
-			hlog.Errorf("本地存储初始化失败: %v", err)
-			return nil, err
-		}
-		hlog.Info("本地文件存储已启用")
+		db.Close()
+		hlog.Errorf("文件存储初始化失败: %v", err)
+		return nil, err
 	}
+	hlog.Infof("文件存储已启用: %s", cfg.Storage.Driver)
 
 	if cfg.MQ.Enabled {
 		switch cfg.MQ.Driver {

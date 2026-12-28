@@ -185,7 +185,7 @@ func Create(ctx context.Context, a Actor, req CreateReq) (*View, int, []int) {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11::numeric, $12, $13, NOW() + make_interval(hours => $14::int), NOW(), NOW())
 			RETURNING *`,
 			newTransferNo(), si.ID, a.TenantID, toTenant, a.UserID, toUser,
-			maskIdentifier(req.Target), remark, si.Name, si.instanceNo(), si.renewalPrice(ctx), si.BillingCycle,
+			maskIdentifier(req.Target), remark, si.Name, si.instanceNo(), si.renewalPrice(ctx, tx), si.BillingCycle,
 			expires, int(PendingTTL/time.Hour))
 		if err != nil {
 			return err

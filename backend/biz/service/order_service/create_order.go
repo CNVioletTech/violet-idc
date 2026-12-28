@@ -15,6 +15,7 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/order"
 	pricingpb "Printf/backend_template/biz/model/hertz/pricing"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/addon_policy"
 	"Printf/backend_template/biz/service/coupon_policy"
 	"Printf/backend_template/biz/service/pricing_service"
@@ -428,17 +429,6 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 	}
 	orderCurrency, exchangeRate = settleCode, settleRate
 
-	// ---- 6b. 开放供货 API 风控 ----
-	// 只对携带 API Key 的请求生效；网页端下单、管理端代客下单（reqCtx=nil）不走这里。
-	// 放在金额算完之后：单笔/单日额度判的就是这个 payable。
-	// releaseQuota 必须在订单落库之后才放锁（见 checkOpenAPIQuota 注释）：
-	// defer 兜住所有提前 return 的分支，落库后再显式放一次（幂等）。
-	quotaCode, releaseQuota := checkOpenAPIQuota(ctx, opts.reqCtx, product.Id, payable)
-	defer releaseQuota()
-	if quotaCode != code.OrderSuccess {
-		return nil, quotaCode
-	}
-
 	// ---- 7. 订单号 + 过期时间 ----
 	orderNo := generateOrderNo(tenant.Id)
 	expiresAt := time.Now().Add(OrderExpireDuration())
@@ -523,14 +513,26 @@ func (s *OrderService) createOrderCore(ctx context.Context, tenant *entity.Tenan
 		BillingCycle:    zeronull.Text(resolved.BillingCycle),
 	}
 
-	// ---- 10. 事务写入 ----
-	if !s.orderRepo.CreateOrderWithItems(ctx, orderEntity, []*entity.OrderItem{itemEntity}) {
+	// ---- 10. 开放供货 API 风控 + 事务写入 ----
+	// 风控只对携带 API Key 的请求生效；网页端下单、管理端代客下单（reqCtx=nil）不走，quotaTx 为 nil。
+	// 单笔 / 单日额度判的就是上面算好的 payable。放行时额度锁在 quotaTx 上，订单写在同一个事务里，
+	// 提交才放锁（见 checkOpenAPIQuota）；从这里到提交之间不能再另取数据库连接。
+	quotaCode, quotaTx := checkOpenAPIQuota(ctx, opts.reqCtx, product.Id, payable)
+	if quotaCode != code.OrderSuccess {
+		return nil, quotaCode
+	}
+	items := []*entity.OrderItem{itemEntity}
+	created := false
+	if quotaTx != nil {
+		defer quotaTx.Rollback(ctx) //nolint:errcheck // 提交后回滚是 no-op
+		created = repo.CreateOrderWithItemsTx(ctx, quotaTx, orderEntity, items) && quotaTx.Commit(ctx) == nil
+	} else {
+		created = s.orderRepo.CreateOrderWithItems(ctx, orderEntity, items)
+	}
+	if !created {
 		hlog.CtxErrorf(ctx, "CreateOrder: failed to insert order_no=%s", orderNo)
 		return nil, code.OrderCreateFailed
 	}
-	// 订单已落库，单日额度的锁可以放了——不必等到函数返回，
-	// 后面的事件发布/日志没有必要还占着 api_keys 的行锁。
-	releaseQuota()
 
 	// ---- 11. 发布 order.created 事件 ----
 	publishOrderEvent(ctx, mq.SubjectOrderCreated, orderEntity, "")

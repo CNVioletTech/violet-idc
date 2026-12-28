@@ -99,6 +99,17 @@ func (r *OrderRepoImpl) CreateOrderWithItems(ctx context.Context, order *entity.
 // （拿得到 order.Id）。非商品行（域名等，见 cart_service/ext_lines.go）用它把自己的订单行
 // 和订单一起落库：要么一起成功，要么一起回滚。then 为 nil 时与 CreateOrderWithItems 完全一样。
 func CreateOrderWithItemsThen(ctx context.Context, order *entity.Order, items []*entity.OrderItem, then func(ctx context.Context, tx pgx.Tx) error) bool {
+	return createOrder(ctx, nil, order, items, then)
+}
+
+// CreateOrderWithItemsTx 同 CreateOrderWithItems，写在调用方已经开着的事务里，由调用方提交。
+// 回 false 时调用方要回滚。
+func CreateOrderWithItemsTx(ctx context.Context, tx pgx.Tx, order *entity.Order, items []*entity.OrderItem) bool {
+	return createOrder(ctx, tx, order, items, nil)
+}
+
+// createOrder 写订单和订单项。in 非 nil 就写在这个事务里；nil 就自己开一个、写完提交。
+func createOrder(ctx context.Context, in pgx.Tx, order *entity.Order, items []*entity.OrderItem, then func(ctx context.Context, tx pgx.Tx) error) bool {
 	if order == nil {
 		return false
 	}
@@ -120,7 +131,7 @@ func CreateOrderWithItemsThen(ctx context.Context, order *entity.Order, items []
 		order.AdjustmentAmount = "0.00"
 	}
 
-	err := postgres.Tx(globals.DB.Pool, ctx, func(tx pgx.Tx) error {
+	write := func(tx pgx.Tx) error {
 		// 1) 插入订单
 		// 列清单是手写的：entity 加了字段但没同步到这里，就会静默落库默认值。
 		// currency/exchange_rate/foreign_amount 漏一个，外币订单就变成按 1:1 记账。
@@ -194,7 +205,13 @@ func CreateOrderWithItemsThen(ctx context.Context, order *entity.Order, items []
 			return then(ctx, tx)
 		}
 		return nil
-	})
+	}
+	var err error
+	if in != nil {
+		err = write(in)
+	} else {
+		err = postgres.Tx(globals.DB.Pool, ctx, write)
+	}
 	if err != nil {
 		postgres.ExecErr(err, "orders", "CreateOrderWithItems")
 		return false

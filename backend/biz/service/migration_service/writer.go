@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Options 一次导入的口径。
@@ -133,6 +135,7 @@ type Counter struct {
 type Issue struct {
 	Level   string `json:"level"` // warn / error
 	Entity  string `json:"entity"`
+	Code    string `json:"code,omitempty"` // 需要前端单独归类的问题，见 IssueXxx；空 = 普通提醒
 	SrcID   int64  `json:"src_id,omitempty"`
 	Message string `json:"message"`
 }
@@ -145,8 +148,10 @@ type Report struct {
 	Counts        map[string]*Counter `json:"counts"`
 	Issues        []Issue             `json:"issues"`
 	IssuesTotal   int                 `json:"issues_total"`
+	ErrorsTotal   int                 `json:"errors_total"`   // 其中错误级别的条数
 	BalanceBooked string              `json:"balance_booked"` // 本次入账余额合计
 	BalanceCount  int                 `json:"balance_count"`
+	Drift         *Drift              `json:"drift,omitempty"` // 已导入、但和这份备份对不上的（重跑才有）
 	StartedAt     time.Time           `json:"started_at"`
 	FinishedAt    time.Time           `json:"finished_at"`
 	Endpoints     []string            `json:"endpoints,omitempty"` // 建出来的接入点（需人工核对凭据）
@@ -164,15 +169,35 @@ func (r *Report) count(entity string) *Counter {
 }
 
 func (r *Report) issue(level, entity string, srcID int64, msg string) {
+	r.issueCode(level, entity, srcID, "", msg)
+}
+
+// issueCode 记一条。清单有上限，满了以后错误挤掉最后一条提醒：提醒多的站不能把错误淹没掉。
+func (r *Report) issueCode(level, entity string, srcID int64, code, msg string) {
 	r.IssuesTotal++
-	if len(r.Issues) < maxIssues {
-		r.Issues = append(r.Issues, Issue{Level: level, Entity: entity, SrcID: srcID, Message: msg})
+	if level == "error" {
+		r.ErrorsTotal++
 	}
+	if len(r.Issues) >= maxIssues {
+		if level != "error" {
+			return
+		}
+		i := len(r.Issues) - 1
+		for i >= 0 && r.Issues[i].Level == "error" {
+			i--
+		}
+		if i < 0 {
+			return
+		}
+		r.Issues = append(r.Issues[:i], r.Issues[i+1:]...)
+	}
+	r.Issues = append(r.Issues, Issue{Level: level, Entity: entity, SrcID: srcID, Code: code, Message: msg})
 }
 
 // writer 一次导入的上下文。
 type writer struct {
-	ctx    context.Context
+	ctx    context.Context // 写库用，不随取消中断：一条要么写全、要么没写
+	stop   context.Context // 取消信号，只在两条之间看，见 progress
 	ds     *migrate.Dataset
 	opt    Options
 	links  *linkStore
@@ -183,7 +208,10 @@ type writer struct {
 	// 魔方3 一级分组（独立表，与 categories 的来源 id 各自编号）→ 本地分类 id
 	firstCategories map[int64]int64
 	// 本地资产账户：tenant → account
-	accounts     map[int64]int64
+	accounts map[int64]int64
+	// 全部账号的索引（认人用），以及已查到的 用户 → 租户
+	known        *accountIndex
+	tenantByUser map[int64]int64
 	resourceType map[string]int64
 	fakeID       int64
 	balanceTotal string
@@ -212,19 +240,26 @@ func Run(ctx context.Context, ds *migrate.Dataset, opt Options) (*Report, error)
 	if globals.DB == nil || globals.DB.Pool == nil {
 		return nil, errors.New("数据库未初始化")
 	}
+	if !opt.DryRun {
+		release, err := claimSource(ctx, opt.JobID, string(ds.System))
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	links, err := loadLinks(ctx, ds.System, opt.JobID, opt.DryRun)
 	if err != nil {
 		return nil, err
 	}
 	w := &writer{
-		ctx: ctx, ds: ds, opt: opt, links: links, sys: string(ds.System),
+		ctx: context.WithoutCancel(ctx), stop: ctx, ds: ds, opt: opt, links: links, sys: string(ds.System),
 		report: &Report{DryRun: opt.DryRun, System: string(ds.System), Version: ds.Version, Counts: map[string]*Counter{}, StartedAt: time.Now(), BalanceBooked: "0"},
 		groups: map[int64]int64{}, admins: map[int64]int64{}, categories: map[int64]int64{}, firstCategories: map[int64]int64{}, endpoints: map[int64]int64{},
 		products: map[int64]int64{}, tenants: map[int64]int64{}, users: map[int64]int64{}, hosts: map[int64]int64{},
 		orders: map[int64]int64{}, depts: map[int64]int64{}, accounts: map[int64]int64{}, resourceType: map[string]int64{},
 		fakeID: -1, balanceTotal: "0", tiers: map[int64]*tierInfo{},
 		specPlans: map[int64]*specPlan{}, endpointTitles: map[int64]string{},
-		goneCategories: map[linkKey]categoryStep{},
+		goneCategories: map[linkKey]categoryStep{}, tenantByUser: map[int64]int64{},
 	}
 	for _, wmsg := range ds.Warnings {
 		w.report.issue("warn", "dataset", 0, wmsg)
@@ -263,10 +298,15 @@ func Run(ctx context.Context, ds *migrate.Dataset, opt Options) (*Report, error)
 
 // ---- 小工具 ----
 
-func (w *writer) progress(stage string, done, total int) {
+// progress 每处理一条之前调一次：报进度；任务被取消了返回错误，停在两条之间。
+func (w *writer) progress(stage string, done, total int) error {
+	if err := w.stop.Err(); err != nil {
+		return err
+	}
 	if w.opt.Progress != nil && (done == total || done%50 == 0) {
 		w.opt.Progress(stage, done, total)
 	}
+	return nil
 }
 
 func (w *writer) nextFake() int64 {
@@ -889,7 +929,9 @@ func (w *writer) writeProducts() error {
 		catName[cat.SrcID] = cat.Name
 	}
 	for i, p := range w.ds.Products {
-		w.progress("products", i+1, total)
+		if err := w.progress("products", i+1, total); err != nil {
+			return err
+		}
 		tier := w.isAgentTierProduct(p, catName[p.CategorySrcID])
 		if tier {
 			w.tiers[p.SrcID] = &tierInfo{product: p, rate: tierRateFromName(p.Name)}
@@ -1093,10 +1135,10 @@ func (w *writer) retranslateHostSpecs(instanceID int64, h *migrate.Host, pl *spe
 		}
 		w.report.issue("warn", "hosts", h.SrcID, head+strings.Join(notes, "；"))
 	}
-	nb, _ := sonic.Marshal(next)
-	if string(nb) == string(raw) {
+	if reflect.DeepEqual(cur, next) {
 		return
 	}
+	nb, _ := sonic.Marshal(next)
 	if _, err := globals.DB.Pool.Exec(w.ctx, `UPDATE service_instances SET specs = $2::jsonb, updated_at = NOW() WHERE id = $1`, instanceID, string(nb)); err != nil {
 		w.report.issue("warn", "hosts", h.SrcID, "翻译实例规格失败: "+err.Error())
 	}
@@ -1278,34 +1320,43 @@ func (w *writer) writeClients() error {
 	c := w.report.count("clients")
 	bc := w.report.count("balances")
 	total := len(w.ds.Clients)
-	assetRepo := repo.NewAssetRepo()
+	if err := w.loadAccounts(); err != nil {
+		return err
+	}
+	booked, err := w.loadBookedBalances()
+	if err != nil {
+		return err
+	}
 	for i, cl := range w.ds.Clients {
-		w.progress("clients", i+1, total)
+		if err := w.progress("clients", i+1, total); err != nil {
+			return err
+		}
 		tenantID := w.links.get("client", cl.SrcID)
 		if tenantID != 0 {
 			w.tenants[cl.SrcID] = tenantID
 			w.users[cl.SrcID] = w.userOfTenant(tenantID)
 			c.Matched++
 		} else {
-			// 按 用户名 / 邮箱 / 手机 找已有账号
-			if uid, tid := w.findExistingUser(cl); uid > 0 && tid > 0 {
-				w.users[cl.SrcID], w.tenants[cl.SrcID] = uid, tid
-				tenantID = tid
-				c.Matched++
-				w.report.issue("warn", "clients", cl.SrcID, fmt.Sprintf("客户 %s 与现有用户 #%d 匹配（用户名/邮箱/手机相同），沿用现有租户", cl.Username, uid))
-				if err := w.links.put(w.ctx, nil, "client", cl.SrcID, "tenants", tid, LinkMatched); err != nil {
-					return err
-				}
-			} else {
-				id, err := w.createClient(cl)
-				if err != nil {
-					c.Failed++
+			id, matched, err := w.importClient(cl)
+			if err != nil {
+				c.Failed++
+				var refused *accountRefusal
+				if errors.As(err, &refused) {
+					w.report.issueCode("error", "clients", cl.SrcID, refused.code, refused.msg)
+				} else {
 					w.report.issue("error", "clients", cl.SrcID, err.Error())
-					continue
 				}
-				tenantID = id
+				continue
+			}
+			tenantID = id
+			if matched {
+				c.Matched++
+			} else {
 				c.Created++
 			}
+		}
+		if b, ok := booked[cl.SrcID]; ok && w.opt.BookBalances {
+			w.checkBalance(cl, b)
 		}
 		// 期初余额：每个来源客户只入一次账（登记 balance）
 		if w.opt.BookBalances && !isZero(cl.Credit) && !w.links.has("client_balance", cl.SrcID) {
@@ -1315,22 +1366,29 @@ func (w *writer) writeClients() error {
 				w.report.issue("error", "balances", cl.SrcID, "找不到现金账户，余额未入账")
 				continue
 			}
-			if !w.opt.DryRun {
-				remark := w.srcRef("client", cl.SrcID)
-				ok := assetRepo.AdminAdjustAssetAccount(w.ctx, &repo.AdjustAggregateReq{
-					AccountId: accountID, Amount: money.Normalize(cl.Credit), OperatorID: w.opt.OperatorID,
-					Reason: "迁移期初余额（" + w.opt.SourceLabel + "）", Remark: &remark,
-				})
-				if !ok {
-					bc.Failed++
-					w.report.issue("error", "balances", cl.SrcID, "调账失败，余额 "+cl.Credit+" 未入账")
-					continue
+			// 入账和登记同一个事务：只入了账没登记的，重跑会再入一次
+			err := w.tx(func(tx pgx.Tx) error {
+				if tx != nil {
+					remark := w.srcRef("client", cl.SrcID)
+					if err := repo.AdminAdjustAssetAccountInTx(w.ctx, tx, &repo.AdjustAggregateReq{
+						AccountId: accountID, Amount: money.Normalize(cl.Credit), OperatorID: w.opt.OperatorID,
+						Reason: "迁移期初余额（" + w.opt.SourceLabel + "）", Remark: &remark,
+					}); err != nil {
+						return err
+					}
 				}
-				if err := w.links.put(w.ctx, nil, "client_balance", cl.SrcID, "asset_accounts", accountID, LinkBalance); err != nil {
-					return err
-				}
-			} else {
-				_ = w.links.put(w.ctx, nil, "client_balance", cl.SrcID, "asset_accounts", accountID, LinkBalance)
+				return w.links.putOnce(w.ctx, tx, "client_balance", cl.SrcID, "asset_accounts", accountID, LinkBalance)
+			})
+			if errors.Is(err, errAlreadyLinked) {
+				bc.Skipped++
+				w.report.issue("warn", "balances", cl.SrcID, "期初余额刚由另一个迁移任务入过账，这次没有重复入，请核对这位客户的余额")
+				continue
+			}
+			if err != nil {
+				hlog.CtxErrorf(w.ctx, "migration: 客户 %d 期初余额入账: %v", cl.SrcID, err)
+				bc.Failed++
+				w.report.issue("error", "balances", cl.SrcID, "调账失败，余额 "+cl.Credit+" 未入账")
+				continue
 			}
 			bc.Created++
 			w.report.BalanceCount++
@@ -1345,15 +1403,21 @@ func isZero(s string) bool {
 	return err != nil || f == 0
 }
 
-func (w *writer) findExistingUser(cl *migrate.Client) (int64, int64) {
-	var uid int64
-	q := `SELECT id FROM users WHERE deleted_at IS NULL AND (username = $1 OR (email <> '' AND email = $2) OR (phone <> '' AND phone = $3)) ORDER BY id LIMIT 1`
-	if err := globals.DB.Pool.QueryRow(w.ctx, q, nz(cl.Username), nz(cl.Email), nz(cl.Phone)).Scan(&uid); err != nil || uid == 0 {
-		return 0, 0
+// importClient 没登记过的老客户：邮箱 / 手机对上已有账号就沿用（matched），否则新建。
+func (w *writer) importClient(cl *migrate.Client) (tenantID int64, matched bool, err error) {
+	a, by, err := w.findAccount(cl)
+	if err != nil {
+		return 0, false, err
 	}
-	var tid int64
-	_ = globals.DB.Pool.QueryRow(w.ctx, `SELECT id FROM tenants WHERE user_id = $1 AND deleted_at IS NULL ORDER BY id LIMIT 1`, uid).Scan(&tid)
-	return uid, tid
+	if a == nil {
+		tenantID, err = w.createClient(cl)
+		return tenantID, false, err
+	}
+	if tenantID, err = w.adoptAccount(cl, a, by); err != nil {
+		return 0, false, err
+	}
+	w.users[cl.SrcID], w.tenants[cl.SrcID] = a.uid, tenantID
+	return tenantID, true, w.links.put(w.ctx, nil, "client", cl.SrcID, "tenants", tenantID, LinkMatched)
 }
 
 func (w *writer) userOfTenant(tenantID int64) int64 {
@@ -1381,17 +1445,9 @@ func (w *writer) cashAccount(tenantID int64) int64 {
 
 // createClient 用户 + 租户 + 现金账户（余额 0，之后走调账）。
 func (w *writer) createClient(cl *migrate.Client) (int64, error) {
-	username := trunc(cl.Username, 64)
-	if username == "" {
-		username = "mig_" + w.sys + "_" + strconv.FormatInt(cl.SrcID, 10)
-	}
-	// 用户名撞车但邮箱/手机不同：加后缀
-	var clash int64
-	_ = globals.DB.Pool.QueryRow(w.ctx, `SELECT id FROM users WHERE username = $1 LIMIT 1`, username).Scan(&clash)
-	if clash > 0 {
-		username = trunc(username, 56) + "_" + strconv.FormatInt(cl.SrcID, 10)
-		w.report.issue("warn", "clients", cl.SrcID, "用户名重复，改为 "+username)
-	}
+	username := w.freeUsername(cl)
+	email := w.loginContact(cl, clientEmail(cl), w.known.email, "邮箱")
+	phone := w.loginContact(cl, clientPhone(cl), w.known.phone, "手机号")
 	hash, err := password.HashPassword(randomPassword())
 	if err != nil {
 		return 0, err
@@ -1428,11 +1484,11 @@ func (w *writer) createClient(cl *migrate.Client) (int64, error) {
 		"source": w.sys, "source_id": cl.SrcID, "country": cl.Country, "province": cl.Province, "city": cl.City, "address": cl.Address,
 		"language": cl.Language, "api_open": cl.APIOpen, "auto_renew": cl.AutoRenew, "raw": cl.Raw,
 	}
-	var tenantID int64
+	var userID, tenantID int64
 	err = w.tx(func(tx pgx.Tx) error {
 		uid, err := w.insertID(tx, `INSERT INTO users (username, nickname, password, email, phone, status, permission, last_login_ip, last_login_at, remark, extra, created_at, updated_at)
 			VALUES ($1, $2, $3, NULLIF($4,''), NULLIF($5,''), $6, 2, NULLIF($7,''), $8, $9, $10::jsonb, $11, NOW()) RETURNING id`,
-			username, trunc(firstNonBlank(cl.Company, cl.Username), 64), hash, trunc(cl.Email, 128), trunc(cl.Phone, 32), userStatus,
+			username, trunc(firstNonBlank(cl.Company, cl.Username), 64), hash, email, phone, userStatus,
 			trunc(cl.LastLoginIP, 64), tsArg(cl.LastLoginAt), "迁移自 "+w.opt.SourceLabel, jsonArg(userExtra), tsOrNow(cl.CreatedAt))
 		if err != nil {
 			return err
@@ -1452,10 +1508,21 @@ func (w *writer) createClient(cl *migrate.Client) (int64, error) {
 			return err
 		}
 		w.users[cl.SrcID], w.tenants[cl.SrcID], w.accounts[tid] = uid, tid, aid
-		tenantID = tid
+		userID, tenantID = uid, tid
 		return w.links.put(w.ctx, tx, "client", cl.SrcID, "tenants", tid, LinkCreated)
 	})
-	return tenantID, err
+	if err != nil {
+		delete(w.users, cl.SrcID)
+		delete(w.tenants, cl.SrcID)
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23505" { // 账号索引是开跑时读的，之后刚注册的不在里面
+			return 0, fmt.Errorf("客户 %s 没有导入：导入过程中有人用同样的用户名、邮箱或手机注册了账号，重跑一次就能对上（%s）", cl.Username, pg.ConstraintName)
+		}
+		return 0, err
+	}
+	w.known.add(&account{uid: userID, srcID: cl.SrcID}, username, email, phone)
+	w.tenantByUser[userID] = tenantID
+	return tenantID, nil
 }
 
 // ---- 代理等级：等级型商品 → reseller_levels，持有者 → resellers ----
@@ -1622,11 +1689,20 @@ func (w *writer) writeHosts() error {
 	for _, p := range w.ds.Products {
 		productByID[p.SrcID] = p
 	}
+	dues, err := w.loadImportedDues()
+	if err != nil {
+		return err
+	}
 	for i, h := range w.ds.Hosts {
-		w.progress("hosts", i+1, total)
+		if err := w.progress("hosts", i+1, total); err != nil {
+			return err
+		}
 		if id := w.links.get("host", h.SrcID); id != 0 {
 			w.hosts[h.SrcID] = id
 			c.Matched++
+			if d, ok := dues[h.SrcID]; ok {
+				w.checkDue(h, d)
+			}
 			if w.opt.RebuildProductSpecs && !w.opt.DryRun {
 				w.retranslateHostSpecs(id, h, w.specPlans[h.ProductSrcID])
 			}
@@ -1695,6 +1771,7 @@ func (w *writer) writeHosts() error {
 			"source": w.sys, "source_id": h.SrcID, "provisioner": provisioner, "endpoint_id": endpointID, "external_id": externalID,
 			"module": moduleOf(p), "upstream_token": h.UpstreamToken, "source_status": h.Status, "first_payment": h.FirstPayment,
 			"suspend_type": h.SuspendType, "suspend_reason": h.SuspendReason, "raw": h.Raw,
+			"imported_due": max(h.DueAt, 0), // 重跑时比对用，见 checkDue
 		}
 		markMigratedSuspension(extra, status)
 		billingCycle := storeCycle(firstNonBlank(h.BillingCycle, "monthly"))
@@ -1791,6 +1868,28 @@ func nameOf(p *migrate.Product) string {
 
 // ---- 订单 ----
 
+// orders.status（列注释：0待支付 1已支付 2已取消 3已退款 4已关闭）
+const (
+	orderPaid     int16 = 1
+	orderRefunded int16 = 3
+	orderClosed   int16 = 4
+)
+
+// IssueOrderNoPayTime 已支付订单没有付款时间（整批汇总成一条）
+const IssueOrderNoPayTime = "order_no_pay_time"
+
+// orderState 历史订单在本平台的状态和实付。没付的写成已关闭：写成待支付客户就能在这边付钱，
+// 而老系统那边未必还认。已退款的保留实付，和本平台自己的退款单一致。
+func orderState(o *migrate.Order) (status int16, paid string) {
+	switch o.Status {
+	case "Paid":
+		return orderPaid, money.Normalize(o.Amount)
+	case "Refunded":
+		return orderRefunded, money.Normalize(o.Amount)
+	}
+	return orderClosed, "0"
+}
+
 func (w *writer) writeOrders() error {
 	c := w.report.count("orders")
 	if !w.opt.ImportOrders {
@@ -1806,8 +1905,11 @@ func (w *writer) writeOrders() error {
 	for _, h := range w.ds.Hosts {
 		hostProduct[h.SrcID] = h.ProductSrcID
 	}
+	noPayTime := 0
 	for i, o := range w.ds.Orders {
-		w.progress("orders", i+1, total)
+		if err := w.progress("orders", i+1, total); err != nil {
+			return err
+		}
 		if id := w.links.get("order", o.SrcID); id != 0 {
 			w.orders[o.SrcID] = id
 			c.Matched++
@@ -1818,18 +1920,11 @@ func (w *writer) writeOrders() error {
 			c.Skipped++
 			continue
 		}
-		status := int16(4)
-		switch o.Status {
-		case "Paid":
-			status = 2
-		case "Unpaid":
-			status = 1
-		case "Refunded":
-			status = 5
-		}
-		paid := "0"
-		if status == 2 {
-			paid = money.Normalize(o.Amount)
+		status, paid := orderState(o)
+		extra := map[string]any{"source": w.sys, "source_id": o.SrcID, "imported": true, "promo_code": o.PromoCode, "raw": o.Raw}
+		if status == orderPaid {
+			// 老系统早就办完了。不带这个标记，开通对账会把最近两天付款的当成漏办的再办一遍（续费单会多延一期）
+			extra["provisioned_at"] = time.Now().Format("2006-01-02 15:04:05.999999-07")
 		}
 		orderNo := trunc(firstNonBlank(o.No, strconv.FormatInt(o.SrcID, 10)), 40)
 		orderNo = "M" + strings.ToUpper(strings.TrimPrefix(w.sys, "mofang")[:1]) + "-" + orderNo
@@ -1837,7 +1932,7 @@ func (w *writer) writeOrders() error {
 			id, err := w.insertID(tx, `INSERT INTO orders (tenant_id, order_no, type, status, total_amount, discount_amount, payable_amount, paid_amount, payment_method, paid_at, remark, extra, currency, created_at, updated_at)
 				VALUES ($1, $2, $3, $4, $5, 0, $5, $6, NULLIF($7,''), $8, NULLIF($9,''), $10::jsonb, $11, $12, NOW()) RETURNING id`,
 				tenantID, orderNo, firstNonBlank(o.Type, "new"), status, money.Normalize(o.Amount), paid, trunc(o.Gateway, 50), tsArg(o.PaidAt), trunc(o.Notes, 1000),
-				jsonArg(map[string]any{"source": w.sys, "source_id": o.SrcID, "imported": true, "promo_code": o.PromoCode, "raw": o.Raw}), w.opt.Currency, tsOrNow(o.CreatedAt))
+				jsonArg(extra), w.opt.Currency, tsOrNow(o.CreatedAt))
 			if err != nil {
 				return err
 			}
@@ -1872,7 +1967,13 @@ func (w *writer) writeOrders() error {
 			w.report.issue("error", "orders", o.SrcID, err.Error())
 			continue
 		}
+		if status == orderPaid && o.PaidAt <= 0 {
+			noPayTime++
+		}
 		c.Created++
+	}
+	if noPayTime > 0 {
+		w.report.issueCode("warn", "orders", 0, IssueOrderNoPayTime, fmt.Sprintf("%d 张已支付订单在老系统里查不到付款时间，付款时间留空；收入报表按付款时间统计，不会算上它们", noPayTime))
 	}
 	return nil
 }
@@ -1922,7 +2023,9 @@ func (w *writer) writeTickets() error {
 	}
 	total := len(w.ds.Tickets)
 	for i, t := range w.ds.Tickets {
-		w.progress("tickets", i+1, total)
+		if err := w.progress("tickets", i+1, total); err != nil {
+			return err
+		}
 		if w.links.has("ticket", t.SrcID) {
 			c.Matched++
 			continue
@@ -2023,17 +2126,23 @@ func (w *writer) writeHistory() error {
 	done := 0
 	for _, inv := range w.ds.Invoices {
 		done++
-		w.progress("history", done, total)
+		if err := w.progress("history", done, total); err != nil {
+			return err
+		}
 		put("invoice", inv.SrcID, inv.ClientSrcID, inv.CreatedAt, inv.Total, firstNonBlank("账单 "+inv.No, "账单"), inv.Status, inv)
 	}
 	for _, cl := range w.ds.CreditLogs {
 		done++
-		w.progress("history", done, total)
+		if err := w.progress("history", done, total); err != nil {
+			return err
+		}
 		put("credit", cl.SrcID, cl.ClientSrcID, cl.CreatedAt, cl.Amount, firstNonBlank(cl.Description, cl.Type, "余额变动"), cl.Type, cl)
 	}
 	for _, t := range w.ds.Transactions {
 		done++
-		w.progress("history", done, total)
+		if err := w.progress("history", done, total); err != nil {
+			return err
+		}
 		put("transaction", t.SrcID, t.ClientSrcID, t.CreatedAt, t.Amount, firstNonBlank(t.Gateway+" "+t.TransNo, "支付"), "", t)
 	}
 	return nil

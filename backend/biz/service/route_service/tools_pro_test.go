@@ -8,6 +8,7 @@ import (
 	"Printf/backend_template/biz/service/route_policy"
 	"Printf/backend_template/biz/service/route_policy/routefix"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/internal/testsupport"
 	"Printf/backend_template/pkg/code"
 )
 
@@ -64,6 +65,7 @@ func TestRouteMigrationTools(t *testing.T) {
 	b := mk("59", zone)
 	c := mk("60", 0)          // 对应不到
 	d := mk("58", zone+99999) // 已经记在别的可用区
+	testsupport.OneConn(t)    // 预览、写入都只用一条数据库连接（#124 base-04）
 	ap, fl := PreviewAssign(f.Ctx, AssignInput{ProductID: p})
 	if fl != nil || len(ap.Items) != 2 || len(ap.Skipped) != 2 || ap.Token == "" {
 		t.Fatalf("归线路预览不对: %+v %+v", ap, fl)

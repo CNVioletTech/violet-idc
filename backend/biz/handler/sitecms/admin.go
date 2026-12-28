@@ -8,10 +8,12 @@ package sitecms
 import (
 	"Printf/backend_template/biz/service/authsetting"
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/internal/globals"
@@ -20,6 +22,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
 )
 
 // bindJSON 统一解析请求体
@@ -405,6 +408,29 @@ func AdminDeleteSolution(ctx context.Context, c *app.RequestContext) {
 
 /* ==================== 新闻资讯 ==================== */
 
+// reArticleTime 发布时间只收「日期」或「日期 时:分[:秒]」两种写法，再按真实日历解析，
+// 把 2026-02-30、25:00:00 这类非法日期时间直接拦在参数校验（400），不交给数据库报错。
+var reArticleTime = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$`)
+
+func validArticleTime(s string) bool {
+	if !reArticleTime.MatchString(s) {
+		return false
+	}
+	var layout string
+	switch len(s) {
+	case 10:
+		layout = "2006-01-02"
+	case 16:
+		layout = "2006-01-02 15:04"
+	case 19:
+		layout = "2006-01-02 15:04:05"
+	default:
+		return false
+	}
+	_, err := time.Parse(layout, s)
+	return err == nil
+}
+
 // AdminListArticles GET /v1/admin/site/articles?page=&limit=
 func AdminListArticles(ctx context.Context, c *app.RequestContext) {
 	page, _ := strconv.Atoi(c.Query("page"))
@@ -454,21 +480,69 @@ func AdminListArticles(ctx context.Context, c *app.RequestContext) {
 	utils.SuccessPage(ctx, c, code.Success, total, list)
 }
 
-// AdminSaveArticle POST /v1/admin/site/articles
+// AdminGetArticle GET /v1/admin/site/articles/:id
+//
+// 列表不带正文和封面（正文可能很长），发布时间也只给到日期。编辑弹窗要先从这里取全文：
+// 拿列表行直接存，正文和封面就没了，发布时间会变成当天 0 点。
+func AdminGetArticle(ctx context.Context, c *app.RequestContext) {
+	id, ok := paramID(c)
+	if !ok {
+		utils.BadRequest(ctx, c, fmt.Errorf("无效的 id"))
+		return
+	}
+	var (
+		cat, title, sum, content, cover, at string
+		views                               int
+		pinned                              bool
+		status                              int16
+	)
+	err := globals.DB.Pool.QueryRow(ctx, `
+		SELECT category, title, COALESCE(summary,''), COALESCE(content,''), COALESCE(cover_url,''),
+		       COALESCE(to_char(published_at,'YYYY-MM-DD HH24:MI:SS'),''), views, pinned, status
+		FROM site_articles WHERE id=$1`, id).
+		Scan(&cat, &title, &sum, &content, &cover, &at, &views, &pinned, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		utils.Error(ctx, c, code.RecordNotFound)
+		return
+	}
+	if err != nil {
+		hlog.CtxErrorf(ctx, "sitecms: get article failed: %v", err)
+		utils.Error(ctx, c, code.DBQueryFailed)
+		return
+	}
+	utils.Ok(ctx, c, code.Success, map[string]any{"article": map[string]any{
+		"id": id, "category": cat, "title": title, "summary": sum, "content": content,
+		"cover_url": cover, "published_at": at, "views": views, "pinned": pinned, "status": status,
+	}})
+}
+
+// AdminSaveArticle POST /v1/admin/site/articles（无 id 新增，有 id 更新）
+//
+// 更新时的几道兜底，管住没取全文就保存的旧页面（浏览器里缓存着的、别的客户端）：
+//   - 正文：交上来是空的、库里原来有，就保留原文；真要清空得另带 clear_content=true。
+//     只把字段做成「没传不动」不够，旧页面交上来的是带着的空串；
+//   - 封面：没传或空串都不动（页面上没有封面的输入框，空的只可能是没取到）；
+//   - 发布时间：只给了日期、又和库里是同一天，保留原来的时分秒；
+//   - 编号不存在：回「不存在」，不回成功。
 func AdminSaveArticle(ctx context.Context, c *app.RequestContext) {
 	var body struct {
-		Id          int64  `json:"id"`
-		Category    string `json:"category"`
-		Title       string `json:"title"`
-		Summary     string `json:"summary"`
-		Content     string `json:"content"`
-		CoverUrl    string `json:"cover_url"`
-		PublishedAt string `json:"published_at"` // YYYY-MM-DD，空则用当前时间
-		Pinned      bool   `json:"pinned"`
-		Status      int16  `json:"status"`
+		Id           int64  `json:"id"`
+		Category     string `json:"category"`
+		Title        string `json:"title"`
+		Summary      string `json:"summary"`
+		Content      string `json:"content"`
+		ClearContent bool   `json:"clear_content"` // 明确要把正文清空
+		CoverUrl     string `json:"cover_url"`
+		PublishedAt  string `json:"published_at"` // YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS，空则不动（新增时用当前时间）
+		Pinned       bool   `json:"pinned"`
+		Status       int16  `json:"status"`
 	}
 	if err := bindJSON(c, &body); err != nil {
 		utils.BadRequest(ctx, c, err)
+		return
+	}
+	if body.Id < 0 {
+		utils.BadRequest(ctx, c, fmt.Errorf("无效的 id"))
 		return
 	}
 	if strings.TrimSpace(body.Title) == "" {
@@ -483,26 +557,45 @@ func AdminSaveArticle(ctx context.Context, c *app.RequestContext) {
 		utils.BadRequest(ctx, c, fmt.Errorf("封面地址只允许 http/https 或站内相对路径"))
 		return
 	}
+	body.PublishedAt = strings.TrimSpace(body.PublishedAt)
+	if body.PublishedAt != "" && !validArticleTime(body.PublishedAt) {
+		utils.BadRequest(ctx, c, fmt.Errorf("发布时间格式或日期不对，应为合法的 2026-01-31 或 2026-01-31 08:30:00"))
+		return
+	}
 	// 正文是富文本，会被官网详情页当 HTML 渲染 —— 存进去之前先把可执行内容摘掉
 	body.Content = sanitizeHTML(body.Content)
-	var err error
 	if body.Id > 0 {
-		_, err = globals.DB.Pool.Exec(ctx, `
-			UPDATE site_articles SET category=$2, title=$3, summary=$4, content=$5,
-			  cover_url=NULLIF($6,''),
-			  published_at=COALESCE(NULLIF($7,'')::timestamptz, published_at, NOW()),
+		// 净化后只剩空白的也算空：整段都是被摘掉的标签时，存进去同样是把原文冲没了
+		keepContent := strings.TrimSpace(body.Content) == "" && !body.ClearContent
+		tag, err := globals.DB.Pool.Exec(ctx, `
+			UPDATE site_articles SET category=$2, title=$3, summary=$4,
+			  content=CASE WHEN $10 THEN content ELSE $5 END,
+			  cover_url=COALESCE(NULLIF($6,''), cover_url),
+			  published_at=CASE
+			    WHEN $7 = '' THEN COALESCE(published_at, NOW())
+			    WHEN length($7) = 10 AND published_at IS NOT NULL AND to_char(published_at,'YYYY-MM-DD') = $7 THEN published_at
+			    ELSE $7::timestamptz END,
 			  pinned=$8, status=$9, updated_at=NOW()
 			WHERE id=$1`,
 			body.Id, body.Category, body.Title, body.Summary, body.Content,
-			body.CoverUrl, body.PublishedAt, body.Pinned, body.Status)
-	} else {
-		_, err = globals.DB.Pool.Exec(ctx, `
-			INSERT INTO site_articles (category,title,summary,content,cover_url,published_at,pinned,status,created_at,updated_at)
-			VALUES ($1,$2,$3,$4,NULLIF($5,''),COALESCE(NULLIF($6,'')::timestamptz, NOW()),$7,$8,NOW(),NOW())`,
-			body.Category, body.Title, body.Summary, body.Content,
-			body.CoverUrl, body.PublishedAt, body.Pinned, body.Status)
+			body.CoverUrl, body.PublishedAt, body.Pinned, body.Status, keepContent)
+		if err != nil {
+			hlog.CtxErrorf(ctx, "sitecms: save article failed: %v", err)
+			utils.Error(ctx, c, code.UpdateFailed)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			utils.Error(ctx, c, code.RecordNotFound)
+			return
+		}
+		utils.Ok(ctx, c, code.Success, nil)
+		return
 	}
-	if err != nil {
+	if _, err := globals.DB.Pool.Exec(ctx, `
+		INSERT INTO site_articles (category,title,summary,content,cover_url,published_at,pinned,status,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,NULLIF($5,''),COALESCE(NULLIF($6,'')::timestamptz, NOW()),$7,$8,NOW(),NOW())`,
+		body.Category, body.Title, body.Summary, body.Content,
+		body.CoverUrl, body.PublishedAt, body.Pinned, body.Status); err != nil {
 		hlog.CtxErrorf(ctx, "sitecms: save article failed: %v", err)
 		utils.Error(ctx, c, code.UpdateFailed)
 		return

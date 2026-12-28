@@ -7,6 +7,7 @@
 import request from '@/utils/request';
 import type { ApiResult } from '@/api';
 import { getDetail } from '@/api/smart/finance';
+import { ApiError } from '#/api/request';
 
 async function post<T = unknown>(url: string, body?: Record<string, unknown>) {
   const res = await request.post<ApiResult<T>>(url, body ?? {});
@@ -51,8 +52,28 @@ export interface MigrationCounter {
 export interface MigrationIssue {
   level: 'warn' | 'error';
   entity: string;
+  /** 要单独归类的提醒（用户名改了、账号对不上、余额变过……）；没有就是普通提醒 */
+  code?: string;
   src_id?: number;
   message: string;
+}
+
+/** 一类挡住撤回的新数据 */
+export interface RollbackBlocker {
+  kind: string;
+  title: string;
+  /** 可能是 0：只知道有，没数出来 */
+  count: number;
+  samples: string[];
+}
+
+/** 现在能不能撤回、为什么。只有详情接口带（要查十几张表，列表不算） */
+export interface RollbackCheck {
+  allowed: boolean;
+  /** 能撤回时为空；其余：new_data / busy / other_job_running / nothing_written / rolled_back / check_failed */
+  reason_code: string;
+  reason: string;
+  blockers: RollbackBlocker[];
 }
 
 export interface MigrationReport {
@@ -60,14 +81,21 @@ export interface MigrationReport {
   system: string;
   version: string;
   counts: Record<string, MigrationCounter>;
+  /** 清单最多 500 条，满了错误会挤掉提醒：总数看 issues_total / errors_total，不要数清单 */
   issues: MigrationIssue[];
   issues_total: number;
+  /** 其中错误级别的条数 */
+  errors_total?: number;
+  /** 重跑才有：已经导入、但和这份备份对不上、没有更新的（余额几户、到期日几台） */
+  drift?: { balances?: number; dues?: number };
   balance_booked: string;
   balance_count: number;
   started_at: string;
   finished_at: string;
   endpoints?: string[];
   rolled_back?: Record<string, number>;
+  /** 撤回时后来被别的数据用上、留着没删的公共配置 */
+  kept?: Record<string, number>;
 }
 
 export interface MigrationJob {
@@ -85,6 +113,8 @@ export interface MigrationJob {
   started_at: string;
   finished_at: string;
   created_at: string;
+  /** 只有详情接口有 */
+  rollback?: RollbackCheck;
 }
 
 export interface BackupFile {
@@ -132,10 +162,33 @@ export const runMigrationJob = (id: number) =>
   post<MigrationJob>(`/v1/admin/migration/jobs/${id}/run`);
 export const cancelMigrationJob = (id: number) =>
   post<{ cancelled: boolean }>(`/v1/admin/migration/jobs/${id}/cancel`);
-export const rollbackMigrationJob = (id: number) =>
-  post<{ deleted: Record<string, number> }>(
-    `/v1/admin/migration/jobs/${id}/rollback`
-  );
+/**
+ * 撤回。被拒时（有新业务数据、同来源另一个任务在导入……）什么都没动，
+ * 抛出的 ApiError 的 data.rollback 是原因和挡住撤回的数据，形状同详情里的 rollback。
+ */
+export async function rollbackMigrationJob(id: number) {
+  const res = await request.post<
+    ApiResult<{
+      deleted?: Record<string, number>;
+      kept?: Record<string, number>;
+      error?: string;
+      rollback?: RollbackCheck;
+    }>
+  >(`/v1/admin/migration/jobs/${id}/rollback`, {});
+  if (res.data.code === 0) {
+    return (res.data.data ?? {}) as {
+      deleted?: Record<string, number>;
+      kept?: Record<string, number>;
+    };
+  }
+  throw new ApiError(res.data.message || '', res.data.code, res.data.data);
+}
+
+/** 从撤回被拒的错误里取出原因和明细；不是这种错误返回 undefined */
+export function rollbackRefusal(error: unknown): RollbackCheck | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  return (error.data as { rollback?: RollbackCheck } | undefined)?.rollback;
+}
 
 // ============ 分片上传备份（每片 ≤ 3 MiB，绕过请求体上限） ============
 export const initBackupUpload = (name: string, size: number) =>

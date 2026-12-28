@@ -18,7 +18,7 @@
     <!-- 数据导入：上传 → 预览校验 → 确认写入 -->
     <kit-modal v-model="impVisible" :title="'数据导入 — ' + (impTpl?.name || '')" width="720px">
       <el-upload
-        v-if="!impRows.length"
+        v-if="!impRows.length && !impResult"
         drag
         :auto-upload="false"
         :show-file-list="false"
@@ -39,6 +39,20 @@
           :title="t('共 {v1} 行，{v2} 行有错误{v3}', { v1: impTotal, v2: impErrCount, v3: impErrCount > 0 ? '（仅无错误的行会被导入）' : '' })"
           style="margin-bottom: 10px"
         />
+        <!-- 上一次点「确认导入」的结果：有没导入的行就不关窗口，把是哪几行、为什么列出来 -->
+        <el-alert
+          v-if="impResult"
+          :type="impResult.success_count > 0 ? 'warning' : 'error'"
+          :closable="false"
+          show-icon
+          :title="impResult.title"
+          style="margin-bottom: 10px"
+        >
+          <div v-if="impResult.note">{{ impResult.note }}</div>
+          <div class="imp-errors">
+            <div v-for="(e, i) in impResult.errors" :key="i">{{ e }}</div>
+          </div>
+        </el-alert>
         <el-table :data="impRows" size="small" border max-height="360">
           <el-table-column prop="row_number" :label="$t('行号')" width="70" align="center" />
           <el-table-column :label="$t('数据')" min-width="300">
@@ -47,6 +61,7 @@
           <el-table-column :label="$t('校验')" width="200">
             <template #default="{ row }">
               <el-tag v-if="row.has_error" size="small" type="danger">{{ row.error_msg }}</el-tag>
+              <el-tag v-else-if="row.import_error !== undefined" size="small" type="warning">{{ $t('没导入') }}{{ row.import_error ? '：' + row.import_error : '' }}</el-tag>
               <el-tag v-else size="small" type="success">{{ $t('通过') }}</el-tag>
             </template>
           </el-table-column>
@@ -54,7 +69,7 @@
       </template>
       <template #footer>
         <el-button @click="impVisible = false">{{ $t('取消') }}</el-button>
-        <el-button v-if="impRows.length" @click="impRows = []">{{ $t('重新上传') }}</el-button>
+        <el-button v-if="impRows.length || impResult" @click="resetImport">{{ $t('重新上传') }}</el-button>
         <el-button
           type="primary"
           :loading="importing"
@@ -84,6 +99,8 @@
   import { download } from '@/utils/common';
   import type { FormInstance, FormRules } from 'element-plus';
   import { listDataTemplates, createDataTemplate, deleteDataTemplate, exportDataFile, importPreview, importConfirm } from '@/api/smart/admin-system';
+  import { ApiError } from '#/api/request';
+  import { readImportOutcome, remainingRows, submittableRows, type ImportOutcome } from './import-result';
   defineOptions({ name: 'SysDataTransfer' });
 
   const { t } = useI18n();
@@ -103,24 +120,62 @@
   const impTenantId = ref<number | undefined>(undefined);
   const impTotal = ref(0);
   const impErrCount = ref(0);
-  const openImport = (row: any) => { impTpl.value = row; impRows.value = []; impTotal.value = 0; impErrCount.value = 0; impTenantId.value = undefined; impVisible.value = true; };
+  /** 上一次「确认导入」的结果（有没导入的行时显示在弹窗里）；全部成功或还没点过是 null */
+  const impResult = ref<(ImportOutcome & { title: string; note: string }) | null>(null);
+  const resetImport = () => { impRows.value = []; impResult.value = null; };
+  const openImport = (row: any) => { impTpl.value = row; impRows.value = []; impResult.value = null; impTotal.value = 0; impErrCount.value = 0; impTenantId.value = undefined; impVisible.value = true; };
   const onImpFile = async (file: any) => {
     try {
       const d = await importPreview(impTpl.value.id, file.raw);
       impRows.value = d.rows || [];
+      impResult.value = null;
       impTotal.value = d.total || impRows.value.length;
       impErrCount.value = d.error_count || 0;
     } catch (e: any) {
       KitMessage.error(e.message || t('解析失败'));
     }
   };
+  /**
+   * 导入完怎么收尾。以后端回的行数为准，不拿「提交了几行」当「导入了几行」：
+   * 全部成功才提示成功并关窗口；有没导入的行就留在窗口里，列出明细，并把已经成功的行从待提交里去掉。
+   */
+  const settleImport = (sent: any[], outcome: ImportOutcome, message?: string) => {
+    if (outcome.fail_count === 0) {
+      impVisible.value = false;
+      // 回包里没有行数（不该发生）时不编一个数出来
+      KitMessage.success(outcome.success_count > 0 ? t('已导入 {v1} 行', { v1: outcome.success_count }) : t('导入完成'));
+      return;
+    }
+    const left = remainingRows(impRows.value, sent, outcome);
+    impRows.value = left.rows;
+    impTotal.value = left.rows.length;
+    impErrCount.value = left.rows.filter((r: any) => r.has_error).length;
+    impResult.value = {
+      ...outcome,
+      // 一行都没写进去时后端那句话里已经写明了原因，直接用
+      title:
+        outcome.success_count > 0
+          ? t('导入了 {v1} 行，{v2} 行没导入', { v1: outcome.success_count, v2: outcome.fail_count })
+          : message || t('没有导入任何数据'),
+      note: !left.identified
+        ? t('认不出是哪几行没导入，已经提交过的行不再重复提交。请照下面的明细核对后重新上传。')
+        : outcome.success_count > 0
+          ? t('已经导入的行不会再提交；没导入的行还留在下面，处理好原因可以再点一次「确认导入」。')
+          : ''
+    };
+  };
   const submitImport = () => {
-    const rows = impRows.value.filter((r: any) => !r.has_error).map((r: any) => r.data);
-    if (!rows.length) { KitMessage.warning(t('没有可导入的行')); return; }
+    const sent = submittableRows(impRows.value);
+    if (!sent.length) { KitMessage.warning(t('没有可导入的行')); return; }
     importing.value = true;
-    importConfirm(impTpl.value.id, rows, impTenantId.value)
-      .then(() => { impVisible.value = false; KitMessage.success(t('已导入 {v1} 行', { v1: rows.length })); })
-      .catch((e: Error) => KitMessage.error(e.message || t('导入失败')))
+    importConfirm(impTpl.value.id, sent.map((r: any) => r.data), impTenantId.value, sent.map((r: any) => r.row_number))
+      .then((d: any) => settleImport(sent, readImportOutcome(d)))
+      .catch((e: any) => {
+        // 一行都没写进去（60009）：包里同样有行数和明细，不关窗口；别的错误照旧提示一句
+        const outcome = e instanceof ApiError ? readImportOutcome(e.data) : null;
+        if (outcome && outcome.fail_count > 0) settleImport(sent, outcome, e.message);
+        else KitMessage.error(e.message || t('导入失败'));
+      })
       .finally(() => (importing.value = false));
   };
 
@@ -134,3 +189,13 @@
       .catch((e: Error) => KitMessage.error(e.message || t('导出失败')));
   onMounted(load);
 </script>
+
+<style scoped>
+  /* 没导入的明细可能有几千行：限高，自己滚 */
+  .imp-errors {
+    max-height: 160px;
+    margin-top: 4px;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+</style>

@@ -1,10 +1,10 @@
 <script lang="ts" setup>
 import type { Mailbox, MailQuote } from '#/api/mail';
 
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { ElDialog } from 'element-plus';
+import { ElDialog, ElMessage } from 'element-plus';
 
 import { addMailUsers, quoteChange } from '#/api/mail';
 import { ApiError } from '#/api/request';
@@ -27,12 +27,17 @@ const count = ref(1);
 const coupon = ref('');
 const busy = ref(false);
 const quote = ref<MailQuote | null>(null);
+/** 当前这份报价是按加几个用户算的，提交前比对（webc1-02 / webc2-09） */
+const quotedCount = ref(0);
 const quoting = ref(false);
 const error = ref('');
 
 /** 还能加几个 */
 const room = computed(() =>
   Math.max(0, (props.box.max_users || 0) - props.box.users),
+);
+const quoteMatches = computed(
+  () => quote.value !== null && quotedCount.value === count.value,
 );
 
 function setCount(n: number) {
@@ -44,22 +49,24 @@ function setCount(n: number) {
 
 let seq = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** 上一次问的是加几个：数量没变就不重复问 */
-let asked = 0;
 async function loadQuote() {
+  const target = count.value;
   const mine = ++seq;
-  asked = count.value;
   quoting.value = true;
   error.value = '';
   try {
     const q = await quoteChange(props.box.id, {
       action: 'add_users',
-      add_users: count.value,
+      add_users: target,
     });
-    if (mine === seq) quote.value = q;
+    if (mine === seq) {
+      quote.value = q;
+      quotedCount.value = target;
+    }
   } catch (error_) {
     if (mine !== seq) return;
     quote.value = null;
+    quotedCount.value = 0;
     error.value =
       error_ instanceof ApiError && error_.message
         ? error_.message
@@ -70,22 +77,37 @@ async function loadQuote() {
 }
 
 watch(open, (v) => {
+  clearTimeout(timer);
+  ++seq;
+  quoting.value = false;
   if (!v) return;
   count.value = Math.min(5, Math.max(1, room.value));
   coupon.value = '';
   quote.value = null;
+  quotedCount.value = 0;
   error.value = '';
   if (room.value > 0) loadQuote();
 });
-// 连着点加号时不每次都问后端
+// 连着点加号时不每次都问后端；改回手里已报价的数时停掉在途请求与转圈
 watch(count, (n) => {
-  if (!open.value || n === asked) return;
+  if (!open.value) return;
   clearTimeout(timer);
+  if (quote.value && n === quotedCount.value) {
+    ++seq;
+    quoting.value = false;
+    return;
+  }
   timer = setTimeout(loadQuote, 250);
 });
+onBeforeUnmount(() => clearTimeout(timer));
 
 async function submit() {
-  if (!quote.value) return;
+  if (!quote.value || quotedCount.value !== count.value) {
+    clearTimeout(timer);
+    loadQuote();
+    ElMessage.info(t('数量刚改动，正在重新算价，请看新价后再点一次'));
+    return;
+  }
   busy.value = true;
   try {
     const r = await addMailUsers(
@@ -219,7 +241,7 @@ async function submit() {
         </button>
         <button
           class="sc-btn sc-btn--pri"
-          :disabled="busy || quoting || !quote || room === 0"
+          :disabled="busy || quoting || !quoteMatches || room === 0"
           type="button"
           @click="submit"
         >

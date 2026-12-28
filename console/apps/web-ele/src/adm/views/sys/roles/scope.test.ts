@@ -23,6 +23,7 @@ vi.mock('#/admin/kit', () => ({
   hasPermission: has,
   isSuperAdmin: () => me.codes.includes('super_admin'),
   KitMessage: kit,
+  t,
   useI18n: () => ({ t })
 }));
 vi.mock('#/admin/kit/i18n', () => ({ locale: { value: 'zh' }, t }));
@@ -196,13 +197,16 @@ describe('分配权限', () => {
     unmount();
   });
 
-  it('清空：一个都不留', async () => {
+  it('清空：一个都不留（先确认再带 confirm_empty=true 提交）', async () => {
     const unmount = await openDrawer();
     click('清空');
     await tick();
     click('保存');
     await tick();
+    click('清空并保存');
+    await tick();
     expect(saved()).toEqual([]);
+    expect(api.updateRoleMenus.mock.calls[0]![2]).toBe(true);
     unmount();
   });
 });

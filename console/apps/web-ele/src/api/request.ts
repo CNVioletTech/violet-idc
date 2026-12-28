@@ -11,6 +11,8 @@
  *  - 带 silentCodes 的请求：只有列出的那几个业务码不弹提示（调用方自己写在页面上），
  *    其余失败（别的业务码、没有权限、网络错误、超时、HTTP 4xx/5xx、登录过期）和不带时完全一样。
  *  - 靠 Cookie 认证的写请求必须带 X-Requested-With（后端的 CSRF 防线）。
+ *  - 每个请求带上「这个标签页以为自己是谁」（X-Smart-Actor，见 console/actor.ts）。同一个浏览器换了账号登录以后，
+ *    后端发现对不上回 HTTP 409 + 30078：不是登录过期，不登出，整页重新进入并说明。
  */
 import type { RequestClientOptions } from '@vben/request';
 
@@ -22,6 +24,12 @@ import { useAccessStore } from '@vben/stores';
 import { ElMessage } from 'element-plus';
 
 import { locale as adminLocale } from '#/admin/kit/i18n';
+import {
+  ACTOR_HEADER,
+  ACTOR_MISMATCH,
+  actorHeaderFor,
+  isActorMismatch,
+} from '#/console/actor';
 import { isGuestTab } from '#/console/guest';
 import { isAdminMode, markSiteAuthed } from '#/console/mode';
 import { useAuthStore } from '#/store';
@@ -106,6 +114,9 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
       // 各记各的，见 admin/kit/i18n.ts、console/i18n.ts）后端的提示也回英文
       config.headers['Accept-Language'] =
         adminLocale.value === 'en' ? 'en' : 'zh';
+      // 这个标签页以为自己是谁；登录、退出这些请求和还不知道是谁时不带
+      const who = actorHeaderFor(config.url);
+      if (who) config.headers[ACTOR_HEADER] = who;
       return config;
     },
   });
@@ -145,6 +156,16 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
     rejected: (error: any) => {
       const status = error?.response?.status;
       const body = error?.response?.data;
+      // HTTP 409 + 30078：这个浏览器已经换成另一个账号登录，后端什么都没执行。整页重新进入，这里不再弹别的提示
+      if (
+        !(error instanceof ApiError) &&
+        isActorMismatch(status, body?.code, error?.response?.headers)
+      ) {
+        useAuthStore().reenterAsCurrent();
+        return Promise.reject(
+          new ApiError(String(body?.message ?? ''), ACTOR_MISMATCH),
+        );
+      }
       if (
         !(error instanceof ApiError) &&
         isPermissionDenied(status, body?.code)

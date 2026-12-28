@@ -2,13 +2,17 @@ package notify_service
 
 import (
 	"context"
-	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"fmt"
 	"strings"
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/i18n"
 	"Printf/backend_template/pkg/money"
+
+	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
 
 // 业务侧触发点（订单/开通/工单/实名）的通知构造。
@@ -40,7 +44,32 @@ var payMethodLabels = map[string]string{
 	"credit": "信用额度", "offline": "线下转账", "manual": "人工确认",
 }
 
+// orderNoticePerHour 同一客户一小时内「新订单已创建」最多外发几条（#124 plug-04）。
+const orderNoticePerHour = 5
+
+// orderNoticeSlot 占一个外发名额。ok=false 表示这一小时的名额用完了；last 表示占到的是最后一个。
+// 名额各自占一小时，用缓存的「没有才写」抢，同时下很多单也不会超。缓存不可用时放行：少收付款提醒比多收几条更糟。
+func orderNoticeSlot(ctx context.Context, tenantID int64) (ok, last bool) {
+	cs := globals.CacheClient
+	if cs == nil {
+		return true, false
+	}
+	for i := 1; i <= orderNoticePerHour; i++ {
+		got, err := cs.SetNX(ctx, fmt.Sprintf("notify:order_created:%d:%d", tenantID, i), "1", time.Hour)
+		if err != nil {
+			hlog.CtxWarnf(ctx, "notify: order.created limit unavailable: %v", err)
+			return true, false
+		}
+		if got {
+			return true, i == orderNoticePerHour
+		}
+	}
+	return false, false
+}
+
 // NotifyOrderCreated 新订单已创建（客户收到付款提醒；运营渠道收到"有客户下单"）。
+// 邮件、短信、公众号同一客户一小时最多 orderNoticePerHour 条：最后一条写明后面的不再逐条发，超过的只写站内信。
+// 运营渠道每单都发：漏掉的话站长不知道有人下单。
 // 下单主流程不等它：邮件/企微发送可能要几秒，别拖住下单接口。
 func NotifyOrderCreated(ctx context.Context, ord *entity.Order) {
 	if ord == nil || ord.TenantId <= 0 {
@@ -58,9 +87,16 @@ func NotifyOrderCreated(ctx context.Context, ord *entity.Order) {
 				hlog.Errorf("notify: order.created panic: %v", r)
 			}
 		}()
-		Dispatch(bg, build(bg, ord.TenantId, EventOrderCreated, "order_created", map[string]string{
+		lang := localeOfTenant(bg, ord.TenantId)
+		n := buildIn(lang, ord.TenantId, EventOrderCreated, "order_created", map[string]string{
 			"order_no": ord.OrderNo, "amount": amount, "expires_at": expires,
-		}))
+		})
+		ok, last := orderNoticeSlot(bg, ord.TenantId)
+		n.SkipCustomer = !ok
+		if last {
+			n.Tail = i18n.T(lang, "notice.order_created.more_merged", nil)
+		}
+		Dispatch(bg, n)
 	}()
 }
 
@@ -109,9 +145,9 @@ func NotifyServiceChanged(ctx context.Context, si *entity.ServiceInstance, order
 	}
 }
 
-// NotifyTicketReplied 管理端回复了工单。
+// NotifyTicketReplied 管理端回复了工单。平台内部单客户看不到，不通知。
 func NotifyTicketReplied(ctx context.Context, t *entity.Ticket, replier string) {
-	if t == nil || t.TenantId <= 0 {
+	if t == nil || t.TenantId <= 0 || repo.IsInternalTicketType(t.RelatedType) {
 		return
 	}
 	if strings.TrimSpace(replier) == "" {

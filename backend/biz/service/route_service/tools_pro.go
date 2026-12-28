@@ -353,6 +353,7 @@ func PreviewAssign(ctx context.Context, in AssignInput) (*AssignPreview, *Fail) 
 			return nil, fail(code.RouteNotForProduct)
 		}
 	}
+	globalDays := GlobalRetainDays(ctx) // 要另查库，得在下面的结果集打开之前
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT si.id, si.name, COALESCE(si.identifier, ''), si.tenant_id, si.status, COALESCE(si.domain_id, 0),
 		       COALESCE(si.specs, '{}'::jsonb)::text, COALESCE(si.billing_status, ''), si.expires_at,
@@ -378,7 +379,6 @@ func PreviewAssign(ctx context.Context, in AssignInput) (*AssignPreview, *Fail) 
 		retainFrom         *time.Time // 欠费终止的保留期起算（repo.OverdueRetainFromSQL）；欠费暂停的就是暂停时间
 	}
 	now := time.Now()
-	globalDays := GlobalRetainDays(ctx)
 	var list []inst
 	for rows.Next() {
 		var x inst

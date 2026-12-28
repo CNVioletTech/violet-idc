@@ -181,6 +181,8 @@ describe('没勾线路的老商品', () => {
     c.specs.c = '0';
     await flush();
     expect(shown()).toEqual(['c']);
+    // webc1-02：刚改配置先更新报价，再点一次下单
+    await c.submit('buy');
     await c.submit('buy');
     expect(lastOrder().specs).toEqual({ c: '0' });
   });
@@ -452,6 +454,8 @@ describe('复查第 4 条：所选线路没给值的规格不沿用上一条线�
     expect(c.specs.line_id).toBe('59');
     expect(c.specs.data_center_id).toBe('3');
     expect(visible(c)).toEqual(['bw_l59', 'dc3_only', 'cpu']);
+    // webc1-02：刚换线路先算新报价，再点一次下单
+    await c.submit('buy');
     await c.submit('buy');
     expect(lastOrder().route_id).toBe(14);
     expect(Object.keys(lastOrder().specs)).toEqual([
@@ -481,6 +485,8 @@ describe('复查第 4 条：所选线路没给值的规格不沿用上一条线�
     expect(viaA.form.routeId).toBe(12);
     viaA.pickRoute(viaA.placeRoutes.value[1]!);
     await flush();
+    // webc1-02：刚换线路先算新报价，再点一次下单
+    await viaA.submit('buy');
     await viaA.submit('buy');
     expect(JSON.stringify(lastOrder())).toBe(a);
   });
@@ -655,7 +661,7 @@ describe('复查第 8 条：换线路后马上加车，记的是新线路的价�
       original_price: '10',
     }));
 
-  it('换到线路 14 后不等防抖直接加车：先把试算发出去，购物车里记 99 不是 10', async () => {
+  it('换到线路 14 后不等防抖直接加车：先把新价算出来让客户再点一次，不自动提交；再点才加车且记 99 不是 10（webc1-02）', async () => {
     priced();
     api.getProduct.mockResolvedValue(v10Product());
     api.getPlacements.mockResolvedValue(two());
@@ -666,6 +672,9 @@ describe('复查第 8 条：换线路后马上加车，记的是新线路的价�
     c.pickRoute(c.placeRoutes.value[1]!);
     await flush();
     await c.submit('cart');
+    expect(api.addToCart).not.toHaveBeenCalled();
+    expect(c.total.value).toBe(99);
+    await c.submit('cart');
     expect(api.addToCart).toHaveBeenCalledTimes(1);
     const [draft, snap] = api.addToCart.mock.calls[0]!;
     expect(draft.route_id).toBe(14);
@@ -673,7 +682,7 @@ describe('复查第 8 条：换线路后马上加车，记的是新线路的价�
     restore();
   });
 
-  it('试算已经发出去还没回来时加车：等它回来', async () => {
+  it('试算已经发出去还没回来时加车：等它回来并提示确认，不自动加车；再点一次才加车（webc1-02）', async () => {
     priced();
     api.getProduct.mockResolvedValue(v10Product());
     api.getPlacements.mockResolvedValue(two());
@@ -709,11 +718,14 @@ describe('复查第 8 条：换线路后马上加车，记的是新线路的价�
     expect(api.addToCart).not.toHaveBeenCalled();
     release();
     await done;
+    expect(api.addToCart).not.toHaveBeenCalled();
+    expect(c.total.value).toBe(99);
+    await c.submit('cart');
     expect(api.addToCart.mock.calls[0]![1].amount).toBe(99);
     restore();
   });
 
-  it('没勾线路的老商品：改规格后马上加车和改造前一样，不多发试算', async () => {
+  it('没勾线路的老商品：改规格后不等新价直接加车，同样先算新价不自动加车，再点一次才加车（webc1-02）', async () => {
     api.getProduct.mockResolvedValue(oldProduct());
     api.getPlacements.mockResolvedValue(off());
     const c = mount();
@@ -723,7 +735,9 @@ describe('复查第 8 条：换线路后马上加车，记的是新线路的价�
     c.specs.cpu = '4';
     await flush();
     await c.submit('cart');
-    expect(api.quote.mock.calls.length).toBe(before);
+    expect(api.quote.mock.calls.length).toBe(before + 1);
+    expect(api.addToCart).not.toHaveBeenCalled();
+    await c.submit('cart');
     expect(api.addToCart).toHaveBeenCalledTimes(1);
   });
 });
@@ -802,6 +816,8 @@ describe('商品所在的分类停用 / 删掉后不能新购（purchasable=fals
     c.pickRoute(c.placeRoutes.value[1]!);
     c.specs.cpu = '4';
     await flush();
+    // webc1-02：刚改配置先更新报价，再下单触发 60723
+    await c.submit('buy');
     expect(c.offSale.value).toBe(false);
     api.createOrder.mockRejectedValueOnce(new ApiError('商品不可购买', 60_723));
     await c.submit('buy');

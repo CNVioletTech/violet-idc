@@ -19,8 +19,19 @@ vi.mock('#/admin/kit', async () => {
   const { h: hh } = await import('vue');
   const Box = (p: any, { slots }: any) =>
     hh('div', [p.header ?? slots.header?.(), slots.default?.()]);
+  /** 弹窗：开着才画，标题、正文和底部按钮都画出来 */
+  const Modal = (p: any, { slots }: any) =>
+    p.modelValue
+      ? hh('div', { class: 'modal', 'data-title': p.title }, [
+          hh('h3', p.title),
+          slots.default?.(),
+          slots.footer?.(),
+        ])
+      : null;
+  Modal.props = ['modelValue', 'title', 'width'];
   return {
     KitCard: Box,
+    KitModal: Modal,
     t: (s: string, p?: Record<string, any>) =>
       s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),
   };
@@ -191,6 +202,100 @@ describe('批量导入 · 导入结果', () => {
     expect(r.querySelector('.ubr-update .ubr-reason.is-bad')).not.toBeNull();
     expect(r.querySelector('.ubr-ok')).toBeNull();
     q.unmount();
+  });
+
+  it('更新了的自定价商品：这次按成本价补的、先没放开的、低于成本的，一行写几处，点「查看」看明细', async () => {
+    const job = structuredClone(updateImportSample.data) as BatchJob;
+    job.items[0]!.updates![0] = {
+      ...job.items[0]!.updates![0]!,
+      below_cost: [
+        {
+          cost: '4100.00',
+          cycle_name: '月付',
+          plan_id: 12,
+          plan_name: '月付',
+          price: '500.00',
+          quantity: '500',
+          range: '101-500个',
+          spec_code: 'ip',
+          spec_name: 'IP 数量',
+        },
+      ],
+      cost_priced: [
+        {
+          cycle_name: '月付',
+          kind: 'new_option',
+          plan_id: 12,
+          plan_name: '月付',
+          price: '60.00',
+          range: '4核',
+          spec_code: 'cpu',
+          spec_name: 'CPU',
+        },
+      ],
+      held: [
+        {
+          plans: [
+            {
+              cycle_name: '年付',
+              plan_id: 13,
+              plan_name: '年付',
+              reason: '上游没给它在这个计费周期的价',
+            },
+          ],
+          range: '101-200个',
+          spec_code: 'ip',
+          spec_name: 'IP 数量',
+          value: '101',
+          value_end: '201',
+        },
+      ],
+      mode: 'custom',
+      warnings: ['「CPU」4核 是上游新增的，已按上游成本价写进方案「月付」'],
+    };
+    const p = await open(job);
+    const row = rowOf('香港 A', p.el)!;
+    const line = row.querySelector('[data-sync-detail="229"]')!;
+    // 低于成本 1 处标红；一共 3 处要处理
+    expect(text(line)).toContain('要核对 1 处');
+    expect(text(line)).toContain('同步规格后有 3 处要处理');
+    expect(document.body.querySelector('.modal')).toBeNull();
+    await click('查看', line);
+    const modal = document.body.querySelector<HTMLElement>('.modal')!;
+    expect(modal.dataset.title).toContain('香港 A');
+    const body = text(modal);
+    expect(body).toContain('低于成本');
+    expect(body).toContain('60.00');
+    expect(body).toContain('上游没给它在这个计费周期的价');
+    expect(body).toContain('「起始数量」填 101，「结束数量」填 201');
+    // 批量结果里不给「再同步一次」的按钮
+    expect(button('再同步一次', modal)).toBeUndefined();
+    expect(body).toContain('「CPU」4核 是上游新增的');
+    p.unmount();
+  });
+
+  it('更新条目只有提示（老后端没有那几项）：也有地方看', async () => {
+    const job = structuredClone(updateImportSample.data) as BatchJob;
+    job.items[0]!.updates![0] = {
+      ...job.items[0]!.updates![0]!,
+      warnings: ['档位价未生成：上游超时'],
+    };
+    const p = await open(job);
+    const line = rowOf('香港 A', p.el)!.querySelector(
+      '[data-sync-detail="229"]',
+    )!;
+    expect(text(line)).toContain('同步规格时有 1 条提示');
+    await click('查看', line);
+    expect(text(document.body.querySelector('.modal')!)).toContain(
+      '档位价未生成：上游超时',
+    );
+    p.unmount();
+  });
+
+  it('对照：更新条目没有这些内容，不多出一行', async () => {
+    const p = await open(structuredClone(updateImportSample.data) as BatchJob);
+    expect(p.el.querySelector('[data-sync-detail]')).toBeNull();
+    p.unmount();
   });
 
   it('导入后选的是上架：写明客户现在就能买', async () => {

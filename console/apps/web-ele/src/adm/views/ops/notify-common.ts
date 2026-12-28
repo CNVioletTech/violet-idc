@@ -13,17 +13,20 @@ const categories = ref<NotifyCategoryDef[]>([]);
 const events = ref<NotifyEventDef[]>([]);
 let loaded: Promise<void> | null = null;
 
+/** 供需要感知失败（放进 load-gate）的页面用：没取到时不吞错 */
+export async function ensureNotifyCatalog(): Promise<void> {
+  if (categories.value.length > 0 && events.value.length > 0) return;
+  const d = await getNotifyCatalog();
+  categories.value = d.categories || [];
+  events.value = d.events || [];
+}
+
 /** 目录只拉一次（三个页面共享缓存，目录本身是代码常量不会变） */
 export function useNotifyCatalog() {
   if (!loaded) {
-    loaded = getNotifyCatalog()
-      .then((d) => {
-        categories.value = d.categories || [];
-        events.value = d.events || [];
-      })
-      .catch(() => {
-        loaded = null;
-      });
+    loaded = ensureNotifyCatalog().catch(() => {
+      loaded = null;
+    });
   }
   const eventOf = (key: string) => events.value.find((e) => e.key === key);
   const eventLabel = (key: string) => eventOf(key)?.label || key;

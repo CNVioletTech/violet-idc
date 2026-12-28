@@ -1,6 +1,13 @@
+import type { CaptchaPayload } from '#/api/auth';
 import type { Paged } from '#/api/billing';
 
 import { requestClient } from '#/api/request';
+import {
+  CONTACT_EMAIL_NEED_CODE,
+  CONTACT_PHONE_NEED_CODE,
+  VERIFY_CODE_CHANNEL_UNAVAILABLE,
+  VERIFY_CODE_INVALID,
+} from '#/console/contact-verify';
 
 /** 账号中心与支持服务的接口：资料、安全、消息设置、子账号、工单、站内信、公告 */
 
@@ -36,6 +43,8 @@ export interface Tenant {
   contact_email?: string;
   contact_name?: string;
   contact_phone?: string;
+  /** 扩展信息（含 contact_unverified：未验证的联系方式） */
+  extra?: Record<string, any> | string;
   id: number;
   name: string;
 }
@@ -44,8 +53,36 @@ export function getTenant() {
   return requestClient.get<Tenant>('/v1/tenant');
 }
 
-export function updateTenant(d: Partial<Omit<Tenant, 'id'>>) {
-  return requestClient.put('/v1/tenant', d);
+export interface UpdateTenantPayload extends Partial<
+  Omit<Tenant, 'extra' | 'id'>
+> {
+  contact_email_code?: string;
+  contact_phone_code?: string;
+}
+
+export function updateTenant(d: UpdateTenantPayload) {
+  return requestClient.put('/v1/tenant', d, {
+    silentCodes: [
+      CONTACT_EMAIL_NEED_CODE,
+      CONTACT_PHONE_NEED_CODE,
+      VERIFY_CODE_INVALID,
+    ],
+  } as any);
+}
+
+/** 客户改联系邮箱 / 手机前发验证码（和绑定登录手机 / 邮箱的接口不通用） */
+export async function sendTenantContactCode(d: {
+  captcha?: CaptchaPayload | null;
+  channel: 'email' | 'sms';
+  target: string;
+}): Promise<{ need_code: boolean }> {
+  const { captcha, ...rest } = d;
+  const r = await requestClient.post<{ need_code?: boolean }>(
+    '/v1/tenant/contact/send-code',
+    { ...rest, ...captcha },
+    { silentCodes: [VERIFY_CODE_CHANNEL_UNAVAILABLE] } as any,
+  );
+  return { need_code: r?.need_code !== false };
 }
 
 /** 当前登录身份在租户里的角色：owner 主账号，其余是子账号 */
@@ -131,7 +168,8 @@ export interface Member {
 }
 
 export const MEMBER_ROLE: Record<string, { desc: string; text: string }> = {
-  admin: { desc: '除了管理子账号以外都能做', text: '管理员' },
+  // 管理员子账号能管子账号（加人、删人、改角色），前后端都是这么放的；提现只有主账号能做
+  admin: { desc: '除提现等少数操作外都能做，包括管理子账号', text: '管理员' },
   finance: { desc: '能充值、付款、开票，不能操作实例', text: '财务' },
   readonly: { desc: '只能看，不能改', text: '只读' },
 };
@@ -370,18 +408,27 @@ export function submitRealName(
     | {
         company: string;
         contact: string;
+        contact_phone_code?: string;
         legalPerson: string;
         license: string;
         phone: string;
         type: 'company';
       }
-    | { idCard: string; name: string; phone: string; type: 'person' },
+    | {
+        contact_phone_code?: string;
+        idCard: string;
+        name: string;
+        phone: string;
+        type: 'person';
+      },
 ) {
+  const code = d.contact_phone_code?.trim();
   const body =
     d.type === 'person'
       ? {
           contact_name: d.name,
           contact_phone: d.phone,
+          ...(code ? { contact_phone_code: code } : {}),
           real_name_info: { id_card: d.idCard, real_name: d.name },
           tenant_type: 1,
         }
@@ -390,6 +437,7 @@ export function submitRealName(
           company_name: d.company,
           contact_name: d.contact,
           contact_phone: d.phone,
+          ...(code ? { contact_phone_code: code } : {}),
           legal_person: d.legalPerson,
           real_name_info: {
             business_license: d.license,
@@ -398,7 +446,11 @@ export function submitRealName(
           },
           tenant_type: 2,
         };
-  return requestClient.post('/v1/tenant/real-name', body);
+  return requestClient.post(
+    '/v1/tenant/real-name',
+    body,
+    code ? ({ silentCodes: [VERIFY_CODE_INVALID] } as any) : undefined,
+  );
 }
 
 /**

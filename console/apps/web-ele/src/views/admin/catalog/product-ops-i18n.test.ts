@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { enBiz } from '#/adm/i18n/lang/en-biz';
 import { enConsole } from '#/adm/i18n/lang/en-console';
 import enProductOps from '#/adm/i18n/lang/en-product-ops';
+import enProductSync from '#/adm/i18n/lang/en-product-sync';
 import enRealname from '#/adm/i18n/lang/en-realname';
 
 /**
@@ -35,6 +36,7 @@ const common: Record<string, string> = {
   ...enBiz,
   ...enConsole,
   ...enRealname,
+  ...enProductSync,
 };
 
 /** 和 scripts-local/i18n-coverage.mjs 认的写法一样：t('…') / $t('…') / t("…") / 不带 ${} 的 t(`…`)，跨行的也算 */

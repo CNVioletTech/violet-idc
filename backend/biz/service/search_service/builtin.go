@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"Printf/backend_template/biz/model/entity"
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/productline_service"
 	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
@@ -212,6 +213,9 @@ func searchTickets(ctx context.Context, tenantID, userID int64, kw, like string,
 	if userID > 0 {
 		args = append(args, userID)
 		cond += " AND k.user_id = $" + strconv.Itoa(len(args))
+	}
+	if !withTenant { // 客户搜：平台内部单不给看
+		cond += " AND " + repo.CustomerTicketSQL("k.related_type")
 	}
 	rows, err := db().Query(ctx, `
 		SELECT k.id, k.ticket_no, k.title, k.status, k.created_at, k.tenant_id, COALESCE(t.name, '')

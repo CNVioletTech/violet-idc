@@ -8,8 +8,10 @@ import (
 	"Printf/backend_template/biz/model/hertz/pricing"
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/biz/service/pricing_service"
+	"Printf/backend_template/biz/service/service_instance_service"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
 
 	"github.com/bytedance/sonic"
@@ -34,6 +36,7 @@ type productRow struct {
 }
 
 type planRow struct {
+	ID      int64
 	Cycle   string // 本平台周期名 monthly/quarterly/...
 	Price   string
 	Renewal string
@@ -88,7 +91,7 @@ func listProducts(ctx context.Context) []*productRow {
 // loadPlans 该产品可下单的周期（只保留下单接口认识的周期，按优先级去重）。
 func loadPlans(ctx context.Context, productID int64) []planRow {
 	rows, err := globals.DB.Pool.Query(ctx, `
-		SELECT COALESCE(billing_cycle, ''), base_price::text, COALESCE(renewal_price, base_price)::text
+		SELECT id, COALESCE(billing_cycle, ''), base_price::text, COALESCE(renewal_price, base_price)::text
 		  FROM pricing_plans WHERE product_id = $1 AND status = 1 AND deleted_at IS NULL
 		 ORDER BY priority DESC, id`, productID)
 	if err != nil {
@@ -99,7 +102,7 @@ func loadPlans(ctx context.Context, productID int64) []planRow {
 	var out []planRow
 	for rows.Next() {
 		var r planRow
-		if rows.Scan(&r.Cycle, &r.Price, &r.Renewal) != nil {
+		if rows.Scan(&r.ID, &r.Cycle, &r.Price, &r.Renewal) != nil {
 			continue
 		}
 		if r.Cycle == "semiannually" {
@@ -114,26 +117,33 @@ func loadPlans(ctx context.Context, productID int64) []planRow {
 	return out
 }
 
-// quote 用本平台定价服务算价（自动套代理商折扣）。失败时回退到价目表基价。
-func quote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base string) {
+// quote 用本平台定价服务算价（自动套代理商折扣）。算不出来时 why 是原因，final、base 为空：
+// 不能拿价目表的基础价顶上——下游把它当成本卖出去，随后来下单又会被拒。
+func quote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base, why string) {
 	return quoteWith(ctx, c, p, cycle, specs, qty, pricing_service.Get().CalculatePrice)
 }
 
-// purchaseQuote 选购试算（下游在订购页选配置时问价）：没带的收费规格按默认值补上，与随后下单的价一致。
-func purchaseQuote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base string) {
+// purchaseQuote 选购试算（下游在订购页选配置时问价）：没带的收费规格按默认值补上，与随后下单的价一致；
+// 下单会拒的（选到没配价的数量）这里也算不出来，why 里写明是哪一项。
+func purchaseQuote(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int) (final, base, why string) {
 	return quoteWith(ctx, c, p, cycle, specs, qty, pricing_service.Get().PurchaseQuote)
 }
 
-func quoteWith(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int,
-	calc func(context.Context, *app.RequestContext, *pricing.CalculatePriceReq) (*pricing.CalculatePriceResp, int)) (final, base string) {
-	base = "0"
-	for _, pl := range p.Plans {
-		if pl.Cycle == cycle {
-			base = pl.Price
-			break
-		}
+// stoppedSpec 选了已停用的规格时返回原因：下单会拒，问价时就要说，下游是先收了客户的钱才来下单的。
+func stoppedSpec(ctx context.Context, p *productRow, specs map[string]any) string {
+	ctx = errdetail.With(ctx)
+	rc := service_instance_service.RefuseDisabledSpecs(ctx, p.ID, specs)
+	if rc == code.Success {
+		return ""
 	}
-	final = base
+	if why := errdetail.Get(ctx); why != "" {
+		return why
+	}
+	return codeMessage(ctx, rc)
+}
+
+func quoteWith(ctx context.Context, c *app.RequestContext, p *productRow, cycle string, specs map[string]any, qty int,
+	calc func(context.Context, *app.RequestContext, *pricing.CalculatePriceReq) (*pricing.CalculatePriceResp, int)) (final, base, why string) {
 	if qty <= 0 {
 		qty = 1
 	}
@@ -143,17 +153,23 @@ func quoteWith(ctx context.Context, c *app.RequestContext, p *productRow, cycle 
 	}
 	cyc := cycleCode(cycle)
 	q := int32(qty)
+	ctx = errdetail.With(ctx)
 	resp, rc := calc(ctx, c, &pricing.CalculatePriceReq{
 		ProductId: p.ID, Specs: st, BillingType: billingTypePrepaid, BillingCycle: &cyc, Quantity: &q,
 	})
 	if rc != code.PricingSuccess || resp == nil {
-		hlog.CtxWarnf(ctx, "zjmfcompat: CalculatePrice product=%d cycle=%s rc=%d, fallback to plan price", p.ID, cycle, rc)
-		return final, base
+		why = errdetail.Get(ctx)
+		if why == "" {
+			why = codeMessage(ctx, rc)
+		}
+		if why == "" {
+			why = "price_unavailable"
+		}
+		hlog.CtxWarnf(ctx, "zjmfcompat: quote product=%d cycle=%s rc=%d: %s", p.ID, cycle, rc, why)
+		return "", "", why
 	}
 	// CalculatePrice 返回的是 qty 份的总价；魔方要单价
-	final = divQty(resp.FinalPrice, qty)
-	base = divQty(resp.OriginalPrice, qty)
-	return final, base
+	return divQty(resp.FinalPrice, qty), divQty(resp.OriginalPrice, qty), ""
 }
 
 func divQty(total string, qty int) string {
@@ -165,14 +181,79 @@ func divQty(total string, qty int) string {
 }
 
 // customCycles 魔方 custom_cycles：id 就用本平台周期名，续费/下单时原样传回。
-func customCycles(ctx context.Context, c *app.RequestContext, p *productRow, specs map[string]any) []map[string]any {
+// 这套配置在哪个周期算不出价（下单也会被拒），那个周期就不列。
+//
+// tpls 只有订购页传：那里用的是默认配置，还不是客户选的。默认配置里有没配价的，换成这个周期头一个配了价的取值再算——
+// 下游一打开页面就取第一个周期，一个都不列的话客户看不到价，也选不了别的配置。
+func customCycles(ctx context.Context, c *app.RequestContext, p *productRow, specs map[string]any, tpls ...*specTemplate) []map[string]any {
 	out := make([]map[string]any, 0, len(p.Plans))
 	for _, pl := range p.Plans {
-		final, _ := quote(ctx, c, p, pl.Cycle, specs, 1)
+		final, _, why := purchaseQuote(ctx, c, p, pl.Cycle, specs, 1)
+		if why != "" && len(tpls) > 0 {
+			final, _, why = purchaseQuote(ctx, c, p, pl.Cycle, pricedDefaults(ctx, pl.ID, specs, tpls), 1)
+		}
+		if why != "" {
+			continue
+		}
 		unit, n := cycleUnit(pl.Cycle)
 		out = append(out, map[string]any{
 			"id": pl.Cycle, "name": cycleZH[pl.Cycle], "cycle_time": n, "cycle_unit": unit, "cycle_amount": final,
 		})
+	}
+	return out
+}
+
+// pricedDefaults 默认配置里落在没配价那一段的，换成方案里头一个配了价的取值；别的不动。
+func pricedDefaults(ctx context.Context, planID int64, specs map[string]any, tpls []*specTemplate) map[string]any {
+	type span struct {
+		start decimal.Decimal
+		end   decimal.NullDecimal
+	}
+	spans := map[string][]span{}
+	rows, err := globals.DB.Pool.Query(ctx, `SELECT pi.spec_code, pt.tier_start, pt.tier_end FROM pricing_items pi JOIN pricing_tiers pt ON pt.pricing_item_id = pi.id
+		WHERE pi.plan_id = $1 AND pi.price_type = 'tiered' AND COALESCE(pi.unit_price, 0) = 0 ORDER BY pt.tier_start`, planID)
+	if err != nil {
+		return specs
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var spec string
+		var s span
+		if rows.Scan(&spec, &s.start, &s.end) == nil {
+			spans[spec] = append(spans[spec], s)
+		}
+	}
+	out := make(map[string]any, len(specs))
+	for k, v := range specs {
+		out[k] = v
+	}
+	for _, t := range tpls {
+		ss := spans[t.Code]
+		priced := func(v string) bool {
+			q := money.Parse(v)
+			for _, s := range ss {
+				if !q.LessThan(s.start) && (!s.end.Valid || q.LessThan(s.end.Decimal)) {
+					return true
+				}
+			}
+			return false
+		}
+		cur := str(specs, t.Code)
+		if q := money.Parse(cur); len(ss) == 0 || !q.IsPositive() || q.LessThan(ss[0].start) || priced(cur) {
+			continue // 没按段计价的、不加的、前几个免费的、本来就有价的
+		}
+		if len(t.Options) == 0 {
+			if out[t.Code] = ss[0].start.String(); priced(t.Min) {
+				out[t.Code] = t.Min
+			}
+			continue
+		}
+		for _, o := range t.Options {
+			if priced(o.Value) {
+				out[t.Code] = o.Value
+				break
+			}
+		}
 	}
 	return out
 }
@@ -223,22 +304,35 @@ func productItem(p *productRow) map[string]any {
 }
 
 // applyPriceBasis 下游要 price_basis=agent（成本价/代理价）时，把 price 换成该代理商实际付的价。
-// 不带身份（裸调目录）或要 standard 时保持标价。
-func applyPriceBasis(ctx context.Context, c *app.RequestContext, p *productRow, item map[string]any) {
+// 不带身份（裸调目录）或要 standard 时保持标价。算不出来返回原因：不能把标价当成代理价报出去。
+func applyPriceBasis(ctx context.Context, c *app.RequestContext, p *productRow, item map[string]any) (why string) {
 	if ident(c) == nil || len(p.Plans) == 0 {
-		return
+		return ""
 	}
 	if basis := str(form(c), "price_basis"); basis != "" && basis != "agent" {
-		return
+		return ""
 	}
-	final, _ := quote(ctx, c, p, p.Plans[0].Cycle, map[string]any{}, 1)
-	if final == "" {
-		return
+	for i, pl := range p.Plans {
+		final, _, no := quote(ctx, c, p, pl.Cycle, map[string]any{}, 1)
+		if no != "" { // 这个周期算不出，报下一个周期的
+			if why == "" {
+				why = no
+			}
+			continue
+		}
+		item["price"] = final
+		if _, has := item["product_price"]; has {
+			item["product_price"] = final
+		}
+		if i > 0 {
+			item["cycle"], item["cycle_key"] = cycleZH[pl.Cycle], pl.Cycle
+			if _, has := item["billingcycle"]; has {
+				item["billingcycle"], item["billingcycle_zh"] = localCycleToFinance(pl.Cycle), cycleZH[pl.Cycle]
+			}
+		}
+		return ""
 	}
-	item["price"] = final
-	if _, has := item["product_price"]; has {
-		item["product_price"] = final
-	}
+	return why
 }
 
 // ProductList GET /zjmf/api/v1/product
@@ -249,7 +343,9 @@ func ProductList(ctx context.Context, c *app.RequestContext) {
 			continue // 没有可下单周期的产品下游也用不了
 		}
 		item := productItem(p)
-		applyPriceBasis(ctx, c, p, item)
+		if applyPriceBasis(ctx, c, p, item) != "" {
+			continue // 算不出价的下游也下不了单，原因在日志里
+		}
 		list = append(list, item)
 	}
 	ok(c, map[string]any{"list": list, "count": len(list), "currency_code": "CNY"})
@@ -268,7 +364,10 @@ func ProductDetail(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	item := productItem(p)
-	applyPriceBasis(ctx, c, p, item)
+	if why := applyPriceBasis(ctx, c, p, item); why != "" {
+		fail(c, why)
+		return
+	}
 	ok(c, map[string]any{"product": item, "self_defined_field": productCustomFields(ctx, p.ID)})
 }
 
@@ -415,7 +514,7 @@ func configOptionsPayload(ctx context.Context, c *app.RequestContext, p *product
 		"common_product": map[string]any{"allow_qty": allowQty, "order_page_description": p.Description, "qty_min": p.MinQty, "qty_max": p.MaxQty},
 		"configoptions":  opts,
 		"cycles":         []any{},
-		"custom_cycles":  customCycles(ctx, c, p, defaults),
+		"custom_cycles":  customCycles(ctx, c, p, defaults, specs...),
 	}
 }
 
@@ -470,7 +569,15 @@ func Calculate(ctx context.Context, c *app.RequestContext) {
 	if qty <= 0 {
 		qty = 1
 	}
-	final, base := purchaseQuote(ctx, c, p, cycle, specs, qty)
+	if why := stoppedSpec(ctx, p, specs); why != "" {
+		fail(c, why)
+		return
+	}
+	final, base, why := purchaseQuote(ctx, c, p, cycle, specs, qty)
+	if why != "" {
+		fail(c, why)
+		return
+	}
 	ok(c, map[string]any{
 		"price":         final,
 		"price_total":   money.MulInt(final, int64(qty)),

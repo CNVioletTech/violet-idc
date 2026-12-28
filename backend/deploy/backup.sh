@@ -9,8 +9,9 @@
 # 装进 crontab（每天 03:30，避开出账 01:00 与自动扣款 02:00）：
 #   30 3 * * * /opt/smart/backend/deploy/backup.sh >> /var/log/smart-backup.log 2>&1
 #
-# 恢复：
-#   gunzip -c smart-20260820-0330.sql.gz | docker exec -i smart-postgres psql -U backend -d backend_template
+# 恢复：别把备份直接灌进正在用的库，表都还在，会报几百个错、数据一行没变。
+#   用安装包装的站：sudo /opt/smart/release/restore.sh smart-20260820-0330.sql.gz
+#   源码部署的站：照 docs/install 的「备份与恢复 › 恢复」手工做（新建一个库灌进去，再改名换上来）
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/smart/backups}"

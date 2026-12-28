@@ -24,6 +24,17 @@ func TestLowBalanceAlertThreshold(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	base := time.Now().UnixNano() % 1_000_000_000
+	var catID, resID, pid int64
+	code := fmt.Sprintf("lowbal_sql_%d", base)
+	if err := tx.QueryRow(ctx, `INSERT INTO product_categories (name, code, status, sort_order) VALUES ('lowbal', $1, 1, 0) RETURNING id`, code).Scan(&catID); err != nil {
+		t.Fatalf("insert category: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO cloud_resource_types (name, code, provisioner_type, status) VALUES ('lowbal', $1, 'manual', 1) RETURNING id`, code).Scan(&resID); err != nil {
+		t.Fatalf("insert resource type: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO products (category_id, resource_type_id, name, code, billing_types, status) VALUES ($1, $2, 'lowbal', $3, '["prepaid"]'::jsonb, 1) RETURNING id`, catID, resID, code).Scan(&pid); err != nil {
+		t.Fatalf("insert product: %v", err)
+	}
 	mk := func(i int64, own string, balances ...string) int64 {
 		var uid, tid int64
 		if err := tx.QueryRow(ctx,
@@ -45,6 +56,11 @@ func TestLowBalanceAlertThreshold(t *testing.T) {
 				t.Fatalf("insert account: %v", err)
 			}
 		}
+		// 只提醒名下有在用机器的客户
+		if _, err := tx.Exec(ctx, `INSERT INTO service_instances (tenant_id, product_id, name, specs, status, billing_type)
+			VALUES ($1, $2, 'x', '{}'::jsonb, 1, 'prepaid')`, tid, pid); err != nil {
+			t.Fatalf("insert instance: %v", err)
+		}
 		return tid
 	}
 	ownHit := mk(1, "100", "30", "20") // 自设 100，合计 50 → 提醒，阈值 100
@@ -54,7 +70,7 @@ func TestLowBalanceAlertThreshold(t *testing.T) {
 	ownOnly := mk(5, "200", "150")     // 自设 200，余额 150 → 全局关着也提醒
 
 	run := func(global string) map[int64]string {
-		rows, err := tx.Query(ctx, lowBalanceAlertSQL, global, "2000-01-01")
+		rows, err := tx.Query(ctx, lowBalanceAlertSQL, global)
 		if err != nil {
 			t.Fatalf("query: %v", err)
 		}

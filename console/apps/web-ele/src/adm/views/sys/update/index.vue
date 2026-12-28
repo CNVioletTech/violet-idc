@@ -349,6 +349,15 @@
           }}
           <code v-if="backups?.dir">{{ backups.dir }}</code>
         </kit-text>
+        <!-- 勾了「同时上传到对象存储」会把整站数据传出去：传到哪、谁能下，要写在勾选框旁边 -->
+        <kit-text
+          v-if="backups?.oss_available"
+          type="placeholder"
+          size="sm"
+          style="display: block; margin-bottom: 10px"
+        >
+          {{ $t('同时上传到对象存储') }}{{ $t('：') }}{{ $t(OSS_BACKUP_NOTE) }}
+        </kit-text>
         <el-table
           :data="backups?.list ?? []"
           size="small"
@@ -378,12 +387,31 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('对象存储')" width="90">
+          <el-table-column :label="$t('对象存储')" width="150">
             <template #default="{ row }">
+              <!-- 旧版本传的那些没设成私有：标出来，提醒到对象存储控制台处理 -->
+              <el-tooltip
+                v-if="backupOssState(row) === 'public'"
+                placement="top"
+                :content="
+                  $t(
+                    '这份备份是旧版本上传的，没有设成私有。请到对象存储控制台，把它删掉或改成「私有」。已经处理过的可以忽略。'
+                  )
+                "
+              >
+                <el-link
+                  type="warning"
+                  :href="backupOssDownloadUrl(row.name)"
+                  target="_blank"
+                  :underline="false"
+                >
+                  {{ $t('已上传 · 未设私有') }}
+                </el-link>
+              </el-tooltip>
               <el-link
-                v-if="row.oss_url"
+                v-else-if="backupOssState(row) === 'private'"
                 type="primary"
-                :href="row.oss_url"
+                :href="backupOssDownloadUrl(row.name)"
                 target="_blank"
                 :underline="false"
               >
@@ -403,7 +431,14 @@
               </el-link>
               <el-divider direction="vertical" />
               <el-popconfirm
-                :title="$t('确认删除该备份？')"
+                :title="
+                  row.oss_url
+                    ? $t(
+                        '确认删除该备份？对象存储上的那份不会一起删，要到对象存储控制台删。'
+                      )
+                    : $t('确认删除该备份？')
+                "
+                :width="row.oss_url ? 280 : 200"
                 @confirm="doDeleteBackup(row)"
               >
                 <template #reference>
@@ -445,6 +480,9 @@
         <el-checkbox v-model="backupToOss" :disabled="!backupBeforeUpgrade">
           {{ $t('备份同时上传到对象存储') }}
         </el-checkbox>
+        <kit-text type="placeholder" size="xs" style="display: block">
+          {{ $t(OSS_BACKUP_NOTE) }}
+        </kit-text>
       </div>
       <template #footer>
         <el-button @click="upgradeVisible = false">{{ $t('取消') }}</el-button>
@@ -479,6 +517,8 @@
     createBackup,
     deleteBackup,
     backupDownloadUrl,
+    backupOssDownloadUrl,
+    backupOssState,
     type BackupList,
     type BackupItem
   } from '@/api/smart/backup';
@@ -543,6 +583,9 @@
   const upgradeVisible = ref(false);
   const backupBeforeUpgrade = ref(true);
   const backupToOss = ref(false);
+  /** 两处「上传到对象存储」勾选框旁边的说明（手动备份、升级前备份） */
+  const OSS_BACKUP_NOTE =
+    '备份里是整站数据，包括客户资料和各种密钥。上传的这份会设成私有，只有登录后台才能下载；请确认这个对象存储账号只有自己人能用。';
   const backups = ref<BackupList | null>(null);
   const backupsLoading = ref(false);
   const backingUp = ref(false);

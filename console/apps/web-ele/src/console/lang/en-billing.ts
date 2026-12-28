@@ -52,8 +52,8 @@ const en: Record<string, string> = {
   平台默认: 'Platform default',
   '平台调整默认值后，这里跟着变。':
     'If the platform changes its default, this follows.',
-  '每天最多提醒一次，用「':
-    'At most one alert a day, sent through the channels enabled in "',
+  '余额跌破预警线时提醒一次，充值回到预警线以上以后再重新算；名下没有在用的机器时不提醒。提醒用「':
+    'You get one alert when your balance drops below the alert line; it resets after you top up back above the line. No alert is sent while you have no active machines. Alerts go through the channels enabled in "',
   '」里开着的方式发；不想收，可在那里关掉「余额不足提醒」。':
     '". To stop receiving it, turn off "Low balance" there.',
 
@@ -102,8 +102,8 @@ const en: Record<string, string> = {
     'This payment method is not available on this device',
   '充值的钱进入余额，可以用来付订单和账单。':
     'Top-ups go to your balance and can pay for orders and bills.',
-  '充值本身不开发票，消费之后按订单开票。':
-    ' Top-ups are not invoiced; invoices are issued per order after you spend.',
+  '充值本身不开发票。目前只有按量、后付费的账单能在「发票管理」里申请开票；包年包月的订单要开票，请联系客服。':
+    ' Top-ups are not invoiced. For now only pay-as-you-go and postpaid bills can be invoiced under Invoices; for monthly or yearly orders, please contact support.',
   '还没有开通在线充值的支付方式，请联系客服。':
     'No online payment method is enabled yet. Please contact support.',
   线下付款记录: 'Offline payments',
@@ -328,7 +328,8 @@ const en: Record<string, string> = {
 
   // ---- 发票管理 ----
   先添加一个发票抬头: 'Add an invoice title first',
-  还没有已支付的账单可以开票: 'No paid bills to invoice yet',
+  '目前只支持按量、后付费的账单开票，你还没有已支付的账单。包年包月的订单要开票，请联系客服。':
+    'For now only pay-as-you-go and postpaid bills can be invoiced, and you have no paid bills yet. For monthly or yearly orders, please contact support.',
   '增值税专票需要企业抬头，并且填了税号':
     'A special VAT invoice needs a company title with a tax ID',
   开票申请已提交: 'Invoice request submitted',
@@ -352,8 +353,8 @@ const en: Record<string, string> = {
   抬头: 'Title',
   发票: 'Invoice',
   还没有开票记录: 'No invoice requests yet',
-  '账单支付之后，可以按账单申请开票。':
-    'Once a bill is paid, you can request an invoice for it.',
+  '目前只支持按量、后付费的账单开票：账单支付之后，可以按账单申请开票。包年包月的订单要开票，请联系客服。':
+    'For now only pay-as-you-go and postpaid bills can be invoiced: once a bill is paid, you can request an invoice for it. For monthly or yearly orders, please contact support.',
   税号: 'Tax ID',
   收票邮箱: 'Invoice email',
   企业: 'Company',
@@ -568,6 +569,10 @@ const en: Record<string, string> = {
   '平台用它把开通结果、到期日、暂停/删除主动回推给你的魔方；私钥只展示一次，填进魔方供应商的「secret」。重新生成后旧私钥失效':
     'We use it to push provisioning results, expiry dates and suspensions / deletions to your ZJMF. The private key is shown only once; put it in the supplier “secret” field in ZJMF. Regenerating invalidates the old private key.',
   复制私钥: 'Copy private key',
+
+  // ---- 升降配弹窗（webc1-02） ----
+  '配置刚改动，正在重新算价，请看新价后再点一次':
+    'Your selection just changed. Recalculating the price — check the new price and click again.',
 };
 
 export default en;

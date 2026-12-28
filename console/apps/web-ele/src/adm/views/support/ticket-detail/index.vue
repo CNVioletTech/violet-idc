@@ -15,6 +15,13 @@
           <h1>
             {{ ticket.title }}
             <el-tag
+              v-if="isInternalTicket(ticket)"
+              size="small"
+              type="warning"
+              effect="plain"
+              >{{ $t('内部') }}</el-tag
+            >
+            <el-tag
               size="small"
               :type="(TICKET_STATUS[ticket.status]?.type as any) || 'info'"
             >
@@ -188,6 +195,15 @@
       </section>
 
       <section v-if="ticket.status !== 4" class="sc-card tk-replybox">
+        <!-- 内部单：回复只有后台看得到，先说清楚，免得客服以为是在回客户 -->
+        <el-alert
+          v-if="isInternalTicket(ticket)"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="$t('这是平台内部单：客户看不到这张工单和里面的回复')"
+          style="margin-bottom: 8px"
+        />
         <el-input
           v-model="replyText"
           type="textarea"
@@ -245,6 +261,7 @@
   import { parseAttachments } from '#/api/attachment';
   import AttachBox from '#/views/support/parts/attach-box.vue';
   import AttachList from '#/views/support/parts/attach-list.vue';
+  import { isInternalTicket } from '../tickets/internal';
 
   defineOptions({ name: 'AdminTicketDetail' });
 

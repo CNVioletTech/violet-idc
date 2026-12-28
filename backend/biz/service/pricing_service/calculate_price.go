@@ -5,8 +5,12 @@ import (
 	"Printf/backend_template/biz/service/specrules"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/currency"
+	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/specrule"
 	"context"
+	"fmt"
+	"sort"
+	"strings"
 
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/pricing"
@@ -105,10 +109,11 @@ func (s *PricingService) calculatePrice(ctx context.Context, c *app.RequestConte
 			req.Specs = st
 		}
 	}
-	return s.CalculateWithPlan(ctx, c, req, resolved)
+	resp, _, rc = s.calculate(ctx, c, req, resolved, calcOpts{purchase: purchase})
+	return resp, rc
 }
 
-// CalculateWithPlan 在**给定方案**上计价。
+// CalculateWithPlan 在**给定方案**上给新购计价（下单、购物车；续费、变配不走这里）。
 //
 // 下单/购物车路径已经为了落库 billing_type/billing_cycle 调过一次 ResolvePlan，
 // 直接把结论传进来，既省一次查询，也杜绝「定位方案时是 A、计价时是 B」。
@@ -117,12 +122,15 @@ func (s *PricingService) calculatePrice(ctx context.Context, c *app.RequestConte
 // 用户没选周期（0）时方案自己的周期才是真实计费周期。
 func (s *PricingService) CalculateWithPlan(ctx context.Context, c *app.RequestContext,
 	req *pricing.CalculatePriceReq, resolved *PlanResolution) (*pricing.CalculatePriceResp, int) {
-	resp, _, rc := s.calculate(ctx, c, req, resolved, calcOpts{})
+	resp, _, rc := s.calculate(ctx, c, req, resolved, calcOpts{purchase: true})
 	return resp, rc
 }
 
-// calcOpts 给已有机器算变配价（QuoteChange）用的选项；选购试算、新购都是零值。
+// calcOpts 计价选项。除了 purchase，都是给已有机器算变配价（QuoteChange）用的。
 type calcOpts struct {
+	// purchase 新购（下单、购物车、选购试算）：选了数量、却没有命中任何阶梯、也没有兜底单价的，是漏配了价格，拒掉，
+	// 不能按 0 元卖。已有机器的续费、升降配不拒：机器已经在用，算价时拦下来等于不让客户续，按原来的口径算。
+	purchase bool
 	// change 规格是 specrules.ArrangeChange 整理过的：显示条件不再判断一遍；机器上没动过、又认不出来的旧取值
 	// （迁移来的「2核」、早就下架的档位）不拒，按最小数量算，并在 calculate 的第二个返回值里列出来。
 	change *specrules.Change
@@ -188,6 +196,7 @@ func (s *PricingService) calculate(ctx context.Context, c *app.RequestContext,
 	// setup_fee 是一次性开通费：必须与周期性价格分开累加，最后按周期数外乘时不参与，
 	// 否则会被 ×cycleCount（买 N 个周期就重复收 N 次）。
 	setupFee := decimal.Zero
+	var unpriced []string // 新购选到了没配价格的档位
 	for code, qtyStr := range specs {
 		it, ok := itemByCode[code]
 		if !ok {
@@ -208,7 +217,16 @@ func (s *PricingService) calculate(ctx context.Context, c *app.RequestContext,
 		case "per_unit":
 			subtotal = unitPrice.Mul(qty)
 		case "tiered":
-			subtotal = calcTiered(tiersByItem[it.Id], qty, unitPrice)
+			tiers := tiersByItem[it.Id]
+			// 数量 0、取值不是数字的不算：前者是「不加这一项」，后者按最小数量算，都不是客户选了一个没价的数量。
+			// 比第一段的起点还小的是「前几个免费」（魔方迁移、老财务同步都不写开头那段 0 元），按 0 元放行；
+			// 中间、结尾没配价的照拒
+			if opts.purchase && unitPrice.IsZero() && money.Parse(qtyStr).IsPositive() && tierAt(tiers, qty) == nil &&
+				!freeHead(ctx, req.GetProductId(), it.SpecCode, qtyStr, qty, tiers) {
+				unpriced = append(unpriced, fmt.Sprintf("%s 选 %s%s 还没有配置价格，暂时买不了", it.SpecValue, qtyStr, it.Unit))
+				continue
+			}
+			subtotal = calcTiered(tiers, qty, unitPrice)
 		default:
 			subtotal = unitPrice.Mul(qty)
 		}
@@ -226,6 +244,13 @@ func (s *PricingService) calculate(ctx context.Context, c *app.RequestContext,
 			Quantity:  qtyStr,
 			Subtotal:  formatAmt(subtotal),
 		})
+	}
+
+	if len(unpriced) > 0 {
+		sort.Strings(unpriced)
+		hlog.CtxWarnf(ctx, "pricing: product=%d plan=%d 新购选到没有配置价格的档位，已拒绝：%v", req.GetProductId(), plan.Id, unpriced)
+		errdetail.Set(ctx, strings.Join(unpriced, "；"))
+		return resp, nil, code.InvalidSpecs
 	}
 
 	// 加上方案的基础价格
@@ -381,32 +406,51 @@ func TieredSubtotal(tiers []entity.PricingTier, qty, fallbackUnitPrice decimal.D
 	return calcTiered(tiers, qty, fallbackUnitPrice)
 }
 
+// freeHead 数量排在第一段阶梯之前、又是这个规格选得到的（按数量选、在范围内）。下拉的档位不算：
+// 比第一档还小的档位没有价，是漏配。只有没命中阶梯的新购才走到这里，平时不多查这一次。
+func freeHead(ctx context.Context, productID int64, specCode, value string, qty decimal.Decimal, tiers []entity.PricingTier) bool {
+	if len(tiers) == 0 || !qty.LessThan(money.Parse(tiers[0].TierStart)) { // 已按起点升序
+		return false
+	}
+	specs, err := specrules.LoadSpecs(ctx, productID)
+	if err != nil {
+		hlog.CtxErrorf(ctx, "pricing: load specs of product %d failed: %v", productID, err)
+		return false
+	}
+	for _, sp := range specs {
+		if sp.Code == specCode {
+			sp.When = nil // 只看这个取值本身合不合法，该不该显示前面已经判断过
+			return !sp.Free && len(sp.Options) == 0 && len(specrule.CheckValues([]specrule.Spec{sp}, specrule.Selection{specCode: value}, nil)) == 0
+		}
+	}
+	return false
+}
+
 // calcTiered 阶梯计价：tiers 已按 tier_start ASC 排序。
 //
 // 在第一个 [tier_start, tier_end) 区间包含 qty 的阶梯里，
 // 按该阶梯的 unit_price * qty + flat_fee 计算。
 // 若没有命中任何阶梯，回退到 fallbackUnitPrice * qty。
 func calcTiered(tiers []entity.PricingTier, qty, fallbackUnitPrice decimal.Decimal) decimal.Decimal {
-	for i := range tiers {
-		t := &tiers[i]
-		start := money.Parse(t.TierStart)
-		var end *decimal.Decimal
-		if t.TierEnd != nil {
-			e := money.Parse(*t.TierEnd)
-			end = &e
-		}
-		// 命中：start <= qty 且 (无上界 或 qty < end)
-		if qty.LessThan(start) {
-			continue
-		}
-		if end != nil && qty.GreaterThanOrEqual(*end) {
-			continue
-		}
-		unit := money.Parse(t.UnitPrice)
-		flat := money.Parse(t.FlatFee)
-		return unit.Mul(qty).Add(flat)
+	if t := tierAt(tiers, qty); t != nil {
+		return money.Parse(t.UnitPrice).Mul(qty).Add(money.Parse(t.FlatFee))
 	}
 	return fallbackUnitPrice.Mul(qty)
+}
+
+// tierAt 第一个 [tier_start, tier_end) 区间包含 qty 的阶梯；没有命中返回 nil。
+func tierAt(tiers []entity.PricingTier, qty decimal.Decimal) *entity.PricingTier {
+	for i := range tiers {
+		t := &tiers[i]
+		if qty.LessThan(money.Parse(t.TierStart)) {
+			continue
+		}
+		if t.TierEnd != nil && qty.GreaterThanOrEqual(money.Parse(*t.TierEnd)) {
+			continue
+		}
+		return t
+	}
+	return nil
 }
 
 // cycleCountOf 取"买几个周期"，默认 1。

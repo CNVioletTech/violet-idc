@@ -7,6 +7,7 @@ package service_instance_service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -29,9 +30,15 @@ func (*reinstFake) ListOSImages(context.Context) ([]plugin.OSImage, error) {
 	return []plugin.OSImage{{ID: "img-1", Name: "Debian 12"}}, nil
 }
 func (*reinstFake) Reinstall(_ context.Context, ref plugin.ResourceRef, _ string, _ plugin.ProvisionRequest) (*plugin.ProvisionResult, error) {
+	if reinstFakeErr != nil {
+		return nil, reinstFakeErr
+	}
 	return &plugin.ProvisionResult{ExternalID: "new-" + ref.ExternalID, Status: "active",
 		AccessInfo: map[string]any{plugin.AccessMainIP: "203.0.113.20"}}, nil
 }
+
+// reinstFakeErr 非空时重装报这个错。
+var reinstFakeErr error
 
 func init() { plugin.Register(&reinstFake{}) }
 
@@ -75,6 +82,33 @@ func TestReinstallKeepsINSIdentifier(t *testing.T) {
 		}
 		return id
 	}
+
+	// 渠道说还没动过机器就报错的（规格不全）：实例回到运行中，不留失败标记；动手以后才失败的照旧挂着等人核对。
+	for _, c := range []struct {
+		ext        string
+		err        error
+		wantStatus int16
+		wantFailed bool
+	}{
+		{"n1", fmt.Errorf("%w：规格缺 CPU/内存", plugin.ErrReinstallNotStarted), repo.ServiceInstanceStatusActive, false},
+		{"n2", errors.New("原机器已销毁，克隆失败"), repo.ServiceInstanceStatusPending, true},
+	} {
+		id := inst("INS-"+c.ext+"-"+sfx[len(sfx)-8:], c.ext)
+		reinstFakeErr = c.err
+		_, ret := ReinstallVM(ctx, repo.NewServiceInstanceRepo().FindByID(ctx, id), "img-1")
+		reinstFakeErr = nil
+		var status int16
+		var failed, marked bool
+		if err := pool.QueryRow(ctx, `SELECT status, COALESCE(extra->>'reinstall_failed','') = 'true', COALESCE(extra,'{}'::jsonb) ? 'reinstalling_at'
+			FROM service_instances WHERE id = $1`, id).Scan(&status, &failed, &marked); err != nil {
+			t.Fatal(err)
+		}
+		if ret != code.VMPowerFailed || status != c.wantStatus || failed != c.wantFailed || marked {
+			t.Errorf("%v：应报 %d、状态 %d、失败标记 %v、不留重装中标记，得到 %d / %d / %v / %v",
+				c.err, code.VMPowerFailed, c.wantStatus, c.wantFailed, ret, status, failed, marked)
+		}
+	}
+
 	insNo := "INS" + sfx[len(sfx)-15:]
 	newer := inst(insNo, "e1") // 2.5.0.3 起的实例：identifier 是 INS 编号
 	legacy := inst("e2", "e2") // 老实例：identifier 就是渠道 id

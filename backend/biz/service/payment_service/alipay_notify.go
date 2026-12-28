@@ -142,6 +142,7 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 		// 见上面注释），而每一次重推都会走到这里 —— 不去重的话一张有问题的支付单
 		// 就能在人工介入前刷出几百条同样的告警，把告警通道淹掉。
 		// 1 小时一条：值班交接后仍会再响，不会被遗忘。
+		_ = tx.Rollback(ctx) // 什么都没写，先放掉这条连接：发提醒要用别的连接，占着一条等另一条会把连接池卡死
 		reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount, "这张单已关闭")
 		hlog.CtxErrorf(ctx, "handleGatewayPaid: payment %s is closed (status=3), refuse to settle", paymentNo)
 		return false
@@ -159,6 +160,7 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 		hlog.CtxErrorf(ctx, "AlipayNotify: gateway mismatch payment_no=%s callback_from=%s payment_method=%s payment_gateway=%s",
 			paymentNo, gateway, payMethod, payGateway)
 		if relatedType == "order" {
+			_ = tx.Rollback(ctx) // 同上
 			reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount,
 				"通知来自 "+gateway+"，和这张单登记的渠道 "+payMethod+" 对不上")
 		}
@@ -175,6 +177,7 @@ func handleGatewayPaid(ctx context.Context, gateway, paymentNo, gatewayTradeNo, 
 		hlog.CtxErrorf(ctx, "AlipayNotify: amount mismatch payment_no=%s expect=%s(%s) got=%s", paymentNo, expect, payCurrency, totalAmount)
 		// 订单支付单金额对不上（含已关闭的单，复核 P2-4：原来先放行成待支付、到这里静默返回）：告警 + 运营提醒
 		if relatedType == "order" {
+			_ = tx.Rollback(ctx) // 同上
 			reportUnsettledPaid(ctx, relatedType, relatedID, paymentNo, gateway, totalAmount,
 				fmt.Sprintf("网关报的金额 %s 和这张单的 %s %s 对不上", money.Normalize(totalAmount), money.Normalize(expect), payCurrency))
 		}

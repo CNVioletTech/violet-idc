@@ -16,6 +16,7 @@ import (
 	"Printf/backend_template/pkg/currency"
 	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/money"
+	"Printf/backend_template/pkg/postgres"
 	"Printf/backend_template/pkg/specrule"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -216,7 +217,7 @@ const SelfUpgradeMaxYears = 10
 //   - 一次性、免费这类周期的，和没有到期日的，只补一期差价：到期日对它们不代表付过几期钱。
 //   - 按量付费（后付、按小时）最多补当前这一期，以后按新价出账。
 //   - 其余的到期日还剩 SelfUpgradeMaxYears 年以上、又有差价要按期补的：回 UpgradeNeedsSupport，不自助升配。
-func UpgradeDiff(ctx context.Context, si *entity.ServiceInstance, newPrice, setupFee decimal.Decimal, now time.Time) (diff, remaining decimal.Decimal, rc int) {
+func UpgradeDiff(ctx context.Context, q postgres.Querier, si *entity.ServiceInstance, newPrice, setupFee decimal.Decimal, now time.Time) (diff, remaining decimal.Decimal, rc int) {
 	oldPrice := money.Parse(si.CurrentPrice)
 	expires := time.Time(si.ExpiresAt)
 	cycle := string(si.BillingCycle)
@@ -234,7 +235,7 @@ func UpgradeDiff(ctx context.Context, si *entity.ServiceInstance, newPrice, setu
 		atOld = decimal.Min(billingcycle.Left(now, expires, cycle), one)
 	default:
 		far = expires.After(now.AddDate(SelfUpgradeMaxYears, 0, 0))
-		stretches, err := prepaidStretches(ctx, si, pending)
+		stretches, err := prepaidStretches(ctx, q, si, pending)
 		if err != nil {
 			hlog.CtxErrorf(ctx, "upgrade diff: si=%d 查续费记录失败: %v", si.Id, err)
 			return decimal.Zero, decimal.Zero, code.SystemError
@@ -309,19 +310,19 @@ type stretch struct {
 //
 // 单价是哪来的，记在明细的 pricing_snapshot.price_from（renewal_policy.Source）。没记的（以前的单、自动续费）看实收的单价
 // 是不是约好的降配后的价 pending.Price；这个价碰巧和方案的续费价一样的，分不清，不当降配价。
-func prepaidStretches(ctx context.Context, si *entity.ServiceInstance, pending renewal_policy.Pending) ([]stretch, error) {
+func prepaidStretches(ctx context.Context, q postgres.Querier, si *entity.ServiceInstance, pending renewal_policy.Pending) ([]stretch, error) {
 	ambiguous := false
 	if !pending.PaidFrom.IsZero() {
-		r := renewal_policy.ResolvePerCycle(ctx, renewal_policy.Input{ProductID: si.ProductId, BillingType: si.BillingType,
+		r := renewal_policy.ResolvePerCycleIn(ctx, q, renewal_policy.Input{ProductID: si.ProductId, BillingType: si.BillingType,
 			BillingCycle: string(si.BillingCycle), CurrentPrice: si.CurrentPrice})
 		ambiguous = r.FromRenewalPrice && money.Cmp(r.PerCycle, pending.Price) == 0
 	}
-	rows, err := globals.DB.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT * FROM (
 			SELECT oi.quantity::int AS periods, COALESCE(oi.pricing_snapshot->>'discount', '') AS rate,
 			       COALESCE(oi.pricing_snapshot->>'price_from', '') AS src, oi.unit_price::numeric::text AS price, COALESCE(o.paid_at, o.created_at) AS at
 			  FROM order_items oi JOIN orders o ON o.id = oi.order_id
-			 WHERE oi.service_instance_id = $1 AND oi.type = 'renew' AND o.status = 1
+			 WHERE oi.service_instance_id = $1 AND oi.type = 'renew' AND o.status = 1 AND COALESCE(o.extra->>'imported', '') <> 'true'
 			UNION ALL
 			SELECT 1, '1', '', ABS(amount)::text, created_at FROM transaction_records WHERE related_type = 'renewal' AND related_id = $1
 		) t ORDER BY at DESC LIMIT 500`, si.Id)

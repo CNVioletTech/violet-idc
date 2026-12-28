@@ -94,9 +94,9 @@ func feePolicy(provider string) (freeTimes int, fee decimal.Decimal) {
 
 // pluginVerifyCount 该租户已发起过的**渠道**核验次数（source=插件，不区分 provider、不看结果）。
 // 人工审批流水(source=2)不计——那条路不花钱。
-func pluginVerifyCount(ctx context.Context, tenantID int64) (int, error) {
+func pluginVerifyCount(ctx context.Context, q querier, tenantID int64) (int, error) {
 	var n int
-	err := globals.DB.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT COUNT(*) FROM real_name_verifications WHERE tenant_id = $1 AND source = $2`,
 		tenantID, entity.RealNameVerifySourcePlugin).Scan(&n)
 	return n, err
@@ -104,12 +104,12 @@ func pluginVerifyCount(ctx context.Context, tenantID int64) (int, error) {
 
 // nextCertifyFee 本次发起核验要收多少钱（decimal，0 表示免费）。
 // used >= freeTimes 才收费；freeTimes=1 意味着"第 1 次免费、第 2 次起收费"。
-func nextCertifyFee(ctx context.Context, tenantID int64, provider string) (decimal.Decimal, error) {
+func nextCertifyFee(ctx context.Context, q querier, tenantID int64, provider string) (decimal.Decimal, error) {
 	freeTimes, fee := feePolicy(provider)
 	if !fee.IsPositive() {
 		return decimal.Zero, nil
 	}
-	used, err := pluginVerifyCount(ctx, tenantID)
+	used, err := pluginVerifyCount(ctx, q, tenantID)
 	if err != nil {
 		return decimal.Zero, err
 	}
@@ -128,13 +128,13 @@ func nextCertifyFee(ctx context.Context, tenantID int64, provider string) (decim
 // 这里没有复用 billing_engine.deductFromAccounts：那个函数不导出，而 billing_engine
 // 会把整个出账定时任务组（notify/insight/membership/referral…）拖进实名认证的依赖链。
 // 本函数是它的同款实现，记账口径逐字对齐 docs/finance-ledger.md §2 的「按量计费扣费」那一行。
-func chargeCertifyFee(ctx context.Context, tenantID int64, amount decimal.Decimal, outerNo string) ([]feeSplit, error) {
+func chargeCertifyFee(ctx context.Context, q querier, tenantID int64, amount decimal.Decimal, outerNo string) ([]feeSplit, error) {
 	if !amount.IsPositive() {
 		return nil, nil
 	}
 	desc := fmt.Sprintf("实名认证服务费（核验单 %s）", outerNo)
 
-	tx, err := globals.DB.Pool.Begin(ctx)
+	tx, err := q.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -246,13 +246,13 @@ func chargeCertifyFee(ctx context.Context, tenantID int64, amount decimal.Decima
 //
 // 返回 error 只用于日志——调用方此刻已经要给用户报"发起核验失败"了，
 // 退款再失败也不该改变那个结论，但必须留下能被发现的痕迹。
-func refundCertifyFee(ctx context.Context, tenantID int64, splits []feeSplit, outerNo string) error {
+func refundCertifyFee(ctx context.Context, q querier, tenantID int64, splits []feeSplit, outerNo string) error {
 	if len(splits) == 0 {
 		return nil
 	}
 	desc := fmt.Sprintf("实名认证服务费退回（核验单 %s 发起失败）", outerNo)
 
-	tx, err := globals.DB.Pool.Begin(ctx)
+	tx, err := q.Begin(ctx)
 	if err != nil {
 		return err
 	}

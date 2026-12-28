@@ -41,6 +41,7 @@
 | `POST /api/v1/auth/login` | 密码登录，账号可填用户名 / 邮箱 / 手机号 |
 | `POST /api/v1/auth/register` | 新增可选 `email` + `email_code`、`phone` + `sms_code`（按 `register_require` 强制） |
 | `POST /api/v1/user/contact/send-code` / `bind` | 已登录用户绑定/换绑邮箱、手机号（`GET /api/v1/user/me` 返回脱敏的 `email` / `phone` 与 `has_password`） |
+| `POST /api/v1/tenant/contact/send-code` `{channel: email\|sms, target}` | 客户在「基本信息」里改联系邮箱 / 联系电话之前收验证码（场景 `contact`，和绑定登录方式的码不通用）；要过发码人机验证。`data.need_code=false` 表示和现在的、或和主账号绑定的一样，不用验证。保存走 `PUT /api/v1/tenant`，带 `contact_email_code` / `contact_phone_code`；没带回 60059 / 60060，填错回 30053。该渠道没启用时允许不带码保存，标成没核过（`extra.contact_unverified`），不往上面发通知 |
 | `POST /api/v1/user/password/init/send-code` `{channel?}` | 无密码账号（验证码自动注册 / 第三方登录建的号）设置密码前发码：只发到账号已绑定的手机号 / 邮箱（留空优先短信），场景 `set_password`；已有密码回 30070，没绑联系方式回 30072 |
 | `POST /api/v1/user/password/init` `{channel?, code, new_password}` | 核码后设置登录密码（强度同注册），成功 30073；**不吊销当前会话**。有密码的账号对 `PUT /api/v1/user/password` 照旧要旧密码，无密码账号调它回 30071 |
 
@@ -55,7 +56,7 @@ INSERT 失败时再查一遍把唯一键冲突翻成具体错误码。第三方�
 
 验证码邮件/短信文案走通知模板事件 `account.verify_code`（变量 `code` / `ttl_minutes` / `purpose` / `tenant_name`）。
 `tenant_name` 在这里是称呼：已知账号（登录 / 找回密码 / 绑定 / 设置密码）为昵称（没有则用户名，超过 20 字截断），
-注册与自动注册时为「用户」。登录审计 `login_type=4` 表示验证码登录，`5` 表示注册即登录（含验证码自动注册）。
+注册、自动注册与改联系方式时为「用户」。登录审计 `login_type=4` 表示验证码登录，`5` 表示注册即登录（含验证码自动注册）。
 
 ### 阿里云短信
 

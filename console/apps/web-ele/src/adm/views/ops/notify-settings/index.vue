@@ -43,7 +43,14 @@
         </el-button>
       </div>
 
-      <div v-loading="loading">
+      <!-- 切渠道或首次取数失败时必须清空表格并拦保存，免得把上一个渠道的行按新渠道存进去（2.13 / weba3-08） -->
+      <LoadGateNotice
+        :failed="gate.failed.value"
+        :reason="gate.error.value"
+        @retry="load"
+      />
+
+      <div v-loading="gate.loading.value">
         <div v-for="c in visibleCategories" :key="c.key" class="ns-group">
           <div class="ns-group-title">{{ c.label }}</div>
           <div class="ns-grid">
@@ -72,13 +79,21 @@
       </div>
 
       <div class="ns-footer">
-        <el-button type="primary" :loading="saving" @click="save">{{
-          $t('提交')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="!gate.canSave.value"
+          @click="save"
+          >{{ $t('提交') }}</el-button
+        >
         <el-button @click="load">{{ $t('重置') }}</el-button>
-        <el-button type="success" plain @click="testVisible = true">{{
-          $t('测试发送')
-        }}</el-button>
+        <el-button
+          type="success"
+          plain
+          :disabled="!gate.canSave.value"
+          @click="testVisible = true"
+          >{{ $t('测试发送') }}</el-button
+        >
       </div>
     </kit-card>
 
@@ -132,6 +147,8 @@
   import { ref, computed, onMounted, onActivated } from 'vue';
   import { useI18n } from '#/admin/kit';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate } from '#/utils/load-gate';
   import {
     listNotifySettings,
     saveNotifySettings,
@@ -141,21 +158,30 @@
     type NotifyEventSetting,
     type NotifyTemplate
   } from '@/api/smart/admin-system';
-  import { useNotifyCatalog } from '../notify-common';
+  import { ensureNotifyCatalog, useNotifyCatalog } from '../notify-common';
 
   defineOptions({ name: 'OpsNotifySettings' });
 
   const { t: tr } = useI18n();
-  const { categories, events, eventLabel, ready } = useNotifyCatalog();
+  const { categories, events, eventLabel } = useNotifyCatalog();
   const channel = ref<'email' | 'sms'>('email');
   const rows = ref<NotifyEventSetting[]>([]);
   const templates = ref<NotifyTemplate[]>([]);
-  const loading = ref(false);
   const saving = ref(false);
   const channelState = ref<'unknown' | 'on' | 'off'>('unknown');
   const testVisible = ref(false);
   const testEvent = ref('');
   const testing = ref(false);
+
+  interface LoadedChannel {
+    channel: 'email' | 'sms';
+    rows: NotifyEventSetting[];
+    templates: NotifyTemplate[];
+    channelState: 'unknown' | 'on' | 'off';
+  }
+  const gate = createLoadGate<LoadedChannel>({
+    onBlocked: (why) => KitMessage.error(why || tr('数据没取到，不能保存'))
+  });
 
   const visibleCategories = computed(() =>
     categories.value.filter((c) => rowsOf(c.key).length > 0)
@@ -177,32 +203,49 @@
   };
 
   const load = async () => {
-    loading.value = true;
-    try {
-      await ready;
+    // 切换渠道或重新加载前先清掉上一个渠道的行，取数失败时不会残留旧渠道数据
+    const target = channel.value;
+    rows.value = [];
+    templates.value = [];
+    channelState.value = 'unknown';
+    const r = await gate.load(async () => {
+      await ensureNotifyCatalog();
       const [s, t, ps] = await Promise.all([
-        listNotifySettings(channel.value),
-        listNotifyTpls({ channel: channel.value }),
+        listNotifySettings(target),
+        listNotifyTpls({ channel: target }),
         listPlugins('notification').catch(() => [] as any[])
       ]);
-      rows.value = s.list || [];
-      templates.value = t.list || [];
-      const p = (ps as any[]).find((x) => x.name === channel.value);
-      channelState.value = ps.length ? (p?.enabled ? 'on' : 'off') : 'unknown';
-    } catch (e: any) {
-      KitMessage.error(e.message);
-    } finally {
-      loading.value = false;
+      const p = (ps as any[]).find((x) => x.name === target);
+      return {
+        channel: target,
+        rows: (s.list || []).map((x) => ({ ...x })),
+        templates: t.list || [],
+        channelState: ps.length ? (p?.enabled ? 'on' : 'off') : 'unknown'
+      };
+    });
+    if (r.status === 'stale') return;
+    if (r.status === 'failed') {
+      KitMessage.error(r.message);
+      return;
     }
+    rows.value = r.data.rows;
+    templates.value = r.data.templates;
+    channelState.value = r.data.channelState;
   };
 
   const save = async () => {
+    if (!gate.assertReady()) return;
+    const loaded = gate.data.value;
+    if (!loaded || loaded.channel !== channel.value) {
+      KitMessage.error(tr('数据没取到，不能保存'));
+      return;
+    }
     saving.value = true;
     try {
       await saveNotifySettings(
         rows.value.map((r) => ({
           event: r.event,
-          channel: channel.value,
+          channel: loaded.channel,
           template_id: r.template_id || 0,
           enabled: r.enabled
         }))

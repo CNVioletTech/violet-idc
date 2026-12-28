@@ -188,7 +188,7 @@ func (s *OrderService) AdminAdjustOrder(ctx context.Context, c *app.RequestConte
 	}
 	payableStr := money.Format(payable)
 	// 原币应付按订单锁定的汇率重折（本位币结算时就是 payable 本身）
-	foreignAmount, _ := settledGatewayAmount(ctx, payableStr, current.Currency, current.ExchangeRate)
+	foreignAmount, _ := settledGatewayAmount(ctx, globals.DB.Pool, payableStr, current.Currency, current.ExchangeRate)
 
 	// ---- 留痕 ----
 	adminID, label := adminActor(c)

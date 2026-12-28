@@ -74,3 +74,33 @@ func TestWriteTreeReplaces(t *testing.T) {
 		t.Errorf("入口文件未写出: %v", err)
 	}
 }
+
+// TestDefaultShopTemplate_FixedSingleQuantity 官网默认商店模板：商品页去掉数量输入框、下单和加车固定 1；
+// 购物车列头改叫「期数」而不是「数量」（#124 webc1-01 e）。
+func TestDefaultShopTemplate_FixedSingleQuantity(t *testing.T) {
+	prodRaw, err := assets.ReadFile(assetsRoot + "/shop/default/product.html")
+	if err != nil {
+		t.Fatalf("读取 product.html: %v", err)
+	}
+	prod := string(prodRaw)
+	for _, bad := range []string{`id="qty"`, `id="qtyShow"`, `data-i18n="product.qty"`} {
+		if strings.Contains(prod, bad) {
+			t.Errorf("product.html 不应再包含 %s", bad)
+		}
+	}
+	if strings.Count(prod, "quantity: 1") < 3 {
+		t.Errorf("product.html 试算/下单/加车应固定 quantity: 1，实际出现 %d 次", strings.Count(prod, "quantity: 1"))
+	}
+
+	cartRaw, err := assets.ReadFile(assetsRoot + "/shop/default/cart.html")
+	if err != nil {
+		t.Fatalf("读取 cart.html: %v", err)
+	}
+	cart := string(cartRaw)
+	if strings.Contains(cart, `data-i18n="product.qty"`) {
+		t.Errorf("cart.html 列头不应再使用 product.qty（数量）")
+	}
+	if !strings.Contains(cart, "期数") {
+		t.Errorf("cart.html 列头应改叫「期数」")
+	}
+}

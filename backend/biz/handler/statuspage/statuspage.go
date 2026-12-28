@@ -15,6 +15,7 @@ import (
 	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
+	"github.com/jackc/pgx/v5"
 )
 
 type componentRow struct {
@@ -308,7 +309,7 @@ func AdminCreateIncident(ctx context.Context, c *app.RequestContext) {
 			hlog.CtxWarnf(ctx, "status: sync component status failed: %v", err)
 		}
 	}
-	// 可选：通知受影响客户（走 D0 管道；这里发给有联系邮箱的活跃租户）
+	// 可选：通知客户（所有名下有在用机器的，不按公告涉及的组件筛）
 	if b.NotifyUsers {
 		go notifyAffected(context.Background(), b.Title, b.Content)
 	}
@@ -356,31 +357,32 @@ func AdminUpdateIncident(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.StatusSuccess, nil)
 }
 
-// notifyAffected 给有联系邮箱的活跃租户发故障通知（尽力而为）。
+// notifyAffected 给所有名下有在用机器的客户发故障通知。站内信人人有；邮件短信发到哪里由 notify_service 决定，
+// 这里不能按「联系邮箱不为空」筛：注册来的客户资料里多半没填，会连站内信都收不到（#124 cont-11）。
 func notifyAffected(ctx context.Context, title, content string) {
+	defer func() {
+		if r := recover(); r != nil {
+			hlog.CtxErrorf(ctx, "status: notify customers panic: %v", r)
+		}
+	}()
 	rows, err := globals.DB.Pool.Query(ctx, `
 		SELECT DISTINCT t.id FROM tenants t
 		JOIN service_instances si ON si.tenant_id = t.id AND si.status = 1 AND si.deleted_at IS NULL
-		WHERE t.deleted_at IS NULL AND COALESCE(t.contact_email,'') <> '' LIMIT 500`)
+		WHERE t.deleted_at IS NULL ORDER BY t.id`)
 	if err != nil {
+		hlog.CtxErrorf(ctx, "status: list customers to notify failed: %v", err)
 		return
 	}
-	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		hlog.CtxErrorf(ctx, "status: list customers to notify failed: %v", err)
+		return
 	}
-	for _, tid := range ids {
-		notify_service.Dispatch(ctx, &notify_service.Notice{
-			TenantID:  tid,
-			Event:     "status.incident",
-			Subject:   "服务状态通知：" + title,
-			Content:   content + "\n\n最新进展请查看服务状态页。",
-			Vars:      map[string]string{"title": title, "detail": content},
-			SkipNoRcp: true,
-		})
-	}
+	notify_service.Broadcast(ctx, ids, notify_service.Notice{
+		Event:     "status.incident",
+		Subject:   "服务状态通知：" + title,
+		Content:   content + "\n\n最新进展请查看服务状态页。",
+		Vars:      map[string]string{"title": title, "detail": content},
+		SkipNoRcp: true,
+	})
 }

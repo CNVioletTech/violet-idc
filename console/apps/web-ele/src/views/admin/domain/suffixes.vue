@@ -36,6 +36,7 @@ import {
   KitStatusTabs,
   t,
 } from '#/admin/kit';
+import LoadGateNotice from '#/admin/load-gate-notice.vue';
 import {
   batchEnableSuffixes,
   createSuffix,
@@ -47,6 +48,7 @@ import {
   syncSuffixes,
   updateSuffix,
 } from '#/api/domain-admin';
+import { createLoadGate, pickChanged } from '#/utils/load-gate';
 
 import {
   markupText,
@@ -389,41 +391,89 @@ async function runAdd() {
 }
 
 /* ---------- 业务设置 ---------- */
+/*
+ * 打开弹窗时现取一次设置，取到了才显示表单、才能保存（utils/load-gate.ts）。
+ * 以前表单的初值是写死的一套数（加价 20%、提前 15 天……），设置没取到时弹窗照开、保存照样能点，
+ * 交上去的就是这套写死的数，全站默认加价被悄悄改掉。现在没取到就没有表单，也不发保存请求；
+ * 保存只交改过的那几项（后端是「没带的不改」），页面开着期间别人改的不会被这次保存冲回去。
+ */
 const setOpen = ref(false);
 const setSaving = ref(false);
-const setForm = reactive({
-  auto_renew_days_before: 15,
-  grace_days: 30,
-  guest_captcha: true,
-  markup_type: 'percent' as 'fixed' | 'percent',
-  markup_value: '20',
-  redemption_days: 30,
-  reminder_days: '30, 7, 1',
-  user_query_limit: 60,
+const setGate = createLoadGate<DomainSettings>({
+  onBlocked: () => ElMessage.error(t('数据没取到，不能保存')),
 });
 
-function openSettings() {
-  const s = settings.value;
-  if (s) {
-    Object.assign(setForm, {
-      auto_renew_days_before: s.auto_renew_days_before,
-      grace_days: s.grace_days,
-      guest_captcha: s.guest_captcha,
-      markup_type: s.default_markup?.type ?? 'percent',
-      markup_value: String(Number(s.default_markup?.value ?? 0)),
-      redemption_days: s.redemption_days,
-      reminder_days: (s.reminder_days ?? []).join(', '),
-      user_query_limit: s.user_query_limit,
-    });
-  }
-  setOpen.value = true;
-}
+/** 表单里的值。初值只是占位，表单要等取到设置、填好以后才显示 */
+const setForm = reactive({
+  auto_renew_days_before: 1,
+  grace_days: 0,
+  guest_captcha: false,
+  markup_type: 'percent' as 'fixed' | 'percent',
+  markup_value: '',
+  redemption_days: 0,
+  reminder_days: '',
+  user_query_limit: 1,
+});
 
-async function saveSettings() {
-  const days = setForm.reminder_days
+/** 加价数值按数比：20 和 20.00 算一样 */
+const markupNumber = (v: unknown) => String(Number(v ?? 0));
+
+/** 设置整理成比较用的形状：取回来的原值和表单现在的值都过这一遍，才比得出哪几项改过 */
+const settingsShape = (s: {
+  auto_renew_days_before: number;
+  default_markup?: { type?: 'fixed' | 'percent'; value?: number | string };
+  grace_days: number;
+  guest_captcha: boolean;
+  redemption_days: number;
+  reminder_days?: number[];
+  user_query_limit: number;
+}) => ({
+  auto_renew_days_before: s.auto_renew_days_before,
+  default_markup: {
+    type: s.default_markup?.type ?? 'percent',
+    value: markupNumber(s.default_markup?.value),
+  },
+  grace_days: s.grace_days,
+  guest_captcha: !!s.guest_captcha,
+  redemption_days: s.redemption_days,
+  reminder_days: [...(s.reminder_days ?? [])],
+  user_query_limit: s.user_query_limit,
+});
+
+const parseReminderDays = () =>
+  setForm.reminder_days
     .split(/[\s,，、]+/)
     .filter(Boolean)
     .map(Number);
+
+async function loadSettings() {
+  const r = await setGate.load(getDomainSettings);
+  if (r.status !== 'ok') return;
+  const s = r.data;
+  settings.value = s;
+  Object.assign(setForm, {
+    auto_renew_days_before: s.auto_renew_days_before,
+    grace_days: s.grace_days,
+    guest_captcha: !!s.guest_captcha,
+    markup_type: s.default_markup?.type ?? 'percent',
+    markup_value: markupNumber(s.default_markup?.value),
+    redemption_days: s.redemption_days,
+    reminder_days: (s.reminder_days ?? []).join(', '),
+    user_query_limit: s.user_query_limit,
+  });
+}
+
+function openSettings() {
+  setOpen.value = true;
+  loadSettings();
+}
+
+async function saveSettings() {
+  // 没取到现有设置就不发请求：按钮禁用是给人看的，这一行才是保险
+  if (!setGate.assertReady()) return;
+  const original = setGate.data.value;
+  if (!original) return;
+  const days = parseReminderDays();
   if (
     days.length === 0 ||
     days.length > 5 ||
@@ -436,9 +486,10 @@ async function saveSettings() {
     ElMessage.warning(t('请填写加价的数值'));
     return;
   }
-  setSaving.value = true;
-  try {
-    settings.value = await saveDomainSettings({
+  // 只交改过的：拿取回来的原值比，改成关、改成 0 也算改过
+  const changed: Partial<DomainSettings> = pickChanged(
+    settingsShape(original),
+    settingsShape({
       auto_renew_days_before: setForm.auto_renew_days_before,
       default_markup: {
         type: setForm.markup_type,
@@ -449,7 +500,23 @@ async function saveSettings() {
       redemption_days: setForm.redemption_days,
       reminder_days: days,
       user_query_limit: setForm.user_query_limit,
-    });
+    }),
+  );
+  if (Object.keys(changed).length === 0) {
+    ElMessage.info(t('没有改动，不用保存'));
+    setOpen.value = false;
+    return;
+  }
+  // 加价规则是一个整体：类型或数值改了任一个，两样一起交，数值照填的原样交
+  if (changed.default_markup) {
+    changed.default_markup = {
+      type: setForm.markup_type,
+      value: setForm.markup_value.trim(),
+    };
+  }
+  setSaving.value = true;
+  try {
+    settings.value = await saveDomainSettings(changed);
     setOpen.value = false;
     ElMessage.success(t('已保存'));
     // 默认加价规则变了，没有自己规则的后缀售价跟着变
@@ -963,7 +1030,17 @@ onMounted(() => {
 
     <!-- 业务设置 -->
     <KitModal v-model="setOpen" :title="t('域名业务设置')" width="620px">
-      <div class="ds-form">
+      <LoadGateNotice
+        :failed="setGate.failed.value"
+        :reason="setGate.error.value"
+        @retry="loadSettings"
+      />
+      <div
+        v-if="setGate.loading.value"
+        v-loading="true"
+        class="ds-form ds-form--loading"
+      ></div>
+      <div v-if="setGate.ready.value" class="ds-form">
         <h3 class="kit-sub">
           {{ t('默认加价规则') }}
           <small>{{ t('没有自己规则的后缀都按它算售价') }}</small>
@@ -1051,7 +1128,12 @@ onMounted(() => {
       </div>
       <template #footer>
         <ElButton @click="setOpen = false">{{ t('取消') }}</ElButton>
-        <ElButton :loading="setSaving" type="primary" @click="saveSettings">
+        <ElButton
+          :disabled="!setGate.canSave.value"
+          :loading="setSaving"
+          type="primary"
+          @click="saveSettings"
+        >
           {{ t('保存') }}
         </ElButton>
       </template>
@@ -1132,6 +1214,11 @@ onMounted(() => {
 
 .ds-form {
   font-size: 14px;
+}
+
+/* 业务设置还在取的时候：留一块地方转圈，取到了才出表单 */
+.ds-form--loading {
+  min-height: 120px;
 }
 
 .ds-form .kit-sub {

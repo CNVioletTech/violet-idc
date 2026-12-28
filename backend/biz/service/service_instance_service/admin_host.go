@@ -161,7 +161,14 @@ var knownCycles = map[string]bool{"hourly": true, "monthly": true, "quarterly": 
 	"annually": true, "yearly": true, "biennially": true, "triennially": true}
 
 // AdminUpdateBilling 改到期时间 / 续费金额 / 付款周期 / 自动续费。
-// 到期时间同时刷新 next_billing_at 与 current_cycle_end，三者在计费引擎里是同一条时间线。
+//
+// 到期时间怎么联动下次扣费时间（weba2-01）：
+//   - 预付费：到期时间、next_billing_at、current_cycle_end 是同一条时间线，一起改；
+//   - 后付费（含按小时）：next_billing_at 是「收到哪儿了」的游标，由出账 / 小时扣费自己往前推，到期时间只是首期结束。
+//     改到期时间只改到期时间，不动游标——游标往回拨，已经收过的时段会重新收一遍；往后拨，中间那段不收钱；
+//   - 传来的和库里同一秒的当没改：页面上只到秒、库里到微秒，表单整份提交时会把没改过的到期时间一起带回来。
+//
+// 判断写在同一句 UPDATE 里，按库里这一刻的值算。
 func AdminUpdateBilling(ctx context.Context, si *entity.ServiceInstance, p BillingPatch) int {
 	if si == nil {
 		return code.ServiceInstanceNotFound
@@ -177,9 +184,13 @@ func AdminUpdateBilling(ctx context.Context, si *entity.ServiceInstance, p Billi
 		if err != nil {
 			return code.BillingPatchInvalid
 		}
-		add("expires_at", t)
-		add("next_billing_at", t)
-		add("current_cycle_end", t)
+		args = append(args, t)
+		at := "$" + itoa(len(args)) + "::timestamptz"
+		changed := "date_trunc('second', expires_at) IS DISTINCT FROM date_trunc('second', " + at + ")"
+		sets = append(sets, "expires_at = CASE WHEN "+changed+" THEN "+at+" ELSE expires_at END")
+		for _, col := range []string{"next_billing_at", "current_cycle_end"} {
+			sets = append(sets, col+" = CASE WHEN billing_type IS DISTINCT FROM 'postpaid' AND "+changed+" THEN "+at+" ELSE "+col+" END")
+		}
 	}
 	if p.CurrentPrice != nil {
 		s := strings.TrimSpace(*p.CurrentPrice)

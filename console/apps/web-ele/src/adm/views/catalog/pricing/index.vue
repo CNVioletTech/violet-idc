@@ -155,11 +155,26 @@
           )
         "
       />
-      <el-table :data="items" size="small" border>
+      <load-gate-notice
+        :failed="itemsGate.failed.value"
+        :reason="itemsGate.error.value"
+        @retry="loadItems"
+      />
+      <el-table
+        :data="items"
+        size="small"
+        border
+        v-loading="itemsGate.loading.value"
+      >
         <template #empty>
+          <!-- 没取到时不能写「还没有计价项」：会让人以为没配过，自己加一条再保存，原来的就全没了 -->
           <el-empty
             :image-size="60"
-            :description="$t('还没有计价项，点下方“添加计价项”开始配置')"
+            :description="
+              itemsGate.ready.value
+                ? $t('还没有计价项，点下方“添加计价项”开始配置')
+                : $t('计价项还没取到')
+            "
           />
         </template>
         <el-table-column :label="$t('规格编码')" min-width="150"
@@ -244,6 +259,7 @@
       <el-button
         size="small"
         style="margin-top: 8px"
+        :disabled="!itemsGate.canSave.value"
         @click="
           items.push({
             spec_code: '',
@@ -260,9 +276,13 @@
       >
       <template #footer>
         <el-button @click="itemsVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="savingItems" @click="submitItems">{{
-          $t('保存计价项')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="savingItems"
+          :disabled="!itemsGate.canSave.value"
+          @click="submitItems"
+          >{{ $t('保存计价项') }}</el-button
+        >
       </template>
     </kit-modal>
 
@@ -284,11 +304,25 @@
         "
         style="margin-bottom: 10px"
       />
-      <el-table :data="tiers" size="small" border v-loading="tiersLoading">
+      <load-gate-notice
+        :failed="tiersGate.failed.value"
+        :reason="tiersGate.error.value"
+        @retry="loadTiers"
+      />
+      <el-table
+        :data="tiers"
+        size="small"
+        border
+        v-loading="tiersGate.loading.value"
+      >
         <template #empty>
           <el-empty
             :image-size="60"
-            :description="$t('还没有阶梯，点下方“添加阶梯”开始配置')"
+            :description="
+              tiersGate.ready.value
+                ? $t('还没有阶梯，点下方“添加阶梯”开始配置')
+                : $t('阶梯还没取到')
+            "
           />
         </template>
         <el-table-column
@@ -354,6 +388,7 @@
       <el-button
         size="small"
         style="margin-top: 8px"
+        :disabled="!tiersGate.canSave.value"
         @click="
           tiers.push({
             start_quantity: 0,
@@ -368,14 +403,19 @@
         v-if="tierOptions.length"
         size="small"
         style="margin-top: 8px"
+        :disabled="!tiersGate.canSave.value"
         @click="fillTiersByOptions"
         >{{ $t('按档位重新生成') }}</el-button
       >
       <template #footer>
         <el-button @click="tiersVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="savingTiers" @click="submitTiers">{{
-          $t('保存阶梯')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="savingTiers"
+          :disabled="!tiersGate.canSave.value"
+          @click="submitTiers"
+          >{{ $t('保存阶梯') }}</el-button
+        >
       </template>
     </kit-modal>
   </kit-page>
@@ -406,6 +446,9 @@
     adminListSpecOptions
   } from '@/api/smart/admin-catalog';
   import { listCurrencies, type CurrencyRow } from '@/api/smart/currency';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { confirmEmptyReplace } from '#/utils/confirm-empty';
+  import { createLoadGate } from '#/utils/load-gate';
   // 计费类型/周期的中文映射统一走后端 enumgen 生成的表，
   // 页面里再抄一份迟早和后端对不上（hourly 这一档就是这么漏掉的）
   import {
@@ -606,27 +649,42 @@
   const savingItems = ref(false);
   const itemPlan = ref<any>(null);
   const items = ref<any[]>([]);
-  const openItems = async (row: any) => {
+  /*
+   * 保存是整份替换：没交上来的计价项会被删掉，连同挂在上面的阶梯。
+   * 所以一定要先取到才让存（闸门）：以前取失败时不报错、按「还没有计价项」打开，一点保存原来的就全没了。
+   * 闸门里留着的是取回来的那份，保存时拿它判断「是不是从有到空」。
+   */
+  const blockedTip = (why: string) =>
+    KitMessage.error(why || t('数据没取到，不能保存'));
+  const itemsGate = createLoadGate<any[]>({ onBlocked: blockedTip });
+  const loadItems = async () => {
+    const plan = itemPlan.value;
+    if (!plan) return;
+    // 先清空：取不到时表格里不能还摆着上一个方案的计价项
+    items.value = [];
+    const r = await itemsGate.load(async () => {
+      const d = await adminListPricingItems(plan.id, { page: 1, limit: 100 });
+      return d.list || [];
+    });
+    if (r.status !== 'ok') return;
+    items.value = r.data.map((it: any) => ({
+      id: it.id,
+      spec_code: it.spec_code,
+      // 库里这一列叫 spec_value，接口出参把它命名为 name（写入侧也是按 name 提交的），
+      // 照着库名读会让"规格名称"每次打开都是空的
+      spec_value: it.name,
+      price_type: it.price_type,
+      unit_price: Number(it.unit_price || 0),
+      free_quota: Number(it.free_quota || 0),
+      unit: it.unit || '',
+      min_quantity: it.min_quantity || 1,
+      setup_fee: Number(it.setup_fee || 0)
+    }));
+  };
+  const openItems = (row: any) => {
     itemPlan.value = row;
-    try {
-      const d = await adminListPricingItems(row.id, { page: 1, limit: 100 });
-      items.value = (d.list || []).map((it: any) => ({
-        id: it.id,
-        spec_code: it.spec_code,
-        // 库里这一列叫 spec_value，接口出参把它命名为 name（写入侧也是按 name 提交的），
-        // 照着库名读会让"规格名称"每次打开都是空的
-        spec_value: it.name,
-        price_type: it.price_type,
-        unit_price: Number(it.unit_price || 0),
-        free_quota: Number(it.free_quota || 0),
-        unit: it.unit || '',
-        min_quantity: it.min_quantity || 1,
-        setup_fee: Number(it.setup_fee || 0)
-      }));
-    } catch {
-      items.value = [];
-    }
     itemsVisible.value = true;
+    loadItems();
   };
   // ---------- 商品规格：计价项的规格编码从这里选，档位型规格按档位预填阶梯 ----------
   // 内测客户的商品同步完上游规格后，购买页能选 2～32 核，计价项却一条没有，选 16 核价格不变；
@@ -694,8 +752,9 @@
 
   // 阶梯定价
   const tiersVisible = ref(false);
-  const tiersLoading = ref(false);
   const savingTiers = ref(false);
+  /** 阶梯也是整份替换，同样先取到才让存 */
+  const tiersGate = createLoadGate<any[]>({ onBlocked: blockedTip });
   const tierItem = ref<any>(null);
   const tiers = ref<any[]>([]);
   const tierOptions = computed(() =>
@@ -715,32 +774,38 @@
       flat_price: Number(old.get(Number(o.value))?.flat_price ?? 0)
     }));
   };
-  const openTiers = async (row: any) => {
-    tierItem.value = row;
+  const loadTiers = async () => {
+    const item = tierItem.value;
+    if (!item) return;
     tiers.value = [];
-    tiersVisible.value = true;
-    tiersLoading.value = true;
-    try {
-      const d = await adminListPricingTiers(row.id);
-      tiers.value = (d.list || []).map((t: any) => ({
-        start_quantity: Number(t.start_quantity || 0),
-        end_quantity:
-          t.end_quantity === '' || t.end_quantity == null
-            ? undefined
-            : Number(t.end_quantity),
-        unit_price: Number(t.unit_price || 0),
-        flat_price: Number(t.flat_price || 0)
-      }));
-      // 档位型规格第一次打开：直接一档一行，运营只管填价
-      if (!tiers.value.length && tierOptions.value.length) fillTiersByOptions();
-    } catch (e: any) {
-      KitMessage.error(e.message || t('加载阶梯失败'));
-    } finally {
-      tiersLoading.value = false;
+    const r = await tiersGate.load(async () => {
+      const d = await adminListPricingTiers(item.id);
+      return d.list || [];
+    });
+    if (r.status === 'failed') {
+      KitMessage.error(r.message || t('加载阶梯失败'));
+      return;
     }
+    if (r.status !== 'ok') return;
+    tiers.value = r.data.map((t: any) => ({
+      start_quantity: Number(t.start_quantity || 0),
+      end_quantity:
+        t.end_quantity === '' || t.end_quantity == null
+          ? undefined
+          : Number(t.end_quantity),
+      unit_price: Number(t.unit_price || 0),
+      flat_price: Number(t.flat_price || 0)
+    }));
+    // 档位型规格第一次打开：直接一档一行，运营只管填价
+    if (!tiers.value.length && tierOptions.value.length) fillTiersByOptions();
   };
-  const submitTiers = () => {
-    savingTiers.value = true;
+  const openTiers = (row: any) => {
+    tierItem.value = row;
+    tiersVisible.value = true;
+    loadTiers();
+  };
+  const submitTiers = async () => {
+    if (!tiersGate.assertReady()) return;
     const payload = tiers.value.map((t, i) => ({
       start_quantity: String(t.start_quantity ?? 0),
       ...(t.end_quantity != null
@@ -750,7 +815,19 @@
       flat_price: String(t.flat_price ?? 0),
       sort_order: i
     }));
-    adminBatchSavePricingTiers(tierItem.value.id, payload)
+    // 取回来有、现在一档都不剩：是真要清空还是手滑，先问一次；确认了才带清空标记
+    const loaded = tiersGate.data.value?.length ?? 0;
+    const sure = await confirmEmptyReplace(
+      loaded,
+      payload.length,
+      t(
+        '这次保存会把这一项现有的 {v1} 档阶梯全部删掉，之后这一项不再按阶梯计价。确定要清空吗？',
+        { v1: loaded }
+      )
+    );
+    if (sure === null) return;
+    savingTiers.value = true;
+    adminBatchSavePricingTiers(tierItem.value.id, payload, sure)
       .then(() => {
         KitMessage.success(t('已保存阶梯'));
         tiersVisible.value = false;
@@ -759,15 +836,27 @@
       .finally(() => (savingTiers.value = false));
   };
 
-  const submitItems = () => {
-    savingItems.value = true;
+  const submitItems = async () => {
+    if (!itemsGate.assertReady()) return;
     const payload = items.value.map((it) => ({
       ...it,
       unit_price: String(it.unit_price),
       free_quota: String(it.free_quota),
       setup_fee: String(it.setup_fee)
     }));
-    adminBatchSavePricingItems(itemPlan.value.id, payload)
+    // 取回来有、现在一条都不剩：是真要清空还是手滑，先问一次；确认了才带清空标记
+    const loaded = itemsGate.data.value?.length ?? 0;
+    const sure = await confirmEmptyReplace(
+      loaded,
+      payload.length,
+      t(
+        '这次保存会把方案「{v2}」现有的 {v1} 条计价项全部删掉，挂在上面的阶梯价也一起删。确定要清空吗？',
+        { v1: loaded, v2: itemPlan.value?.name || '' }
+      )
+    );
+    if (sure === null) return;
+    savingItems.value = true;
+    adminBatchSavePricingItems(itemPlan.value.id, payload, sure)
       .then(() => {
         KitMessage.success(t('已保存计价项'));
         itemsVisible.value = false;

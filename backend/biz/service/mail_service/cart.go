@@ -173,6 +173,7 @@ type CheckoutSettings struct {
 type itemSettings struct {
 	AutoRenew     bool   `json:"auto_renew"`
 	UnicodeDomain string `json:"unicode_domain,omitempty"`
+	BaseExpires   string `json:"base_expires,omitempty"` // 续费 / 加用户 / 升级：开单时的到期日，付款时核对用（change_guard.go）
 }
 
 func parseItemSettings(v any) itemSettings {

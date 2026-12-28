@@ -35,6 +35,7 @@ import {
   KitStatusTabs,
   t,
 } from '#/admin/kit';
+import LoadGateNotice from '#/admin/load-gate-notice.vue';
 import {
   batchEnableEditions,
   deleteEdition,
@@ -45,6 +46,7 @@ import {
   syncEditions,
   updateEdition,
 } from '#/api/mail-admin';
+import { createLoadGate, pickChanged } from '#/utils/load-gate';
 
 import { markupText, money, priceByMarkup, shortTime } from '../domain/shared';
 import { MAIL_PRICE_KINDS } from './shared';
@@ -334,39 +336,86 @@ async function runSync() {
 }
 
 /* ---------- 业务设置 ---------- */
+/*
+ * 打开弹窗时现取一次设置，取到了才显示表单、才能保存（utils/load-gate.ts）。
+ * 以前表单的初值是写死的一套数（加价 20%、最少 5 个用户……），设置没取到时弹窗照开、保存照样能点，
+ * 交上去的就是这套写死的数。现在没取到就没有表单，也不发保存请求；
+ * 保存只交改过的那几项（后端是「没带的不改」），页面开着期间别人改的不会被这次保存冲回去。
+ */
 const setOpen = ref(false);
 const setSaving = ref(false);
-const setForm = reactive({
-  auto_renew_days_before: 15,
-  grace_days: 30,
-  markup_type: 'percent' as 'fixed' | 'percent',
-  markup_value: '20',
-  max_users: 1000,
-  max_years: 5,
-  min_users: 5,
-  no_refund_notice: '',
-  reminder_days: '30, 7, 1',
+const setGate = createLoadGate<MailAdminSettings>({
+  onBlocked: () => ElMessage.error(t('数据没取到，不能保存')),
 });
 
+/** 表单里的值。初值只是占位，表单要等取到设置、填好以后才显示 */
+const setForm = reactive({
+  auto_renew_days_before: 1,
+  grace_days: 1,
+  markup_type: 'percent' as 'fixed' | 'percent',
+  markup_value: '',
+  max_users: 1,
+  max_years: 1,
+  min_users: 1,
+  no_refund_notice: '',
+  reminder_days: '',
+});
+
+/** 加价数值按数比：20 和 20.00 算一样 */
+const markupNumber = (v: unknown) => String(Number(v ?? 0));
+
+/** 设置整理成比较用的形状：取回来的原值和表单现在的值都过这一遍，才比得出哪几项改过 */
+const settingsShape = (s: {
+  auto_renew_days_before: number;
+  default_markup?: { type?: 'fixed' | 'percent'; value?: number | string };
+  grace_days: number;
+  max_users: number;
+  max_years: number;
+  min_users: number;
+  no_refund_notice?: string;
+  reminder_days?: number[];
+}) => ({
+  auto_renew_days_before: s.auto_renew_days_before,
+  default_markup: {
+    type: s.default_markup?.type ?? 'percent',
+    value: markupNumber(s.default_markup?.value),
+  },
+  grace_days: s.grace_days,
+  max_users: s.max_users,
+  max_years: s.max_years,
+  min_users: s.min_users,
+  no_refund_notice: (s.no_refund_notice ?? '').trim(),
+  reminder_days: [...(s.reminder_days ?? [])],
+});
+
+async function loadSettings() {
+  const r = await setGate.load(getMailSettings);
+  if (r.status !== 'ok') return;
+  const s = r.data;
+  settings.value = s;
+  Object.assign(setForm, {
+    auto_renew_days_before: s.auto_renew_days_before,
+    grace_days: s.grace_days,
+    markup_type: s.default_markup?.type ?? 'percent',
+    markup_value: markupNumber(s.default_markup?.value),
+    max_users: s.max_users,
+    max_years: s.max_years,
+    min_users: s.min_users,
+    no_refund_notice: s.no_refund_notice ?? '',
+    reminder_days: (s.reminder_days ?? []).join(', '),
+  });
+}
+
 function openSettings() {
-  const s = settings.value;
-  if (s) {
-    Object.assign(setForm, {
-      auto_renew_days_before: s.auto_renew_days_before,
-      grace_days: s.grace_days,
-      markup_type: s.default_markup?.type ?? 'percent',
-      markup_value: String(Number(s.default_markup?.value ?? 0)),
-      max_users: s.max_users,
-      max_years: s.max_years,
-      min_users: s.min_users,
-      no_refund_notice: s.no_refund_notice ?? '',
-      reminder_days: (s.reminder_days ?? []).join(', '),
-    });
-  }
   setOpen.value = true;
+  loadSettings();
 }
 
 async function saveSettings() {
+  // 没取到现有设置就不发请求：按钮禁用是给人看的，这一行才是保险
+  if (!setGate.assertReady()) return;
+  const original = setGate.data.value;
+  if (!original) return;
   const days = setForm.reminder_days
     .split(/[\s,，、]+/)
     .filter(Boolean)
@@ -391,9 +440,10 @@ async function saveSettings() {
     ElMessage.warning(t('请填写「开通后不退款」的提示文案'));
     return;
   }
-  setSaving.value = true;
-  try {
-    settings.value = await saveMailSettings({
+  // 只交改过的：拿取回来的原值比
+  const changed: Partial<MailAdminSettings> = pickChanged(
+    settingsShape(original),
+    settingsShape({
       auto_renew_days_before: setForm.auto_renew_days_before,
       default_markup: {
         type: setForm.markup_type,
@@ -403,9 +453,25 @@ async function saveSettings() {
       max_users: setForm.max_users,
       max_years: setForm.max_years,
       min_users: setForm.min_users,
-      no_refund_notice: setForm.no_refund_notice.trim(),
+      no_refund_notice: setForm.no_refund_notice,
       reminder_days: days,
-    });
+    }),
+  );
+  if (Object.keys(changed).length === 0) {
+    ElMessage.info(t('没有改动，不用保存'));
+    setOpen.value = false;
+    return;
+  }
+  // 加价规则是一个整体：类型或数值改了任一个，两样一起交，数值照填的原样交
+  if (changed.default_markup) {
+    changed.default_markup = {
+      type: setForm.markup_type,
+      value: setForm.markup_value.trim(),
+    };
+  }
+  setSaving.value = true;
+  try {
+    settings.value = await saveMailSettings(changed);
     setOpen.value = false;
     ElMessage.success(t('已保存'));
     // 默认加价规则、用户数范围变了，没有自己规则的版本跟着变
@@ -892,7 +958,17 @@ onMounted(() => {
 
     <!-- 业务设置 -->
     <KitModal v-model="setOpen" :title="t('企业邮箱业务设置')" width="640px">
-      <div class="me-form">
+      <LoadGateNotice
+        :failed="setGate.failed.value"
+        :reason="setGate.error.value"
+        @retry="loadSettings"
+      />
+      <div
+        v-if="setGate.loading.value"
+        v-loading="true"
+        class="me-form me-form--loading"
+      ></div>
+      <div v-if="setGate.ready.value" class="me-form">
         <h3 class="kit-sub">
           {{ t('默认加价规则') }}
           <small>{{ t('没有自己规则的版本都按它算售价') }}</small>
@@ -1002,7 +1078,12 @@ onMounted(() => {
       </div>
       <template #footer>
         <ElButton @click="setOpen = false">{{ t('取消') }}</ElButton>
-        <ElButton :loading="setSaving" type="primary" @click="saveSettings">
+        <ElButton
+          :disabled="!setGate.canSave.value"
+          :loading="setSaving"
+          type="primary"
+          @click="saveSettings"
+        >
           {{ t('保存') }}
         </ElButton>
       </template>
@@ -1083,6 +1164,11 @@ onMounted(() => {
 
 .me-form {
   font-size: 14px;
+}
+
+/* 业务设置还在取的时候：留一块地方转圈，取到了才出表单 */
+.me-form--loading {
+  min-height: 120px;
 }
 
 .me-form .kit-sub {

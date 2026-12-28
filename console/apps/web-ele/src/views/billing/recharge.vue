@@ -557,7 +557,9 @@ onBeforeUnmount(() => {
           <p class="sc-muted sc-small rc-tip">
             {{ t('充值的钱进入余额，可以用来付订单和账单。')
             }}<template v-if="featureOn('invoice')">{{
-              t('充值本身不开发票，消费之后按订单开票。')
+              t(
+                '充值本身不开发票。目前只有按量、后付费的账单能在「发票管理」里申请开票；包年包月的订单要开票，请联系客服。',
+              )
             }}</template>
           </p>
         </template>

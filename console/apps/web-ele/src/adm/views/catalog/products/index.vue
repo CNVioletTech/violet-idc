@@ -351,6 +351,44 @@
           :open-seq="editOpenSeq"
         />
 
+        <!-- 资源类型、开通器列表没取到：开通参数是什么样不知道，这一块先不画，写明后果、给重试。
+             这时保存不带开通参数（后端没带就整个不动），不会把区域、节点交成空的 -->
+        <el-alert
+          v-if="optionsGate.failed.value"
+          data-provision-failed
+          class="prod-provision-failed"
+          type="error"
+          :closable="false"
+          show-icon
+        >
+          <template #title>
+            <span>{{ $t('开通参数没取到') }}</span>
+            <el-button
+              link
+              type="primary"
+              style="margin-left: 8px; vertical-align: baseline"
+              @click="reloadOptions"
+              >{{ $t('重试') }}</el-button
+            >
+          </template>
+          <div>{{ optionsGate.error.value }}</div>
+          <div>
+            {{
+              form.id
+                ? $t(
+                    '现在保存不会改动这个商品的开通参数（区域、节点、固定配置都保持原样）；要改开通参数、换资源类型，请先点重试。'
+                  )
+                : $t('取到之前不能新建商品，请先点重试。')
+            }}
+          </div>
+        </el-alert>
+        <kit-text
+          v-else-if="!optionsUsable"
+          type="placeholder"
+          size="sm"
+          style="display: block"
+          >{{ $t('正在取开通参数…') }}</kit-text
+        >
         <!-- 开通参数：按资源类型绑定的 provisioner 动态渲染（组件与快速新建向导共用） -->
         <ProvisionParams
           ref="ppRef"
@@ -358,6 +396,9 @@
           :resource-types="resourceTypes"
           :provisioners="provisioners"
           :params="provisionParams"
+          :saved="savedParams"
+          :saved-resource-type-id="savedResourceTypeId"
+          :ready="optionsUsable"
         />
       </el-form>
         </el-tab-pane>
@@ -379,6 +420,26 @@
         </template>
         <el-button v-else @click="editVisible = false">{{
           $t('关闭')
+        }}</el-button>
+      </template>
+    </kit-modal>
+    <!-- 同步上游规格的结果：按成本价补的、先没放开的、低于成本的、写重的，逐项列出来 -->
+    <kit-modal
+      v-model="syncResultVisible"
+      :title="$t('同步上游规格') + ' — ' + (syncResultRow?.name || '')"
+      width="min(820px, 96vw)"
+    >
+      <SyncSpecsResult
+        v-if="syncResultRow"
+        :product-id="syncResultRow.id"
+        :result="syncResult"
+        :retrying="syncingSpecs === syncResultRow.id"
+        show-retry
+        @retry="runSyncSpecs(syncResultRow)"
+      />
+      <template #footer>
+        <el-button type="primary" @click="syncResultVisible = false">{{
+          $t('知道了')
         }}</el-button>
       </template>
     </kit-modal>
@@ -677,6 +738,12 @@
     adminDeleteAddon
   } from '@/api/smart/admin-catalog';
   import { listPlugins, type PluginItem } from '@/api/smart/admin-system';
+  import { createLoadGate } from '#/utils/load-gate';
+  import {
+    buildSyncSpecsView,
+    type SyncSpecsResult as SyncSpecsData
+  } from '#/admin/sync-specs-result';
+  import SyncSpecsResult from '#/views/admin/catalog/parts/sync-specs-result.vue';
   import ProvisionParams from './components/provision-params.vue';
   import QuickCreate from './components/quick-create.vue';
   import UpstreamResyncBanner from './components/upstream-resync-banner.vue';
@@ -794,6 +861,20 @@
 
   // 开通器与商品级开通参数
   const provisioners = ref<PluginItem[]>([]);
+  /**
+   * 资源类型和开通器列表「取到没有」。开通参数有哪些项是从这两个列表算出来的：
+   * 没取到就不知道字段表，这时把开通参数交上去只会是空的，后端当成「全清空」，区域、节点就没了。
+   * 取失败的原因放出来（弹窗里显示、给重试），只认最后一次的回包。
+   */
+  const optionsGate = createLoadGate<{
+    types: any[];
+    plugins: PluginItem[];
+  }>();
+  /**
+   * 手里有没有能用的列表：取到过、之后没有取失败。每次打开弹窗都会重新取一遍，
+   * 重取的那一小会儿先按上一次的用（这两个列表很少变），免得开通参数每次打开都闪一下；重取失败就不能用了。
+   */
+  const optionsUsable = ref(false);
 
   // 增值服务
   const addonVisible = ref(false);
@@ -865,6 +946,9 @@
       .catch((e: Error) => KitMessage.error(e.message));
   const provisionParams = reactive<Record<string, string>>({});
   const ppRef = ref<any>(null);
+  /** 打开弹窗那一刻库里的开通参数（原样）和资源类型：开通参数组件靠它认出固定配置、换没换资源类型 */
+  const savedParams = ref<Record<string, unknown>>({});
+  const savedResourceTypeId = ref<number | undefined>(undefined);
   /** 商品编码自动生成：名称里的字母数字 + 时间戳 36 进制，保证唯一且可读 */
   const autoProductCode = (name: string) => {
     const base =
@@ -1177,42 +1261,69 @@
     return !!(p.upstream_product_id || p.upstream_pid);
   };
   const syncingSpecs = ref(0);
-  /** 从上游拉可选配置项重建本地规格，并写回 spec_map；覆盖式，已下单实例的快照不受影响 */
+  /** 同步结果：有要站长处理的才弹出来（按成本价补的、先没放开的、低于成本的、写重的、后端的提示） */
+  const syncResultVisible = ref(false);
+  const syncResultRow = ref<any>(null);
+  const syncResult = ref<SyncSpecsData | null>(null);
+  /**
+   * 点「同步上游规格」：先说清楚会发生什么，确认了才跑。
+   * 以前点了就直接跑；同步会按上游成本价补新档位，站长得知道跑完要去计价页改售价。
+   */
   const doSyncSpecs = (row: any) => {
+    ElMessageBox.confirm(
+      t(
+        '规格会更新成上游现在的样子。你改过的售价不动；上游新增的档位、放大的数量范围先按上游成本价补上，结果里会列出来，请到计价页改成你的售价。'
+      ),
+      t('同步上游规格') + ' — ' + (row?.name || ''),
+      {
+        type: 'warning',
+        confirmButtonText: t('开始同步'),
+        cancelButtonText: t('取消')
+      }
+    )
+      .then(() => runSyncSpecs(row))
+      .catch(() => {});
+  };
+  /** 从上游拉可选配置项重建本地规格，并写回 spec_map；覆盖式，已下单实例的快照不受影响 */
+  const runSyncSpecs = (row: any) => {
     syncingSpecs.value = row.id;
-    adminSyncUpstreamSpecs(row.id)
+    return adminSyncUpstreamSpecs(row.id)
       .then((d: any) => {
-        // 规格之外还会按上游价把档位写成计价项（成本价）；没写成的原因在 warnings 里，
-        // 不给运营看到的话，购买页选 16 核价格不变，他只会觉得计价坏了
-        const priced = Number(d?.priced ?? 0);
-        const warnings: string[] = Array.isArray(d?.warnings) ? d.warnings : [];
-        let msg = t('已从上游同步 {v1} 项规格', { v1: d?.synced ?? 0 });
-        // 上游的组合规则（魔方云「高级规则」）一并同步，在「规格」页的「组合规则」页签里看
-        if (Number(d?.rules ?? 0) > 0) {
-          msg += t('、{n} 条组合规则', { n: d.rules });
-        }
-        if (priced > 0) {
-          msg += t(
-            '，并按上游价生成 {n} 项档位计价（成本价）。改售价：在本列表点该商品的「计价」→ 打开方案 → 「计价项」；下面提示里「需手填」的项也在那里填单价。',
-            {
-              n: priced
-            }
-          );
-        }
-        if (warnings.length) {
-          ElMessageBox.alert(
-            `<div style="line-height:1.7">${msg}<ul style="margin:8px 0 0;padding-left:18px">${warnings
-              .map((w) => `<li>${escapeHtml(w)}</li>`)
-              .join('')}</ul></div>`,
-            t('同步上游规格'),
-            { dangerouslyUseHTMLString: true, type: 'warning' }
-          );
+        const view = buildSyncSpecsView(d);
+        if (view.hasDetail) {
+          // 按成本价补了哪些、哪些先没放开、哪些低于成本、后端的提示：都在结果页里逐项列出来。
+          // 不给运营看到的话，购买页选 16 核价格不变，他只会觉得计价坏了
+          syncResultRow.value = row;
+          syncResult.value = d;
+          syncResultVisible.value = true;
         } else {
+          syncResultVisible.value = false;
+          let msg = t('已从上游同步 {v1} 项规格', { v1: d?.synced ?? 0 });
+          // 上游的组合规则（魔方云「高级规则」）一并同步，在「规格」页的「组合规则」页签里看
+          if (Number(d?.rules ?? 0) > 0) {
+            msg += t('、{n} 条组合规则', { n: d.rules });
+          }
+          if (Number(d?.priced ?? 0) > 0) {
+            msg += t(
+              '，并按上游价生成 {n} 项档位计价（成本价）。改售价：在本列表点该商品的「计价」→ 打开方案 → 「计价项」；下面提示里「需手填」的项也在那里填单价。',
+              {
+                n: d.priced
+              }
+            );
+          }
           KitMessage.success(msg);
         }
         reload();
       })
-      .catch((e: Error) => KitMessage.error(e.message))
+      .catch((e: Error) => {
+        // 「这次同步没有保存：……」里写了是哪个方案、怎么处理，一句话很长：
+        // 用要点「知道了」才关的弹窗整句显示，不用几秒就消失的提示
+        ElMessageBox.alert(
+          e?.message || t('同步失败'),
+          t('同步上游规格') + ' — ' + (row?.name || ''),
+          { type: 'error', confirmButtonText: t('知道了') }
+        ).catch(() => {});
+      })
       .finally(() => (syncingSpecs.value = 0));
   };
 
@@ -1485,6 +1596,9 @@
     reloadOptions();
     // 先清空旧参数
     Object.keys(provisionParams).forEach((k) => delete provisionParams[k]);
+    // 库里的开通参数原样留一份（每次打开给一个新对象）：固定配置从这里认，保存时原样带回
+    savedParams.value = row?.id ? { ...(row.provision_params || {}) } : {};
+    savedResourceTypeId.value = row?.id ? row.resource_type_id : undefined;
     if (row) {
       Object.assign(form, {
         id: row.id,
@@ -1533,9 +1647,37 @@
         status: form.status,
         description: form.description || undefined
       };
-      // 仅当所选资源类型有开通器时提交开通参数
-      if (ppRef.value?.hasSchema) {
-        body.provision_params = ppRef.value.collect();
+      // 开通参数：资源类型和开通器列表取到了才交。
+      //  - 列表还在取（第一次都没回来）：先不存，等一下；
+      //  - 列表没取到：新建、换了资源类型的不让存（存出来是个没有开通参数的半截商品）；
+      //    只改名字、状态这些的照常存，但不带 provision_params —— 后端没带就整个不动，
+      //    带一个空的才是「字段表里的全清空」；
+      //  - 取到了：有开通器的资源类型交字段表里填了的项；固定配置改过、或切了资源类型（例如从有开通器切到手工交付）
+      //    也要交，让后端按新旧渠道字段表清理不再属于新渠道的旧键。
+      if (optionsUsable.value) {
+        const typeChanged =
+          !!form.id && form.resource_type_id !== savedResourceTypeId.value;
+        if (
+          ppRef.value?.collect &&
+          (ppRef.value.hasSchema || ppRef.value.extrasChanged || typeChanged)
+        ) {
+          body.provision_params = ppRef.value.collect();
+        }
+      } else if (optionsGate.loading.value) {
+        saving.value = false;
+        KitMessage.error(t('开通参数还在取，稍等一下再点保存'));
+        return;
+      } else if (
+        !form.id ||
+        form.resource_type_id !== savedResourceTypeId.value
+      ) {
+        saving.value = false;
+        KitMessage.error(
+          form.id
+            ? t('开通参数没取到，现在不能换资源类型。请先点弹窗里的「重试」')
+            : t('开通参数没取到，现在不能新建商品。请先点弹窗里的「重试」')
+        );
+        return;
       }
       const p = form.id
         ? adminUpdateProduct(form.id, body)
@@ -1546,7 +1688,10 @@
         const failed: string = (await realnameRef.value?.save?.(id)) || '';
         if (failed) {
           // 商品本身已经存好：留在弹窗里，新建的转成编辑这个商品（再点保存不会重复建一个）
-          if (id) form.id = id;
+          if (id) {
+            form.id = id;
+            savedResourceTypeId.value = form.resource_type_id;
+          }
           KitMessage.error(
             t('商品已保存，但实名要求没有保存：{v1}', { v1: failed })
           );
@@ -1587,12 +1732,24 @@
         syncCatPage();
       })
       .catch(() => {});
-    adminListResourceTypes({ page: 1, limit: 100 })
-      .then((d) => (resourceTypes.value = d.list))
-      .catch(() => {});
-    listPlugins('provisioner')
-      .then((l) => (provisioners.value = l))
-      .catch(() => {});
+    // 资源类型和开通器要一起取到才算数：缺哪个都算不出开通参数的字段表
+    optionsGate
+      .load(async () => {
+        const [d, l] = await Promise.all([
+          adminListResourceTypes({ page: 1, limit: 100 }),
+          listPlugins('provisioner')
+        ]);
+        return { types: d.list, plugins: l };
+      })
+      .then((r) => {
+        if (r.status === 'ok') {
+          resourceTypes.value = r.data.types;
+          provisioners.value = r.data.plugins;
+          optionsUsable.value = true;
+        } else if (r.status === 'failed') {
+          optionsUsable.value = false;
+        }
+      });
     loadSources();
   };
   onMounted(reloadOptions);
@@ -1608,6 +1765,10 @@
 </script>
 
 <style lang="scss" scoped>
+  // 开通参数没取到的提示条
+  .prod-provision-failed {
+    margin-bottom: 12px;
+  }
   .prod-edit-tabs--single > :deep(.el-tabs__header) {
     display: none;
   }

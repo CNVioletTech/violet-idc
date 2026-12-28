@@ -19,6 +19,12 @@ import axios from 'axios';
 
 import { locale as adminLocale } from '#/admin/kit/i18n';
 import {
+  ACTOR_HEADER,
+  ACTOR_MISMATCH,
+  actorHeaderFor,
+  isActorMismatch,
+} from '#/console/actor';
+import {
   ApiError,
   apiURL,
   isPermissionDenied,
@@ -46,6 +52,9 @@ request.interceptors.request.use((config) => {
   config.headers['X-Requested-With'] = 'XMLHttpRequest';
   // 后端的提示文字按这个头回中文或英文；界面切成英文时报错也要是英文
   config.headers['Accept-Language'] = adminLocale.value === 'en' ? 'en' : 'zh';
+  // 这个标签页以为自己是谁（console/actor.ts）；登录、退出这些请求和还不知道是谁时不带
+  const who = actorHeaderFor(config.url);
+  if (who) config.headers[ACTOR_HEADER] = who;
   // 值为空的查询参数不发
   if (config.params && typeof config.params === 'object') {
     config.params = Object.fromEntries(
@@ -68,6 +77,11 @@ request.interceptors.response.use(
   (error) => {
     const status = error?.response?.status;
     const body = error?.response?.data;
+    // 这个浏览器已经换成另一个管理员登录（HTTP 409 + 30078）：后端什么都没执行，整页重新进入
+    if (isActorMismatch(status, body?.code, error?.response?.headers)) {
+      useAuthStore().reenterAsCurrent();
+      return Promise.reject(new ApiError(String(body?.message ?? ''), ACTOR_MISMATCH));
+    }
     if (isPermissionDenied(status, body?.code)) {
       return Promise.reject(new ApiError(permissionDeniedText(), PERMISSION_DENIED, body?.data));
     }

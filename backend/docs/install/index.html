@@ -278,17 +278,22 @@ EMAIL=ops@example.com</pre></div>
 <p>80 或 443 被别的服务占着，就同时改 <code>HTTP_PORT</code> / <code>HTTPS_PORT</code>。</p></li>
 
 <li><b>再跑一次，完成安装</b>
-<p>脚本会构建镜像、启动全部容器、等后端健康、初始化空系统、签发证书。首次要拉基础镜像，慢的机器十几分钟属于正常。</p>
+<p>脚本会构建镜像、启动全部容器、等后端健康、初始化空系统、签发证书。首次要拉基础镜像，慢的机器十几分钟属于正常。拉不到镜像时脚本会停下来说明，处理好以后重跑同一条命令，见 <a href="#troubleshoot-1b">镜像拉不下来</a>。</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo ./install.sh</pre></div></li>
 
 <li><b>保存最后打印的那几行</b>
-<p>管理员账号密码<b>只显示这一次</b>，管理端入口码也在这里。抄下来再关终端。</p>
-<div class="code"><span class="lang">text</span><pre data-lang="text">==&gt; 完成。
+<p>登录地址、管理员账号和密码都在这里。密码<b>只显示这一次</b>，脚本不会存下来，抄好再关终端。</p>
+<div class="code"><span class="lang">text</span><pre data-lang="text">==&gt; 完成，正在跑的是 2.6.3.4。
    官网:       https://cloud.example.com/
    管理端登录: https://cloud.example.com/console/e/7f3c…   ← 只有带入口码的地址能打开登录页，请保存
-   用户端:     https://cloud.example.com/console/</pre></div></li>
+   用户端:     https://cloud.example.com/console/
+   …
+==&gt; 管理员账号 admin 的初始密码如下，登录地址是上面的「管理端登录」
+管理员 admin 的密码已重置（只显示这一次）：
+
+    xxxxxxxxxxxxxxxx</pre></div></li>
 </ol>
-<div class="callout ok"><span class="t">重复执行是安全的</span><p><code>install.sh</code> 可以在同一台机器上反复跑：口令与密钥只在首次生成，之后保留；数据目录不动。换一个新版本的包再跑一次，就是升级。</p></div>
+<div class="callout ok"><span class="t">重复执行是安全的</span><p><code>install.sh</code> 可以在同一台机器上反复跑：口令与密钥只在首次生成，之后保留；数据目录不动，已有的管理员密码也不会重置。换一个新版本的包再跑一次，就是升级。拿比正在跑的更旧的包来跑，<b>不会降级</b>：只处理配置和证书，程序不动。</p></div>
 </section>
 
 <section>
@@ -298,7 +303,7 @@ EMAIL=ops@example.com</pre></div>
 <thead><tr><th>路线</th><th>什么时候做</th><th>账号密码在哪看</th></tr></thead>
 <tbody>
 <tr><td>宝塔 / 单文件</td><td>程序第一次启动、发现管理员表是空的</td><td>面板的<b>项目日志</b>，以及程序目录下的 <code>install-info.txt</code>（权限 600，改完密码请删掉）</td></tr>
-<tr><td>Docker</td><td><code>install.sh</code> 首次启动成功后执行一次（<code>seed --minimal</code>），靠 <code>/opt/smart/.seeded</code> 标记只跑一次</td><td>安装脚本最后打印的那几行</td></tr>
+<tr><td>Docker</td><td>后端第一次启动、发现管理员表是空的；<code>install.sh</code> 随后给这个还没人登录过的账号换一个新密码，靠 <code>/opt/smart/.seeded</code> 标记只做一次</td><td>安装脚本最后打印的那几行。容器日志里也有一段首次启动时的密码，那段已经作废</td></tr>
 </tbody></table></div>
 <p>判据是<b>管理员表为空</b>，所以重启、升级、换机器恢复数据都不会重新初始化，<b>更不会重置已有账号的密码</b>。误删了全部管理员时，可以在服务器上手动补一次：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart seed --i-know     # 单文件
@@ -484,8 +489,11 @@ docker stats --no-stream            # 资源占用</pre></div>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart
 ./smart backup                # 备份到 storage/backups/，默认保留最近 30 份
 ./smart backup --keep 7       # 只保留 7 份
-./smart backup --oss          # 顺便传一份到对象存储（需配 APP_STORAGE_DRIVER=oss）</pre></div>
+./smart backup --oss          # 顺便传一份到对象存储（需配 APP_STORAGE_DRIVER=oss）；没传上去会以失败退出，本机那份照样在</pre></div>
 <p>产物与后台 <span class="ui">平台运维 › 数据备份</span> 是同一批文件：命令行跑出来的这份，后台能看到、能下载。</p>
+<p>传到对象存储的那份单独设成<b>私有</b>，文件名里带一段随机字符，直接打开它的网址会被拒绝。要下载请到后台的备份列表，登录后由后台读回来；后台打不开时，到对象存储控制台的 <code>backups/</code> 目录按时间找。</p>
+<p><code>--keep</code> 只清理本机的备份，<b>对象存储上的不会自动清理</b>：每天都传的，请在对象存储控制台给 <code>backups/</code> 目录设一条生命周期规则，到期自动删除。备份最好放在单独的、不对外公开的存储桶里；如果这个桶是用授权策略放开给所有人读的，或者前面的 CDN 开了私有桶回源，请把 <code>backups/</code> 目录排除在外。</p>
+<div class="callout warn"><span class="t">2.6.3.2 及以前传上去的备份要手工处理一次</span><p>以前传的没有设成私有。数据目录的 <code>storage/backups/</code> 里有 <code>.oss</code> 结尾的文件，就说明传过。请到对象存储控制台，把 <code>backups/</code> 目录下的旧备份删掉，或者把它们的读写权限改成「私有」。程序不会替你删。</p></div>
 <p>连同数据目录一起备走，挂到宝塔的 <span class="ui">计划任务</span>（类型选 Shell 脚本）或 crontab，时间避开计费任务（出账 01:00、自动扣款 02:00）：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">#!/usr/bin/env bash
 # /www/wwwroot/smart/backup.sh —— 每天备份数据库与数据目录
@@ -518,16 +526,59 @@ find "$DIR" -type f -mtime +30 -delete</pre></div>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">chmod +x /opt/smart/backup.sh
 ( crontab -l 2>/dev/null; echo "30 3 * * * /opt/smart/backup.sh >> /var/log/smart-backup.log 2>&1" ) | crontab -</pre></div>
 <div class="callout warn"><span class="t">备份要放到别的机器上</span><p>备份文件和数据库在同一块盘上，磁盘坏了就一起没了。至少定期同步一份到对象存储或另一台服务器。</p></div>
-<h3 id="backup-2">恢复</h3>
+<h3 id="backup-2">恢复（Docker 部署）</h3>
+<p>一条命令，后台「数据备份」里的文件和上面定时脚本做的都认：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">sudo /opt/smart/release/restore.sh /opt/smart/data/backups/db-20260907-0330.sql.gz</pre></div>
+<p>脚本先检查备份是不是完整的，把现在库里的数据量列给你看，<b>等你输入 <code>RESTORE</code> 才动手</b>。然后停后端，把备份灌进一个新建的空库，核对没问题再换上来，最后启动后端。<b>原来的库不会删</b>，改名成 <code>backend_template_before_&lt;时间&gt;</code> 留着；中途出错会用原来的库把网站恢复起来。确认恢复得对，再照脚本最后打印的命令删掉旧库腾地方。</p>
+<div class="callout danger"><span class="t">别把备份直接灌进正在用的库</span><p>表都还在的时候，灌备份会报几百个「已经存在」的错，数据一行都没变，命令却照样正常结束，很容易以为恢复好了。给备份命令加 <code>--clean</code> 也不够：备份之后新加的表和数据还会留着，和旧数据混在一起。一定要灌进空库。</p></div>
+<p>服务器上没有这个脚本（用 2.6.3.3 及以前的安装包装的），从新版本安装包里拷一份 <code>restore.sh</code> 过来就能用；或者手工做，步骤是一样的：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
-COMPOSE="docker compose -f release/deploy/docker-compose.yml --env-file .env"
-$COMPOSE stop backend                       # 先停写入方
-gunzip -c data/backups/db-20260907-0330.sql.gz \
-  | docker exec -i smart-postgres psql -U backend -d backend_template
+F=data/backups/db-20260907-0330.sql.gz
+gzip -t "$F" &amp;&amp; gunzip -c "$F" | tail -n 5       # 要看到 PostgreSQL database dump complete，没有就是坏的，别往下做
+
+docker stop smart-backend                       # 先停写入方，网站这时打不开
+
+# 建一个空库，把备份灌进去。遇到一个错就停，并且整个撤销（set -o pipefail 避免解压出错时仍报「灌好了」）
+docker exec smart-postgres psql -U backend -d postgres -c 'CREATE DATABASE backend_template_restore'
+(set -o pipefail; gunzip -c "$F" | docker exec -i smart-postgres \
+  psql -U backend -d backend_template_restore -X -q -v ON_ERROR_STOP=1 --single-transaction &gt;/dev/null) \
+  &amp;&amp; echo 灌好了 || echo 没灌成，不要往下做
+
+# 看到「灌好了」再做这一步：现在的库改名留着，恢复好的换上来
+docker exec smart-postgres psql -U backend -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE backend_template RENAME TO backend_template_before' \
+  -c 'ALTER DATABASE backend_template_restore RENAME TO backend_template'
+
+docker start smart-backend</pre></div>
+<p>「没灌成」的话什么都没坏：直接 <code>docker start smart-backend</code>，网站照旧用原来的库。如果报 <code>invalid command \restrict</code>，是数据库镜像太旧，在 <code>gunzip -c "$F"</code> 后面加一段 <code>| sed -E '/^\\(un)?restrict /d'</code> 再灌。</p>
+<p>上传的文件另外还原：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /opt/smart
 tar xzf data/backups/uploads-20260907-0330.tar.gz -C data
-chown -R 100:101 data/uploads
-$COMPOSE up -d</pre></div>
-<p>恢复到<b>另一台</b>机器时，把 <code>.env</code> 与 <code>backend.env</code> 一起还原（否则 JWT 与实名数据解不开），并记得授权是绑机器码的，需要重新签发。</p>
+chown -R 100:101 data/uploads</pre></div>
+<h3 id="backup-3">恢复（单文件部署）</h3>
+<ol class="steps">
+<li><b>停掉项目</b>：面板 <span class="ui">网站 › Go 项目</span> 里停止，systemd 用 <code>systemctl stop smart</code>。</li>
+<li><b>把现在的库另存一份</b>，万一恢复错了还能回来：
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart &amp;&amp; ./smart backup</pre></div>
+</li>
+<li><b>新建一个空库</b>：面板 <span class="ui">数据库 › PgSQL › 添加数据库</span>，名字比如 <code>smart_restore</code>，再像安装时那样把建表权限给它的用户。原来的库不要删。</li>
+<li><b>检查备份并灌进新库</b>。先确认压缩包完整且有结尾标记，再灌库（遇错就停、整事务撤销，<code>set -o pipefail</code> 避免路径写错或解压损坏时仍报「灌好了」）；会提示输入新库用户的密码：
+<div class="code"><span class="lang">bash</span><pre data-lang="bash">cd /www/wwwroot/smart
+F=storage/backups/db-20260907-033000-2.6.3.4-manual.sql.gz
+gzip -t "$F" &amp;&amp; gunzip -c "$F" | tail -n 5       # 要看到 PostgreSQL database dump complete，没有就是坏的，别往下做
+(set -o pipefail; gunzip -c "$F" \
+  | /www/server/pgsql/bin/psql -h 127.0.0.1 -U smart_restore -d smart_restore -X -q -v ON_ERROR_STOP=1 --single-transaction &gt;/dev/null) \
+  &amp;&amp; echo 灌好了 || echo 没灌成，不要往下做</pre></div>
+</li>
+<li>看到「灌好了」，把 <code>smart.conf</code> 里的 <code>APP_DATABASE_URL</code> 改成新库的用户、密码和库名，启动项目。登录后台看一眼客户数和余额对不对。不对就把这一行改回去再重启，原来的库一直没动过。</li>
+<li>上传的文件从 <code>data-*.tar.gz</code> 里解出 <code>storage</code> 目录还原，再 <code>chown -R www:www storage</code>。</li>
+</ol>
+<h3 id="backup-4">恢复以后要做的事</h3>
+<ul>
+<li>备份之后发生的事，库里都没有了：新客户、新订单、付款、开通的机器。对着支付平台和上游后台逐条补，<b>已经收了钱的和已经开出来的机器要先补</b>。</li>
+<li>用做备份时的那个版本或者更新的程序来恢复，不要用更旧的。</li>
+<li>恢复到<b>另一台</b>机器时，把 <code>.env</code> 与 <code>backend.env</code>（单文件部署是 <code>smart.conf</code>）一起还原，否则 JWT 与实名数据解不开；授权是绑机器码的，需要重新签发。</li>
+</ul>
 </section>
 
 <section>
@@ -538,8 +589,22 @@ $COMPOSE up -d</pre></div>
 <p>同一页面有「回滚到上一版本」，以及升级前自动留下的备份。</p></div>
 <div class="card"><h4>离线包</h4>
 <p>拿到新版本安装包，重复安装步骤：<code>tar xzf</code> → <code>sudo ./install.sh</code>。脚本保留全部数据与配置，只换程序并做数据库迁移。</p>
-<p>回滚就是用旧版本的包再跑一次安装脚本。</p></div>
+<p>镜像先构建好才会换程序：构建失败就停下，旧版本照常跑，处理好以后重跑同一条命令。</p>
+<p>回滚见下面的 <a href="#upgrade-rollback">Docker 部署：回滚</a>。</p></div>
 </div>
+<h3 id="upgrade-rollback">Docker 部署：回滚</h3>
+<p>刚在后台在线更新过的，用同一页面的「回滚到上一版本」最快。用安装包升级的，在服务器上用旧版本的包回滚。<b>要明确写 <code>ROLLBACK=1</code></b>，不写的话脚本只处理配置和证书，不会降级：</p>
+<div class="code"><span class="lang">bash</span><pre data-lang="bash"># 旧版本的包是 2.6.3.4 及以后的：在旧包里跑
+cd smart-2.6.3.4-linux-amd64 &amp;&amp; sudo ROLLBACK=1 ./install.sh
+
+# 旧版本的包是 2.6.3.3 及以前的：在新包里跑，后面写旧包解开后的目录
+cd smart-2.6.3.4-linux-amd64 &amp;&amp; sudo ROLLBACK=1 ./install.sh ../smart-2.6.3.2-linux-amd64</pre></div>
+<p>2.6.3.3 及以前的包自带的安装脚本不认 <code>ROLLBACK</code>：直接跑它会显示「完成」，程序其实还是新的那个，所以要借新包的脚本来装。脚本最后会核对真正在跑的版本，对不上就报错。</p>
+<ul>
+<li>想再升回来，在新包里照常跑 <code>sudo ./install.sh</code>。</li>
+<li>跨版本回滚（前两段版本号不一样，比如 2.6 回 2.5）会先被拦下来：先照升级说明里的回滚步骤做完，再把 <code>ROLLBACK=1</code> 换成 <code>ROLLBACK=cross</code>。</li>
+<li>后台点回滚时提示「Docker 镜像里的程序比备份新」，就是要改用上面这个办法。</li>
+</ul>
 <h3 id="upgrade-2">单文件部署的三个前提</h3>
 <ul>
 <li>配置里 <code>APP_UPDATE_AUTO_RESTART=true</code>（出厂已开）。否则程序换完文件不会退出，看起来像是「升级没生效」。</li>
@@ -548,7 +613,7 @@ $COMPOSE up -d</pre></div>
 </ul>
 <p>手动升级：停掉项目 → 把新版本的 <code>smart</code> 覆盖上去（<code>smart.conf</code> 与 <code>storage/</code> 不要动）→ 启动。回滚就是把 <code>smart.bak-&lt;时间戳&gt;</code> 改回 <code>smart</code> 再重启。</p>
 <p>在线更新会自动清掉更早的备份，<b>只留最近两份</b>（一份给这次回滚，一份是它的上一版）。每份 130MB，不清的话升十次就吃掉 1.3G，而磁盘满的第一个症状通常是数据库写不进去，看起来跟升级毫无关系。</p>
-<div class="callout danger"><span class="t">回滚不会撤销数据库迁移</span><p>新版本启动时执行的建表/改表不会随回滚撤回。所以：<b>升级前先备份数据库</b>，回滚后如果出现字段对不上的报错，用升级前的备份恢复。跨多个版本升级时不要跳版本——中间版本可能有必须依次执行的迁移。</p></div>
+<div class="callout danger"><span class="t">回滚不会撤销数据库迁移</span><p>新版本启动时执行的建表/改表不会随回滚撤回。所以：<b>升级前先备份数据库</b>，回滚后如果出现字段对不上的报错，用升级前的备份<a href="#backup-2">恢复</a>。跨多个版本升级时不要跳版本——中间版本可能有必须依次执行的迁移。</p></div>
 <h3 id="upgrade-3">Docker 部署：在线更新后一重启又回到旧版本</h3>
 <p><b>现象</b>：后台「在线更新」显示升级成功，可容器重启后版本号没变；或者「上次升级」下面一直提示「需要重启服务才能生效」，重启容器也没用。只出现在<b>用 2.4.0.1 及以前的 Docker 一键包装的站点</b>，宝塔 / 单文件部署不受影响。</p>
 <p><b>原因</b>：Docker 部署里真正运行的程序放在数据目录的 <code>data/bin/server</code>，在线更新换的就是它。容器每次启动时，入口脚本比较「镜像里自带的程序」和「<code>data/bin</code> 里的程序」谁的版本新，用新的那个。2.4.0.1 及以前安装包里的入口脚本只认三段版本号（如 2.3.2），而 2.4.0.0 起版本号是四段（如 2.5.0.1）。它把新程序的版本读成 0.0.0，以为镜像里的旧程序更新，就用旧程序把新程序覆盖了。新程序一次都没运行过，数据库和配置都没被改动。</p>
@@ -620,7 +685,7 @@ CFILES=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.c
 say "==&gt; 后端容器 ${C}（镜像 ${IMG}，运行中：${RUNNING}）"
 say "    程序卷：$BIN → /app/storage/bin；入口脚本：$EP"
 case "$CFILES" in ""|"&lt;no value&gt;") CFILES="" ;; esac
-case "$PROJECT" in ""|"&lt;no value&gt;") ;; *) say "    compose 项目：${PROJECT}${CFILES:+（$CFILES）}" ;; esac
+case "$PROJECT" in ""|"&lt;no value&gt;") ;; *) say "    compose 项目：${PROJECT}${CFILES:+（${CFILES}）}" ;; esac
 docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$C" | grep -q '^APP_FORCE_IMAGE_BIN=1$' &amp;&amp;
   say "!! 容器设置了 APP_FORCE_IMAGE_BIN=1：每次启动都强制用镜像里的程序，在线更新永远落不了地。修完请从 .env / compose 里去掉它"
 
@@ -670,20 +735,30 @@ newer() {
 install_from_image() {
     cp "$IMAGE_BIN" "$RUN_BIN.tmp" &amp;&amp; chmod 755 "$RUN_BIN.tmp" &amp;&amp; mv "$RUN_BIN.tmp" "$RUN_BIN"
 }
+kept_by_rollback() {
+    [ -s "$KEEP_MARK" ] &amp;&amp; [ -x "$RUN_BIN" ] || return 1
+    [ "$(cat "$KEEP_MARK")" = "$(sha256sum "$IMAGE_BIN" | awk '{print $1}')" ] || return 1
+    [ "$(version_of "$RUN_BIN")" != 0.0.0.0 ]
+}
 mkdir -p "$BIN_DIR"
 FORCE_MARK=$BIN_DIR/.use-image
+KEEP_MARK=$BIN_DIR/.keep-rollback
 if [ "${APP_FORCE_IMAGE_BIN:-0}" = 1 ]; then
     echo "[entrypoint] APP_FORCE_IMAGE_BIN=1，强制使用镜像里的 $(version_of "$IMAGE_BIN")（每次启动都会覆盖卷）"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ -f "$FORCE_MARK" ]; then
     echo "[entrypoint] 本次部署要求以镜像为准：装入 $(version_of "$IMAGE_BIN")，覆盖卷里的 $([ -x "$RUN_BIN" ] &amp;&amp; version_of "$RUN_BIN" || echo 空)"
     install_from_image
-    rm -f "$FORCE_MARK"
+    rm -f "$FORCE_MARK" "$KEEP_MARK"
 elif [ ! -x "$RUN_BIN" ]; then
     echo "[entrypoint] 卷里没有二进制，从镜像放入 $(version_of "$IMAGE_BIN")"
     install_from_image
+    rm -f "$KEEP_MARK"
+elif kept_by_rollback; then
+    echo "[entrypoint] 后台回滚过，继续使用卷里的二进制 $(version_of "$RUN_BIN")（镜像 $(version_of "$IMAGE_BIN")）"
 else
+    rm -f "$KEEP_MARK"
     img=$(version_of "$IMAGE_BIN")
     cur=$(version_of "$RUN_BIN")
     if newer "$img" "$cur"; then
@@ -693,7 +768,7 @@ else
         echo "[entrypoint] 镜像与卷里同为 $cur 但内容不同，用镜像覆盖"
         install_from_image
     else
-        echo "[entrypoint] 使用卷里的二进制 $cur（镜像 $img）"
+        echo "[entrypoint] 使用卷里的二进制 ${cur}（镜像 ${img}）"
     fi
 fi
 exec "$RUN_BIN" "$@"
@@ -796,6 +871,9 @@ sudo rm -rf /opt/smart</pre></div>
 <h3 id="troubleshoot-1">安装脚本卡在「等待后端就绪」后失败</h3>
 <p>脚本会自动打印最后 40 行后端日志。最常见的是数据库还在初始化（第一次建库慢，再跑一次脚本即可）或 <code>backend.env</code> 有问题。手动看全量日志：</p>
 <div class="code"><span class="lang">bash</span><pre data-lang="bash">docker logs smart-backend --tail 200</pre></div>
+
+<h3 id="troubleshoot-1b">安装或升级时提示「镜像没有准备好」</h3>
+<p>多半是拉不到基础镜像。<b>正在跑的旧版本不受影响</b>，配置和数据也没动。国内服务器先给 Docker 配一个能用的镜像加速地址（云厂商控制台一般都有自己的）：写进 <code>/etc/docker/daemon.json</code> 的 <code>registry-mirrors</code>，执行 <code>systemctl restart docker</code>（会把容器一起重启，网站断开一两分钟），再重跑同一条命令。完全不能联网的机器，向供应商要自带镜像的离线包。</p>
 
 <h3 id="troubleshoot-2">提示 backend.env 校验未通过</h3>
 <p>变量名写错了。<code>bin/envcheck</code> 会指出是哪一行——注意它<b>只查名字</b>，值写错它管不了。手动再跑一次：</p>
@@ -913,7 +991,7 @@ make dist-single VERSION=2.6.3.0 \
 <li><code>RELEASE_KEY</code> 决定客户端能不能在线更新：公钥编进二进制，客户端只认这把签名。缺了它打出来的包永远只能上门装。</li>
 <li><code>LICENSE_SERVER_URL</code> 决定客户包默认是否启用授权；缺授权公钥的包激活不了、不能在线更新、收费插件全部用不了。这两项在正式发版路径上是硬失败，不是警告。</li>
 <li>只打一份官方包：开源核心加官方收费插件（<code>-tags paidplugins</code>）。发布登记时版本类型固定填 <code>oss</code>，一个版本只登记一条。</li>
-<li><code>SAVE_IMAGES=1</code> 把基础镜像一起打进包（约 +300MB），给完全离线的客户机器用（仅 <code>make dist</code>）。</li>
+<li><code>SAVE_IMAGES=1</code> 把构建好的镜像和数据库、缓存等镜像一起打进包，给完全离线的客户机器用，装的时候不构建、不联网（仅 <code>make dist</code>，打包的机器要有 Docker）。</li>
 <li>两种包里是<b>同一个二进制</b>，在线更新包也只有一份：客户装的是哪条路线都能用同一个版本升级。</li>
 <li>版本号<b>逢十进一</b>：<code>1.0.9</code> 的下一个是 <code>1.1.0</code>，<code>1.9.x</code> 的下一个是 <code>2.0.0</code>。打包脚本会拦住不合规的版本号。</li>
 </ul>

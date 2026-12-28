@@ -789,17 +789,39 @@ export async function refreshRealNameCertify(): Promise<
   return Promise.reject(apiError(res.data));
 }
 
-/** 修改租户信息 */
+/** 修改租户信息（改联系邮箱 / 手机时可带验证码；业务码 60059 / 60060 / 30053 透传给页面） */
 export async function updateMyTenant(data: {
   name?: string;
   contact_name?: string;
   contact_phone?: string;
   contact_email?: string;
+  contact_email_code?: string;
+  contact_phone_code?: string;
   address?: string;
 }) {
   const res = await request.put<ApiResult<any>>('/v1/tenant', data);
   if (res.data.code === 0) return res.data.data ?? res.data.message;
-  return Promise.reject(new Error(res.data.message));
+  return Promise.reject(apiError(res.data));
+}
+
+/** 改租户联系邮箱 / 手机前发验证码（不和绑定登录手机 / 邮箱通用） */
+export async function sendTenantContactCode(body: {
+  channel: 'email' | 'sms';
+  target: string;
+  captcha?: {
+    captcha_id?: string;
+    captcha_code?: string;
+    captcha_token?: string;
+  };
+}): Promise<{ need_code: boolean }> {
+  const { captcha, ...rest } = body;
+  const res = await request.post<ApiResult<{ need_code?: boolean }>>(
+    '/v1/tenant/contact/send-code',
+    { ...rest, ...(captcha ?? {}) }
+  );
+  if (res.data.code === 0)
+    return { need_code: res.data.data?.need_code !== false };
+  return Promise.reject(apiError(res.data));
 }
 
 // ============ 个人实名（用户级）—— 已无前端入口，保留供查历史 ============

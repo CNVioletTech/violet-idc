@@ -31,6 +31,14 @@ type Opener interface {
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
 }
 
+// PrivateUploader 能把对象设成私有再存的存储（可选能力）。
+//
+// 同一个桶里还放着官网配图、头像，桶多半是公开读的；数据库备份这类文件要单独设成私有，
+// 匿名拿到地址也打不开，只能带签名读回（Opener）。
+type PrivateUploader interface {
+	UploadPrivate(ctx context.Context, key string, reader io.Reader, size int64, contentType string) (*FileInfo, error)
+}
+
 // PrivatePrefix 私有文件的存储键前缀。本地存储的 /uploads 静态服务对它一律 404
 // （见 internal/server/hertz/server.go 的 uploadPrivateDirs）。
 const PrivatePrefix = "private/"

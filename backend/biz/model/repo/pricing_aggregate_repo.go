@@ -458,7 +458,7 @@ func (r *PricingRepoImpl) ListTiersByItems(ctx context.Context, itemIDs []int64)
 	}
 	sb := pgq.Select("*").From("pricing_tiers").
 		Where(pgq.Eq{"pricing_item_id": itemIDs}).
-		OrderBy("pricing_item_id ASC", "tier_start ASC")
+		OrderBy("pricing_item_id ASC", "tier_start ASC", "id ASC") // 同一起点写重了的，每次都用先写的那条
 	list, ok := postgres.Select[entity.PricingTier](ctx, globals.DB.Pool, sb)
 	if !ok {
 		return out

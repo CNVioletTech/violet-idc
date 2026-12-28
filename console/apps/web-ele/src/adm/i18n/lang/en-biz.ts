@@ -3786,8 +3786,9 @@ export const enBiz: Record<string, string> = {
   余额预警: 'Low balance alert',
   '余额低于多少时提醒（元）': 'Alert me when balance falls below (CNY)',
   不填则用平台默认: 'Leave empty to use the platform default',
-  '总可用余额低于这个数时，按「消息接收设置」提醒一次，每天最多一次。填 0 或留空则用平台默认。':
-    'When your total available balance falls below this amount, you are notified through the channels in Notification Settings, at most once a day. Enter 0 or leave it empty to use the platform default.',
+  // 2.6.3.4：余额提醒改成「跌破时提醒一次，充值回到线上再重新算；名下没有在用机器不提醒」，旧说法「每天最多一次」不再成立
+  '总可用余额跌破这个数时，按「消息接收设置」提醒一次，充值回到这个数以上以后再重新算；名下没有在用机器时不提醒。填 0 或留空则用平台默认。':
+    'When your total available balance drops below this amount, you are notified once through the channels in Notification Settings; the reminder is armed again after you top up above this amount. No reminder is sent if you have no active instances. Enter 0 or leave it empty to use the platform default.',
   '平台默认：低于 {amount} 元时提醒。':
     'Platform default: alert below {amount}.',
   '平台默认：不提醒。': 'Platform default: no alert.',
@@ -3841,5 +3842,19 @@ export const enBiz: Record<string, string> = {
   '这张支付单已关闭。确认后按收到这笔钱处理：订单还差这么多就算进订单并自动开通，否则记成「没算进订单」，需要退给客户。请先核对支付渠道后台或银行流水，确认钱确实到了。':
     'This payment is closed. Confirming will record it as received: if this amount is still due, it will be applied to the order and provisioning will start automatically; otherwise, it will be marked "Not counted toward the order" and must be refunded to the customer. Check the payment channel dashboard or bank statement first to verify the money actually arrived.',
   渠道交易号: 'Channel transaction ID',
-  支付渠道后台里对应的交易号: 'Transaction ID from the payment channel dashboard'
+  支付渠道后台里对应的交易号: 'Transaction ID from the payment channel dashboard',
+  // 联系邮箱 / 电话验证码（2.6.3.4 丙路接口约定第 1 节）
+  未验证: 'Unverified',
+  验证: 'Verify',
+  座机收不到短信通知: 'Landlines cannot receive SMS notifications',
+  '未验证的联系手机不会收到通知，通知会发到登录手机。':
+    'Unverified contact phones do not receive notifications; notifications go to your sign-in phone.',
+  '未验证的联系邮箱不会收到通知，通知会发到登录邮箱。':
+    'Unverified contact emails do not receive notifications; notifications go to your sign-in email.',
+  '无需验证，可以直接保存': 'No verification needed; you can save directly',
+  '该验证渠道暂未启用，可以直接保存（保存后会标为未验证）。':
+    'This verification channel is not enabled yet. You can save directly (it will be marked as unverified).',
+  请先获取并填写邮箱验证码: 'Get and enter the email verification code first',
+  请先获取并填写短信验证码: 'Get and enter the SMS verification code first',
+  验证码错误或已过期: 'Verification code is invalid or expired'
 };

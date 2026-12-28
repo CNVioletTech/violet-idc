@@ -306,7 +306,8 @@ func TestSpecService_OptionLifecycle(t *testing.T) {
 		t.Fatalf("BatchSaveSpecOption(missing tpl) code=%d, want %d", c6, code.SpecTemplateNotFound)
 	}
 
-	// 7) BatchSave 空列表清空全部选项
+	// 7) BatchSave 空列表清空全部选项：原来有选项，要带确认标记才清（不带的情况见 replace_guard_test.go）
+	c.Request.SetBody([]byte(`{"options":[],"confirm_empty":true}`))
 	if _, c7 := s.BatchSaveSpecOption(ctx, c, &spec.BatchSaveSpecOptionReq{
 		TemplateId: templateID,
 		Options:    []*spec.SpecOptionInput{},

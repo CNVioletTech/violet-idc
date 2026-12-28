@@ -36,17 +36,6 @@ type CreatedOrder struct {
 	ItemCount      int    `json:"item_count"`
 }
 
-// changeBusy 该邮箱有没有进行中的变更（未过期的待支付单，或已付款还没出结果，或换绑在处理）。
-// 续费、加用户、升级互相按当时的用户数 / 版本算价，同一时刻只允许一个。
-func changeBusy(ctx context.Context, mailboxID int64) bool {
-	var n int
-	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM mail_order_items i JOIN orders o ON o.id = i.order_id
-		WHERE i.mailbox_id = $1 AND i.action IN ('renew','add_users','upgrade')
-		  AND ((i.status = 'unpaid' AND o.status = 0 AND (o.expires_at IS NULL OR o.expires_at > NOW()))
-		       OR i.status IN ('queued','processing','suspended'))`, mailboxID).Scan(&n)
-	return n > 0 || hasBusy(ctx, mailboxID, entity.MailActionChangeDomain)
-}
-
 // pricedForMailbox 已有邮箱当前版本的售价（版本停售了也能续费 / 加用户，只要服务商还在、版本行还在、有价格）。
 func pricedForMailbox(ctx context.Context, mb *entity.MailMailbox, s Settings) (*entity.MailEdition, *Provider, Prices, *Err) {
 	p, ok := providerForExisting(ctx, mb.Provider)
@@ -197,7 +186,7 @@ func createMailOrder(ctx context.Context, tenantID int64, orderType string, line
 			it := orderItem{action: ln.action, provider: ln.mb.Provider, editionID: ln.mb.EditionId, edition: ln.mb.Edition,
 				editionTitle: ln.mb.EditionTitle, targetEditionID: ln.target, mailboxID: ln.mb.Id, domain: ln.mb.Domain,
 				users: ln.mb.Users, addUsers: ln.q.AddUsers, years: ln.q.Years, days: ln.q.Days,
-				amount: ln.q.Amount, discount: disc, settings: itemSettings{AutoRenew: ln.mb.AutoRenew, UnicodeDomain: ln.mb.UnicodeDomain}}
+				amount: ln.q.Amount, discount: disc, settings: itemSettings{AutoRenew: ln.mb.AutoRenew, UnicodeDomain: ln.mb.UnicodeDomain, BaseExpires: baseExpires(ln.mb)}}
 			if err := insertOrderItem(ctx, tx, ord, it); err != nil {
 				return err
 			}
@@ -256,8 +245,8 @@ func CreateRenewOrder(ctx context.Context, tenantID int64, ids []int64, years in
 			}
 			return nil, e
 		}
-		if changeBusy(ctx, mb.Id) {
-			return nil, failf(code.MailTaskBusy, "%s 已有待支付或处理中的变更", nonEmpty(mb.UnicodeDomain, mb.Domain))
+		if e := changeBusy(ctx, mb.Id); e != nil {
+			return nil, failf(e.Code, "%s：%s", nonEmpty(mb.UnicodeDomain, mb.Domain), e.Detail)
 		}
 		lines = append(lines, changeLine{mb: mb, action: entity.MailActionRenew, q: q})
 	}
@@ -270,8 +259,8 @@ func CreateAddUsersOrder(ctx context.Context, tenantID, id int64, addUsers int, 
 	if e != nil {
 		return nil, e
 	}
-	if changeBusy(ctx, mb.Id) {
-		return nil, fail(code.MailTaskBusy)
+	if e := changeBusy(ctx, mb.Id); e != nil {
+		return nil, e
 	}
 	return createMailOrder(ctx, tenantID, "upgrade", []changeLine{{mb: mb, action: entity.MailActionAddUsers, q: q}}, couponCode)
 }
@@ -282,8 +271,8 @@ func CreateUpgradeOrder(ctx context.Context, tenantID, id, targetEditionID int64
 	if e != nil {
 		return nil, e
 	}
-	if changeBusy(ctx, mb.Id) {
-		return nil, fail(code.MailTaskBusy)
+	if e := changeBusy(ctx, mb.Id); e != nil {
+		return nil, e
 	}
 	return createMailOrder(ctx, tenantID, "upgrade", []changeLine{{mb: mb, action: entity.MailActionUpgrade, q: q, target: targetEditionID}}, couponCode)
 }
@@ -320,7 +309,7 @@ func RunAutoRenew(ctx context.Context) AutoRenewResult {
 	}
 	for i := range list {
 		mb := &list[i]
-		if changeBusy(ctx, mb.Id) {
+		if changeBusy(ctx, mb.Id) != nil {
 			continue
 		}
 		q, _, e := QuoteChange(ctx, mb.TenantId, mb.Id, entity.MailActionRenew, 1, 0, 0)

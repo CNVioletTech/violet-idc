@@ -29,15 +29,20 @@ export async function listLevelDiscounts(
   return Promise.reject(new Error(res.data.message));
 }
 
-/** 整体替换该等级的全部条目 */
+/**
+ * 整体替换该等级的全部条目。
+ * 原来有、这次交空的，后端要 confirm_empty 才清空，否则回 10024；confirmEmpty 只在用户确认过「就是要清空」时传 true。
+ */
 export async function saveLevelDiscounts(
   kind: LevelKind,
   levelId: number,
-  items: LevelDiscountItem[]
+  items: LevelDiscountItem[],
+  confirmEmpty = false
 ) {
   const res = await request.put<ApiResult<unknown>>(
     '/v1/admin/level-discounts',
     {
+      ...(confirmEmpty ? { confirm_empty: true } : {}),
       kind,
       level_id: levelId,
       items: items.map((i) => ({

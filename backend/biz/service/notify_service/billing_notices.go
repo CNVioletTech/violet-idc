@@ -105,13 +105,15 @@ func localeOfTenant(ctx context.Context, tenantID int64) string {
 	return i18n.Default
 }
 
-// DispatchBillingEvent 事件 → 通知 → 送达。返回是否送达成功。
+// DispatchBillingEvent 事件 → 通知 → 送达。返回是否送达成功（外发渠道）。
 func DispatchBillingEvent(ctx context.Context, subject string, payload []byte) bool {
-	n := fromBillingEvent(ctx, subject, payload)
-	if n == nil {
-		return false
-	}
-	return Dispatch(ctx, n)
+	return DispatchBillingEventReach(ctx, subject, payload).Sent
+}
+
+// DispatchBillingEventReach 同 DispatchBillingEvent，返回站内信和外发各自的结果。
+func DispatchBillingEventReach(ctx context.Context, subject string, payload []byte) Reach {
+	reach, _ := dispatch(ctx, fromBillingEvent(ctx, subject, payload))
+	return reach
 }
 
 func asInt64(v any) int64 {

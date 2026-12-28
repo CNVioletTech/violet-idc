@@ -54,7 +54,7 @@ func (p *zjmfPlugin) GetUpstreamProduct(ctx context.Context, params map[string]a
 	}
 	mod := p.moduleFor(ctx, params, "")
 	if !isVMModule(mod) {
-		return nil, fmt.Errorf("zjmf: 「跟随上游」暂只支持云主机/物理机商品（%s 的档位价格上游没有接口可读）", mod)
+		return nil, fmt.Errorf("zjmf: 「跟随上游」暂只支持云主机/物理机商品（%s 的%w）", mod, plugin.ErrCatalogUnsupported)
 	}
 
 	out := &plugin.UpstreamProduct{ID: pid, Currency: "CNY"}

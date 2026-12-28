@@ -598,14 +598,14 @@ function hardReboot() {
   if (!rescuing.value) doPower('hard_reboot');
 }
 
-/** 退订：立即终止、不能恢复，要输入实例名称确认 */
+/** 退订：立即终止、不能恢复，要输入实例名称确认。后端只终止机器、不动钱，确认框里写明不会自动退款 */
 async function doTerminate() {
   menuOpen.value = false;
   const name = inst.value?.name ?? '';
   try {
     await ElMessageBox.prompt(
       t(
-        '退订后「{name}」立即终止，上面的数据全部删除，不能恢复。退款按商品的退款规则计算。确认的话，请输入实例名称 {name}',
+        '退订后「{name}」立即终止，上面的数据全部删除，不能恢复。退订不会自动退款；需要退款请先联系客服，不要先退订。确认的话，请输入实例名称 {name}',
         { name },
       ),
       t('退订实例'),

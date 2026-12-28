@@ -71,7 +71,17 @@
 
     <!-- 配置弹窗 -->
     <kit-modal v-model="configVisible" :title="$t('返佣配置')" width="420px">
-      <el-form label-width="130px">
+      <load-gate-notice
+        :failed="cfgGate.failed.value"
+        :reason="cfgGate.error.value"
+        @retry="loadConfig"
+      />
+      <div
+        v-if="cfgGate.loading.value"
+        v-loading="true"
+        style="min-height: 120px"
+      ></div>
+      <el-form v-if="cfgGate.ready.value" label-width="130px">
         <el-form-item :label="$t('返佣比例(%)')">
           <el-input-number
             v-model="cfg.ratePct"
@@ -93,9 +103,13 @@
       </el-form>
       <template #footer>
         <el-button @click="configVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="savingCfg" @click="saveConfig">{{
-          $t('保存')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="savingCfg"
+          :disabled="!cfgGate.canSave.value"
+          @click="saveConfig"
+          >{{ $t('保存') }}</el-button
+        >
       </template>
     </kit-modal>
   </kit-page>
@@ -113,6 +127,8 @@
   } from '#/admin/kit';
   import request from '@/utils/request';
   import type { ApiResult } from '@/api';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate, legacyData, pickChanged } from '#/utils/load-gate';
   import {
     pageList,
     fmtMoney,
@@ -128,7 +144,27 @@
   const where = reactive<{ status?: number; commission_no?: string }>({});
   const configVisible = ref(false);
   const savingCfg = ref(false);
-  const cfg = reactive({ ratePct: 10, delay: 7, enabled: true });
+  /*
+   * 返佣配置：打开弹窗时现取，取到了才显示表单、才能保存（utils/load-gate.ts）。
+   * 以前取失败不提示（这个接口失败时不抛错，只是 code 不为 0），弹窗里是写死的 10% / 7 天 / 开启，
+   * 点保存就把原来关着的返佣打开了。保存只交改过的那几项（后端三项都是「没带的不改」）。
+   */
+  interface ReferralCfg {
+    ratePct: number;
+    delay: number;
+    enabled: boolean;
+  }
+  const cfgGate = createLoadGate<ReferralCfg>({
+    onBlocked: () => KitMessage.error(t('数据没取到，不能保存'))
+  });
+  /** 表单里的值。初值只是占位，表单要等取到配置以后才显示 */
+  const cfg = reactive<ReferralCfg>({ ratePct: 0, delay: 0, enabled: false });
+  /** 整理成交给后端的样子：取回来的原值和表单现在的值都过这一遍，才比得出哪几项改过 */
+  const cfgBody = (c: ReferralCfg) => ({
+    rate: (c.ratePct / 100).toFixed(4),
+    settle_delay_days: String(c.delay),
+    enabled: c.enabled ? 'true' : 'false'
+  });
 
   const columns = computed<Columns>(() => [
     { prop: 'commission_no', label: t('佣金单号'), minWidth: 160 },
@@ -230,29 +266,44 @@
     } else KitMessage.error(r.data.message);
   };
 
-  const openConfig = async () => {
-    try {
-      const r = await request.get<ApiResult<any>>('/v1/admin/referral/config');
-      if (r.data.code === 0 && r.data.data) {
-        cfg.ratePct = Number(r.data.data.rate) * 100;
-        cfg.delay = Number(r.data.data.settle_delay_days);
-        cfg.enabled =
-          r.data.data.enabled !== 'false' && r.data.data.enabled !== '0';
-      }
-    } catch {
-      /* 用默认值 */
-    }
+  const loadConfig = async () => {
+    const r = await cfgGate.load(async () => {
+      const d = await legacyData<any>(
+        request.get<ApiResult<any>>('/v1/admin/referral/config')
+      );
+      if (!d) throw new Error(t('数据加载失败，请稍后再试'));
+      return {
+        // 输入框只到一位小数，这里先按一位取整，免得 0.07 × 100 这种算出一长串尾数
+        ratePct: Math.round(Number(d.rate) * 1000) / 10,
+        delay: Number(d.settle_delay_days),
+        enabled: d.enabled !== 'false' && d.enabled !== '0'
+      };
+    });
+    if (r.status === 'ok') Object.assign(cfg, r.data);
+  };
+
+  const openConfig = () => {
     configVisible.value = true;
+    loadConfig();
   };
 
   const saveConfig = async () => {
+    // 没取到现有配置就不发请求：按钮禁用是给人看的，这一行才是保险
+    if (!cfgGate.assertReady()) return;
+    const original = cfgGate.data.value;
+    if (!original) return;
+    const changed = pickChanged(cfgBody(original), cfgBody(cfg));
+    if (!Object.keys(changed).length) {
+      KitMessage.info(t('没有改动，不用保存'));
+      configVisible.value = false;
+      return;
+    }
     savingCfg.value = true;
     try {
-      const r = await request.put<ApiResult<any>>('/v1/admin/referral/config', {
-        rate: (cfg.ratePct / 100).toFixed(4),
-        settle_delay_days: String(cfg.delay),
-        enabled: cfg.enabled ? 'true' : 'false'
-      });
+      const r = await request.put<ApiResult<any>>(
+        '/v1/admin/referral/config',
+        changed
+      );
       if (r.data.code !== 0) throw new Error(r.data.message);
       KitMessage.success(t('已保存'));
       configVisible.value = false;

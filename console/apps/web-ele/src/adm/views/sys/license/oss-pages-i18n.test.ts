@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { enBiz } from '#/adm/i18n/lang/en-biz';
 import { enConsole } from '#/adm/i18n/lang/en-console';
+import enMigrateBase from '#/adm/i18n/lang/en-migrate-base';
 
 /**
  * 2.6.3.0 授权 / 售后服务相关的几页（系统授权、插件市场、在线更新、插件管理、底部授权横幅）的英文界面：
@@ -28,7 +29,11 @@ const RULES = [
   '../../../api/smart/plugin-market.ts',
   '../../../api/smart/update-reject.ts',
 ];
-const dict: Record<string, string> = { ...enBiz, ...enConsole };
+const dict: Record<string, string> = {
+  ...enBiz,
+  ...enConsole,
+  ...enMigrateBase,
+};
 
 const CJK = /[　-〿＀-￯一-鿿]/;
 

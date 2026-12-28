@@ -2,6 +2,7 @@ package tenant_service
 
 import (
 	"Printf/backend_template/biz/model/hertz/tenant"
+	"Printf/backend_template/biz/service/contact_service"
 	"Printf/backend_template/biz/utils"
 	"Printf/backend_template/pkg/code"
 	"context"
@@ -20,6 +21,7 @@ func (s *TenantService) AdminUpdateTenant(ctx context.Context, c *app.RequestCon
 		return &resp, code.TenantNotFound
 	}
 
+	oldEmail, oldPhone := string(existing.ContactEmail), string(existing.ContactPhone)
 	// 仅更新提交的字段(部分更新)
 	if req.Name != nil {
 		existing.Name = *req.Name
@@ -44,8 +46,20 @@ func (s *TenantService) AdminUpdateTenant(ctx context.Context, c *app.RequestCon
 	if req.Remark != nil {
 		existing.Remark = zeronull.Text(*req.Remark)
 	}
+	// 管理员改的联系方式算核过：改了哪项就去掉哪项的「没核过」标记，没改的保持原样。
+	// 标记在 extra 里，请求带了 extra 时整列会被换掉，所以先记下来、拷完再写回去。
+	mark := contact_service.Unverified(existing.Extra)
+	if string(existing.ContactEmail) != oldEmail {
+		mark.Email = ""
+	}
+	if string(existing.ContactPhone) != oldPhone {
+		mark.Phone, mark.PhoneBefore = "", ""
+	}
 	// ContactName / Address / CreditLevel / Extra 落入 extra JSONB
 	utils.CopyInto(existing, req)
+	if contact_service.Unverified(existing.Extra) != mark {
+		existing.Extra = contact_service.WithUnverified(existing.Extra, mark)
+	}
 
 	ok := s.tenantRepo.Update(ctx, existing)
 	if !ok {

@@ -494,11 +494,20 @@ export async function importPreview(templateId: number, file: File) {
   return Promise.reject(new Error(r.data.message));
 }
 
-/** 导入确认：提交预览通过的行数据（JSON 数组字符串） */
+/**
+ * 导入确认：提交预览通过的行数据（JSON 数组字符串）。
+ *
+ * rowNumbers 是这些行在 Excel 里的行号（预览返回的 row_number），和 rows 逐条对应：
+ * 预览标错的行页面已经去掉了，不带行号的话后端只能说「提交的第 N 行」，对不上 Excel。
+ *
+ * 只要写进去一行就回成功码，data 里是 success_count / fail_count / errors（「第 4 行: 数据重复」）；
+ * 一行都没写进去回 60009，抛出的 ApiError 的 data 里同样有行数和明细。
+ */
 export async function importConfirm(
   templateId: number,
   rows: any[],
-  tenantId?: number
+  tenantId?: number,
+  rowNumbers?: number[]
 ) {
   // 目标表按租户隔离时后端要求显式 tenant_id（管理端 JWT 不带租户），由服务端注入该列
   const body: Record<string, unknown> = {
@@ -506,9 +515,14 @@ export async function importConfirm(
     data: JSON.stringify(rows)
   };
   if (tenantId && tenantId > 0) body.tenant_id = tenantId;
+  if (rowNumbers && rowNumbers.length === rows.length) {
+    body.row_numbers = rowNumbers;
+  }
   const r = await request.post<ApiResult<any>>('/v1/admin/data/import', body);
   if (r.data.code === 0) return r.data.data ?? r.data.message;
-  return Promise.reject(new Error(r.data.message));
+  return Promise.reject(
+    new ApiError(r.data.message ?? '', r.data.code, r.data.data)
+  );
 }
 
 async function post(url: string, b: Record<string, unknown>) {
@@ -634,8 +648,15 @@ export async function getRoleMenus(roleId: number): Promise<RoleMenuItem[]> {
   if (r.data.code === 0 && r.data.data) return r.data.data.menus ?? [];
   return Promise.reject(new Error(r.data.message));
 }
-export const updateRoleMenus = (roleId: number, menuIds: number[]) =>
-  put(`/v1/admin/role/${roleId}/menus`, { menuIds });
+export const updateRoleMenus = (
+  roleId: number,
+  menuIds: number[],
+  confirmEmpty = false
+) =>
+  put(`/v1/admin/role/${roleId}/menus`, {
+    menuIds,
+    ...(confirmEmpty ? { confirm_empty: true } : {})
+  });
 
 // ===== RBAC 菜单（树形） =====
 export const listMenus = () => listTree('/v1/admin/menus');

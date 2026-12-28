@@ -477,7 +477,19 @@
 
     <!-- 文章编辑 -->
     <el-dialog v-model="articleVisible" :title="$t('文章')" width="720px">
-      <el-form label-width="90px">
+      <!-- 编辑文章前先按编号取全文（正文、封面、带时分的发布时间）；没取到不能保存，免得覆盖原文 -->
+      <LoadGateNotice
+        v-if="articleEditing"
+        :failed="articleGate.failed.value"
+        :reason="articleGate.error.value"
+        :title="$t('文章全文没取到，不能保存')"
+        @retry="loadEditingArticle(articleEditingId)"
+      />
+      <el-form
+        label-width="90px"
+        v-loading="articleEditing && articleGate.loading.value"
+        :disabled="articleEditing && !articleGate.canSave.value"
+      >
         <el-form-item :label="$t('标题')" required>
           <el-input v-model="articleForm.title" />
         </el-form-item>
@@ -491,22 +503,21 @@
           <el-input v-model="articleForm.summary" type="textarea" />
         </el-form-item>
         <el-form-item :label="$t('正文')">
-          <!-- 这里原先写的是「支持 HTML」，但官网详情页是按纯文本渲染的
-               （news-detail.html 走 textContent，不用 innerHTML，避免内容管理权限
-               直接升格成 XSS）。照那句提示写 HTML，公开页面上会原样显示成一堆尖括号。 -->
           <el-input
             v-model="articleForm.content"
             type="textarea"
             :rows="8"
             :placeholder="
-              $t('纯文本，空行分段。官网按纯文本渲染，写 HTML 标签会原样显示')
+              $t(
+                '支持常用 HTML 排版标签（如 <p>、<h3>、<ul> 等），保存时会自动过滤脚本等不安全标签'
+              )
             "
           />
         </el-form-item>
         <el-form-item :label="$t('发布日期')">
           <el-input
             v-model="articleForm.published_at"
-            :placeholder="$t('YYYY-MM-DD，留空为当前时间')"
+            :placeholder="$t('YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss，留空为当前时间')"
           />
         </el-form-item>
         <el-form-item :label="$t('置顶')">
@@ -518,9 +529,13 @@
       </el-form>
       <template #footer>
         <el-button @click="articleVisible = false">{{ $t('取消') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="onSaveArticle">{{
-          $t('保存')
-        }}</el-button>
+        <el-button
+          type="primary"
+          :loading="saving"
+          :disabled="articleEditing && !articleGate.canSave.value"
+          @click="onSaveArticle"
+          >{{ $t('保存') }}</el-button
+        >
       </template>
     </el-dialog>
 
@@ -558,6 +573,8 @@
   import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
   import { useRoute } from 'vue-router';
   import { KitMessage } from '#/admin/kit';
+  import LoadGateNotice from '#/admin/load-gate-notice.vue';
+  import { createLoadGate } from '#/utils/load-gate';
   import { focusConfigField } from '#/admin/config-focus';
   import { siteConfigHome } from '#/admin/site-config-home';
   import { siteConfigHint } from '#/admin/settings-overview';
@@ -570,6 +587,7 @@
     saveSolution,
     deleteSolution,
     listArticles,
+    getArticle,
     saveArticle,
     deleteArticle,
     listBlocks,
@@ -776,7 +794,9 @@
 
   /* ---------- 解决方案 ---------- */
   const solutionVisible = ref(false);
-  const solutionForm = reactive<SiteSolution>(emptySolution());
+  // 每次打开弹窗整份换成全新的表单对象，不能在旧对象上 Object.assign，
+  // 否则先编辑再新增会带着上一条的 id 把老方案覆盖掉（weba3-01）
+  const solutionForm = ref<SiteSolution>(emptySolution());
   const pointsText = ref('');
   /** 方案优势（2.5.0.0）与推荐商品的候选列表 */
   const solutionAdvs = ref<{ title: string; desc: string }[]>([]);
@@ -795,6 +815,7 @@
 
   function emptySolution(): SiteSolution {
     return {
+      id: undefined,
       solution_key: '',
       name: '',
       title: '',
@@ -802,14 +823,30 @@
       points: [],
       image_url: '',
       advantages: [],
+      pains: [],
       product_ids: [],
       sort: 0,
       status: 1
     };
   }
   function openSolution(row?: SiteSolution) {
-    Object.assign(solutionForm, emptySolution(), row ? { ...row } : {});
-    solutionForm.product_ids = [...(row?.product_ids || [])];
+    solutionForm.value = row
+      ? {
+          ...emptySolution(),
+          id: row.id,
+          solution_key: row.solution_key ?? '',
+          name: row.name ?? '',
+          title: row.title ?? '',
+          description: row.description ?? '',
+          points: [...(row.points || [])],
+          image_url: row.image_url ?? '',
+          advantages: (row.advantages || []).map((a) => ({ ...a })),
+          pains: (row.pains || []).map((a) => ({ ...a })),
+          product_ids: [...(row.product_ids || [])],
+          sort: row.sort ?? 0,
+          status: row.status ?? 1
+        }
+      : emptySolution();
     solutionAdvs.value = (row?.advantages || []).map((a) => ({ ...a }));
     solutionPains.value = (row?.pains || []).map((a) => ({ ...a }));
     loadSolutionProducts();
@@ -817,13 +854,24 @@
     solutionVisible.value = true;
   }
   async function onSaveSolution() {
-    if (!solutionForm.solution_key.trim() || !solutionForm.name.trim()) {
+    if (
+      !solutionForm.value.solution_key.trim() ||
+      !solutionForm.value.name.trim()
+    ) {
       return KitMessage.error(t('标识与名称不能为空'));
     }
     saving.value = true;
     try {
-      await saveSolution({
-        ...solutionForm,
+      const base = solutionForm.value;
+      const payload: SiteSolution = {
+        solution_key: base.solution_key,
+        name: base.name,
+        title: base.title,
+        description: base.description,
+        image_url: base.image_url,
+        product_ids: [...(base.product_ids || [])],
+        sort: base.sort,
+        status: base.status,
         points: pointsText.value
           .split('\n')
           .map((s) => s.trim())
@@ -834,7 +882,9 @@
         pains: solutionPains.value
           .map((a) => ({ title: a.title.trim(), desc: a.desc.trim() }))
           .filter((a) => a.title)
-      });
+      };
+      if (base.id) payload.id = base.id;
+      await saveSolution(payload);
       KitMessage.success(t('已保存'));
       solutionVisible.value = false;
       reload();
@@ -852,33 +902,95 @@
 
   /* ---------- 文章 ---------- */
   const articleVisible = ref(false);
-  const articleForm = reactive<SiteArticle>(emptyArticle());
+  // 每次打开弹窗用全新表单对象，绝不复用上一篇残留的 id / 正文 / 封面 / 浏览量（cont-03 + weba3-01）
+  const articleForm = ref<SiteArticle>(emptyArticle());
   const articleActive = ref(true);
+  const articleEditing = ref(false);
+  const articleEditingId = ref(0);
+  /** 打开编辑时库里原来有没有正文：用户主动删空时带上 clear_content: true */
+  const articleHadContent = ref(false);
+  const articleGate = createLoadGate<SiteArticle>({
+    onBlocked: (why) =>
+      KitMessage.error(why || t('文章全文没取到，不能保存'))
+  });
 
   function emptyArticle(): SiteArticle {
     return {
+      id: undefined,
       category: '',
       title: '',
       summary: '',
       content: '',
+      cover_url: '',
       published_at: '',
       pinned: false,
       status: 1
     };
   }
-  function openArticle(row?: SiteArticle) {
-    Object.assign(articleForm, row ? { ...row } : emptyArticle());
-    articleActive.value = (row?.status ?? 1) === 1;
-    articleVisible.value = true;
+  async function loadEditingArticle(id: number) {
+    if (!id) return;
+    const r = await articleGate.load(() => getArticle(id));
+    if (r.status !== 'ok') return;
+    const a = r.data;
+    articleForm.value = {
+      ...emptyArticle(),
+      id: a.id,
+      category: a.category ?? '',
+      title: a.title ?? '',
+      summary: a.summary ?? '',
+      content: a.content ?? '',
+      cover_url: a.cover_url ?? '',
+      published_at: a.published_at ?? '',
+      pinned: !!a.pinned,
+      status: a.status ?? 1
+    };
+    articleHadContent.value = (a.content ?? '').trim().length > 0;
+    articleActive.value = (a.status ?? 1) === 1;
   }
+  function openArticle(row?: SiteArticle) {
+    articleForm.value = emptyArticle();
+    articleHadContent.value = false;
+    if (row?.id) {
+      articleEditing.value = true;
+      articleEditingId.value = row.id;
+      articleActive.value = (row.status ?? 1) === 1;
+      articleVisible.value = true;
+      void loadEditingArticle(row.id);
+    } else {
+      articleEditing.value = false;
+      articleEditingId.value = 0;
+      articleGate.reset();
+      articleActive.value = true;
+      articleVisible.value = true;
+    }
+  }
+  watch(articleVisible, (v) => {
+    if (!v) articleGate.reset();
+  });
   async function onSaveArticle() {
-    if (!articleForm.title.trim()) return KitMessage.error(t('标题不能为空'));
+    if (articleEditing.value && !articleGate.assertReady()) return;
+    if (!articleForm.value.title.trim())
+      return KitMessage.error(t('标题不能为空'));
     saving.value = true;
     try {
-      await saveArticle({
-        ...articleForm,
+      const f = articleForm.value;
+      const payload: SiteArticle = {
+        category: f.category,
+        title: f.title,
+        summary: f.summary,
+        content: f.content,
+        published_at: f.published_at,
+        pinned: f.pinned,
         status: articleActive.value ? 1 : 0
-      });
+      };
+      if (articleEditing.value && f.id) {
+        payload.id = f.id;
+        if (f.cover_url) payload.cover_url = f.cover_url;
+        if (articleHadContent.value && !(f.content ?? '').trim()) {
+          payload.clear_content = true;
+        }
+      }
+      await saveArticle(payload);
       KitMessage.success(t('已保存'));
       articleVisible.value = false;
       reload();

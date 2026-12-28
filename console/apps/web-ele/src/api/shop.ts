@@ -19,9 +19,8 @@ import {
 } from '#/console/guest-cart';
 import {
   ORDER_ALREADY_PAID,
+  ORDER_BUSY_CODES,
   ORDER_DEAD_CODES,
-  ORDER_INSTANCE_BUSY,
-  ORDER_INSTANCE_STOPPED,
   PREV_PAYMENT_PENDING,
 } from '#/console/pay-pending';
 import { buyableProducts } from '#/utils/catalog-visible';
@@ -797,8 +796,7 @@ const PAY_SILENT_CODES = [
   PREV_PAYMENT_PENDING,
   ORDER_ALREADY_PAID,
   ...ORDER_DEAD_CODES,
-  ORDER_INSTANCE_BUSY,
-  ORDER_INSTANCE_STOPPED,
+  ...ORDER_BUSY_CODES,
 ];
 
 /**

@@ -11,6 +11,7 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/ticket"
 	"Printf/backend_template/biz/model/repo"
+	"Printf/backend_template/pkg/live"
 	"Printf/backend_template/pkg/postgres/types"
 
 	"github.com/bytedance/sonic"
@@ -42,6 +43,25 @@ func identity(ctx context.Context, c *app.RequestContext) (userID, tenantID int6
 		return 0, 0, false
 	}
 	return userID, tenantID, true
+}
+
+// customerTicket 取客户自己能看的工单：要属于本租户，受限子账号还得是自己提的，
+// 平台内部单一律当不存在。客户侧的详情、回复、关闭、评分都从这里取。
+func (s *TicketService) customerTicket(ctx context.Context, c *app.RequestContext, id, tenantID, userID int64) *entity.Ticket {
+	t := s.ticketRepo.FindByID(ctx, id)
+	if t == nil || t.TenantId != tenantID || (!seesWholeTenant(c) && t.UserId != userID) || repo.IsInternalTicketType(t.RelatedType) {
+		return nil
+	}
+	return t
+}
+
+// notifyChanged 「这张工单变了」。平台内部单只通知后台，不给客户页面发信号。
+func notifyChanged(t *entity.Ticket) {
+	tenantID := t.TenantId
+	if repo.IsInternalTicketType(t.RelatedType) {
+		tenantID = 0
+	}
+	live.Notify(live.ModuleTickets, tenantID, t.Id)
 }
 
 // seesWholeTenant 当前登录者能否看到本租户下所有人的工单。
@@ -180,6 +200,10 @@ func toTicketInfo(t *entity.Ticket, e *enrichCtx, replyCount int32) *ticket.Tick
 		ReplyCount:      replyCount,
 		CreatedAt:       fmtT(t.CreatedAt),
 		UpdatedAt:       fmtT(t.UpdatedAt),
+	}
+	// 加前缀之前建的回访单，给后台页面也统一成带前缀的，页面只认一种写法
+	if repo.IsInternalTicketType(t.RelatedType) && !strings.HasPrefix(t.RelatedType, repo.TicketInternalPrefix) {
+		info.RelatedType = repo.TicketInternalPrefix + t.RelatedType
 	}
 	if e != nil {
 		info.CategoryName = e.catNames[t.CategoryId]

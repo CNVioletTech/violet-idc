@@ -10,6 +10,7 @@ import (
 	"Printf/backend_template/biz/model/hertz/admin_config"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
+	"Printf/backend_template/pkg/license"
 
 	"github.com/cloudwego/hertz/pkg/app"
 )
@@ -92,5 +93,62 @@ func TestUnmanagedKeyStillEditable(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT value FROM config WHERE key = $1`, key).Scan(&got)
 	if got != "2" {
 		t.Errorf("改完应是 2，得到 %q", got)
+	}
+}
+
+// 演示站保护（#124 cont-10）：演示模式下 ListConfig 必须把 admin.entry_code 掩码，
+// 正式站不受影响。
+func TestListConfig_MasksEntryCodeInDemoMode(t *testing.T) {
+	if err := globals.Init(); err != nil {
+		t.Skipf("skip: init globals failed: %v", err)
+	}
+	ctx := context.Background()
+	pool := globals.DB.Pool
+	const key = "admin.entry_code"
+	var had bool
+	var oldVal string
+	if err := pool.QueryRow(ctx, `SELECT value FROM config WHERE key = $1 AND deleted_at IS NULL`, key).Scan(&oldVal); err == nil {
+		had = true
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		if had {
+			_, _ = pool.Exec(bg, `UPDATE config SET value = $2, deleted_at = NULL WHERE key = $1`, key, oldVal)
+		} else {
+			_, _ = pool.Exec(bg, `DELETE FROM config WHERE key = $1`, key)
+		}
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO config (key, value, title, description, user_visible, config_group, type)
+		VALUES ($1, 'demo_secret_entry_99', '后台入口码', '', false, 'security', 'string')
+		ON CONFLICT (key) DO UPDATE SET value = 'demo_secret_entry_99', deleted_at = NULL`, key); err != nil {
+		t.Fatal(err)
+	}
+
+	findEntry := func() string {
+		t.Helper()
+		resp, rc := Get().ListConfig(ctx, app.NewContext(0), &admin_config.ListConfigReq{Page: 1, Limit: 500})
+		if rc != code.Success || resp == nil {
+			t.Fatalf("ListConfig 失败: rc=%d", rc)
+		}
+		for _, item := range resp.List {
+			if item != nil && item.Key == key {
+				return item.Value
+			}
+		}
+		t.Fatalf("ListConfig 未返回 %s", key)
+		return ""
+	}
+
+	// 1. 演示模式：值必须被掩码
+	license.SetStatusForTest(&license.Status{State: license.StateActive, Features: []string{license.FeatureDemo}})
+	defer license.SetStatusForTest(nil)
+	if v := findEntry(); v != "******" {
+		t.Errorf("演示模式 ListConfig 应掩码 admin.entry_code，实际 %q", v)
+	}
+
+	// 2. 正式客户站：原值不受影响
+	license.SetStatusForTest(&license.Status{State: license.StateActive, Features: []string{"epay"}})
+	if v := findEntry(); v != "demo_secret_entry_99" {
+		t.Errorf("正式站 ListConfig 不应掩码 admin.entry_code，实际 %q", v)
 	}
 }

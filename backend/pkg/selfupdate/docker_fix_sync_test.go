@@ -100,3 +100,62 @@ func TestInstallManualEmbedsFixScript(t *testing.T) {
 		t.Fatal("安装手册（docs/install/index.html，data-sync 那段）收录的脚本和 deploy/docker/fix-entrypoint.sh 不一致：改了脚本要把全文同步进手册（HTML 转义 & < >）")
 	}
 }
+
+// rel-05 / rel-06 / rel-18：底包版本写死到在维护小版本，源码 Docker 部署对得上现在的目录结构。
+func TestDockerfilesAndSourceDeployUpToDate(t *testing.T) {
+	files := map[string]string{
+		"deploy/docker/Dockerfile.runtime":            repoFile(t, "deploy/docker/Dockerfile.runtime"),
+		"deploy/docker/Dockerfile.backend":            repoFile(t, "deploy/docker/Dockerfile.backend"),
+		"deploy/docker/Dockerfile.web":                repoFile(t, "deploy/docker/Dockerfile.web"),
+		"deploy/docker/docker-compose.prod.yml":       repoFile(t, "deploy/docker/docker-compose.prod.yml"),
+		"docs/examples/external-plugin-go/Dockerfile": repoFile(t, "docs/examples/external-plugin-go/Dockerfile"),
+	}
+	eol := []string{"alpine:3.20", "nginx:1.27", "golang:1.25", "node:20-", "certbot/certbot:latest"}
+	for path, body := range files {
+		for _, bad := range eol {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s 里还有停更或未锁版本的底包 %q", path, bad)
+			}
+		}
+	}
+	backendDF := files["deploy/docker/Dockerfile.backend"]
+	if strings.Contains(backendDF, "web/homepage") {
+		t.Error("Dockerfile.backend 不应再复制已经删除的 web/homepage")
+	}
+	for _, want := range []string{"pnpm run build:ele", "/src/apps/web-ele/dist", "golang:1.27.5-alpine3.24", "alpine:3.24.4", "node:24.24.0-alpine3.24"} {
+		if !strings.Contains(backendDF, want) {
+			t.Errorf("Dockerfile.backend 缺少 %q", want)
+		}
+	}
+	if !strings.Contains(files["deploy/docker/Dockerfile.web"], "FROM nginx:1.30.9-alpine3.24") {
+		t.Error("Dockerfile.web 应该写死 nginx:1.30.9-alpine3.24")
+	}
+	if !strings.Contains(files["deploy/docker/docker-compose.prod.yml"], "image: certbot/certbot:v5.12.1") {
+		t.Error("docker-compose.prod.yml 应该写死 certbot/certbot:v5.12.1")
+	}
+
+	// deploy/remote-deploy.sh 不进开源仓库，存在时才检
+	remotePath := filepath.Join("..", "..", "deploy", "remote-deploy.sh")
+	raw, err := os.ReadFile(remotePath)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("读 deploy/remote-deploy.sh: %v", err)
+	}
+	remote := string(raw)
+	if strings.Contains(remote, "code_eleadmim") {
+		t.Error("deploy/remote-deploy.sh 不应再默认指向停用的 code_eleadmim")
+	}
+	if !strings.Contains(remote, "code_console") {
+		t.Error("deploy/remote-deploy.sh 应该默认使用 code_console")
+	}
+	if !strings.Contains(remote, `(\.[0-9]+)?`) {
+		t.Error("deploy/remote-deploy.sh 的 resolve_version 应该识别四段版本号")
+	}
+	iBuild := strings.Index(remote, "docker-compose.prod.yml --env-file .env build")
+	iMark := strings.Index(remote, "touch data/bin/.use-image")
+	if iBuild < 0 || iMark < 0 || iMark < iBuild {
+		t.Fatalf("deploy/remote-deploy.sh 必须先 build 成功再放 .use-image（build=%d mark=%d）", iBuild, iMark)
+	}
+}

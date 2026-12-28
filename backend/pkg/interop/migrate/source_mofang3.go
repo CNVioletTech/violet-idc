@@ -329,16 +329,10 @@ func (s *mofang3Source) Build(tables map[string]*mysqldump.Table, rows map[strin
 			PromoCode: r.Str("promo_code"), CreatedAt: r.Int("create_time"), PaidAt: r.Int("pay_time"), Notes: r.Str("notes"),
 			Raw: pick(r, "promo_type", "promo_value", "invoiceid"),
 		}
-		switch r.Str("status") {
-		case "Active", "Completed":
-			o.Status = "Paid"
-		case "Pending":
-			o.Status = "Unpaid"
-		default:
-			o.Status = "Cancelled"
-		}
+		inv := invoiceByID[r.Int("invoiceid")]
+		o.Status, o.PaidAt = mofang3OrderState(r.Str("status"), r.Int("pay_time"), inv)
 		o.Type = "new"
-		if inv := invoiceByID[r.Int("invoiceid")]; inv != nil {
+		if inv != nil {
 			switch inv.Type {
 			case "renew":
 				o.Type = "renew"
@@ -575,6 +569,34 @@ func normalizeURL(u string) string {
 		u = "https://" + u
 	}
 	return strings.TrimRight(u, "/")
+}
+
+// mofang3OrderState 订单付没付、什么时候付的。
+//
+// 订单自己的状态说的是开没开通（Pending 待处理 / Active / Completed / Cancelled / Fraud），钱收没收看关联账单：
+// 客户付了、还没开通的单是 Pending；管理员没收钱就开通的单是 Active，账单还挂着未付。
+// pay_time 很多站整列是空的，付款时间也在账单上。没有关联账单时只能按订单自己的状态算。
+func mofang3OrderState(status string, payTime int64, inv *Invoice) (string, int64) {
+	invStatus := ""
+	if inv != nil {
+		invStatus = strings.ToLower(inv.Status)
+		if payTime <= 0 {
+			payTime = inv.PaidAt
+		}
+	}
+	switch {
+	case status == "Refunded" || invStatus == "refunded":
+		return "Refunded", payTime
+	case status == "Cancelled" || status == "Fraud" || status == "":
+		return "Cancelled", payTime
+	case payTime > 0 || invStatus == "paid":
+		return "Paid", payTime
+	case inv == nil && (status == "Active" || status == "Completed" || status == "Paid"):
+		return "Paid", 0
+	case status == "Pending" || status == "Unpaid" || inv != nil:
+		return "Unpaid", 0
+	}
+	return "Cancelled", 0
 }
 
 func firstNonEmpty(vals ...string) string {

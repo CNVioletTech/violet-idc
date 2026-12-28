@@ -76,6 +76,7 @@ func specsDigest(specs any) string {
 //	OrderInstanceBusy     同一台机器刚付的另一张单还没办完，稍后再付
 //	UpgradeNeedsRenew 等   机器现在的状态办不了这张单（已到期、已停机、已终止）
 //	SystemError           没查成，这次先别收
+//	别的业务自己的码        企业邮箱等非商品行没核对过（见 RegisterExtChangeChecker）
 //
 // 同一台机器的两张单可能同时在付：先拿这台机器的事务锁，后付的那张等前一张提交了再看。
 // 不锁实例行——自动续费是先锁余额、再锁实例，这里是先锁订单、后面还要锁余额，锁实例行会和它互相死锁。
@@ -112,7 +113,7 @@ func CheckChangeOrder(ctx context.Context, tx pgx.Tx, orderID int64) int {
 			return rc
 		}
 	}
-	return code.Success
+	return runExtChangeCheckers(ctx, tx, orderID) // 企业邮箱这类非商品行，各自核对
 }
 
 type changeItem struct {
@@ -161,7 +162,7 @@ func (it changeItem) check(ctx context.Context, tx pgx.Tx, orderID int64) int {
 		return code.UpgradeNotAllowed
 	}
 	if len(it.base) == 0 {
-		return it.checkWithoutBase(ctx, si)
+		return it.checkWithoutBase(ctx, tx, si)
 	}
 	now := instanceBase(si)
 	for k, v := range now {
@@ -178,9 +179,9 @@ func (it changeItem) check(ctx context.Context, tx pgx.Tx, orderID int64) int {
 
 // checkWithoutBase 升级到这个版本以前开的单，没记开单时机器的样子：按现在的情况重算一遍，
 // 续费的单价没变、升配的差价没有变多，就照原单付。
-func (it changeItem) checkWithoutBase(ctx context.Context, si *entity.ServiceInstance) int {
+func (it changeItem) checkWithoutBase(ctx context.Context, tx pgx.Tx, si *entity.ServiceInstance) int {
 	if it.typ == "renew" {
-		perCycle, _, rc := renewPerCycle(ctx, si)
+		perCycle, _, rc := renewPerCycle(ctx, tx, si)
 		if rc != code.Success {
 			return rc
 		}
@@ -194,7 +195,7 @@ func (it changeItem) checkWithoutBase(ctx context.Context, si *entity.ServiceIns
 		return code.OrderInstanceChanged
 	}
 	// 开通费当时没有单独记，那时候也只按一期算，这里按没有算
-	diff, _, rc := pricing_service.UpgradeDiff(ctx, si, newPrice, decimal.Zero, time.Now())
+	diff, _, rc := pricing_service.UpgradeDiff(ctx, tx, si, newPrice, decimal.Zero, time.Now())
 	if rc == code.Success && diff.GreaterThan(money.Parse(it.total)) {
 		return code.OrderInstanceChanged
 	}

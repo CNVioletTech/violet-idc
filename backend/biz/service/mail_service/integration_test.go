@@ -19,6 +19,7 @@ import (
 	"Printf/backend_template/biz/service/cart_service"
 	"Printf/backend_template/biz/service/order_service"
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/internal/testsupport"
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/money"
 	"Printf/backend_template/pkg/plugin"
@@ -519,6 +520,7 @@ func TestRenewAddUsersUpgrade(t *testing.T) {
 	mb := openMailbox(t, ctx, f, ids["standard"], 5, 1, fmt.Sprintf("mt%dchg.example.com", f.ts))
 	exp0 := time.Time(mb.ExpiresAt)
 
+	testsupport.OneConn(t) // 下单、付款、办理都只用一条数据库连接（#124 base-04）
 	// 续费 1 年：5 × 120 = 600
 	co, e := CreateRenewOrder(ctx, f.tenantID, []int64{mb.Id}, 1, "")
 	if e != nil || co.PayableAmount != "600.00" {

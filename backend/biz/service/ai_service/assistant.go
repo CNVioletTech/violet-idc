@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/llm"
 
@@ -117,7 +118,7 @@ func SearchKnowledge(ctx context.Context, question string, limit int) []KBHit {
 		       (SELECT COUNT(*) FROM kw WHERE t.title ILIKE kw.p) * 3
 		     + (SELECT COUNT(*) FROM kw WHERE t.content ILIKE kw.p) AS score
 		FROM tickets t
-		WHERE t.status = 4 AND t.deleted_at IS NULL
+		WHERE t.status = 4 AND t.deleted_at IS NULL AND `+repo.CustomerTicketSQL("t.related_type")+`
 		  AND EXISTS (SELECT 1 FROM ticket_replies r WHERE r.ticket_id = t.id AND r.replier_type = 2)
 		ORDER BY score DESC LIMIT $2`, pattern, limit)
 	if err != nil {

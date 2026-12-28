@@ -249,7 +249,8 @@ async function withLine(id: number, fn: () => Promise<unknown>) {
 }
 
 function setQty(l: CartLine, q: number) {
-  const next = Math.min(20, Math.max(1, Math.round(q) || 1));
+  // 商品行只许把旧的 >1 期数往下减，不能往上加
+  const next = Math.min(l.quantity, Math.max(1, Math.round(q) || 1));
   if (next !== l.quantity) withLine(l.id, () => updateCartLine(l.id, next));
 }
 
@@ -695,36 +696,21 @@ onMounted(() => {
               </div>
               <div>{{ cycleText(l) }}</div>
               <div>
-                <span class="ca-stepper">
+                <span v-if="l.quantity > 1" class="ca-legacy-qty">
+                  <span class="sc-small">{{
+                    t('× {n} 期，只开 1 台', { n: l.quantity })
+                  }}</span>
                   <button
-                    :aria-label="t('减少 {name} 的数量', { name: nameOf(l) })"
-                    :disabled="pending.has(l.id) || l.quantity <= 1"
+                    :aria-label="t('减少 {name} 的期数', { name: nameOf(l) })"
+                    class="ca-minus"
+                    :disabled="pending.has(l.id)"
                     type="button"
                     @click="setQty(l, l.quantity - 1)"
                   >
                     −
                   </button>
-                  <input
-                    :aria-label="t('{name} 的数量', { name: nameOf(l) })"
-                    :disabled="pending.has(l.id)"
-                    inputmode="numeric"
-                    :value="l.quantity"
-                    @change="
-                      setQty(
-                        l,
-                        Number(($event.target as HTMLInputElement).value),
-                      )
-                    "
-                  />
-                  <button
-                    :aria-label="t('增加 {name} 的数量', { name: nameOf(l) })"
-                    :disabled="pending.has(l.id) || l.quantity >= 20"
-                    type="button"
-                    @click="setQty(l, l.quantity + 1)"
-                  >
-                    +
-                  </button>
                 </span>
+                <span v-else class="sc-muted">{{ t('{n} 台', { n: 1 }) }}</span>
               </div>
               <div class="r">
                 <b>¥{{ money(l.amount) }}</b>
@@ -1423,6 +1409,27 @@ onMounted(() => {
   border: 0;
   border-right: 1px solid var(--sc-line, hsl(var(--border)));
   border-left: 1px solid var(--sc-line, hsl(var(--border)));
+}
+
+.ca-legacy-qty {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ca-minus {
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  background: var(--sc-fill, #fafafa);
+  border: 1px solid var(--sc-line, hsl(var(--border)));
+  border-radius: var(--sc-radius, 2px);
+}
+
+.ca-minus:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .ca-x {

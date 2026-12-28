@@ -24,15 +24,27 @@ export const ORDER_ALREADY_PAID = 110_007;
 export const ORDER_PAY_FAILED = 60_710;
 
 /**
- * 续费单、升配单付不了了，原因写在 message 里，要取消以后重新下单：
+ * 续费单、升配单、企业邮箱变更单付不了了，原因写在 message 里，要取消以后重新下单：
  * 60713 开单以后机器的配置、价格或到期日变了；60529 机器已到期，要先续费再升配；
- * 60507 机器已经终止。机器只是停着（60511）的不算：恢复以后同一张单还能付，见 isOrderBusy。
+ * 60507 机器已经终止；
+ * 72430 开单以后邮箱的用户数、版本或到期日变了；72429 邮箱已过期；72421 邮箱当前状态不能操作（如已停用）。
+ * 机器只是停着（60511）的不算：恢复以后同一张单还能付，见 isOrderBusy。
  */
-export const ORDER_DEAD_CODES: readonly number[] = [60_713, 60_529, 60_507];
+export const ORDER_DEAD_CODES: readonly number[] = [
+  60_713, 60_529, 60_507, 72_430, 72_429, 72_421,
+];
 /** 同一台机器刚付过的另一张单还没办完，过一两分钟再付就行 */
 export const ORDER_INSTANCE_BUSY = 60_714;
 /** 机器现在停着，不能升配；恢复以后同一张单还能付 */
 export const ORDER_INSTANCE_STOPPED = 60_511;
+/** 同一个邮箱刚付过的另一张变更单还没办完，办完再付 */
+export const ORDER_MAIL_BUSY = 72_431;
+/** 现在付不了、等办完或恢复以后还能付这张单的业务码 */
+export const ORDER_BUSY_CODES: readonly number[] = [
+  ORDER_INSTANCE_BUSY,
+  ORDER_INSTANCE_STOPPED,
+  ORDER_MAIL_BUSY,
+];
 
 export interface PrevPaymentPending {
   /** 弹框里显示的话：后端的原话；后端没给是空的（页面用自己的那句） */
@@ -83,9 +95,9 @@ export const isOrderPayFailed = (error: unknown) =>
 export const isOrderDead = (error: unknown) =>
   ORDER_DEAD_CODES.includes(codeOf(error));
 
-/** 付款失败是不是只是现在付不了，过一会儿、机器恢复以后还能付这张单 */
+/** 付款失败是不是只是现在付不了，过一会儿、另一张单办完或机器恢复以后还能付这张单 */
 export const isOrderBusy = (error: unknown) =>
-  [ORDER_INSTANCE_BUSY, ORDER_INSTANCE_STOPPED].includes(codeOf(error));
+  ORDER_BUSY_CODES.includes(codeOf(error));
 
 /**
  * 开通结果页「支付方式」写的名字。via 是付款接口回包的 pay_method（真正付清这单的方式，2.6.3.1 起）或这次选的方式：

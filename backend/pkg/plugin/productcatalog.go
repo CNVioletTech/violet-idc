@@ -1,6 +1,14 @@
 package plugin
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrCatalogUnsupported 这类上游商品的档位价本来就没有接口可读，再试多少次也一样。渠道返回时包一层：
+// fmt.Errorf("zjmf: …%w", ErrCatalogUnsupported)。同步规格时据此和「这次没读到、过会儿再试」分开：
+// 前者照旧只同步规格、价格由运营手填；后者新增的东西先不放开，等读到价再补。
+var ErrCatalogUnsupported = errors.New("档位价格上游没有接口可读")
 
 // UpstreamCycle 上游商品的一个计费周期。
 type UpstreamCycle struct {

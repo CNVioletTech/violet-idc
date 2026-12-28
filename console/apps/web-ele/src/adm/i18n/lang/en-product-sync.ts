@@ -1,0 +1,65 @@
+/**
+ * 商品编辑弹窗的「固定配置」和开通参数没取到的提示、「同步上游规格」的确认框和结果页（2.6.3.4）专用的英文词条：
+ * adm/views/catalog/products/index.vue、components/provision-params.vue、
+ * views/admin/catalog/parts/sync-specs-result.vue、batch-result.vue。
+ * 词表按 glob 加载（admin/kit/i18n.ts）。别的词表里已经有的（重试、知道了、同步上游规格……）不在这里重复。
+ */
+export default {
+  // ---- 商品编辑弹窗：固定配置 ----
+  "固定配置": "Fixed settings",
+  "新建商品时设成「固定值」的规格（或数据迁移带来的参数）。每次开通都按这里的值交给开通渠道，客户选不了。改完保存就生效；删掉以后这一项不再固定。": "Specs set to a fixed value when the product was created (or parameters brought in by data migration). Every provisioning passes these values to the provisioning channel, and customers cannot choose them. Changes take effect once saved; after you delete an item it is no longer fixed.",
+  "资源类型换了。下面的固定配置会原样留在商品上，新的开通渠道不一定认；用不上的请点「删除」。": "The resource type has changed. The fixed settings below stay on the product as they are, and the new provisioning channel may not use them; click Delete on the ones you no longer need.",
+  "参数名 {v1}": "Parameter {v1}",
+  "· 保存后删掉这一项": "· Removed when you save",
+  "· 留空保存就是删掉这一项": "· Saving it empty removes this item",
+  "· 原来是 {v1}": "· Was {v1}",
+  // ---- 商品编辑弹窗：开通参数没取到 ----
+  "开通参数没取到": "Provisioning parameters failed to load",
+  "现在保存不会改动这个商品的开通参数（区域、节点、固定配置都保持原样）；要改开通参数、换资源类型，请先点重试。": "Saving now will not touch this product's provisioning parameters (region, node and fixed settings stay as they are). To change them or switch the resource type, click Retry first.",
+  "取到之前不能新建商品，请先点重试。": "A product can't be created until they load. Click Retry first.",
+  "正在取开通参数…": "Loading provisioning parameters…",
+  "开通参数还在取，稍等一下再点保存": "Provisioning parameters are still loading. Wait a moment and save again",
+  "开通参数没取到，现在不能换资源类型。请先点弹窗里的「重试」": "Provisioning parameters failed to load, so the resource type can't be changed now. Click Retry in the dialog first",
+  "开通参数没取到，现在不能新建商品。请先点弹窗里的「重试」": "Provisioning parameters failed to load, so a product can't be created now. Click Retry in the dialog first",
+  // ---- 同步上游规格：确认框 ----
+  "规格会更新成上游现在的样子。你改过的售价不动；上游新增的档位、放大的数量范围先按上游成本价补上，结果里会列出来，请到计价页改成你的售价。": "Specs will be updated to match the upstream as it is now. Prices you have changed stay as they are. Options the upstream has added and quantity ranges it has widened are first filled in at the upstream cost price; they are listed in the result, so go to the pricing page and change them to your selling price.",
+  // ---- 同步上游规格：结果页 ----
+  "，并按上游价生成 {n} 项档位计价（成本价）": ", and generated {n} option prices from upstream prices (cost price)",
+  "低于成本：这次放开的数量，按你现在写的价卖会亏（{v1} 处）": "Below cost: quantities opened up this time would sell at a loss at your current prices ({v1})",
+  "买 {v1} 时这一项收 {v2}，上游成本是 {v3}": "at quantity {v1} this item charges {v2}, while the upstream cost is {v3}",
+  "去计价页": "Go to pricing",
+  "价没有替你改，请到计价页核对。": "Your prices were not changed. Check them on the pricing page.",
+  "同一项的价写重了，分不出哪条是你定的，没有动（{v1} 处）": "The same item is priced more than once and we can't tell which one is yours, so nothing was changed ({v1})",
+  "现在在用的是 {v1}": "in use now: {v1}",
+  "另外还有 {v1}": "also present: {v1}",
+  "请到计价页把多余的那几条删掉。": "Delete the extra entries on the pricing page.",
+  "这次按上游成本价补上的，请到计价页改成你的售价": "Filled in at the upstream cost price this time. Change them to your selling price on the pricing page",
+  "标红的 {v1} 项是旧版写的老价，和现在的规格对不上，已经整项重写：这一项你改过的售价没有保留，原来的价列在旁边，请照着核对。": "The {v1} item(s) in red had old prices written by an earlier version that no longer match the current spec, so the whole item was rewritten: selling prices you changed on it were not kept. The previous prices are shown next to it for you to check against.",
+  "方案": "Plan",
+  "档位 / 数量段": "Option / quantity range",
+  "整个规格": "Whole spec",
+  "补的成本价": "Cost price filled in",
+  "原来的价：{v1}": "Previous price: {v1}",
+  "怎么来的": "Reason",
+  "新增规格": "New spec",
+  "新增档位": "New option",
+  "数量范围": "Quantity range",
+  "整套生成": "Generated in full",
+  "已重写，请核对": "Rewritten, please check",
+  "上游有、这次先没放开的（放开就会按 0 元或低一档卖）": "Available upstream but not opened up this time (opening them would sell at 0 or at a lower tier's price)",
+  "要先配价": "Needs a price first",
+  "这次没读到价": "Price not read this time",
+  "怎么办：到计价页给上面的方案补上这一项的价，再同步一次就放开。": "What to do: on the pricing page, add a price for this item to the plan(s) above, then sync again to open it up.",
+  "整个规格还没有价": "The whole spec has no price yet",
+  "计价项的「起始数量」填 {v1}，「结束数量」留空": "In the pricing item, set Start quantity to {v1} and leave End quantity empty",
+  "计价项的「起始数量」填 {v1}，「结束数量」填 {v2}": "In the pricing item, set Start quantity to {v1} and End quantity to {v2}",
+  "怎么办：不用配价。等上面的原因处理好（上游恢复、补上汇率），再同步一次就补上。": "What to do: no pricing needed. Once the cause above is resolved (upstream is back, the exchange rate is added), sync again and it will be filled in.",
+  "怎么办：不用配价。等上面的原因处理好，到商品列表点这个商品的「同步上游规格」再同步一次就补上。": "What to do: no pricing needed. Once the cause above is resolved, click Sync upstream specs for this product in the product list and it will be filled in.",
+  "再同步一次": "Sync again",
+  "同一项的价写重了，已收成一条": "The same item was priced more than once and has been merged into one",
+  "留下 {v1}": "kept {v1}",
+  "删掉 {v1}": "removed {v1}",
+  "（几条一样，留了一条）": " (the entries were identical; one was kept)",
+  "同步时的全部提示（上面表里的内容这里也各有一句）": "All messages from this sync (the items in the tables above each have a line here too)",
+  "同步时的提示": "Messages from this sync",
+};

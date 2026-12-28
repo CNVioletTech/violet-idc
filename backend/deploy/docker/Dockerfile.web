@@ -4,7 +4,11 @@
 # 前端产物不在这里：控制台 SPA 与官网静态站已由后端二进制内嵌提供
 # （internal/webassets，Dockerfile.backend 的 webbuilder 阶段构建）。
 # 这样在线更新换一个二进制就同时换掉了前后端，web 镜像几乎不需要再动。
-FROM nginx:1.27-alpine
+#
+# 版本写死到小版本，别写 nginx:1.30-alpine 或 latest：docker 不会自己去更新已经拉过的镜像，写活的标签，
+# 老站重跑安装脚本还是旧的那份，新站装到哪一版也看哪天装的。升级看 https://nginx.org/en/security_advisories.html ，
+# 只用当时还在维护的稳定版（偶数版本号）。
+FROM nginx:1.30.9-alpine3.24
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 # 80/443 共用的 location 片段与 443 server 模板。放 snippets/ 而不是 conf.d/：
 # conf.d/*.conf 会被主配置整目录 include 到 http 上下文，里面的 location

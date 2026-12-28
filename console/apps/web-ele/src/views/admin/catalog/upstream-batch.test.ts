@@ -46,10 +46,15 @@ vi.mock('#/admin/kit', async () => {
       slots.extra?.(),
       slots.default?.(),
     ]);
+  const Modal = (p: any, { slots }: any) =>
+    p.modelValue
+      ? hh('div', { class: 'modal' }, [slots.default?.(), slots.footer?.()])
+      : null;
   return {
     hasPermission: (p: string) => !perms.deny.has(p),
     KitCard: Box,
     KitMessage: kit,
+    KitModal: Modal,
     KitPage: Box,
     t: (s: string, p?: Record<string, any>) =>
       s.replaceAll(/\{(\w+)\}/g, (_, k) => String(p?.[k] ?? '')),

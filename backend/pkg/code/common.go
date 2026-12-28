@@ -28,6 +28,9 @@ const (
 	// ConfigManagedElsewhere 这个配置项有专门的设置页（本位币、后台入口、更新通道、返佣等），
 	// 不能走「系统配置」的通用增删改（2.6.3.1 新增-4）。
 	ConfigManagedElsewhere = 10023
+	// ReplaceToEmptyNeedsConfirm 整份替换的保存接口：库里原来有、这次交上来是空的，又没带 confirm_empty，
+	// 拦下不保存（见 biz/utils/replace_guard.go）。
+	ReplaceToEmptyNeedsConfirm = 10024
 )
 
 // File 文件操作错误码 60001-60999
@@ -40,6 +43,8 @@ const (
 	FileTooLarge      = 60006 // 文件大小超过限制
 	FileInvalidType   = 60007 // 不支持的文件类型
 	FileReadFailed    = 60008 // 文件读取失败
+
+	FileImportNoneWritten = 60009 // 数据导入一行都没写进去
 )
 
 // Database 数据库操作错误码 50001-50999

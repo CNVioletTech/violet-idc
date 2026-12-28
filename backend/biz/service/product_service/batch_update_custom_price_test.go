@@ -1,9 +1,9 @@
 package product_service
 
-// 批量导入「更新已导入」对自定价商品写的是「只同步规格，价格是运营自己定的，不动」，就要真的不动：
+// 批量导入「更新已导入」对自定价商品写的是「已有的售价不动」，就要真的不动：
 //   - 本来就是自定价的转售商品：运营在计价页把「从上游同步规格」生成的成本价档位改成带利润的价，批量更新后照旧；
 //   - 跟随上游导入后「转为自定价」（确认框写「价格保留」）的商品：加价后的档位价批量更新后照旧。
-// 上游新增了带价的档位时，不改价就等于新档位落进低一档按低价卖：这一个商品不更新，原因写清楚，规格和价格都不动。
+// 上游新增了带价的档位时，不补价就等于新档位落进低一档按低价卖：按上游成本价补上，结果里点名（更多情形见 sync_upstream_keep_prices_test.go）。
 //
 // SyncUpstreamSpecs 经 globals.ProvisionerPluginForEndpoint 取插件实例：这里在插件注册表里挂一个和测试资源类型
 // 同名的假插件、在测试库 plugins 表里启用，后面整条走真代码（批量预览 → 批量导入 → updateOne → SyncUpstreamSpecs）。
@@ -11,6 +11,7 @@ package product_service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -60,7 +61,15 @@ func (p *specSyncFakePlugin) GetUpstreamProduct(ctx context.Context, params map[
 		if up.Specs[i].Code != "cpu" {
 			continue
 		}
-		for v, pr := range p.extraCPU {
+		vals := make([]string, 0, len(p.extraCPU))
+		for v := range p.extraCPU {
+			vals = append(vals, v)
+		}
+		sort.Slice(vals, func(a, b int) bool {
+			return len(vals[a]) < len(vals[b]) || (len(vals[a]) == len(vals[b]) && vals[a] < vals[b])
+		}) // 真上游的档位顺序是固定的
+		for _, v := range vals {
+			pr := p.extraCPU[v]
 			up.Specs[i].Options = append(up.Specs[i].Options, plugin.ProductSpecOption{Label: v + "核", Value: v})
 			up.Prices = append(up.Prices, plugin.UpstreamPrice{SpecCode: "cpu", Value: v, Prices: map[string]string{"37": pr[0], "40": pr[1]}})
 		}
@@ -156,20 +165,21 @@ func TestBatchUpdateKeepsCustomPrices(t *testing.T) {
 		t.Errorf("情形二：转自定价时说「价格保留」，批量更新写「价格不动」，2 核档从 %s 变成 %s（加价丢了）", f0, f1)
 	}
 
-	// 情形三：上游新增 4 核一档。不改价的话 4 核落进 [2, ∞) 按 2 核价卖：这一个不更新，写清原因
+	// 情形三：上游新增 4 核一档。原有的档位价不动，4 核按上游成本价补上，结果里点名
 	fake.extraCPU = map[string][2]string{"4": {"60.00", "600.00"}}
 	catalogCache.Range(func(k, _ any) bool { catalogCache.Delete(k); return true })
 	_, res3 := batchUpdateOne(t, ctx, e, "u1")
-	if res3 == nil || res3.Action != "failed" || !strings.Contains(res3.Reason, "4核") {
-		t.Errorf("上游新增了带价档位，自定价商品批量更新应不做并写明新增的档位：%+v", res3)
+	if res3 == nil || res3.Action != "updated" || len(res3.Updates) != 1 {
+		t.Fatalf("情形三 批量更新应成功：%+v", res3)
 	}
-	var has4 int
-	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM spec_options so JOIN spec_templates st ON st.id = so.template_id
-		WHERE st.product_id = $1 AND st.deleted_at IS NULL AND st.code = 'cpu' AND so.value = '4'`, pid2).Scan(&has4)
-	if has4 != 0 {
-		t.Errorf("没更新的商品规格也不该变：多出了 4 核选项")
+	u3 := res3.Updates[0]
+	if len(u3.CostPriced) != 2 || !mentions(u3.Warnings, "4核", "成本价") {
+		t.Errorf("情形三：月付、年付各补了一档 4 核，结果里应点名：%+v %q", u3.CostPriced, u3.Warnings)
 	}
 	if f1, _ := tierFlat(ctx, pid2, "monthly", "cpu", "2"); f1 != f0 {
 		t.Errorf("情形三：2 核档从 %s 变成 %s", f0, f1)
+	}
+	if f4, _ := tierFlat(ctx, pid2, "monthly", "cpu", "4"); f4 != "60.00" {
+		t.Errorf("情形三：4 核应按成本价 60 补上，得到 %q", f4)
 	}
 }

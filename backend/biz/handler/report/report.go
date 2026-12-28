@@ -3,6 +3,7 @@
 // 口径说明：
 //   - 现金流入 = payments.status=1(成功) 按 paid_at 归月，含订单支付与充值；
 //   - 订单收入 = orders.status=1(已支付) 按 paid_at 归月的 paid_amount；
+//     本平台充值不开订单，type='recharge' 的只有从老系统迁来的充值单，不算（之后用这笔余额买东西的单已经算了）；
 //   - 账单收入 = invoices.status=1(已支付) 按 paid_at 归月的 paid_amount；
 //   - MRR = 活跃周期实例的 current_price 折算为月度（quarterly/3, semi_annually/6, annually/12）。
 //   - 逾期应付 = invoices.status=2(逾期) 的 (total_amount - paid_amount)，与待收(status=0)分开统计；
@@ -188,13 +189,13 @@ func Trend(ctx context.Context, c *app.RequestContext) {
 			COALESCE((SELECT SUM(p.amount::numeric) FROM payments p
 				WHERE p.status = 1 AND date_trunc('month', p.paid_at) = m.m), 0)::text AS payment_income,
 			COALESCE((SELECT SUM(o.paid_amount::numeric) FROM orders o
-				WHERE o.status = 1 AND date_trunc('month', o.paid_at) = m.m), 0)::text AS order_income,
+				WHERE o.status = 1 AND o.type <> 'recharge' AND date_trunc('month', o.paid_at) = m.m), 0)::text AS order_income,
 			COALESCE((SELECT SUM(i.paid_amount::numeric) FROM invoices i
 				WHERE i.status = 1 AND date_trunc('month', i.paid_at) = m.m), 0)::text AS invoice_income,
 			COALESCE((SELECT COUNT(*) FROM tenants t
 				WHERE t.deleted_at IS NULL AND date_trunc('month', t.created_at) = m.m), 0) AS new_tenants,
 			COALESCE((SELECT COUNT(*) FROM orders o2
-				WHERE o2.status = 1 AND date_trunc('month', o2.paid_at) = m.m), 0) AS paid_orders
+				WHERE o2.status = 1 AND o2.type <> 'recharge' AND date_trunc('month', o2.paid_at) = m.m), 0) AS paid_orders
 		FROM months m ORDER BY m.m`, n)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "report trend: %v", err)

@@ -8,7 +8,7 @@ const (
 	LicenseNoFeature    = 71003 // 收费插件没有可用的授权（授权不可用，或授权里没有它），不能启用
 	LicenseInvalid      = 71004 // 授权码无效
 	LicenseActivateFail = 71005 // 激活失败
-	DemoReadOnlyAdmin   = 71006 // 演示站不允许修改管理员账号与密码
+	DemoReadOnlyAdmin   = 71006 // 演示站不允许这项管理操作
 	// LicenseCheckRejected 立即验证时授权服务器明确拒绝了这份授权（吊销、到期、域名不符……），
 	// 不是请求参数错误（第四批 6）。message = 「授权验证没通过：」+ 服务器原话。
 	LicenseCheckRejected = 71008
@@ -26,4 +26,7 @@ const (
 	UpdateNotConfigured        = 71102 // 未配置更新服务器
 	UpdateNoBackup             = 71103 // 没有可回滚的备份
 	UpdateRollbackCrossVersion = 71104 // 备份程序和当前不是同一个版本线（如 2.6 回 2.5），不能在线一键回滚
+	// UpdateRollbackImageNewer Docker 部署：镜像里的程序比备份新，镜像里的入口脚本又是老的（不认回滚标记），
+	// 后台回滚后容器一重启就会换回新版，所以直接拒绝。message = 文案 +「：」+ 两个版本号（2.6.3.4 rel-01）。
+	UpdateRollbackImageNewer = 71105
 )

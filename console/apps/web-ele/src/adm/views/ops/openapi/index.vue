@@ -278,7 +278,7 @@
         <el-form-item :label="$t('可售商品')">
           <el-input
             v-model="keyForm.product_scope"
-            :placeholder="$t('商品ID，逗号分隔；留空 = 不限制')"
+            :placeholder="$t('商品编号，支持逗号、分号或空格分隔；留空 = 不限制')"
           />
         </el-form-item>
         <el-form-item :label="$t('单笔上限')">
@@ -373,6 +373,7 @@
     type OpenApiCallLog,
     type ResellerStatement
   } from '@/api/smart/openapi';
+  import { normalizeAmountLimit, parseProductScope } from './scope';
 
   defineOptions({ name: 'OpsOpenApi' });
 
@@ -429,14 +430,21 @@
 
   const submitKey = () => {
     if (!editing.value) return;
-    // 空串 → 空数组（不限制）；过滤掉非数字，避免把 "1,,2" 变成 [1,NaN,2]
-    const scope = keyForm.product_scope
-      .split(',')
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0);
+    // 半角/全角逗号、分号、空格都当分隔符；有一段不是正整数就报错不提交，免得悄悄变成「不限制」（weba3-06）
+    const parsed = parseProductScope(keyForm.product_scope);
+    if (!parsed.ok) {
+      KitMessage.error(
+        t('可售商品只能填正整数编号（支持逗号、分号、空格分隔），「{v1}」格式不对', {
+          v1: parsed.invalid
+        })
+      );
+      return;
+    }
+    const maxOrder = normalizeAmountLimit(keyForm.max_order_amount);
+    const dailyLimit = normalizeAmountLimit(keyForm.daily_amount_limit);
     for (const [label, v] of [
-      ['单笔上限', keyForm.max_order_amount],
-      ['单日额度', keyForm.daily_amount_limit]
+      ['单笔上限', maxOrder],
+      ['单日额度', dailyLimit]
     ] as const) {
       if (!(Number(v) >= 0)) {
         KitMessage.error(t('{v1}必须是不小于 0 的数字', { v1: label }));
@@ -446,9 +454,9 @@
     keySaving.value = true;
     updateOpenApiKey(editing.value.id, {
       rate_limit: keyForm.rate_limit,
-      product_scope: scope,
-      max_order_amount: String(keyForm.max_order_amount),
-      daily_amount_limit: String(keyForm.daily_amount_limit)
+      product_scope: parsed.ids,
+      max_order_amount: maxOrder,
+      daily_amount_limit: dailyLimit
     })
       .then(() => {
         KitMessage.success(t('已保存，下一次调用即生效'));

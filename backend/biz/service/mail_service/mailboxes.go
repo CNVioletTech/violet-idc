@@ -14,8 +14,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// loadMailbox 取一个邮箱（tenantID=0 不限租户）。
+// loadMailbox 取一个邮箱（tenantID=0 不限租户）。事务里用 loadMailboxIn。
 func loadMailbox(ctx context.Context, tenantID, id int64) (*entity.MailMailbox, bool) {
+	return loadMailboxIn(ctx, globals.DB.Pool, tenantID, id)
+}
+
+// loadMailboxIn 同 loadMailbox，用调用方手里的连接查。
+func loadMailboxIn(ctx context.Context, db postgres.Querier, tenantID, id int64) (*entity.MailMailbox, bool) {
 	if id <= 0 {
 		return nil, false
 	}
@@ -25,7 +30,7 @@ func loadMailbox(ctx context.Context, tenantID, id int64) (*entity.MailMailbox, 
 		q += ` AND tenant_id = $2`
 		args = append(args, tenantID)
 	}
-	rows, err := globals.DB.Pool.Query(ctx, q, args...)
+	rows, err := db.Query(ctx, q, args...)
 	if err != nil {
 		return nil, false
 	}
@@ -72,7 +77,7 @@ func busyActions(ctx context.Context, ids []int64) map[int64][]string {
 	rows, err := globals.DB.Pool.Query(ctx, `SELECT mailbox_id, action FROM mail_tasks WHERE mailbox_id = ANY($1)
 		AND status IN ('queued','running','polling','suspended')
 		UNION SELECT i.mailbox_id, i.action FROM mail_order_items i JOIN orders o ON o.id = i.order_id
-		WHERE i.mailbox_id = ANY($1) AND i.status = 'unpaid' AND o.status = 0 AND (o.expires_at IS NULL OR o.expires_at > NOW())`, ids)
+		WHERE i.mailbox_id = ANY($1) AND i.status = 'unpaid' AND (o.status = 1 OR `+openOrderSQL("o")+`)`, ids)
 	if err != nil {
 		return out
 	}

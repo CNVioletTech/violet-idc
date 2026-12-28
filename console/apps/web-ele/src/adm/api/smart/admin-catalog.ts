@@ -314,8 +314,17 @@ export const adminListPricingItems = (
   planId: number,
   p: Record<string, unknown>
 ) => pageList(`/v1/admin/pricing-plans/${planId}/items`, p);
-export const adminBatchSavePricingItems = (planId: number, items: any[]) =>
+/**
+ * 整份替换某方案的计价项（没交上来的会被删掉，连同它们的阶梯）。
+ * 原来有、这次交空的，后端要 confirm_empty 才清空，否则回 10024；confirmEmpty 只在用户确认过「就是要清空」时传 true。
+ */
+export const adminBatchSavePricingItems = (
+  planId: number,
+  items: any[],
+  confirmEmpty = false
+) =>
   post(`/v1/admin/pricing-plans/${planId}/items`, {
+    ...(confirmEmpty ? { confirm_empty: true } : {}),
     items: items.map((it, i) => ({
       // 带 id 后端才会原地更新；不带的话老项会被删掉重建，挂在上面的阶梯价一起没了
       id: it.id || undefined,
@@ -334,9 +343,16 @@ export const adminBatchSavePricingItems = (planId: number, items: any[]) =>
 // ===== 计价阶梯（tiered 计价项） =====
 export const adminListPricingTiers = (itemId: number) =>
   pageList(`/v1/admin/pricing-items/${itemId}/tiers`, { page: 1, limit: 100 });
-/** 全量覆盖保存阶梯 */
-export const adminBatchSavePricingTiers = (itemId: number, tiers: any[]) =>
-  post(`/v1/admin/pricing-items/${itemId}/tiers`, { tiers });
+/** 全量覆盖保存阶梯。原来有、这次交空的，要 confirmEmpty（用户确认过）才清空，否则后端回 10024 */
+export const adminBatchSavePricingTiers = (
+  itemId: number,
+  tiers: any[],
+  confirmEmpty = false
+) =>
+  post(`/v1/admin/pricing-items/${itemId}/tiers`, {
+    tiers,
+    ...(confirmEmpty ? { confirm_empty: true } : {})
+  });
 
 // ===== 规格模板（驱动购买/变配表单） =====
 export const adminListSpecTemplates = (productId: number) =>
@@ -359,8 +375,19 @@ export const adminListSpecOptions = (templateId: number) =>
     page: 1,
     limit: 100
   });
-export const adminBatchSaveSpecOptions = (templateId: number, options: any[]) =>
-  post(`/v1/admin/spec-templates/${templateId}/options`, { options });
+/**
+ * 整份替换某规格的选项。每个选项带上 id（改了取值也认得出是原来那一项）和 status（1 启用，0 / 2 停用；不带 = 沿用原来的）。
+ * 原来有、这次交空的，要 confirmEmpty（用户确认过）才清空，否则后端回 10024。
+ */
+export const adminBatchSaveSpecOptions = (
+  templateId: number,
+  options: any[],
+  confirmEmpty = false
+) =>
+  post(`/v1/admin/spec-templates/${templateId}/options`, {
+    options,
+    ...(confirmEmpty ? { confirm_empty: true } : {})
+  });
 
 // ===== 规格组合规则（「CPU 为 4核 时内存只能选 4GB、8GB」）=====
 // 上游同步来的（source=upstream）只读，手配的（manual）可增删改。

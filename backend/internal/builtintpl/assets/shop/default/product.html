@@ -22,13 +22,10 @@
       </div>
       <label data-i18n="计费周期">计费周期</label>
       <select id="cycle"></select>
-      <label data-i18n="product.qty">数量</label>
-      <div class="sc-qty"><input id="qty" type="number" min="1" max="20" value="1"></div>
     </div>
     <div class="side sc-panel">
       <table class="sc-summary" style="width:100%">
         <tr><td data-i18n="单价">单价</td><td id="unit">--</td></tr>
-        <tr><td data-i18n="数量">数量</td><td id="qtyShow">1</td></tr>
         <tr><td data-i18n="应付">应付</td><td class="sc-total" id="total">--</td></tr>
       </table>
       <div style="display:flex;gap:10px;margin-top:14px">
@@ -118,7 +115,6 @@ function specs() {
   return s;
 }
 function cycle() { return Number(document.getElementById('cycle').value) || 1; }
-function qty() { return Math.max(1, Number(document.getElementById('qty').value) || 1); }
 
 /* 商品可选镜像（有则显示系统下拉，os 随规格提交） */
 Shop.get('/products/' + pid + '/images').then(function (d) {
@@ -134,7 +130,6 @@ Shop.get('/products/' + pid + '/images').then(function (d) {
 var calcTimer;
 function calc() {
   clearTimeout(calcTimer);
-  document.getElementById('qtyShow').textContent = String(qty());
   calcTimer = setTimeout(function () {
     Shop.post('/pricing/calculate', {
       product_id: pid, specs: specs(), billing_type: 1,
@@ -142,7 +137,7 @@ function calc() {
     }).then(function (d) {
       var unit = Number(d.final_price || 0);
       document.getElementById('unit').textContent = '¥' + Shop.fmtMoney(unit) + ' / ' + Shop.CYCLES[cycle()];
-      document.getElementById('total').textContent = '¥' + Shop.fmtMoney(unit * qty());
+      document.getElementById('total').textContent = '¥' + Shop.fmtMoney(unit);
       document.getElementById('hint').textContent = Shop.t('价格随配置实时计算');
     }).catch(function (e) {
       document.getElementById('unit').textContent = '--';
@@ -151,17 +146,16 @@ function calc() {
     });
   }, 250);
 }
-['cycle', 'qty', 'os'].forEach(function (id) {
+['cycle', 'os'].forEach(function (id) {
   var el = document.getElementById(id);
   if (el) el.addEventListener('change', calc);
 });
-document.getElementById('qty').addEventListener('input', calc);
 
 document.getElementById('buyNow').onclick = function () {
   var btn = this; btn.disabled = true;
   Shop.post('/orders', {
     product_id: pid, specs: specs(), billing_type: 2,
-    billing_cycle: cycle(), quantity: qty()
+    billing_cycle: cycle(), quantity: 1
   }).then(function () {
     location.href = 'orders.html?paynew=1';
   }).catch(function (e) {
@@ -172,7 +166,7 @@ document.getElementById('buyNow').onclick = function () {
 document.getElementById('addCart').onclick = function () {
   var btn = this; btn.disabled = true;
   Shop.post('/cart', {
-    product_id: pid, specs: specs(), quantity: qty(),
+    product_id: pid, specs: specs(), quantity: 1,
     billing_type: 2, billing_cycle: cycle()
   }).then(function () { Shop.toast(Shop.t('已加入购物车')); })
     .catch(function (e) { if (!Shop.requireLogin(e)) Shop.toast(e.message); })

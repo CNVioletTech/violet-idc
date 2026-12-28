@@ -121,6 +121,11 @@ func (p *proxmoxPlugin) Reinstall(ctx context.Context, ref plugin.ResourceRef, i
 		return nil, errors.New("proxmox reinstall: 目标模板就是该实例自身")
 	}
 
+	// 规格先算出来：缺 CPU / 内存的，克隆完才发现就晚了，那时原机器已经销毁。
+	if _, err := p.specsOf(req); err != nil {
+		return nil, fmt.Errorf("%w：%w", plugin.ErrReinstallNotStarted, err)
+	}
+
 	// 0. 先确认模板在这个节点上真的存在。
 	//
 	// 下面第 2 步是**不可逆销毁**：模板不存在时如果不先查，流程会走成
@@ -130,8 +135,8 @@ func (p *proxmoxPlugin) Reinstall(ctx context.Context, ref plugin.ResourceRef, i
 	// 查一次 config 便宜得多，也是唯一能在销毁前把这种情况挡住的地方。
 	if _, err := p.pveDo(ctx, http.MethodGet,
 		"nodes/"+node+"/qemu/"+url.PathEscape(template)+"/config", nil); err != nil {
-		return nil, fmt.Errorf("proxmox reinstall: 系统模板 %s 在节点 %s 上不可用，已取消重装（原实例未做任何改动）: %w",
-			template, node, err)
+		// 带上「没动过机器」的标记：平台据此把实例恢复成运行中，不然会一直卡在重装失败
+		return nil, fmt.Errorf("%w：proxmox: 系统模板 %s 在节点 %s 上不可用：%w", plugin.ErrReinstallNotStarted, template, node, err)
 	}
 
 	// 0.5 确认这个 VMID 上的虚拟机还是这个实例的（与 Terminate 同一个理由：PVE 会复用删掉的 VMID，

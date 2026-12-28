@@ -4,6 +4,7 @@ import (
 	"Printf/backend_template/biz/service/specrules"
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"Printf/backend_template/biz/model/entity"
@@ -11,6 +12,7 @@ import (
 	"Printf/backend_template/pkg/code"
 	"Printf/backend_template/pkg/errdetail"
 	"Printf/backend_template/pkg/plugin"
+	"Printf/backend_template/pkg/specrule"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -45,10 +47,13 @@ import (
 // plan 为 nil 时退回旧行为（priority 最高的在售方案）——调用方定位不到方案的
 // 情况本身就该在它那一侧拒绝，这里只是不让白名单变成空集（空集 = 全部放行的反面：
 // 一律拒绝，见调用方对 len(allowed)==0 的处理）。
-func allowedSpecCodes(ctx context.Context, productID int64, plan *entity.PricingPlan) map[string]struct{} {
-	allowed := make(map[string]struct{}, 16)
+//
+// disabled 是其中运营已经停用的（spec_code → 名称）。它们仍在白名单里，因为老机器上可能带着；
+// 能不能用由调用方定：新购一律不行，变配只拦这次新加或改动的，见 refuseDisabledSpecs。
+func allowedSpecCodes(ctx context.Context, productID int64, plan *entity.PricingPlan) (allowed map[string]struct{}, disabled map[string]string) {
+	allowed, disabled = make(map[string]struct{}, 16), map[string]string{}
 	if productID <= 0 {
-		return allowed
+		return allowed, disabled
 	}
 
 	pricingRepo := repo.NewPricingRepo()
@@ -65,23 +70,80 @@ func allowedSpecCodes(ctx context.Context, productID int64, plan *entity.Pricing
 
 	specRepo := repo.NewSpecRepo()
 	if resp := specRepo.ListSpecTemplate(ctx, &repo.ListSpecTemplateReq{ProductId: productID}); resp != nil {
+		enabled := map[string]bool{}
 		for i := range resp.List {
-			if resp.List[i].Code != "" {
-				allowed[resp.List[i].Code] = struct{}{}
+			t := &resp.List[i]
+			if t.Code == "" {
+				continue
 			}
+			allowed[t.Code] = struct{}{}
+			if t.Status == 1 {
+				enabled[t.Code] = true
+			} else {
+				disabled[t.Code] = t.Name
+			}
+		}
+		for c := range enabled { // 同一个编码既有停用的又有启用的，算启用
+			delete(disabled, c)
 		}
 	}
 	// 云商品的购买页还会把选中的镜像（os）和插件声明的客户参数（主机名/密码等）
 	// 一并放进 specs —— 这些不是计价项也不是规格模板，但是开通时插件要读的，同样放行。
 	if fields, driven := customerParamFields(ctx, productID); driven {
 		allowed["os"] = struct{}{}
+		delete(disabled, "os")
 		for _, f := range fields {
 			if f.Key != "" {
 				allowed[f.Key] = struct{}{}
+				delete(disabled, f.Key)
 			}
 		}
 	}
-	return allowed
+	return allowed, disabled
+}
+
+// RefuseDisabledSpecs 问价用：specs 里有已停用的规格就拒，和随后下单同一个判定。填 0 的就地删掉。
+func RefuseDisabledSpecs(ctx context.Context, productID int64, specs map[string]any) int {
+	_, disabled := allowedSpecCodes(ctx, productID, nil)
+	return refuseDisabledSpecs(ctx, productID, disabled, nil,
+		func(k string) (any, bool) { v, ok := specs[k]; return v, ok }, func(k string) { delete(specs, k) })
+}
+
+// refuseDisabledSpecs 拦下客户提交的已停用规格。停用的规格不查取值、方案里多半也没有它的价，
+// 放过去就是不收钱、还原样发给上游。current 是机器现在的规格（新购传 nil），和它一样的不算改动。
+//
+// 填 0 等于没选，**就地删掉**不拒：没重新同步过的下级、开着的老页面会原样带上「不加」。
+func refuseDisabledSpecs(ctx context.Context, productID int64, disabled map[string]string, current map[string]any, get func(key string) (any, bool), drop func(key string)) int {
+	had := specrule.SelectionOf(current)
+	var names []string
+	for key, name := range disabled {
+		v, ok := get(key)
+		if !ok {
+			continue
+		}
+		s := specrule.Str(v)
+		old, has := had[key]
+		if has && specrule.SameValue(old, s) {
+			continue
+		}
+		if s == "" || specrule.SameValue(s, "0") {
+			if !has { // 机器上原来有的，填 0 是退掉它，照常往下走
+				drop(key)
+			}
+			continue
+		}
+		if name == "" {
+			name = key
+		}
+		names = append(names, "「"+name+"」")
+	}
+	if len(names) == 0 {
+		return code.Success
+	}
+	sort.Strings(names)
+	hlog.CtxWarnf(ctx, "specs rejected: disabled spec %v (product_id=%d)", names, productID)
+	errdetail.Set(ctx, strings.Join(names, "、")+"已经停售，请刷新页面重新选择配置")
+	return code.InvalidSpecs
 }
 
 // customerParamFields 商品的开通插件声明的客户级参数（下单时由客户填写，如 SSL 的证书域名）。
@@ -135,7 +197,7 @@ func validateChangeSpecs(ctx context.Context, productID int64, plan *entity.Pric
 	if specs == nil || len(specs.GetFields()) == 0 {
 		return code.InvalidSpecs
 	}
-	allowed := allowedSpecCodes(ctx, productID, plan)
+	allowed, disabled := allowedSpecCodes(ctx, productID, plan)
 	if len(allowed) == 0 {
 		// 商品既没有计价条目也没有规格模板 = 运营根本没给它配可变更的规格。
 		// 这跟"用户填了个不存在的 spec_code"是两回事：前者是配置缺失，
@@ -171,6 +233,11 @@ func validateChangeSpecs(ctx context.Context, productID int64, plan *entity.Pric
 			hlog.CtxWarnf(ctx, "change specs rejected: unknown spec_code %q (product_id=%d)", key, productID)
 			return code.InvalidSpecs
 		}
+	}
+	if vc := refuseDisabledSpecs(ctx, productID, disabled, existing,
+		func(k string) (any, bool) { v, ok := specs.GetFields()[k]; return v.AsInterface(), ok },
+		func(k string) { delete(specs.GetFields(), k) }); vc != code.Success {
+		return vc
 	}
 	// 剔掉内部键之后什么都不剩 = 这次请求没有任何实际变更
 	if len(specs.GetFields()) == 0 {
@@ -233,7 +300,7 @@ func ValidatePurchaseSpecs(ctx context.Context, productID int64, plan *entity.Pr
 	if len(specs) == 0 {
 		return code.Success
 	}
-	allowed := allowedSpecCodes(ctx, productID, plan)
+	allowed, disabled := allowedSpecCodes(ctx, productID, plan)
 	if len(allowed) == 0 {
 		hlog.CtxWarnf(ctx, "purchase specs rejected: no spec definition for product_id=%d", productID)
 		return code.InvalidSpecs
@@ -247,6 +314,10 @@ func ValidatePurchaseSpecs(ctx context.Context, productID int64, plan *entity.Pr
 			hlog.CtxWarnf(ctx, "purchase specs rejected: unknown spec_code %q (product_id=%d)", key, productID)
 			return code.InvalidSpecs
 		}
+	}
+	if vc := refuseDisabledSpecs(ctx, productID, disabled, nil,
+		func(k string) (any, bool) { v, ok := specs[k]; return v, ok }, func(k string) { delete(specs, k) }); vc != code.Success {
+		return vc
 	}
 	// 键都合法之后再看值：是不是可选档位、在不在范围里，以及商品的组合规则
 	// （「CPU 为 4核 时内存只能选 4GB、8GB」）。具体哪里不对记进 errdetail，客户能直接看到。

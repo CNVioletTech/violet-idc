@@ -5,12 +5,39 @@ import (
 	"Printf/backend_template/biz/model/entity"
 	"Printf/backend_template/biz/model/hertz/admin_role"
 	"Printf/backend_template/biz/utils"
+	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/code"
 	"context"
+	"fmt"
 
+	"github.com/bytedance/sonic"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
+
+// countRoleMenus 查角色当前已授权的权限点条数（带错误返回，查库失败时 fail-closed，
+// 不能像 GetRoleMenus 那样吞错返回 0 而放行空列表覆盖）。测试可替换此函数模拟查库失败。
+var countRoleMenus = countRoleGrantedMenus
+
+func countRoleGrantedMenus(ctx context.Context, roleID int64) (int64, error) {
+	var raw string
+	if err := globals.DB.Pool.QueryRow(ctx,
+		`SELECT COALESCE(menu::text, '[]') FROM roles WHERE id = $1`, roleID,
+	).Scan(&raw); err != nil {
+		return 0, err
+	}
+	var menus []entity.MenuInfo
+	if err := sonic.UnmarshalString(raw, &menus); err != nil {
+		return 0, fmt.Errorf("parse role menus json: %w", err)
+	}
+	var n int64
+	for _, m := range menus {
+		if m.Checked == nil || *m.Checked {
+			n++
+		}
+	}
+	return n, nil
+}
 
 // UpdateRoleMenus 保存角色的权限点。
 //
@@ -22,11 +49,11 @@ func (s *AdminRoleService) UpdateRoleMenus(ctx context.Context, c *app.RequestCo
 	var resp admin_role.CommonResp
 
 	scope := middleware.CurrentAdminScope(ctx, c)
-	existing := s.roleRepo.FindByID(ctx, req.RoleId)
-	if existing == nil {
+	role := s.roleRepo.FindByID(ctx, req.RoleId)
+	if role == nil {
 		return nil, code.RecordNotFound
 	}
-	if deny := checkRoleEditable(ctx, c, scope, existing); deny != 0 {
+	if deny := checkRoleEditable(ctx, c, scope, role); deny != 0 {
 		return nil, deny
 	}
 
@@ -52,6 +79,20 @@ func (s *AdminRoleService) UpdateRoleMenus(ctx context.Context, c *app.RequestCo
 		}
 		menusDto[i].Checked = &checked
 		granted = append(granted, menusDto[i])
+	}
+
+	// 这个角色原来有权限、这次一项都没勾：没带确认标记就拦下。
+	// 页面没取到权限树时交上来的就是空列表，存进去底下的管理员马上全部没有权限；
+	// 查现有权限出错时 fail-closed 直接拒掉，绝不按「原来 0 项」放行。
+	if len(granted) == 0 {
+		existingCount, err := countRoleMenus(ctx, req.RoleId)
+		if err != nil {
+			hlog.CtxErrorf(ctx, "count role menus failed, id=%v: %v", req.RoleId, err)
+			return &resp, code.UpdateFailed
+		}
+		if utils.BlockReplaceToEmpty(ctx, c, 0, existingCount, "权限") {
+			return nil, code.ReplaceToEmptyNeedsConfirm
+		}
 	}
 
 	ok := s.roleRepo.UpdateRoleMenus(ctx, req.RoleId, granted)

@@ -197,6 +197,24 @@ tar czf /www/backup/smart/data-$(date +%Y%m%d).tar.gz -C /www/wwwroot/smart stor
 **`smart.conf` 一定要一起备**：里面是首次启动生成的密钥，丢了之后已加密的
 实名证件永久解不开。至少放一份到另一台机器上。
 
+### 恢复
+
+不要把备份直接灌进正在用的库：表都还在，会报几百个错，数据一行没变。
+
+1. 停掉项目，再 `./smart backup` 把现在的库另存一份；
+2. 在面板「数据库 → PgSQL」新建一个空库（比如 `smart_restore`），像安装时那样把建表权限给它的用户；
+3. 检查压缩包完整且有结尾标记，再灌进新库（遇到一个错就停、整个撤销，`set -o pipefail` 避免路径写错或压缩包损坏时仍报「灌好了」）：
+
+```bash
+F=storage/backups/<备份文件>.sql.gz
+gzip -t "$F" && gunzip -c "$F" | tail -n 5       # 要看到 PostgreSQL database dump complete，没有就是坏的，别往下做
+(set -o pipefail; gunzip -c "$F" \
+  | /www/server/pgsql/bin/psql -h 127.0.0.1 -U smart_restore -d smart_restore -X -q -v ON_ERROR_STOP=1 --single-transaction >/dev/null) \
+  && echo 灌好了 || echo 没灌成，不要往下做
+```
+
+4. 看到「灌好了」，把 `smart.conf` 里的 `APP_DATABASE_URL` 改成新库，启动。不对就改回去，原来的库一直没动过。
+
 ## 其它命令
 
 ```bash

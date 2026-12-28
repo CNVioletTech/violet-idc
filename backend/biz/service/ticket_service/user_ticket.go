@@ -46,6 +46,11 @@ func (s *TicketService) CreateTicket(ctx context.Context, c *app.RequestContext,
 		return &resp, ret
 	}
 
+	// 内部单的标记只有平台自己能写，客户带了就去掉（不然这张单谁也不会去回他）
+	relatedType := req.GetRelatedType()
+	if repo.IsInternalTicketType(relatedType) {
+		relatedType = ""
+	}
 	ent := &entity.Ticket{
 		TicketNo:    genTicketNo(),
 		TenantId:    tenantID,
@@ -55,7 +60,7 @@ func (s *TicketService) CreateTicket(ctx context.Context, c *app.RequestContext,
 		Content:     req.GetContent(),
 		Priority:    priority,
 		Status:      statusOpen,
-		RelatedType: req.GetRelatedType(),
+		RelatedType: relatedType,
 		RelatedId:   req.GetRelatedId(),
 	}
 	if !s.ticketRepo.Create(ctx, ent) {
@@ -92,17 +97,12 @@ func (s *TicketService) ListTicket(ctx context.Context, c *app.RequestContext, r
 	// 只按 tenant_id 过滤对子账号是不够的——工单里常带订单/发票细节甚至
 	// 联系方式，同事之间不该互相可见；反过来一律叠 user_id 又会让租户
 	// 管理员看不到自己团队的单。
-	repoReq := &repo.TicketFindListReq{Page: req.Page, Limit: req.Limit, TenantId: &tenantID}
+	repoReq := repo.CustomerTicketListReq{Page: req.Page, Limit: req.Limit, TenantId: tenantID,
+		Status: req.GetStatus(), Keyword: req.GetKeyword()}
 	if !seesWholeTenant(c) {
-		repoReq.UserId = &userID
+		repoReq.UserId = userID
 	}
-	if req.Status != nil && *req.Status > 0 {
-		repoReq.Status = req.Status
-	}
-	if req.Keyword != nil && *req.Keyword != "" {
-		repoReq.Title = req.Keyword
-	}
-	res := s.ticketRepo.FindList(ctx, repoReq)
+	res := s.ticketRepo.FindCustomerList(ctx, repoReq)
 	if res == nil {
 		return &resp, code.TicketSuccess
 	}
@@ -123,11 +123,11 @@ func (s *TicketService) GetTicket(ctx context.Context, c *app.RequestContext, re
 	if !ok {
 		return &resp, code.TicketUserIdentityMissing
 	}
-	t := s.ticketRepo.FindByID(ctx, req.Id)
-	if t == nil || t.TenantId != tenantID || (!seesWholeTenant(c) && t.UserId != userID) {
+	t := s.customerTicket(ctx, c, req.Id, tenantID, userID)
+	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	replies := s.listReplies(ctx, t.Id)
 	e := s.buildEnrich(ctx, []entity.Ticket{*t})
 	resp.Ticket = toTicketInfo(t, e, int32(len(replies)))
@@ -144,11 +144,11 @@ func (s *TicketService) ReplyTicket(ctx context.Context, c *app.RequestContext, 
 	if !ok {
 		return &resp, code.TicketUserIdentityMissing
 	}
-	t := s.ticketRepo.FindByID(ctx, req.Id)
-	if t == nil || t.TenantId != tenantID || (!seesWholeTenant(c) && t.UserId != userID) {
+	t := s.customerTicket(ctx, c, req.Id, tenantID, userID)
+	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status == statusClosed {
 		return &resp, code.TicketClosed
 	}
@@ -190,11 +190,11 @@ func (s *TicketService) CloseTicket(ctx context.Context, c *app.RequestContext, 
 	if !ok {
 		return &resp, code.TicketUserIdentityMissing
 	}
-	t := s.ticketRepo.FindByID(ctx, req.Id)
-	if t == nil || t.TenantId != tenantID || (!seesWholeTenant(c) && t.UserId != userID) {
+	t := s.customerTicket(ctx, c, req.Id, tenantID, userID)
+	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status == statusClosed {
 		return &resp, code.TicketClosed
 	}
@@ -214,11 +214,11 @@ func (s *TicketService) RateTicket(ctx context.Context, c *app.RequestContext, r
 	if !ok {
 		return &resp, code.TicketUserIdentityMissing
 	}
-	t := s.ticketRepo.FindByID(ctx, req.Id)
-	if t == nil || t.TenantId != tenantID || (!seesWholeTenant(c) && t.UserId != userID) {
+	t := s.customerTicket(ctx, c, req.Id, tenantID, userID)
+	if t == nil {
 		return &resp, code.TicketNotFound
 	}
-	defer live.Notify(live.ModuleTickets, t.TenantId, t.Id)
+	defer notifyChanged(t)
 	if t.Status != statusClosed {
 		return &resp, code.TicketNotClosed
 	}
@@ -232,11 +232,11 @@ func (s *TicketService) RateTicket(ctx context.Context, c *app.RequestContext, r
 	return &resp, code.TicketSuccess
 }
 
-// CreateInternalTicket 由平台内部流程（如流失风险回访）代客户建单。
-// 与用户自助建单的区别：无需请求上下文身份，由调用方显式给定租户与用户，
-// 且默认高优先级、直接进入处理中，便于客服立刻跟进。
+// CreateInternalTicket 平台内部流程（如流失风险回访）建的单，只给后台看：
+// 客户的列表、详情、搜索、附件、通知、页面信号里都没有它（见 repo.TicketInternalPrefix）。
+// 无需请求上下文身份，由调用方显式给定租户与用户；默认高优先级、直接进入处理中，便于客服立刻跟进。
 func (s *TicketService) CreateInternalTicket(ctx context.Context, tenantID, userID int64, title, content string) (int64, string, error) {
-	defer live.Notify(live.ModuleTickets, tenantID, 0)
+	defer live.Notify(live.ModuleTickets, 0, 0) // 只通知后台
 	ent := &entity.Ticket{
 		TicketNo:    genTicketNo(),
 		TenantId:    tenantID,
@@ -245,7 +245,7 @@ func (s *TicketService) CreateInternalTicket(ctx context.Context, tenantID, user
 		Content:     content,
 		Priority:    3, // 高
 		Status:      statusProcessing,
-		RelatedType: "health",
+		RelatedType: repo.TicketInternalPrefix + "health",
 	}
 	if !s.ticketRepo.Create(ctx, ent) {
 		return 0, "", fmt.Errorf("create internal ticket failed")

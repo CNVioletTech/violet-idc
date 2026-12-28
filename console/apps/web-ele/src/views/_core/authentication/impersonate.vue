@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router';
 import { useAccessStore } from '@vben/stores';
 
 import { COOKIE_SESSION_MARK } from '#/api/request';
+import { forgetActor, markImpersonating } from '#/console/actor';
 import { leaveGuestTab } from '#/console/guest';
 import { t } from '#/console/i18n';
 import { markSiteAuthed, setLoginModeForTab } from '#/console/mode';
@@ -29,6 +30,10 @@ onMounted(() => {
   leaveGuestTab();
   // 后端发下的是客户的登录 Cookie：官网页头也按「客户登录着」画
   markSiteAuthed(true);
+  // 清掉从来源后台标签页复制过来的身份与「刚切换账号」记录，避免 60 秒内新开代登录页误弹「账号已切换」
+  forgetActor();
+  // 记下这个浏览器里的客户登录是代登录来的：客户端外壳挂一条横幅写明现在是谁（layouts/widgets/actor-bar.vue）
+  markImpersonating(username);
   useAccessStore().setAccessToken(COOKIE_SESSION_MARK);
   // 客户端的登录 Cookie 要是没发成功，重新进入后会被送去登录页
   const target = appUrl('/');

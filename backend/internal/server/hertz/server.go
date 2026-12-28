@@ -204,8 +204,8 @@ func New(cfg *config.Config) (*Server, error) {
 		h.Use(cors.New(cors.Config{
 			AllowOrigins:     allowOrigins,
 			AllowMethods:     cfg.Security.CORS.AllowMethods,
-			AllowHeaders:     cfg.Security.CORS.AllowHeaders,
-			ExposeHeaders:    cfg.Security.CORS.ExposeHeaders,
+			AllowHeaders:     corsAllowHeaders(cfg.Security.CORS.AllowHeaders),
+			ExposeHeaders:    corsExposeHeaders(cfg.Security.CORS.ExposeHeaders),
 			AllowCredentials: cfg.Security.CORS.AllowCredentials,
 			MaxAge:           time.Duration(cfg.Security.CORS.MaxAge) * time.Second,
 		}))
@@ -237,6 +237,9 @@ func New(cfg *config.Config) (*Server, error) {
 	h.Use(middleware.DeployProbe())
 	// 靠 Cookie 认证的写请求必须带 X-Requested-With（令牌走 HttpOnly Cookie 后的 CSRF 防线），见 biz/middleware/auth_cookie.go
 	h.Use(middleware.CookieCSRFGuard())
+	// 请求自报的身份（X-Smart-Actor）和 Cookie 里登录着的人对不上就拒绝：同一个浏览器换了账号以后，
+	// 先开着的标签页不能再往新账号上写。没带这个头的照旧，见 biz/middleware/actor_guard.go
+	h.Use(middleware.ActorGuard())
 
 	// 文案来源与 pkg/i18n 完全一致（默认是编进二进制的那份，配了
 	// APP_I18N_ROOT_PATH 且读得到才走磁盘）。两边必须同源，否则会出现
@@ -272,7 +275,8 @@ func New(cfg *config.Config) (*Server, error) {
 	// 这里原来挂着 LicenseGuard（没激活就拦、授权过期 / 吊销全站只读）。2.6.3.0 起授权只管
 	// 在线更新和收费插件，不再拦任何接口：没授权也能用全部功能。收费插件的闸在 pkg/plugin（Effective）。
 
-	// 演示站保护：禁止改管理端账号密码（改了大家都进不去）。
+	// 演示站保护（#124 cont-10）：管理端写操作默认拒绝、按安全白名单放行，并拦截备份下载、
+	// 系统日志、明文证件、实例凭据/控制台/SSL 私钥等敏感读取（与 c.FullPath() 双重校验）。
 	// 「非演示站即空转」，且挂全局而不是逐条路由挂——
 	// 管理员相关路由分散在手工注册与 hz 生成两处，逐条挂必然漏。
 	h.Use(middleware.DemoGuard())
@@ -508,4 +512,26 @@ func (s *Server) InstallSwagger() {
 	s.hertz.GET("/swagger/*any", adaptor.HertzHandler(httpSwagger.Handler(
 		httpSwagger.URL("/swagger/doc.json"), // 指定 swagger.json 的 URL
 	)))
+}
+
+// corsAllowHeaders 跨域允许的请求头：站点自己列了清单（不是 *）时，把控制台每个请求都带的 X-Smart-Actor 补进去。
+// 不补的话，升级后跨域部署的控制台每个请求都过不了预检。
+func corsAllowHeaders(configured []string) []string {
+	return corsAppendHeader(configured, middleware.ActorHeader)
+}
+
+// corsExposeHeaders 跨域暴露给前端读取的响应头：补上 X-Smart-Actor-Mismatch，
+// 让跨域下载（responseType=blob 读不到 JSON 业务码）收到 409 时浏览器也能读到该头并整页重进。
+func corsExposeHeaders(configured []string) []string {
+	return corsAppendHeader(configured, middleware.ActorMismatchHeader)
+}
+
+func corsAppendHeader(configured []string, header string) []string {
+	for _, h := range configured {
+		h = strings.TrimSpace(h)
+		if h == "*" || strings.EqualFold(h, header) {
+			return configured
+		}
+	}
+	return append(append([]string{}, configured...), header)
 }

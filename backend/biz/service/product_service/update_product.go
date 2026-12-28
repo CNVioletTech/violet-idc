@@ -21,6 +21,7 @@ func (s *ProductService) UpdateProduct(ctx context.Context, c *app.RequestContex
 		return &resp, code.ProductNotFound
 	}
 
+	oldResourceType := existing.ResourceTypeId
 	if req.Code != nil && *req.Code != "" && *req.Code != existing.Code {
 		if dup := s.productRepo.FindByCode(ctx, *req.Code); dup != nil && dup.Id != existing.Id {
 			return &resp, code.ProductAlreadyExists
@@ -70,7 +71,8 @@ func (s *ProductService) UpdateProduct(ctx context.Context, c *app.RequestContex
 		existing.BillingTypes = map[string]any{"billing_type": *req.BillingType}
 	}
 	if pp := req.GetProvisionParams(); pp != nil {
-		existing.ProvisionParams = mapToAny(pp)
+		known := s.provisionParamKeys(ctx, oldResourceType, existing.ResourceTypeId)
+		existing.ProvisionParams = mergeProvisionParams(any(existing.ProvisionParams), pp, known)
 	}
 
 	if !s.productRepo.Update(ctx, existing) {

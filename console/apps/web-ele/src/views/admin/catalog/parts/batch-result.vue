@@ -5,13 +5,15 @@
  *  - 跑的时候：进度条「已处理 3 / 6」，处理完的先列出来；
  *  - 跑完：新建 / 更新 / 跳过 / 失败各几个；这次新建了哪些分类、资源类型，哪些没用上又删掉了；
  *    逐个商品的结果和原因（后端的原话）；新建成功的能点进去看——商品列表里的那个商品、它的计价页和规格页；
- *    更新的逐个本地商品写成功还是失败。
+ *    更新的逐个本地商品写成功还是失败；自定价商品这次按成本价补了哪些、哪些先没放开、
+ *    哪些低于成本（2.6.3.4），一行写几处，点「查看」看明细。
  * 导入不会因为页面关掉而停：再打开这一页会接着显示。
  */
 import type {
   BatchAction,
   BatchJob,
   BatchPlanItem,
+  BatchUpdate,
 } from '#/api/admin-upstream-batch';
 
 import { computed, ref } from 'vue';
@@ -27,7 +29,8 @@ import {
   ElTag,
 } from 'element-plus';
 
-import { KitCard, t } from '#/admin/kit';
+import { KitCard, KitModal, t } from '#/admin/kit';
+import { buildSyncSpecsView } from '#/admin/sync-specs-result';
 import {
   heldOffline,
   heldOfflineCount,
@@ -37,6 +40,8 @@ import {
   plainWarnings,
   productListTo,
 } from '#/admin/upstream-batch';
+
+import SyncSpecsResult from './sync-specs-result.vue';
 
 defineOptions({ name: 'AdminBatchResult' });
 const props = defineProps<{
@@ -71,6 +76,23 @@ const PRODUCT_STATUS: Record<number, string> = {
 };
 
 const counts = computed(() => jobCounts(props.job));
+
+/**
+ * 更新的自定价商品，这次同步规格时要站长处理的地方：和单个「同步上游规格」的结果是同一批内容。
+ * 一行里只写几处要处理、有没有标红的，明细点「查看」在弹窗里看。
+ */
+const updateView = (u: BatchUpdate) => buildSyncSpecsView(u);
+/** 标红的有几处：低于成本、写重了没法收、整项重写 */
+const updateDanger = (u: BatchUpdate) => {
+  const v = updateView(u);
+  return v.belowCost.length + v.unresolved.length + v.rewritten;
+};
+const detailOf = ref<BatchUpdate | null>(null);
+const detailOpen = ref(false);
+function openDetail(u: BatchUpdate) {
+  detailOf.value = u;
+  detailOpen.value = true;
+}
 const running = computed(() => props.job.status === 'running');
 const done = computed(() => props.job.status === 'done');
 const percent = computed(() =>
@@ -416,6 +438,43 @@ function goProducts() {
                   {{ u.error }}
                 </div>
                 <div v-else-if="u.note" class="ubr-sub">{{ u.note }}</div>
+                <!-- 自定价商品这次同步规格的结果：按成本价补的、先没放开的、低于成本的、后端的提示 -->
+                <div
+                  v-if="updateView(u).hasDetail"
+                  class="ubr-sync"
+                  :data-sync-detail="u.product_id"
+                >
+                  <ElTag
+                    v-if="updateDanger(u) > 0"
+                    disable-transitions
+                    size="small"
+                    type="danger"
+                  >
+                    {{ t('要核对 {v1} 处', { v1: updateDanger(u) }) }}
+                  </ElTag>
+                  <span v-if="updateView(u).todo > 0" class="ubr-sub">
+                    {{
+                      t('同步规格后有 {v1} 处要处理', {
+                        v1: updateView(u).todo,
+                      })
+                    }}
+                  </span>
+                  <span v-else class="ubr-sub">
+                    {{
+                      t('同步规格时有 {v1} 条提示', {
+                        v1: updateView(u).warnings.length,
+                      })
+                    }}
+                  </span>
+                  <ElButton
+                    link
+                    size="small"
+                    type="primary"
+                    @click="openDetail(u)"
+                  >
+                    {{ t('查看') }}
+                  </ElButton>
+                </div>
               </div>
             </template>
             <!-- 跳过的：已经对应的本地商品 -->
@@ -484,6 +543,24 @@ function goProducts() {
         </span>
       </div>
     </KitCard>
+
+    <!-- 某个更新了的商品，同步规格的明细（和商品列表点「同步上游规格」弹出来的是同一页） -->
+    <KitModal
+      v-model="detailOpen"
+      :title="`${t('同步上游规格')} — ${detailOf?.name ?? ''}`"
+      width="min(820px, 96vw)"
+    >
+      <SyncSpecsResult
+        v-if="detailOf"
+        :product-id="detailOf.product_id"
+        :result="detailOf"
+      />
+      <template #footer>
+        <ElButton type="primary" @click="detailOpen = false">
+          {{ t('知道了') }}
+        </ElButton>
+      </template>
+    </KitModal>
   </div>
 </template>
 
@@ -590,6 +667,14 @@ p.ubr-sub {
 .ubr-links {
   margin-top: 2px;
   font-size: 13px;
+}
+
+.ubr-sync {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
 }
 
 .ubr-update + .ubr-update {

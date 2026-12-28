@@ -1,8 +1,9 @@
 <script lang="ts" setup>
 import type { RealNameView } from '#/api/account';
+import type { AuthOptions, CaptchaPayload } from '#/api/auth';
 import type { ScanResult } from '#/console/pay-action';
 
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
@@ -10,15 +11,26 @@ import {
   getRealName,
   getTenant,
   refreshRealName,
+  sendTenantContactCode,
   startRealName,
   submitRealName,
 } from '#/api/account';
+import { getAuthOptions } from '#/api/auth';
 import { money } from '#/api/shop';
+import {
+  errorCodeOf,
+  sameContactPhone,
+  unverifiedOf,
+  VERIFY_CODE_CHANNEL_UNAVAILABLE,
+  VERIFY_CODE_INVALID,
+} from '#/console/contact-verify';
 import { t } from '#/console/i18n';
 import { iconUrl } from '#/console/lines';
 import { useTabPage } from '#/console/tab-cache';
 import { appUrl } from '#/utils/app-url';
 import { isMobileDevice, isWechatBrowser } from '#/utils/device';
+import CaptchaBox from '#/views/_core/authentication/parts/captcha-box.vue';
+import { useCountdown } from '#/views/_core/authentication/parts/use-countdown';
 import ScanBox from '#/views/billing/parts/scan-box.vue';
 
 /**
@@ -142,6 +154,99 @@ const manual = reactive({
   type: 'person' as 'company' | 'person',
 });
 const PHONE = /^1\d{10}$/;
+/** 资料里已验证的联系手机号：新填的号和它不一样时旁边给可选「获取验证码」（丙路约定 1.4） */
+const verifiedPhone = ref('');
+const authOptions = ref<AuthOptions | null>(null);
+const phoneCode = ref('');
+const showPhoneCode = ref(false);
+const phoneCodeErr = ref('');
+const phoneNoCode = ref(false);
+const phoneCaptcha = ref<CaptchaPayload | null>(null);
+const phoneCaptchaRef = ref<InstanceType<typeof CaptchaBox>>();
+const phoneCodeEl = ref<HTMLInputElement>();
+const cdPhone = useCountdown();
+
+const needCaptcha = computed(() =>
+  Boolean(authOptions.value?.captcha.send_code),
+);
+const canOptionalVerifyPhone = computed(() => {
+  const p = manual.phone.trim();
+  if (!PHONE.test(p) || phoneNoCode.value) return false;
+  return !verifiedPhone.value || !sameContactPhone(p, verifiedPhone.value);
+});
+
+watch(
+  () => manual.phone,
+  () => {
+    phoneCode.value = '';
+    phoneCodeErr.value = '';
+    phoneNoCode.value = false;
+    if (!PHONE.test(manual.phone.trim())) showPhoneCode.value = false;
+  },
+);
+
+async function sendManualPhoneCode() {
+  const target = manual.phone.trim();
+  if (!PHONE.test(target)) {
+    ElMessage.warning(t('请填写 11 位手机号'));
+    return;
+  }
+  if (needCaptcha.value && !phoneCaptcha.value) {
+    showPhoneCode.value = true;
+    ElMessage.warning(t('请先完成人机验证'));
+    return;
+  }
+  phoneCodeErr.value = '';
+  let need = true;
+  let unavailable = false;
+  let unavailableMsg = '';
+  const ok = await cdPhone.run(async () => {
+    try {
+      const r = await sendTenantContactCode({
+        captcha: phoneCaptcha.value,
+        channel: 'sms',
+        target,
+      });
+      need = r.need_code;
+      if (!need) return 0;
+      return authOptions.value?.code.interval ?? 60;
+    } catch (error: any) {
+      if (errorCodeOf(error) === VERIFY_CODE_CHANNEL_UNAVAILABLE) {
+        unavailable = true;
+        unavailableMsg = error?.message || '';
+        return 0;
+      }
+      throw error;
+    }
+  });
+  if (needCaptcha.value) phoneCaptchaRef.value?.refresh();
+  if (unavailable) {
+    // 渠道未启用、未发短信，清掉 useCountdown 兜底倒计时
+    cdPhone.stop();
+    ElMessage.info(
+      unavailableMsg
+        ? t('{msg}，可以直接提交审核，但短信通知不会发到这个号', {
+            msg: unavailableMsg,
+          })
+        : t('短信验证暂未启用，可以直接提交审核，但短信通知不会发到这个号'),
+    );
+    return;
+  }
+  if (!ok) return;
+  if (!need) {
+    // 无需验证、未发短信，清掉倒计时，免得改填另一个手机号时被锁 60 秒
+    cdPhone.stop();
+    phoneNoCode.value = true;
+    showPhoneCode.value = false;
+    ElMessage.info(t('这个手机号无需验证，可以直接提交'));
+    return;
+  }
+  showPhoneCode.value = true;
+  ElMessage.success(t('验证码已发送'));
+  await nextTick();
+  phoneCodeEl.value?.focus();
+}
+
 const manualProblem = computed(() => {
   if (manual.type === 'person') {
     if (manual.name.trim().length < 2) return t('请填写证件上的姓名');
@@ -163,12 +268,15 @@ async function submitManual() {
     ElMessage.warning(manualProblem.value);
     return;
   }
+  phoneCodeErr.value = '';
   busy.value = true;
   try {
     const phone = manual.phone.trim();
+    const code = phoneCode.value.trim();
     await submitRealName(
       manual.type === 'person'
         ? {
+            ...(code ? { contact_phone_code: code } : {}),
             idCard: manual.idCard.trim().toUpperCase(),
             name: manual.name.trim(),
             phone,
@@ -177,14 +285,24 @@ async function submitManual() {
         : {
             company: manual.company.trim(),
             contact: manual.contact.trim(),
+            ...(code ? { contact_phone_code: code } : {}),
             legalPerson: manual.legalPerson.trim(),
             license: manual.license.trim().toUpperCase(),
             phone,
             type: 'company',
           },
     );
+    phoneCode.value = '';
+    showPhoneCode.value = false;
     ElMessage.success(t('已提交，等待审核'));
-  } catch {
+  } catch (error: any) {
+    if (errorCodeOf(error) === VERIFY_CODE_INVALID) {
+      phoneCodeErr.value = error?.message || t('验证码错误或已过期');
+      showPhoneCode.value = true;
+      await nextTick();
+      phoneCodeEl.value?.focus();
+      return;
+    }
     /* 已实名、审核中等情况请求层会提示，下面刷新成最新状态 */
   } finally {
     busy.value = false;
@@ -213,10 +331,15 @@ onMounted(async () => {
   }
   // 人工审核：把账号资料里已有的联系人带进表单
   try {
-    const d = await getTenant();
+    const [d, opt] = await Promise.all([
+      getTenant(),
+      getAuthOptions().catch(() => null),
+    ]);
+    authOptions.value = opt;
     manual.contact = d.contact_name ?? '';
     manual.phone = d.contact_phone ?? '';
     manual.company = d.company_name ?? '';
+    verifiedPhone.value = unverifiedOf(d).phone ? '' : (d.contact_phone ?? '');
   } catch {
     /* 带不出来就让客户自己填 */
   }
@@ -477,13 +600,60 @@ useTabPage(async () => {
           </template>
           <div class="fm-row">
             <label for="rm-phone">{{ t('手机号') }}</label>
-            <input
-              id="rm-phone"
-              v-model="manual.phone"
-              class="fm-input"
-              inputmode="tel"
-              maxlength="11"
-            />
+            <div>
+              <div class="rn-phone-row">
+                <input
+                  id="rm-phone"
+                  v-model="manual.phone"
+                  class="fm-input"
+                  inputmode="tel"
+                  maxlength="11"
+                />
+                <button
+                  v-if="canOptionalVerifyPhone"
+                  class="sc-btn sc-btn--sm"
+                  data-send="sms"
+                  :disabled="cdPhone.sending.value || cdPhone.seconds.value > 0"
+                  type="button"
+                  @click="sendManualPhoneCode"
+                >
+                  {{
+                    cdPhone.seconds.value > 0
+                      ? t('{n} 秒后重发', { n: cdPhone.seconds.value })
+                      : t('获取验证码')
+                  }}
+                </button>
+              </div>
+              <p v-if="canOptionalVerifyPhone" class="fm-hint">
+                {{ t('不验证也能提交，但短信通知不会发到这个号。') }}
+              </p>
+              <div
+                v-if="canOptionalVerifyPhone && (showPhoneCode || needCaptcha)"
+                class="rn-code-wrap"
+              >
+                <CaptchaBox
+                  v-if="needCaptcha && authOptions && showPhoneCode"
+                  ref="phoneCaptchaRef"
+                  v-model="phoneCaptcha"
+                  :config="authOptions.captcha"
+                />
+                <input
+                  v-if="showPhoneCode"
+                  id="rm-phone-code"
+                  ref="phoneCodeEl"
+                  v-model="phoneCode"
+                  :aria-label="t('短信验证码')"
+                  autocomplete="one-time-code"
+                  class="fm-input rn-code-input"
+                  inputmode="numeric"
+                  :maxlength="authOptions?.code.length ?? 6"
+                  :placeholder="t('输入短信验证码（选填）')"
+                />
+                <p v-if="phoneCodeErr" class="fm-err" role="alert">
+                  {{ phoneCodeErr }}
+                </p>
+              </div>
+            </div>
           </div>
           <div class="fm-row">
             <span></span>
@@ -532,6 +702,29 @@ useTabPage(async () => {
 
 .pg-sec > .pad {
   padding: 24px;
+}
+
+.rn-phone-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.rn-phone-row .fm-input {
+  flex: 1 1 200px;
+}
+
+.rn-code-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rn-code-input {
+  width: 200px;
+  max-width: 100%;
 }
 
 @media (width <= 640px) {

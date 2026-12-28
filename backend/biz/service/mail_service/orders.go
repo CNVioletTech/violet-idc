@@ -161,7 +161,7 @@ func fulfillItem(ctx context.Context, it *entity.MailOrderItem) error {
 			return nil // 别的路径已经处理过
 		}
 		if it.Action != entity.MailActionCreate {
-			mb, _ := loadMailbox(ctx, 0, it.MailboxId)
+			mb, _ := loadMailboxIn(ctx, tx, 0, it.MailboxId)
 			return insertTask(ctx, tx, it, it.MailboxId, it.Domain, taskRequest(it, mb))
 		}
 		var mailboxID int64

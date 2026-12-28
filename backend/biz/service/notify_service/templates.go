@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"Printf/backend_template/internal/globals"
+	"Printf/backend_template/pkg/license"
 	"Printf/backend_template/pkg/plugin"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -158,9 +159,17 @@ func appendRenewNotice(tpl, rendered string, vars map[string]string, isHTML bool
 		return rendered
 	}
 	if isHTML {
-		return rendered + "<p>" + strings.ReplaceAll(html.EscapeString(rn), "\n", "<br>") + "</p>"
+		return appendLine(rendered, rn, true)
 	}
 	return rendered + rn
+}
+
+// appendLine 在正文末尾另起一段接上一句话。
+func appendLine(content, line string, isHTML bool) string {
+	if isHTML {
+		return content + "<p>" + strings.ReplaceAll(html.EscapeString(line), "\n", "<br>") + "</p>"
+	}
+	return content + "\n\n" + line
 }
 
 // Render 用 {key} 占位符渲染文案（与 pkg/i18n/locales 的 notice.* 文案同一套语法）。
@@ -244,6 +253,9 @@ type TemplateTestResult struct {
 // 失败时 TemplateTestResult 照样填好，调用方可以把"用的是默认模板码"一起告诉管理员。
 func SendTemplateTest(ctx context.Context, id int64, channel, event, email, phone string) (TemplateTestResult, error) {
 	var res TemplateTestResult
+	if license.DemoMode() {
+		return res, errors.New(skipDemoMode)
+	}
 	t := findTemplateAny(ctx, id)
 	if t == nil {
 		return res, errors.New("模板不存在")
