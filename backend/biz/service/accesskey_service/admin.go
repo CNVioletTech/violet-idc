@@ -163,17 +163,25 @@ func AdminLogs(ctx context.Context, tenantID, keyID int64, page, limit int) ([]e
 // Settings 后台可调的设置。
 type Settings struct {
 	MaxPerTenant int `json:"max_per_tenant"`
+	// DownstreamConsoleURL 下游控制台域名（#127）。保存时不带这个字段 = 不动它（老版本的后台页面不会传）。
+	DownstreamConsoleURL *string `json:"downstream_console_url"`
 }
 
 // GetSettings 读设置。
 func GetSettings(ctx context.Context) Settings {
-	return Settings{MaxPerTenant: MaxPerTenant(ctx)}
+	base := DownstreamConsoleBase(ctx)
+	return Settings{MaxPerTenant: MaxPerTenant(ctx), DownstreamConsoleURL: &base}
 }
 
 // SaveSettings 写设置（config 表）。
 func SaveSettings(ctx context.Context, s Settings) int {
 	if s.MaxPerTenant < 1 || s.MaxPerTenant > maxMaxPerTenant {
 		return code.AccessKeySettingsInvalid
+	}
+	if s.DownstreamConsoleURL != nil {
+		if _, ret := SaveDownstreamConsole(ctx, *s.DownstreamConsoleURL); ret != code.Success {
+			return ret
+		}
 	}
 	if _, err := globals.DB.Pool.Exec(ctx, `
 		INSERT INTO config (key, value, description, title, user_visible, config_group, type, sort_order)

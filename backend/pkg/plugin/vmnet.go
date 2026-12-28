@@ -1,6 +1,9 @@
 package plugin
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // 本文件是 provisioner 端用户自助能力的第三批：历史监控曲线、重装系统、
 // 光驱（ISO）挂载、附加 IP 与 rDNS。与前两批（PowerOperator / SnapshotOperator …）
@@ -64,6 +67,20 @@ type OSImage struct {
 type OSReinstaller interface {
 	ListOSImages(ctx context.Context) ([]OSImage, error)
 	Reinstall(ctx context.Context, ref ResourceRef, imageID string, req ProvisionRequest) (*ProvisionResult, error)
+}
+
+// ErrReinstallNotStarted 重装没有开始，机器还是原样、在运行：平台把实例放回运行中，不按失败锁住。
+var ErrReinstallNotStarted = errors.New("重装没有开始")
+
+// ErrReinstallUnsettled 重装可能已经在做，但还不知道结果：平台让实例继续停在「重装中」，
+// 之后由对账任务问 ReinstallSettler。只有实现了 ReinstallSettler 的插件才能返回它。
+var ErrReinstallUnsettled = errors.New("重装还没有结果")
+
+// ReinstallSettler 可选：重装提交之后，再去问一次结果（转售渠道：上游自己也可能要十几分钟，中途还可能重启）。
+//
+// 装好了回结果；还没结果、或者这会儿问不到，回包着 ErrReinstallUnsettled 的错误；其它错误 = 失败。
+type ReinstallSettler interface {
+	ReinstallOutcome(ctx context.Context, ref ResourceRef) (*ProvisionResult, error)
 }
 
 // InstanceOSImageLister 可选：按实例所在节点/区域列出可重装镜像。

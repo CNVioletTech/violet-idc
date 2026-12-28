@@ -173,14 +173,19 @@ func (p *zjmfPlugin) ResetPassword(ctx context.Context, ref plugin.ResourceRef) 
 	if err != nil {
 		return "", err
 	}
-	r, err := p.vmCall(ctx, http.MethodPost, ref.ExternalID, "reset_password", map[string]any{"password": pw})
+	return p.SetPassword(ctx, ref, pw)
+}
+
+// SetPassword 实现 plugin.PasswordSetter。
+func (p *zjmfPlugin) SetPassword(ctx context.Context, ref plugin.ResourceRef, password string) (string, error) {
+	r, err := p.vmCall(ctx, http.MethodPost, ref.ExternalID, "reset_password", map[string]any{"password": password})
 	if err != nil {
 		return "", err
 	}
 	if up := r.Str("data", "password"); up != "" {
 		return up, nil // 上游没用我们给的密码，按它给的为准
 	}
-	return pw, nil
+	return password, nil
 }
 
 // ConsoleTarget 实现 plugin.WebConsoleProvider：`POST .../vnc?more=1` → data.vnc_url(wss) + vnc_pass。
@@ -193,7 +198,7 @@ func (p *zjmfPlugin) ConsoleTarget(ctx context.Context, ref plugin.ResourceRef) 
 	}
 	url := firstNonEmptyStr(r.Str("data", "vnc_url"), r.Str("data", "url"), r.Str("data", "ws_url"))
 	if !strings.HasPrefix(url, "ws://") && !strings.HasPrefix(url, "wss://") {
-		return nil, fmt.Errorf("zjmf: 上游未返回 WebSocket 控制台地址: %s", string(r.Body))
+		return nil, errors.New("zjmf: 上游未返回 WebSocket 控制台地址") // 回包里可能有面板地址和 VNC 口令，不带进报错
 	}
 	return &plugin.ConsoleTarget{
 		URL:      url,

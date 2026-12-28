@@ -95,6 +95,11 @@ func registerAccessKey(r *server.Hertz) {
 	open.GET("/:id/os-images", vmops.OSImages)
 	open.POST("/:id/reinstall", vmops.Reinstall)
 	open.POST("/:id/reset-password", vmops.ResetPassword)
+	// 下级 Smart 站要的（#127）：这台机器支持什么、IP 和登录信息、开控制台。
+	// 开控制台等于拿到机器的本地终端，做成写接口：GET 只要「只读」范围就能调
+	open.GET("/:id/capabilities", vmops.OpenCapabilities)
+	open.GET("/:id/host", vmops.OpenHost)
+	open.POST("/:id/console", vmops.Console)
 	open.GET("/:id/snapshots", vmops.Snapshots)
 	open.POST("/:id/snapshots", vmops.CreateSnapshot)
 	open.DELETE("/:id/snapshots/:name", vmops.DeleteSnapshot)

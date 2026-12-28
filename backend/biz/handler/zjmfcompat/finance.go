@@ -736,7 +736,10 @@ func applyCredit(ctx context.Context, c *app.RequestContext, f map[string]any, u
 
 // ---- 生命周期 ----
 
-// FinanceProvision POST /zjmf/provision/default {id, func: suspend|unsuspend, reason, is_api}
+// FinanceProvision POST /zjmf/provision/default {id, func, is_api, …}
+//
+// func：suspend / unsuspend（带 reason）是下游计费侧的停机、恢复；on / off / reboot / hard_off / hard_reboot /
+// status / crack_pass{password} / reinstall{os} / vnc 是客户自己管机器，见 machine.go。
 func FinanceProvision(ctx context.Context, c *app.RequestContext) {
 	f := form(c)
 	h := mustHost(ctx, c, num(f, "id"))
@@ -760,7 +763,16 @@ func FinanceProvision(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	default:
-		fail(c, "func_not_supported")
+		res, known := operate(ctx, c, h, str(f, "func"), f)
+		if !known {
+			fail(c, "func_not_supported")
+			return
+		}
+		// 老财务页面不认「操作中」，会显示成故障：重装时机器本来就是关着的，按关机说，说明里写清楚
+		if res.Data["status"] == "operating" {
+			res.Data["status"] = "off"
+		}
+		sendOp(c, res)
 		return
 	}
 	finOK(c, nil)
@@ -844,13 +856,19 @@ func FinanceRenewPage(ctx context.Context, c *app.RequestContext) {
 	ok(c, map[string]any{"cycle": cycles, "hostid": h.OrderID, "nextduedate": unix(h.ExpiresAt)})
 }
 
-// FinanceHostHeader GET /zjmf/host/header?host_id= → data.host_data{domainstatus, dedicatedip, assignedips[], domain, nextduedate}
+// FinanceHostHeader GET /zjmf/host/header?host_id= → data.host_data{domainstatus, dedicatedip, assignedips[], domain, nextduedate,
+// username, password, port, os} + 机器页面要的按钮、配置、系统列表（financeMachine）
 func FinanceHostHeader(ctx context.Context, c *app.RequestContext) {
 	h := mustHost(ctx, c, num(form(c), "host_id"))
 	if h == nil {
 		return
 	}
-	ipd := hostIPData(ctx, h)
+	si := machineOf(ctx, c, h)
+	var ipd map[string]any
+	if si != nil { // 已删的机器不给 IP，和 V10 的机器页面一样
+		ipd = hostIPData(ctx, h)
+	}
+	user, pw, port, osName := machineLogin(ctx, si)
 	assigned := []string{}
 	if s := str(ipd, "assign_ip"); s != "" {
 		assigned = strings.Split(s, ",")
@@ -860,13 +878,16 @@ func FinanceHostHeader(ctx context.Context, c *app.RequestContext) {
 	if name == "" {
 		name = productName(ctx, h.ProductID)
 	}
-	ok(c, map[string]any{"host_data": map[string]any{
+	data := financeMachine(ctx, h, si)
+	data["host_data"] = map[string]any{
 		"id": h.OrderID, "domain": h.Name, "domainstatus": h.mfStatus(),
 		"dedicatedip": str(ipd, "dedicate_ip"), "assignedips": assigned,
 		"nextduedate": unix(h.ExpiresAt), "regdate": unix(h.PurchasedAt),
 		"billingcycle": localCycleToFinance(cycle), "billingcycle_zh": cycleZH[cycle],
-		"productname": name, "amount": h.CurrentPrice, "username": "", "os": "",
-	}})
+		"productname": name, "amount": h.CurrentPrice, "username": user, "password": pw, "port": port, "os": osName,
+	}
+	c.Response.Header.Set("Cache-Control", "no-store")
+	ok(c, data)
 }
 
 // financeModule 老财务下游承接用的 reserver 模块名，可用 APP_INTEROP_FINANCE_MODULE 覆盖。

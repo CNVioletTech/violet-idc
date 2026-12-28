@@ -88,6 +88,10 @@ func (p *myPlugin) ProvisionProgress(ctx, ref) (done bool, info *plugin.Instance
 
 任务运行器每 30s 调一次直到 `done`（上限 30 分钟），`info` 用来补齐主机行。没实现本接口的插件，`provisioning` 视同已完成、由 `Describe` 兜底补信息。
 
+付完款、连机器号都还没有的（上游收了款再排队建机器）：返回 `ProvisionRefError`，`Ref` 带上能查回这一单的凭据，`Err` 包着
+`ErrProvisionPending`，并实现 `ProvisionResumer`。平台不算失败，每 30s 按凭据查一次（不会再调 `Provision`，不会重复下单），
+满 30 分钟还没有才按失败处理。范例见 `plugins/provisioner/upstream.go`。
+
 ### 3.2 自定义动作（`CustomActionProvider`）
 
 标准动词之外的东西（魔方云安全组、DCIM 的 IPMI 重置 / 一键 KVM、宝塔打开面板）：

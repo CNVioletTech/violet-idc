@@ -39,6 +39,7 @@ const (
 	VMSnapshotNotFound     = 68230 // 快照不存在或不属于该实例
 	VMFirewallRuleNotFound = 68231 // 防火墙规则不存在或不属于该实例
 	VMPanelTransferring    = 68232 // 有实例过户还在同步到上游，暂时不能打开上游面板
+	VMPasswordInvalid      = 68233 // 指定的新密码不合规（长度、字符、大小写）
 )
 
 // SSL 证书自助动作错误码

@@ -34,7 +34,7 @@ import (
 
 var _ plugin.PowerOperator = (*pvecloudPlugin)(nil)
 var _ plugin.HardPowerOperator = (*pvecloudPlugin)(nil)
-var _ plugin.PasswordResetter = (*pvecloudPlugin)(nil)
+var _ plugin.PasswordSetter = (*pvecloudPlugin)(nil)
 var _ plugin.RescueOperator = (*pvecloudPlugin)(nil)
 var _ plugin.OSReinstaller = (*pvecloudPlugin)(nil)
 var _ plugin.InstanceOSImageLister = (*pvecloudPlugin)(nil)
@@ -76,10 +76,14 @@ func (p *pvecloudPlugin) SupportsHardPower() bool { return true }
 
 // ResetPassword 上游要求调用方传密码：本插件生成后下发并返回。
 func (p *pvecloudPlugin) ResetPassword(ctx context.Context, ref plugin.ResourceRef) (string, error) {
+	return p.SetPassword(ctx, ref, pvecloudPassword())
+}
+
+// SetPassword 实现 plugin.PasswordSetter。
+func (p *pvecloudPlugin) SetPassword(ctx context.Context, ref plugin.ResourceRef, password string) (string, error) {
 	if err := pvecloudCheckID(ref.ExternalID); err != nil {
 		return "", err
 	}
-	password := pvecloudPassword()
 	if err := p.post(ctx, "/api/v1/instances/"+ref.ExternalID+"/reset-password", map[string]any{"password": password}); err != nil {
 		return "", err
 	}

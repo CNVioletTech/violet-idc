@@ -27,6 +27,11 @@ func Register(r route.IRouter) {
 		a.GET(base+"/product/:id/configoption", ConfigOption)
 		a.POST(base+"/product/:id/configoption/calculate", Calculate)
 	}
+	// 下游客户自己管机器（#127）。不带 re 的是 v10 同步代理模式用的路径
+	for _, base := range []string{"/console/v1/reidcsmart_common", "/reidcsmart_common", "/console/v1/idcsmart_common", "/idcsmart_common"} {
+		a.GET(base+"/host/:hid/configoption", HostConfigOption)
+		a.POST(base+"/host/:hid/provision/:func", HostProvision)
+	}
 	a.GET("/console/v1/product/:id/config_option", ConfigOption)
 	a.POST("/console/v1/product/:id/config_option", Calculate)
 	// 购物车 / 支付

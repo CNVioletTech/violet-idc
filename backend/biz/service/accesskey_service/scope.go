@@ -118,6 +118,7 @@ var manageRoutes = map[string]bool{
 	"POST /api/open/v1/instances/:id/power":                    true,
 	"POST /api/open/v1/instances/:id/reinstall":                true,
 	"POST /api/open/v1/instances/:id/reset-password":           true,
+	"POST /api/open/v1/instances/:id/console":                  true, // 开控制台（返回一次性网址）
 	"POST /api/open/v1/instances/:id/snapshots":                true,
 	"DELETE /api/open/v1/instances/:id/snapshots/:name":        true,
 	"POST /api/open/v1/instances/:id/snapshots/:name/rollback": true,

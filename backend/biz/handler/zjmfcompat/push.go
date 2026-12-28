@@ -148,8 +148,13 @@ func decideAction(prev, cur pushState) string {
 		}
 		return "update_host"
 	}
+	if prev.Status == "Failed" && cur.Status == "Failed" {
+		return "" // 还没开出来，到期时间、IP 变不变都不用说
+	}
 	if prev.Status != cur.Status {
 		switch {
+		case prev.Status == "Failed" && cur.Status == "Active":
+			return "module_create" // 上回说开通失败，后来重试开好了：按开通成功再推一次，下游才会改回已开通
 		case cur.Status == "Suspended":
 			return "module_suspend"
 		case cur.Status == "Active" && prev.Status == "Suspended":
@@ -208,7 +213,7 @@ func PushOnce(ctx context.Context) {
 		 WHERE o.type = 'new' AND o.status = 1
 		   AND COALESCE(o.extra->'zjmf'->'downstream'->>'downstream_url', '') <> ''
 		   AND COALESCE(o.extra->'zjmf'->'downstream'->>'downstream_host_id', '') <> ''
-		   AND COALESCE(o.extra->'zjmf'->'pushed'->>'status', '') NOT IN ('Deleted', 'Failed', 'Cancelled')
+		   AND COALESCE(o.extra->'zjmf'->'pushed'->>'status', '') NOT IN ('Deleted', 'Cancelled')
 		 ORDER BY o.id`)
 	if err != nil {
 		hlog.CtxWarnf(ctx, "zjmfcompat: pusher scan: %v", err)
@@ -235,8 +240,8 @@ func PushOnce(ctx context.Context) {
 			continue // 魔方 v10 面：代理商没配回推公钥
 		}
 		h, err := resolveHost(ctx, cand.TenantID, cand.OrderID)
-		if err != nil {
-			continue
+		if err != nil || h.Transferred {
+			continue // 过户走的：新主人的续费、停机、换 IP 不告诉原代理商
 		}
 		ipd := hostIPData(ctx, h)
 		cur := pushState{Status: h.mfStatus(), DueTime: unix(h.ExpiresAt), IP: str(ipd, "dedicate_ip")}
@@ -247,6 +252,9 @@ func PushOnce(ctx context.Context) {
 		state := cur
 		state.Action = action
 		state.At = time.Now().Format(time.RFC3339)
+		if action == "host_renew" || action == "module_suspend" || action == "module_unsuspend" {
+			state.IP = cand.Prev.IP // 下游收这几种时不看 IP：一起变了的，下一轮再推一次 update_host
+		}
 		if err := pushHost(ctx, cand, h, ipd, action, cur.Status); err != nil {
 			var rejected *pushRejected
 			if errors.As(err, &rejected) {

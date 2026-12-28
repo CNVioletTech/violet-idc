@@ -1,6 +1,9 @@
 package plugin
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // ProvisionerPlugin 资源开通器插件接口。
 // 订单支付成功后由 provisioning 调用，把"状态流转"变成"真实创建/管理资源"。
@@ -61,8 +64,12 @@ type ProvisionRefError struct {
 func (e *ProvisionRefError) Error() string { return e.Err.Error() }
 func (e *ProvisionRefError) Unwrap() error { return e.Err }
 
+// ErrProvisionPending 上游已经收了款、机器还没建出来（上游是排队开通的）。插件用 ProvisionRefError 包着它返回、带上查回凭据：
+// 平台不算失败，任务进入轮询，隔 30 秒按凭据查一次（ProvisionResumer.ResumeProvision），满 30 分钟还没有才按失败处理。
+var ErrProvisionPending = errors.New("上游还没建好机器")
+
 // ProvisionResumer 可选：开通能按上一次留下的凭据（ProvisionRefError.Ref）查回，不重新下单。
-// 查到了返回和 Provision 一样的结果；确认查不到（或查不到也说不清上游开没开）返回包着 ErrNeedsManual 的错误，平台转待人工。
+// 查到了返回和 Provision 一样的结果；上游还在建的返回包着 ErrProvisionPending 的错误，平台接着等；确认查不到（或查不到也说不清上游开没开）返回包着 ErrNeedsManual 的错误，平台转待人工。
 type ProvisionResumer interface {
 	ResumeProvision(ctx context.Context, req ProvisionRequest, ref map[string]any) (*ProvisionResult, error)
 }

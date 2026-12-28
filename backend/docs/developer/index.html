@@ -203,6 +203,7 @@ pre{border-radius:10px;background:#060a1c}
       <a href="#ep-instances-renew"><span class="m m-post">POST</span>续费</a>
       <a href="#ep-instances-upgrade"><span class="m m-post">POST</span>升配</a>
       <a href="#ep-instances-delete"><span class="m m-del">DEL</span>退订</a>
+      <a href="#ep-instances-ops"><span class="m m-post">POST</span>机器操作</a>
     </div>
     <div class="nav-group"><div class="nav-group-title">代理商自助 /api/v1/reseller</div>
       <a href="#ep-auth-login"><span class="m m-post">POST</span>登录与令牌</a>
@@ -855,7 +856,7 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <article class="endpoint" id="ep-instances-get">
 <div class="endpoint-head"><span class="m m-get">GET</span><span class="path">/api/open/v1/instances/<i>:id</i></span><h3>实例详情（含接入凭据）</h3></div>
 <div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip d">返回明文密码，敏感</span></div>
-<p>返回单个 Instance 对象。与列表的区别：<code>extra.access</code> 中的凭据字段（<code>password</code> 等）会<b>解密为明文</b>返回；<code>product_name</code>、<code>tenant_name</code>、<code>username</code> 不填充。不存在或不属于你的实例返回 <code>60501</code>。</p>
+<p>返回单个 Instance 对象。与列表的区别：<code>extra.access</code> 中的凭据字段（<code>password</code> 等）会<b>解密为明文</b>返回，密钥没有「管理资源」（manage）范围时不返回密码；<code>product_name</code>、<code>tenant_name</code>、<code>username</code> 不填充。不存在或不属于你的实例返回 <code>60501</code>。</p>
 <div class="callout danger"><span class="t">处理凭据</span><p>该响应包含实例登录密码。请只在服务端调用，落库前加密，不要写入日志，不要经浏览器中转。平台侧没有配置加密密钥时密码<b>不会存储</b>，只在开通那一刻经回调下发一次，之后详情里不再有密码。</p></div>
 <div class="code"><span class="lang">response</span><pre data-lang="json">{
   "code": 60500, "success": true, "message": "服务实例操作成功",
@@ -947,6 +948,25 @@ print_r(call('GET', '/api/open/v1/orders', 'page=1&amp;limit=20'));</pre></div><
 <p><code>data</code> 为 <code>{ "code": 0, "msg": "" }</code> 保留结构，以外层 <code>success</code> 为准。错误：<code>60501</code> 不存在 / 不属于你，<code>60504</code> 删除失败。</p>
 <div class="code"><span class="lang">request</span><pre data-lang="json">DELETE /api/open/v1/instances/301
 { "reason": "下游客户退订" }</pre></div>
+</article>
+
+<article class="endpoint" id="ep-instances-ops">
+<div class="endpoint-head"><span class="m m-post">POST</span><span class="path">/api/open/v1/instances/<i>:id</i>/…</span><h3>机器操作</h3></div>
+<div class="endpoint-meta"><span class="chip k">HMAC 签名</span><span class="chip">写操作要「管理资源」范围</span><span class="chip d">重装会清空数据</span></div>
+<p>机器要在运行中（<code>status = 1</code>）才能操作。平台关掉「访问密钥」模块时这一组接口都不存在（404）。<code>capabilities</code>、<code>host</code>、<code>console</code> 和 <code>async</code>、<code>password</code> 两个参数 2.6.3.3 起才有。</p>
+<div class="tbl"><table><thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead><tbody>
+<tr><td class="t">GET</td><td class="f">/capabilities</td><td>这把密钥现在能对这台机器做什么：<code>power</code>、<code>power_hard</code>、<code>reinstall</code>、<code>reset_password</code>、<code>set_password</code>（能指定新密码）、<code>console</code> 等，值都是布尔。没有「管理资源」范围、机器不在运行中的全是 <code>false</code>。</td></tr>
+<tr><td class="t">GET</td><td class="f">/remote-status</td><td>电源状态。</td></tr>
+<tr><td class="t">GET</td><td class="f">/host</td><td>IP（<code>main_ip</code>、<code>extra_ips</code>、<code>ipv6</code>）、<code>hostname</code>、<code>username</code>、<code>port</code>、<code>os_name</code>、<code>power_status</code>、<code>has_password</code>。<code>password</code> 只给有「管理资源」范围、且创建人是所有者或管理员的密钥。</td></tr>
+<tr><td class="t">GET</td><td class="f">/os-images</td><td>能重装的系统。</td></tr>
+<tr><td class="t">POST</td><td class="f">/power</td><td><code>{"action":"start"}</code>，取值 <code>start</code> / <code>stop</code> / <code>reboot</code> / <code>hard_stop</code> / <code>hard_reboot</code>。</td></tr>
+<tr><td class="t">POST</td><td class="f">/reinstall</td><td><code>{"image_id":"…","confirm":"REINSTALL"}</code>，会清空数据。默认等装完再返回；加 <code>"async":true</code> 校验通过就回 <code>{"accepted":true}</code>，在后台装。</td></tr>
+<tr><td class="t">POST</td><td class="f">/reset-password</td><td><code>{"confirm":"RESET"}</code>，可加 <code>"password"</code> 指定新密码：8～32 位，字母和数字都要有，以字母或数字开头，符号只能用 <code>!@#*_-+=.</code>，不合规则返回 <code>68233</code>。请以返回的密码为准。</td></tr>
+<tr><td class="t">POST</td><td class="f">/console</td><td>返回 <code>console_url</code>，很快就失效，拿到后马上打开。以 <code>/</code> 开头的是本站路径，前面拼上你调用的域名。</td></tr>
+</tbody></table></div>
+<p>后台重装的结果：轮询 <a href="#ep-instances-get">实例详情</a>，<code>status</code> 回到 <code>1</code> 就是装好了，再取一次 <code>/host</code> 拿新密码；<code>extra.reinstall_failed</code> 为真是没装成，要联系平台处理。建议 5 秒查一次，最多等 15 分钟。</p>
+<div class="code"><span class="lang">request</span><pre data-lang="json">POST /api/open/v1/instances/301/reinstall
+{ "image_id": "1001", "confirm": "REINSTALL", "async": true }</pre></div>
 </article>
 </section>
 <section id="reseller">

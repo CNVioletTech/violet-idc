@@ -91,6 +91,7 @@ print(call("GET", "/api/open/v1/products", "page=1&limit=20"))
 | POST | `/orders/:id/pay` | 支付（body: `{"pay_method":"balance"}` 余额支付） |
 | GET | `/instances?page=&limit=` | 服务实例列表（含状态/到期时间） |
 | GET | `/instances/:id` | 实例详情（含接入信息） |
+| GET / POST | `/instances/:id/…` | 机器操作：能力、状态、IP 和登录信息、开关机、重装、重置密码、控制台（见 3.4） |
 | POST | `/instances/:id/renew` | 续费（见 3.1） |
 | POST | `/instances/:id/upgrade` | 升配（见 3.2） |
 | DELETE | `/instances/:id` | 退订（见 3.3） |
@@ -165,6 +166,28 @@ print(call("GET", "/api/open/v1/products", "page=1&limit=20"))
 请求体（可选）：`{"reason": "下游客户退订"}`。
 
 退订立即生效且**不可撤销**，远端资源会被销毁。已产生的费用不退。
+
+### 3.4 机器操作
+
+代理商供货密钥和客户自己建的访问密钥都能用；访问密钥的写操作要有「管理资源」范围（见 10.3）。
+平台关掉「访问密钥」模块时这一组接口都不存在（404）。机器要在运行中（`status=1`）才能操作。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/instances/:id/capabilities` | 这把密钥现在能对这台机器做什么，值都是布尔：`power`、`power_hard`、`reinstall`、`reset_password`、`set_password`（能指定新密码）、`console` 等。密钥没有「管理资源」范围、机器不在运行中的全是 `false` |
+| GET | `/instances/:id/remote-status` | 电源状态 |
+| GET | `/instances/:id/host` | IP（`main_ip`、`extra_ips`、`ipv6`）、`hostname`、`username`、`port`、`os_name`、`power_status`（`on` / `off` / `operating` / `unknown`）、`has_password`。`password` 只给有「管理资源」范围、且创建人是所有者或管理员的密钥 |
+| GET | `/instances/:id/os-images` | 能重装的系统 |
+| POST | `/instances/:id/power` | `{"action":"start"}`，取值 `start` / `stop` / `reboot` / `hard_stop` / `hard_reboot` |
+| POST | `/instances/:id/reinstall` | `{"image_id":"…","confirm":"REINSTALL"}`，会清空数据。默认等装完再返回，可能要几分钟；加 `"async":true` 则校验通过就回 `{"accepted":true}`，在后台装 |
+| POST | `/instances/:id/reset-password` | `{"confirm":"RESET"}`，可加 `"password"` 指定新密码：8～32 位，字母和数字都要有，以字母或数字开头，符号只能用 `!@#*_-+=.`。返回实际生效的密码，请以返回的为准 |
+| POST | `/instances/:id/console` | 返回 `console_url`，用一次就失效，要马上打开。以 `/` 开头的是本站路径，前面拼上你调用的域名 |
+
+`async` 重装的结果这样看：轮询 `GET /instances/:id`，`status` 回到 `1` 就是装好了，再取一次 `/host` 拿新密码；
+`extra.reinstall_failed` 为真是没装成，要联系平台处理。建议 5 秒查一次，最多等 15 分钟。
+
+> 2.6.3.3 起新增 `capabilities`、`host`、`console` 三个接口，`reinstall` 的 `async` 和 `reset-password` 的 `password` 两个可选参数。
+> 不传这两个参数时，和以前一样。同一版起，没有「管理资源」范围的密钥，`GET /instances/:id` 也不再返回 `extra.access.password`，以前会返回。
 
 
 ## 4. 典型流程
@@ -336,8 +359,8 @@ def verify(secret: bytes, ts: str, body: str, sign: str) -> bool:
 
 | 范围 | 能调的接口 |
 |---|---|
-| `read`（恒有） | 全部 `GET`：`/products`、`/products/:id`、`/products/:id/images`、`/orders`、`/orders/:id`、`/instances`、`/instances/:id`、`/instances/:id/remote-status`、`/instances/:id/os-images`、`/instances/:id/snapshots`；以及试算 `POST /pricing/calculate` |
-| `manage` 管理资源 | `POST /instances/:id/power`（body `{"action":"start"}`，取值 `start` / `stop` / `reboot` / `hard_stop` / `hard_reboot`）、`POST /instances/:id/reinstall`（body `{"image_id":"…","confirm":"REINSTALL"}`，响应里的初始密码只给一次）、`POST /instances/:id/reset-password`（body `{"confirm":"RESET"}`，新密码只给一次）、`POST /instances/:id/snapshots`（body `{"name","description"}`）、`DELETE /instances/:id/snapshots/:name`、`POST /instances/:id/snapshots/:name/rollback` |
+| `read`（恒有） | 全部 `GET`：`/products`、`/products/:id`、`/products/:id/images`、`/orders`、`/orders/:id`、`/instances`、`/instances/:id`（不含密码）、`/instances/:id/remote-status`、`/instances/:id/capabilities`、`/instances/:id/host`（不含密码）、`/instances/:id/os-images`、`/instances/:id/snapshots`；以及试算 `POST /pricing/calculate` |
+| `manage` 管理资源 | `POST /instances/:id/power`（body `{"action":"start"}`，取值 `start` / `stop` / `reboot` / `hard_stop` / `hard_reboot`）、`POST /instances/:id/reinstall`（body `{"image_id":"…","confirm":"REINSTALL"}`，可加 `"async":true`）、`POST /instances/:id/reset-password`（body `{"confirm":"RESET"}`，可加 `"password"` 指定新密码）、`POST /instances/:id/console`（开控制台），以及 `GET /instances/:id/host` 里的密码、`POST /instances/:id/snapshots`（body `{"name","description"}`）、`DELETE /instances/:id/snapshots/:name`、`POST /instances/:id/snapshots/:name/rollback` |
 | `trade` 交易 | `POST /orders`（下单）、`POST /orders/:id/pay`（支付，只收 `balance`）、`POST /instances/:id/renew`（续费）、`POST /instances/:id/upgrade`（升配）、`DELETE /instances/:id`（退订，不可撤销）、`PUT /instances/:id/auto-renew`（自动续费开关，body `{"auto_renew":1}`） |
 
 以后新增、但还没登记范围的写接口，默认要求同时有 `manage` 和 `trade`。

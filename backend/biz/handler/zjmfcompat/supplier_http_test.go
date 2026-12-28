@@ -85,7 +85,7 @@ func (s *supplierFx) call(method, path, token string, form map[string]string) su
 	if token != "" {
 		hs = append(hs, ut.Header{Key: "Authorization", Value: "Bearer " + token})
 	}
-	w := ut.PerformRequest(s.h.Engine, method, "/zjmf"+path, &ut.Body{Body: strings.NewReader(body), Len: len(body)}, hs...)
+	w := ut.PerformRequest(s.h.Engine, method, "http://supplier.example.com/zjmf"+path, &ut.Body{Body: strings.NewReader(body), Len: len(body)}, hs...)
 	r := w.Result()
 	out := supplierResp{HTTP: r.StatusCode(), Raw: string(r.Body())}
 	var m map[string]any

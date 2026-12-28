@@ -66,7 +66,10 @@ func OSImages(ctx context.Context, c *app.RequestContext) {
 	utils.Ok(ctx, c, code.Success, map[string]any{"list": list})
 }
 
-// Reinstall POST /v1/service-instances/:id/reinstall  {image_id, confirm:"REINSTALL"}
+// Reinstall POST /v1/service-instances/:id/reinstall  {image_id, confirm:"REINSTALL", async?:true}
+//
+// async=true：先受理、后台做，马上回 {accepted:true}，调用方看实例状态等结果（0 = 还在装，1 = 装好了，
+// extra.reinstall_failed = 失败）。Smart 对接 Smart 用它，重装常常比反向代理的超时还久。
 //
 // 重装会清空系统盘，所以要求请求体里带一个固定确认串：光靠前端弹窗挡不住
 // 误调接口（脚本、旧页面、手滑的 curl），这一层必须在服务端。
@@ -79,6 +82,7 @@ func Reinstall(ctx context.Context, c *app.RequestContext) {
 	var b struct {
 		ImageId string `json:"image_id"`
 		Confirm string `json:"confirm"`
+		Async   bool   `json:"async"`
 	}
 	if err := sonic.Unmarshal(c.Request.Body(), &b); err != nil {
 		utils.BadRequest(ctx, c, err)
@@ -86,6 +90,26 @@ func Reinstall(ctx context.Context, c *app.RequestContext) {
 	}
 	if b.ImageId == "" || b.Confirm != "REINSTALL" {
 		utils.Error(ctx, c, code.InvalidRequest)
+		return
+	}
+	if b.Async {
+		// 受理成功由 ActionLog 记；后台失败了在这里补一条，不然操作记录里只看得到「成功」
+		id, tenantID, start := si.Id, si.TenantId, time.Now()
+		actor := actorOf(c, logActorType(c))
+		ret := service_instance_service.StartReinstallVM(ctx, si, b.ImageId, func(bg context.Context, rc int, errMsg string) {
+			if rc == code.Success {
+				return
+			}
+			if errMsg == "" {
+				errMsg = "渠道重装失败"
+			}
+			service_instance_service.RecordAction(bg, id, tenantID, actor, "reinstall", map[string]any{"image_id": b.ImageId}, false, errMsg, time.Since(start), 0)
+		})
+		if ret != code.Success {
+			respondErr(ctx, c, ret)
+			return
+		}
+		utils.Ok(ctx, c, code.Success, map[string]any{"accepted": true})
 		return
 	}
 	access, ret := service_instance_service.ReinstallVM(ctx, si, b.ImageId)

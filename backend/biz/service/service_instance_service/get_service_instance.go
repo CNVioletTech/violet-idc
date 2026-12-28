@@ -3,8 +3,10 @@ package service_instance_service
 import (
 	"Printf/backend_template/biz/middleware"
 	"Printf/backend_template/biz/model/hertz/service_instance"
+	"Printf/backend_template/biz/service/accesskey_service"
 	"Printf/backend_template/pkg/code"
 	"context"
+	"slices"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/common/hlog"
@@ -38,8 +40,11 @@ func (s *ServiceInstanceService) GetServiceInstance(ctx context.Context, c *app.
 	//
 	// owner/admin 是租户的管理者，本来就该拿到开机口令；受限子账号走不解密的
 	// 那条路径，页面其余信息（规格、到期时间、状态）照常可见。
+	//
+	// 开放接口再看一层密钥范围：没有「管理资源」的密钥只能看，拿不到登录密码（和 /instances/:id/host 同一口径）。
+	// 重置密码之后这里就是现用的密码，不只是开通时那个。
 	var info *service_instance.ServiceInstanceInfo
-	if !middleware.TenantRoleIsManager(middleware.TenantRoleFromRequest(c)) {
+	if !middleware.TenantRoleIsManager(middleware.TenantRoleFromRequest(c)) || !keyMayReadSecrets(c) {
 		info = instanceToProto(result)
 	} else {
 		info = instanceToProtoWithSecrets(result)
@@ -50,4 +55,14 @@ func (s *ServiceInstanceService) GetServiceInstance(ctx context.Context, c *app.
 	// 地域 / 可用区 / 线路（第三步一期）
 	enrichInstancePlacements(ctx, []*service_instance.ServiceInstanceInfo{info})
 	return info, code.Success
+}
+
+// keyMayReadSecrets 用访问密钥来的请求，密钥有没有「管理资源」范围；不是用密钥来的（网站登录）不管。
+func keyMayReadSecrets(c *app.RequestContext) bool {
+	v, byKey := c.Get(accesskey_service.CtxKeyScopes)
+	if !byKey {
+		return true
+	}
+	scopes, _ := v.([]string)
+	return slices.Contains(scopes, accesskey_service.ScopeManage)
 }

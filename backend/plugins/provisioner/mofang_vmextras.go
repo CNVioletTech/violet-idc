@@ -34,7 +34,7 @@ var _ plugin.OSReinstaller = (*mofangPlugin)(nil)
 var _ plugin.IPOperator = (*mofangPlugin)(nil)
 var _ plugin.MetricsHistorySource = (*mofangPlugin)(nil)
 var _ plugin.FirewallOperator = (*mofangPlugin)(nil)
-var _ plugin.PasswordResetter = (*mofangPlugin)(nil)
+var _ plugin.PasswordSetter = (*mofangPlugin)(nil)
 var _ plugin.RescueOperator = (*mofangPlugin)(nil)
 
 // errMofangUnsupported 平台会把这类错误呈现为"该渠道不支持此功能"。
@@ -385,7 +385,14 @@ func (p *mofangPlugin) Reinstall(ctx context.Context, ref plugin.ResourceRef, im
 
 // ResetPassword 文档：PUT clouds/{id}/password {password, password_type:0} → {taskid}（v2.1.8 起异步）。
 func (p *mofangPlugin) ResetPassword(ctx context.Context, ref plugin.ResourceRef) (string, error) {
-	password := mofangPassword()
+	return p.SetPassword(ctx, ref, mofangPassword())
+}
+
+// SetPassword 实现 plugin.PasswordSetter：魔方云要求同时有大写、小写和数字，不合规的在本地就拒，不发过去。
+func (p *mofangPlugin) SetPassword(ctx context.Context, ref plugin.ResourceRef, password string) (string, error) {
+	if err := validateMofangPassword(password); err != nil {
+		return "", fmt.Errorf("%w：%v", plugin.ErrPasswordPolicy, err)
+	}
 	data, status, err := p.httpDo(ctx, http.MethodPut, "v1/clouds/"+ref.ExternalID+"/password",
 		map[string]any{"password": password, "password_type": 0})
 	if err != nil {

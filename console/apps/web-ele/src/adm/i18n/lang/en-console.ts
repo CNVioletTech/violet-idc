@@ -357,7 +357,12 @@ export const enConsole: Record<string, string> = {
   '恢复 {v1}': 'Restore {v1}',
   '来源 IP 不限': 'Any source IP',
   '每个客户最多 {v1} 把': 'Up to {v1} keys per client',
-  改上限: 'Change limit',
+  密钥与控制台设置: 'Key & console settings',
+  下游控制台域名: 'Reseller console domain',
+  '仅用于下游客户打开控制台，不影响本站。请先将域名解析到本站并配好 HTTPS 证书，不填则使用本站域名。':
+    "Used only when your resellers' customers open the console; this site's own console is not affected. Point the domain to this site and set up an HTTPS certificate first. Leave blank to use this site's domain.",
+  '仅供下游客户打开控制台的域名，不填则用本站域名':
+    "Console domain for your resellers' customers only; leave blank to use this site's domain",
   全部操作记录: 'All activity',
   全部来源: 'All sources',
   客户自建: 'Created by client',

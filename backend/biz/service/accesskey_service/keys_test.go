@@ -59,6 +59,9 @@ func TestRequiredScopes(t *testing.T) {
 		}
 	}
 	// 没登记的写接口：同时要 manage + trade
+	if got := RequiredScopes("POST", "/api/open/v1/instances/:id/console"); len(got) != 1 || got[0] != ScopeManage {
+		t.Errorf("开控制台要「管理资源」: %v", got)
+	}
 	if got := RequiredScopes("POST", "/api/open/v1/instances/:id/something-new"); len(got) != 2 {
 		t.Fatalf("unregistered write must require manage+trade, got %v", got)
 	}

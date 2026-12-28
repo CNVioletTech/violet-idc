@@ -31,7 +31,7 @@ tags:
   - name: 订单
     description: 下单、支付、查询（HMAC）
   - name: 服务实例
-    description: 实例查询、续费、升配、退订（HMAC）
+    description: 实例查询、续费、升配、退订、机器操作（HMAC）
   - name: 登录令牌
     description: 用户 JWT 的获取与刷新
   - name: 代理商自助
@@ -413,6 +413,7 @@ paths:
       summary: 实例详情（含接入凭据）
       description: |
         `extra.access` 中的凭据字段（`password` 等）以**明文**返回，请只在服务端调用、落库前加密、不要写日志。
+        密钥没有「管理资源」（manage）范围时不返回密码。
         `product_name` / `tenant_name` / `username` 在详情里不填充。不存在或不属于你返回 `60501`。
       parameters:
         - $ref: "#/components/parameters/id"
@@ -524,6 +525,227 @@ paths:
                   - type: object
                     properties:
                       data: { $ref: "#/components/schemas/ChangeOrderResult" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/capabilities:
+    get:
+      tags: [服务实例]
+      operationId: getInstanceCapabilities
+      summary: 这把密钥能对这台机器做什么
+      description: |
+        值都是布尔。密钥没有「管理资源」范围、机器不在运行中（`status` 不是 1）的全是 `false`。
+        平台关掉「访问密钥」模块时，机器操作这一组接口都不存在（404）。2.6.3.3 起。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        additionalProperties: { type: boolean }
+                        example: { power: true, power_hard: true, reinstall: true, reset_password: true, set_password: true, console: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/remote-status:
+    get:
+      tags: [服务实例]
+      operationId: getInstanceRemoteStatus
+      summary: 电源状态
+      description: |
+        现查渠道，不要高频轮询。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Envelope"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/host:
+    get:
+      tags: [服务实例]
+      operationId: getInstanceHost
+      summary: IP 和登录信息
+      description: |
+        `password` 只给有「管理资源」范围、且创建人是所有者或管理员的密钥，其余的只有 `has_password`。
+        请只在服务端调用、落库前加密、不要写日志。2.6.3.3 起。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          main_ip: { type: string }
+                          extra_ips: { type: array, items: { type: string } }
+                          ipv6: { type: array, items: { type: string } }
+                          hostname: { type: string }
+                          username: { type: string }
+                          password: { type: string }
+                          has_password: { type: boolean }
+                          port: { type: integer }
+                          os_name: { type: string }
+                          os_icon: { type: string }
+                          power_status: { type: string, enum: ["on", "off", operating, unknown] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/os-images:
+    get:
+      tags: [服务实例]
+      operationId: listInstanceImages
+      summary: 能重装的系统
+      description: |
+        编号填进重装接口的 `image_id`。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Envelope"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/power:
+    post:
+      tags: [服务实例]
+      operationId: powerInstance
+      summary: 开机、关机、重启
+      description: |
+        要「管理资源」范围。渠道不支持强制关机 / 强制重启时返回失败，先看 `capabilities` 的 `power_hard`。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [start, stop, reboot, hard_stop, hard_reboot] }
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Envelope"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/reinstall:
+    post:
+      tags: [服务实例]
+      operationId: reinstallInstance
+      summary: 重装系统（清空数据）
+      description: |
+        要「管理资源」范围。默认等装完再返回，可能要几分钟。
+        传 `async: true` 时校验通过就返回 `{accepted: true}`，在后台装：轮询实例详情，`status` 回到 1 是装好了，再取一次 `host` 拿新密码；
+        `extra.reinstall_failed` 为真是没装成，要联系平台处理。`async` 2.6.3.3 起。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image_id, confirm]
+              properties:
+                image_id: { type: string }
+                confirm: { type: string, enum: [REINSTALL] }
+                async: { type: boolean, default: false }
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Envelope"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/reset-password:
+    post:
+      tags: [服务实例]
+      operationId: resetInstancePassword
+      summary: 重置密码
+      description: |
+        要「管理资源」范围。不传 `password` 由渠道生成；传了就用它，不合规则返回 `68233`。返回实际生效的密码，请以返回的为准。
+        `password` 参数 2.6.3.3 起。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: string, enum: [RESET] }
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 32
+                  description: 字母和数字都要有，以字母或数字开头，符号只能用 `!@#*_-+=.`
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          password: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/open/v1/instances/{id}/console:
+    post:
+      tags: [服务实例]
+      operationId: openInstanceConsole
+      summary: 开控制台
+      description: |
+        要「管理资源」范围。网址很快就失效，拿到后马上打开。以 `/` 开头的是本站路径，前面拼上你调用的域名。2.6.3.3 起。
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: 结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          console_url: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   # ===================== 登录令牌 =====================

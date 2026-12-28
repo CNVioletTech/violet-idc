@@ -26,7 +26,7 @@ import (
 
 var (
 	_ plugin.HardPowerOperator  = (*proxmoxPlugin)(nil)
-	_ plugin.PasswordResetter   = (*proxmoxPlugin)(nil)
+	_ plugin.PasswordSetter     = (*proxmoxPlugin)(nil)
 	_ plugin.RescueOperator     = (*proxmoxPlugin)(nil)
 	_ plugin.WebConsoleProvider = (*proxmoxPlugin)(nil)
 )
@@ -57,11 +57,16 @@ func (p *proxmoxPlugin) ciUser() string {
 
 // ResetPassword 实现 plugin.PasswordResetter。
 func (p *proxmoxPlugin) ResetPassword(ctx context.Context, ref plugin.ResourceRef) (string, error) {
-	node, vmid, err := splitRef(ref)
+	password, err := randPassword()
 	if err != nil {
 		return "", err
 	}
-	password, err := randPassword()
+	return p.SetPassword(ctx, ref, password)
+}
+
+// SetPassword 实现 plugin.PasswordSetter。
+func (p *proxmoxPlugin) SetPassword(ctx context.Context, ref plugin.ResourceRef, password string) (string, error) {
+	node, vmid, err := splitRef(ref)
 	if err != nil {
 		return "", err
 	}

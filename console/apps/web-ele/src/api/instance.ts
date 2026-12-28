@@ -317,10 +317,11 @@ export function powerInstance(id: number, action: PowerAction, silent = false) {
   return requestClient.post(u(id, '/power'), { action }, { silent } as any);
 }
 
+/** 重置系统登录密码。后端要求带确认词；返回新密码 */
 export async function resetPassword(id: number) {
   const data = await requestClient.post<{ password: string }>(
     u(id, '/reset-password'),
-    {},
+    { confirm: 'RESET' },
   );
   return data?.password ?? '';
 }

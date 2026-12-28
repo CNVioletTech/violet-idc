@@ -18,7 +18,7 @@
 | 字段 | 填什么 |
 |---|---|
 | 类型 | 对方是魔方 v10：**默认（魔方 v10）**；对方是魔方财务 3.x / 想按老财务协议对接：**finance（魔方财务）**。secret 老财务面用不到，随便填非空 |
-| 地址 | `https://<本站域名>/zjmf`（魔方允许地址带路径前缀，`/zjmf` 就是前缀） |
+| 地址 | `https://<本站域名>/zjmf`（魔方允许地址带路径前缀，`/zjmf` 就是前缀）。请用 `https`：下游客户重置的密码、机器密码和控制台网址都走这条连接 |
 | 用户名 | 该代理商在本平台的登录名（用户名 / 邮箱 / 手机号都行） |
 | 密码 / token | 该代理商在「代理商中心 → API 密钥」里创建的密钥 **secret**（与 HMAC 开放供货 API 共用同一把） |
 
@@ -73,6 +73,8 @@
 | `GET /console/v1/refund?host_id=` | 退订页配置项，回空数组 |
 | `GET host/{hid}/renew` | 各周期续费价目（`data.host[]`，按实例当前规格算价） |
 | `POST host/{hid}/renew {billing_cycle=月付}` | `RenewServiceInstance` → 续费订单，回 `code:"Unpaid"` + `data.id`，对方接着 credit/pay |
+| `GET .../reidcsmart_common/host/{hid}/configoption` | 下游客户的机器页面：IP、账号密码、配置、可用按钮、可重装的系统（§3.2） |
+| `POST .../reidcsmart_common/host/{hid}/provision/{func}` | 机器操作（§3.2） |
 
 **购物车一次只给一台用**（`cart_slot.go`）：开一台要「清 → 加 → 结」三步，加购那步不带下游主机编号，
 同一把密钥同时开几台就会串。所以清购物车时占位，结算完让出来：
@@ -100,13 +102,46 @@
 | `POST /cart/add_to_shop {pid, billingcycle, host, password, qty, configoption[], customfield[]}` | 购物车，回 `data.i`（位置，较新的下游结算时用 `pos[]` 带回来核对）（`configoption.host/password` 不当规格，记到自定义字段） |
 | `POST /cart/settle` | 建订单：有金额 → `200 + data{hostid:[订单 id], invoiceid:订单 id}`；0 元直接付掉 → **1001** |
 | `POST /apply_credit {invoiceid, use_credit}` · `/apply_credit_limit` | `use_credit=1` 余额付（本平台余额账户自带信用额度）→ **1001** + `data.hostid`；`use_credit=0` = 下游放弃 → 取消未付订单 |
-| `POST /provision/default {id, func: suspend/unsuspend, reason}` | 暂停 / 恢复（恢复的限制同上） |
+| `POST /provision/default {id, func, …}` | `suspend` / `unsuspend` 暂停、恢复（恢复的限制同上）；其余动作是机器操作（§3.2） |
 | `POST /host/cancel {id, type, reason}` | 删实例 |
 | `POST /host/renew {billingcycles, hostid}` → `GET /host/renewpage?hostid=` | 续费订单 `data.invoiceid`（随后 `apply_credit`）/ 各周期 `cycle[{billingcycle, amount, duration}]` |
-| `GET /host/header?host_id=` | `data.host_data{domainstatus, dedicatedip, assignedips[], domain, nextduedate}` |
+| `GET /host/header?host_id=` | `data.host_data{domainstatus, dedicatedip, assignedips[], domain, nextduedate, username, password, port, os}`，加上按钮 `module_button`、配置 `config_options`、可重装的系统 `cloud_os` / `cloud_os_group`（§3.2） |
 
 周期用 WHMCS 风格键（`monthly / quarterly / semiannually / annually / biennially / triennially`），也认中文。
 「账单 id」= 订单 id，「主机 id」= 首购订单 id，与 v10 面一致。
+
+### 3.2 下游客户自己管机器
+
+下游站的客户在他自己那边的机器页面上，能看状态、开关机、重启、重置密码、重装系统、开控制台。
+两套协议面用同一份实现（`machine.go`），动作名照魔方：
+
+| `func` | 做什么 | 参数 |
+|---|---|---|
+| `status` | 查电源状态，回 `data.status`：`on` / `off` / `operating` / `suspend` / `fault`，`data.des` 是中文 | — |
+| `on` `off` `reboot` `hard_off` `hard_reboot` | 开机、关机、重启、强制关机、强制重启 | — |
+| `crack_pass` | 重置成客户填的密码，并存进本站的机器资料 | `password` |
+| `reinstall` | 重装系统。校验通过就回成功，在后台做，做完前状态是 `operating` | `os`（系统编号，也认 `os_id`） |
+| `vnc` | 开控制台，网址同时放在最外层 `url` 和 `data.url` | — |
+
+- **按钮按机器的真实能力给。** 渠道不支持、或上游没给权限的操作不出按钮；机器不在运行中（开通中、暂停、到期、重装失败）时一个按钮都没有，
+  直接调接口会被拒并说明原因。重装中按钮照给、点了回「正在重装系统」：魔方页面提交重装后会马上重读详情，
+  没有按钮它就把整个「管理」页签收走。V10 的页面提交重装后不会自己刷新，客户要手动刷新才看到新系统和新密码。手工开通和没有自助操作的渠道只显示资料。
+- **密码规则**：8～32 位，字母和数字都要有，以字母或数字开头，符号只收 `!@#*_-+=.`。魔方云渠道另外要求大小写字母都有。
+  上游是老财务且不收指定密码的，会换成上游自己生成的密码，提示客户刷新页面查看。
+- **重装**最多等 14 分钟；没成功的机器停在「重装失败」，要管理员在后台处理，和本站客户自己重装时一样。
+  上游是另一套 Smart 时，到点还没结果的继续显示「正在重装系统」，定时任务每两分钟问一次上级，问到了自动收尾，满一小时还没结果才算失败；
+  上级没动手的（太忙、连不上），机器放回运行中，提示客户稍后再试。
+- **老财务面没有「操作中」**：它的页面只认开机、关机、暂停，别的都显示成故障，所以开通和重装期间给它 `off`，做完变回 `on`。
+- **机器过户给别人之后**，对原代理商当作不存在：详情、IP、续费、停机、机器操作一律回 `host_not_found`，主机列表里不列，
+  也不再回推（新主人的 IP、到期时间、停机续费都不告诉它）。过户回来就恢复。只有购物车的幂等探针仍回「订单已开通」，免得又开一台。
+- 每次操作都记进本站的实例操作记录，操作人是这把密钥。失败时把渠道的原因带给下游，不带渠道名和上游地址。
+- 上游是另一套 Smart（`upstream` 进货插件 1.1.0 起）时，操作会一级一级传到最上面那套。上级要给「管理资源」范围的密钥（代理商供货密钥本来就有），
+  版本太旧的上级只是没有按钮，买、续、退照常。
+
+**控制台域名。** 控制台页面是在本站打开的，下游客户在地址栏里会看到本站域名。不想露出来，可以准备一个看不出品牌的域名：
+解析到本站，反向代理照本站配（要转发 WebSocket，路径 `/api/v1/console/ws/` 和 `/console/novnc/`），配好 https 证书，
+再填到后台「客户 › 访问密钥 › 密钥与控制台设置」的「下游控制台域名」（配置键 `supply.console_base_url`，「系统配置」里也能改）。
+不填就用下游连过来时用的域名。只影响从 `/zjmf` 来的客户，本站自己的控制台不变。渠道自己给了完整网页地址的，原样给出，不换域名。
 
 ## 4. 回推（上游 → 下游）
 
@@ -117,15 +152,15 @@ json = `{"action","host":{魔方 host 字段},"host_ip":{dedicate_ip,assign_ip,i
 供应商 secret（私钥）解，所以密钥必须 4096 位（`push.go`）。
 
 不挂事件总线，`StartPusher()` 每 20s 扫一遍经 /zjmf 下的单（`orders.extra.zjmf.downstream` 非空且
-上次推送状态不是终态），把实例现状与上次快照 `extra.zjmf.pushed` 比对，有变化就推——MQ 关闭也能用，
+上次推送状态不是「已删 / 已取消」），把实例现状与上次快照 `extra.zjmf.pushed` 比对，有变化就推——MQ 关闭也能用，
 重启不丢，管理员在后台手动暂停/删除/续费也会推出去：
 
 | 变化 | action |
 |---|---|
-| 首次进入 Active / Failed（`service_instance_hosts.provision_status=failed`） | `module_create` |
+| 首次进入 Active / Failed（`service_instance_hosts.provision_status=failed`）；推过 Failed、后来重试开好了 | `module_create` |
 | Active → Suspended / Suspended → Active | `module_suspend` / `module_unsuspend` |
 | → Deleted（含软删） | `module_terminate` |
-| 到期日变化 | `host_renew`（对方按 `host.due_time` 更新） |
+| 到期日变化 | `host_renew`（对方按 `host.due_time` 更新；续费、停机、恢复这几种对方都不看 IP，IP 一起变了的下一轮再推 `update_host`） |
 | IP 变化 / 其他 | `update_host` |
 
 对方回 `status:200` 记为已推；回非 200（比如它那边主机已删）记下错误不再重试；网络失败按次数退避
@@ -139,8 +174,9 @@ json = `{"action","host":{魔方 host 字段},"host_ip":{dedicate_ip,assign_ip,i
 
 ## 5. 还没做 / 已知限制
 
-- 自定义字段（`self_defined_field`）只透传保存，不参与开通。
+- 自定义字段（`self_defined_field`）存进 `orders.extra.custom_fields`，开通和重装时交给渠道；渠道认不认由渠道插件决定。
 - `changePackage / changeProduct`（升降配）走不通——那是 reserver 模块专属接口，本平台没有对应实现。
+- 快照、备份、监控图不给下游，机器页面上没有这些入口。
 - 产品目录是全部上架产品，暂不按 `api_keys.product_scope` 过滤。
 - 老财务（3.x）的上游协议是另一套（§8.2），不在本层。
 

@@ -59,9 +59,12 @@ func noteChannelErr(ctx context.Context, err error) {
 }
 
 var (
-	urlRe  = regexp.MustCompile(`https?://[^\s"']+`)
+	urlRe  = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"'<>]+`)
+	hostRe = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?\b`)
 	ipRe   = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b`)
-	verbRe = regexp.MustCompile(`^(Get|Post|Put|Delete|Patch) "[^"]*": `)
+	verbRe = regexp.MustCompile(`\b(Get|Post|Put|Delete|Patch) "[^"]*": `)
+	// 插件报错的开头：渠道名（可能还带动作、接口路径）+ 冒号，如「mofang provision: 」「upstream POST /x: 」
+	chanRe = regexp.MustCompile(`^(?:upstream|zjmf|mofang_finance|mofang|proxmox|pvecloud|pve)\b[^:：]{0,120}[:：]\s*`)
 )
 
 // TextFor 按调用方身份返回渠道原话：管理员看全文；终端用户看不到内部地址与 IP
@@ -74,10 +77,13 @@ func (e *ChannelErr) TextFor(ctx context.Context) string {
 	return scrubChannelText(t)
 }
 
-// scrubChannelText 去掉渠道原话里的请求动词、地址和 IP（给终端用户看的版本）。
+// scrubChannelText 去掉渠道原话里的渠道名、请求动词、地址、域名和 IP（给终端用户看的版本）。
 func scrubChannelText(t string) string {
+	t = strings.ReplaceAll(t, `\/`, "/") // JSON 里转义过的网址
+	t = chanRe.ReplaceAllString(t, "")
 	t = verbRe.ReplaceAllString(t, "")
 	t = urlRe.ReplaceAllString(t, "[渠道地址]")
+	t = hostRe.ReplaceAllString(t, "[渠道地址]")
 	t = ipRe.ReplaceAllString(t, "[内网地址]")
 	return t
 }

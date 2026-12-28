@@ -91,10 +91,15 @@ func (p *mofangFinancePlugin) ResetPassword(ctx context.Context, ref plugin.Reso
 	if err != nil {
 		return "", err
 	}
-	if _, err := p.provisionFunc(ctx, ref.ExternalID, "crack_pass", map[string]any{"password": pw, "force": 1}); err != nil {
+	return p.SetPassword(ctx, ref, pw)
+}
+
+// SetPassword 实现 plugin.PasswordSetter。
+func (p *mofangFinancePlugin) SetPassword(ctx context.Context, ref plugin.ResourceRef, password string) (string, error) {
+	if _, err := p.provisionFunc(ctx, ref.ExternalID, "crack_pass", map[string]any{"password": password, "force": 1}); err != nil {
 		return "", err
 	}
-	return pw, nil
+	return password, nil
 }
 
 // ConsoleTarget 实现 plugin.WebConsoleProvider：由平台代理的 noVNC。
@@ -113,16 +118,16 @@ func (p *mofangFinancePlugin) ConsoleTarget(ctx context.Context, ref plugin.Reso
 	}
 	raw := r.Str("data", "url")
 	if raw == "" {
-		return nil, fmt.Errorf("mofang_finance: 上游未返回 VNC 地址: %s", string(r.Body))
+		return nil, errors.New("mofang_finance: 上游未返回 VNC 地址") // 回包里可能有面板地址，不带进报错
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("mofang_finance: VNC 地址无法解析: %w", err)
+		return nil, errors.New("mofang_finance: VNC 地址无法解析") // url.Parse 的报错带着整个地址和口令
 	}
 	q := u.Query()
 	target := q.Get("url")
 	if target == "" {
-		return nil, fmt.Errorf("mofang_finance: 上游 VNC 地址里没有 ws 目标（%s）", raw)
+		return nil, errors.New("mofang_finance: 上游 VNC 地址里没有 ws 目标")
 	}
 	if dec, err := base64.StdEncoding.DecodeString(target); err == nil && strings.HasPrefix(string(dec), "ws") {
 		target = string(dec)

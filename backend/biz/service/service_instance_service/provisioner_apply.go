@@ -60,6 +60,10 @@ func provisionRemote(ctx context.Context, si *entity.ServiceInstance, orderID in
 		res, err = pp.Provision(ctx, req)
 	}
 	if err != nil {
+		if _, pending := pendingRef(err); pending {
+			hlog.CtxInfof(ctx, "provision: instance %d 上游还没建好，稍后再查: %v", si.Id, err)
+			return nil, ptype, endpointID, false, err
+		}
 		hlog.CtxErrorf(ctx, "provision: provisioner %q failed for instance %d: %v", ptype, si.Id, err)
 		return nil, ptype, endpointID, false, err
 	}

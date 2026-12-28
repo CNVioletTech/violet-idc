@@ -37,6 +37,7 @@ var createNouns = map[string]bool{"snapshots": true, "backups": true, "firewall"
 func ActionLog(actorType string) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		start := time.Now()
+		c.Set(actorTypeCtxKey, actorType)
 		action := actionName(c)
 		var params map[string]any
 		if action != "" && len(c.Request.Body()) > 0 {
@@ -123,6 +124,10 @@ func actionName(c *app.RequestContext) string {
 		if createNouns[last] {
 			return base + ".create"
 		}
+		// 开放接口开控制台是 POST（要「管理资源」范围），记成和网站同一个动作
+		if base == "console" {
+			return "console.read"
+		}
 		return base
 	}
 }
@@ -174,7 +179,17 @@ func actorOf(c *app.RequestContext, actorType string) service_instance_service.L
 	return a
 }
 
-const channelErrCtxKey = "vm_channel_err"
+const (
+	channelErrCtxKey = "vm_channel_err"
+	actorTypeCtxKey  = "vm_actor_type"
+)
+
+// logActorType 这次请求按哪种操作人记（ActionLog 挂路由时定的）。
+func logActorType(c *app.RequestContext) string {
+	v, _ := c.Get(actorTypeCtxKey)
+	s, _ := v.(string)
+	return s
+}
 
 // respondErr 回错：有渠道原话就附上（message = 文案 + "：" + 原话，data.error = 原话）。
 func respondErr(ctx context.Context, c *app.RequestContext, ret int) {

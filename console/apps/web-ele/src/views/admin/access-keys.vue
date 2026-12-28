@@ -8,6 +8,8 @@ import {
   ElButton,
   ElDialog,
   ElDrawer,
+  ElForm,
+  ElFormItem,
   ElInput,
   ElInputNumber,
   ElMessage,
@@ -175,35 +177,46 @@ function logDetail(l: AdminKeyLog) {
   return parts.join('；');
 }
 
-/* ---------- 数量上限 ---------- */
+/* ---------- 设置：数量上限、下游控制台域名 ---------- */
 const limit = ref(0);
-const limitOpen = ref(false);
-const limitDraft = ref(20);
-const limitSaving = ref(false);
+/** undefined = 后端版本旧，没有这一项，不显示 */
+const consoleUrl = ref<string>();
+const setOpen = ref(false);
+const setSaving = ref(false);
+const draft = reactive({ consoleUrl: '', limit: 20 });
 
-function openLimit() {
-  limitDraft.value = limit.value || 20;
-  limitOpen.value = true;
+function openSettings() {
+  draft.limit = limit.value || 20;
+  draft.consoleUrl = consoleUrl.value ?? '';
+  setOpen.value = true;
 }
 
-async function saveLimit() {
-  limitSaving.value = true;
+async function saveSettings() {
+  setSaving.value = true;
   try {
-    await saveAccessKeySettings(limitDraft.value);
-    limit.value = limitDraft.value;
-    limitOpen.value = false;
+    const saved = await saveAccessKeySettings({
+      max_per_tenant: draft.limit,
+      ...(consoleUrl.value === undefined
+        ? {}
+        : { downstream_console_url: draft.consoleUrl.trim() }),
+    });
+    limit.value = saved.max_per_tenant;
+    consoleUrl.value = saved.downstream_console_url;
+    setOpen.value = false;
     ElMessage.success(t('已保存'));
   } catch {
     /* 已提示 */
   } finally {
-    limitSaving.value = false;
+    setSaving.value = false;
   }
 }
 
 onMounted(async () => {
   if (!hasPermission('admin:access-keys:settings:get')) return;
   try {
-    limit.value = await getAccessKeySettings();
+    const s = await getAccessKeySettings();
+    limit.value = s.max_per_tenant;
+    consoleUrl.value = s.downstream_console_url;
   } catch {
     /* 取不到就不显示上限 */
   }
@@ -219,9 +232,9 @@ onMounted(async () => {
       <ElButton
         v-if="limit > 0"
         v-permission="'admin:access-keys:settings:put'"
-        @click="openLimit"
+        @click="openSettings"
       >
-        {{ t('改上限') }}
+        {{ t('密钥与控制台设置') }}
       </ElButton>
       <ElButton
         v-permission="'admin:access-keys:logs:get'"
@@ -416,22 +429,44 @@ onMounted(async () => {
     </ElDrawer>
 
     <ElDialog
-      v-model="limitOpen"
+      v-model="setOpen"
       append-to-body
-      :title="t('每个客户最多几把密钥')"
-      width="420px"
+      :title="t('密钥与控制台设置')"
+      width="480px"
     >
-      <ElInputNumber v-model="limitDraft" :max="1000" :min="1" />
-      <p class="ak-sub ak-tip">
-        {{
-          t(
-            '代理商供货密钥也算在内。调小不会删掉已有的密钥，只是超出的客户不能再建新的。同一个值也在「系统配置」里。',
-          )
-        }}
-      </p>
+      <ElForm label-position="top" @submit.prevent>
+        <ElFormItem :label="t('每个客户最多几把密钥')">
+          <ElInputNumber v-model="draft.limit" :max="1000" :min="1" />
+          <p class="ak-sub ak-tip">
+            {{
+              t(
+                '代理商供货密钥也算在内。调小不会删掉已有的密钥，只是超出的客户不能再建新的。同一个值也在「系统配置」里。',
+              )
+            }}
+          </p>
+        </ElFormItem>
+        <ElFormItem
+          v-if="consoleUrl !== undefined"
+          :label="t('下游控制台域名')"
+        >
+          <ElInput
+            v-model="draft.consoleUrl"
+            clearable
+            maxlength="200"
+            placeholder="https://vnc.example.com"
+          />
+          <p class="ak-sub ak-tip">
+            {{
+              t(
+                '仅用于下游客户打开控制台，不影响本站。请先将域名解析到本站并配好 HTTPS 证书，不填则使用本站域名。',
+              )
+            }}
+          </p>
+        </ElFormItem>
+      </ElForm>
       <template #footer>
-        <ElButton @click="limitOpen = false">{{ t('取消') }}</ElButton>
-        <ElButton :loading="limitSaving" type="primary" @click="saveLimit">
+        <ElButton @click="setOpen = false">{{ t('取消') }}</ElButton>
+        <ElButton :loading="setSaving" type="primary" @click="saveSettings">
           {{ t('保存') }}
         </ElButton>
       </template>

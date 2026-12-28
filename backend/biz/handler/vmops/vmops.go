@@ -108,7 +108,7 @@ func RemoteStatus(ctx context.Context, c *app.RequestContext) {
 // 转售渠道在 metrics 里放了我们在上游那一单的到期时间、上游状态（zjmf / 老魔方财务的 upstream_status、
 // upstream_due_time，通用上游的 upstream_expires_at）、计费状态（PVE 云的 billing_state），那不是客户的，客户看了会
 // 拿上游到期去对自己的到期。renew-04 只剥 upstream_ 开头的键，第三方 HTTP 驱动回什么键都原样给客户，换个键名就漏，
-// 现在改成白名单。管理端照旧全给。Smart 对接 Smart 读的是对方的实例详情，不走这个接口，不影响下级站。
+// 现在改成白名单。管理端照旧全给。Smart 对接 Smart 的到期时间读的是对方的实例详情，这个接口只取电源状态和用量。
 func customerMetrics(m map[string]any) map[string]any {
 	if m == nil {
 		return nil

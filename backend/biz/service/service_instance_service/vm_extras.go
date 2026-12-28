@@ -415,6 +415,9 @@ func VMConsoleURL(ctx context.Context, si *entity.ServiceInstance) (string, int)
 			hlog.CtxWarnf(ctx, "vmextras: console target si=%d: %v", si.Id, err)
 			return "", code.VMPowerFailed
 		}
+		if target.PageURL != "" {
+			return target.PageURL, code.Success
+		}
 		if target.Title == "" {
 			target.Title = consoleURLFallbackTitle(si)
 		}

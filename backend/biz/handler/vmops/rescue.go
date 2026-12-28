@@ -11,8 +11,9 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
-// ResetPassword POST /v1/service-instances/:id/reset-password  body: {"confirm":"RESET"}
-// 新密码只在本次响应里给一次（与重装的初始密码同一口径），前端须提示用户立即保存。
+// ResetPassword POST /v1/service-instances/:id/reset-password  body: {"confirm":"RESET", "password":"可选"}
+// 不带 password 就随机生成；带了就设成它（规则见 service_instance_service.ValidVMPassword）。
+// 响应里的 password 是实际生效的密码，调用方以它为准：有的上游不让指定，会自己换一个。
 func ResetPassword(ctx context.Context, c *app.RequestContext) {
 	_, si, ok := ownedInstance(ctx, c)
 	if !ok {
@@ -20,7 +21,8 @@ func ResetPassword(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	var b struct {
-		Confirm string `json:"confirm"`
+		Confirm  string `json:"confirm"`
+		Password string `json:"password"`
 	}
 	if err := sonic.Unmarshal(c.Request.Body(), &b); err != nil {
 		utils.BadRequest(ctx, c, err)
@@ -30,7 +32,7 @@ func ResetPassword(ctx context.Context, c *app.RequestContext) {
 		utils.Error(ctx, c, code.InvalidRequest)
 		return
 	}
-	pw, ret := service_instance_service.ResetVMPassword(ctx, si)
+	pw, ret := service_instance_service.ResetVMPasswordTo(ctx, si, b.Password)
 	if ret != code.Success {
 		respondErr(ctx, c, ret)
 		return

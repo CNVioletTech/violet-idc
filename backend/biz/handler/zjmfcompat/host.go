@@ -63,15 +63,20 @@ func hostPayload(ctx context.Context, h *hostRef) map[string]any {
 	}
 }
 
+// mustHost 下游要的这台主机；不是它的、过户走了的回「主机不存在」并返回 nil。
 func mustHost(ctx context.Context, c *app.RequestContext, orderID int64) *hostRef {
 	id := ident(c)
 	h, err := resolveHost(ctx, id.TenantID, orderID)
-	if err != nil {
+	if err != nil || h.Transferred {
 		fail(c, "host_not_found")
 		return nil
 	}
 	return h
 }
+
+// notTransferredSQL 订单 o 开出来的机器没有过户给别人。
+const notTransferredSQL = `NOT EXISTS (SELECT 1 FROM order_items i JOIN service_instances si ON si.id = i.service_instance_id
+	WHERE i.order_id = o.id AND si.tenant_id <> o.tenant_id)`
 
 // HostList GET /zjmf/console/v1/host  可选 client_notes / page / limit
 func HostList(ctx context.Context, c *app.RequestContext) {
@@ -87,9 +92,9 @@ func HostList(ctx context.Context, c *app.RequestContext) {
 	}
 	var count int
 	_ = globals.DB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM orders o WHERE o.tenant_id = $1 AND o.type = 'new' AND o.extra ? 'zjmf'
-		AND ($2 = '' OR o.extra->'zjmf'->>'notes' = $2)`, id.TenantID, notes).Scan(&count)
+		AND ($2 = '' OR o.extra->'zjmf'->>'notes' = $2) AND `+notTransferredSQL, id.TenantID, notes).Scan(&count)
 	rows, err := globals.DB.Pool.Query(ctx, `SELECT o.id FROM orders o WHERE o.tenant_id = $1 AND o.type = 'new' AND o.extra ? 'zjmf'
-		AND ($2 = '' OR o.extra->'zjmf'->>'notes' = $2) ORDER BY o.id DESC LIMIT $3 OFFSET $4`, id.TenantID, notes, limit, (page-1)*limit)
+		AND ($2 = '' OR o.extra->'zjmf'->>'notes' = $2) AND `+notTransferredSQL+` ORDER BY o.id DESC LIMIT $3 OFFSET $4`, id.TenantID, notes, limit, (page-1)*limit)
 	list := []map[string]any{}
 	if err == nil {
 		var ids []int64

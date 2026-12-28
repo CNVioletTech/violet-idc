@@ -76,7 +76,7 @@ func TestUpstreamProvisionErrorCarriesOrderRef(t *testing.T) {
 		t.Fatalf("付款失败应带上订单号、不转待人工，得到 %v", err)
 	}
 
-	// 付款成功但回读不到这一单：带上订单号，且要人核对
+	// 付款成功但回读不到这一单：上游还在建，带上订单号接着等，不转待人工
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/open/v1/orders/901/pay" {
 			resp, _ := sonic.Marshal(map[string]any{"code": 10000, "success": true, "data": map[string]any{"pay_status": "paid"}})
@@ -90,8 +90,9 @@ func TestUpstreamProvisionErrorCarriesOrderRef(t *testing.T) {
 	}))
 	defer srv2.Close()
 	_, err = newTestUpstream(srv2.URL).Provision(context.Background(), provisionReq())
-	if !errors.As(err, &refErr) || anyToFloat(refErr.Ref["upstream_order_id"]) != 901 || !errors.Is(err, plugin.ErrNeedsManual) {
-		t.Fatalf("付款后回读不到应带上订单号并转待人工（upstream.go 原来只写了「需人工核对」），得到 %v", err)
+	if !errors.As(err, &refErr) || anyToFloat(refErr.Ref["upstream_order_id"]) != 901 || refErr.Ref["paid"] != true ||
+		!errors.Is(err, plugin.ErrProvisionPending) || errors.Is(err, plugin.ErrNeedsManual) {
+		t.Fatalf("付款后回读不到应带上订单号和「已付款」接着等，得到 %v", err)
 	}
 }
 
@@ -220,4 +221,109 @@ func TestUpstreamResumeByOrderStatus(t *testing.T) {
 			t.Fatalf("应只对原订单付 1 次、查回 501，得到 %+v %v（付款 %d 次、下单 %d 次）", res, err, u.pays, u.orders)
 		}
 	})
+}
+
+// 上游是排队开通的：付完款机器还没建出来的接着等，不转待人工、不重付、不重下单；上游那边开好了本站才算开好（#127）。
+func TestUpstreamWaitsForAsyncUpstream(t *testing.T) {
+	ctx := context.Background()
+	serve := func(h http.HandlerFunc) *upstreamPlugin {
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return newTestUpstream(srv.URL)
+	}
+	pending := func(t *testing.T, err error) {
+		t.Helper()
+		var refErr *plugin.ProvisionRefError
+		if !errors.Is(err, plugin.ErrProvisionPending) || errors.Is(err, plugin.ErrNeedsManual) || !errors.As(err, &refErr) ||
+			refErr.Ref["paid"] != true || anyToFloat(refErr.Ref["upstream_order_id"]) != 901 {
+			t.Fatalf("应接着等、带上订单号和「已付款」，得到 %v", err)
+		}
+	}
+	paidRef := map[string]any{"upstream_order_id": float64(901), "paid": true}
+
+	t.Run("订单已付、还没有实例", func(t *testing.T) {
+		u := &orderUpstream{status: 1}
+		_, err := serve(u.handler).ResumeProvision(ctx, provisionReq(), map[string]any{"upstream_order_id": float64(901)})
+		pending(t, err)
+		if u.pays != 0 || u.orders != 0 {
+			t.Fatalf("不该再付款、再下单：付款 %d 次、下单 %d 次", u.pays, u.orders)
+		}
+	})
+	t.Run("老版本上游没有订单详情：知道付过款就不再付", func(t *testing.T) {
+		u := &resumeUpstream{payFail: true}
+		_, err := serve(u.handler).ResumeProvision(ctx, provisionReq(), paidRef)
+		pending(t, err)
+		if u.pays != 0 {
+			t.Fatalf("不该再付款，付了 %d 次", u.pays)
+		}
+	})
+	t.Run("上游余额不够、一直没付成：转待人工", func(t *testing.T) {
+		u := &orderUpstream{status: 0}
+		_, err := serve(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/pay") {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"code":400,"success":false,"message":"余额不足"}`))
+				return
+			}
+			u.handler(w, r)
+		}).ResumeProvision(ctx, provisionReq(), map[string]any{"upstream_order_id": float64(901)})
+		if !errors.Is(err, plugin.ErrNeedsManual) || errors.Is(err, plugin.ErrProvisionPending) {
+			t.Fatalf("没付成的不能当成在等，得到 %v", err)
+		}
+	})
+	t.Run("等的时候上游把订单退了：转待人工", func(t *testing.T) {
+		_, err := serve((&orderUpstream{status: 3}).handler).ResumeProvision(ctx, provisionReq(), paidRef)
+		if !errors.Is(err, plugin.ErrNeedsManual) || !strings.Contains(err.Error(), "已退款") {
+			t.Fatalf("应转待人工，得到 %v", err)
+		}
+	})
+
+	// 实例有了以后：上游状态 → 本站这一步怎么算
+	inst := func(status any, code int) *upstreamPlugin {
+		return serve(func(w http.ResponseWriter, r *http.Request) {
+			if code != http.StatusOK || strings.HasSuffix(r.URL.Path, "/host") {
+				if code == http.StatusOK {
+					code = http.StatusNotFound
+				}
+				w.WriteHeader(code)
+				_, _ = w.Write([]byte(`{"code":1,"success":false,"message":"x"}`))
+				return
+			}
+			d := map[string]any{"id": 501, "order_id": 901, "name": "up-inst", "service_instance_id": 501}
+			if status != nil {
+				d["status"] = status
+			}
+			if r.URL.Path == "/api/open/v1/orders/901" {
+				d["status"] = 1
+			}
+			raw, _ := sonic.Marshal(map[string]any{"code": 10000, "success": true, "data": d})
+			_, _ = w.Write(raw)
+		})
+	}
+	for _, c := range []struct {
+		name   string
+		status any
+		want   string
+	}{{"待开通", 0, "provisioning"}, {"运行中", 1, "running"}, {"没有这个键", nil, "running"}} {
+		res, err := inst(c.status, 200).ResumeProvision(ctx, provisionReq(), paidRef)
+		if err != nil || res.ExternalID != "501" || res.Status != c.want {
+			t.Errorf("上游%s：开通结果应是 %s，得到 %+v %v", c.name, c.want, res, err)
+		}
+	}
+	ref := plugin.ResourceRef{ExternalID: "501"}
+	for _, c := range []struct {
+		name   string
+		status any
+		code   int
+		done   bool
+		fails  bool
+	}{
+		{"待开通", 0, 200, false, false}, {"运行中", 1, 200, true, false}, {"没有这个键", nil, 200, true, false},
+		{"已退订", 4, 200, false, true}, {"网关报错", 1, 502, false, false}, {"太频繁", 1, 429, false, false}, {"没有这台", 1, 404, false, true},
+	} {
+		done, info, err := inst(c.status, c.code).ProvisionProgress(ctx, ref)
+		if done != c.done || (err != nil) != c.fails || (c.done && info == nil) {
+			t.Errorf("%s：done=%v info=%v err=%v", c.name, done, info, err)
+		}
+	}
 }

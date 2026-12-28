@@ -20,12 +20,14 @@ package service_instance_service
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
 	"Printf/backend_template/biz/model/repo"
 	"Printf/backend_template/internal/globals"
 	"Printf/backend_template/pkg/alert"
+	"Printf/backend_template/pkg/plugin"
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 )
@@ -131,6 +133,7 @@ func errText(err error) string {
 // ReconcileReinstall 扫两类需要人管的重装残留：
 //
 //	A. status=0 且 reinstalling_at 超过 15 分钟 —— 进程中途死了，自动复位为运行中；
+//	   转售渠道能问到真实结果，不盲目复位，见 settleReinstalls；
 //	B. extra.reinstall_failed = true —— 渠道侧失败，只告警，不自动改状态。
 //
 // A 类自动复位的依据：能走到打 reinstalling_at 这一步说明实例原本是 status=1，
@@ -159,6 +162,9 @@ func ReconcileReinstall(ctx context.Context) (reset int, failed int) {
 	// LIMIT 200：一次批量事故（渠道整体故障、一轮滚动更新打断上百次重装）会让
 	// 这条 UPDATE 一次锁住成千上万行，同时刷出同样多条告警。分批复位，
 	// 下一轮继续 —— 对账任务是分钟级跑的，慢几轮无所谓，把库锁死才是事故。
+	//
+	// 能去问结果的（转售渠道）先问，这里不碰：见 settleReinstalls。
+	asked := settleReinstalls(ctx)
 	cutoff := "to_char(NOW() - make_interval(mins => $2), 'YYYY-MM-DD HH24:MI:SS')"
 	rows, err := globals.DB.Pool.Query(ctx, `
 		UPDATE service_instances
@@ -173,11 +179,12 @@ func ReconcileReinstall(ctx context.Context) (reset int, failed int) {
 		          AND extra->>'reinstalling_at' < `+cutoff+`
 		          AND extra->>'reinstall_failed' IS DISTINCT FROM 'true'
 		          AND extra->>'reinstall_mark_failed' IS NULL
+		          AND NOT (id = ANY($4))
 		        ORDER BY id
 		        LIMIT `+reconcileBatchLimit+`)
 		RETURNING id, extra->>'reinstalling_at'`,
 		repo.ServiceInstanceStatusActive, int(reinstallStuckAfter.Minutes()),
-		repo.ServiceInstanceStatusPending)
+		repo.ServiceInstanceStatusPending, asked)
 	if err != nil {
 		hlog.CtxErrorf(ctx, "reconcile reinstall: 扫描超时重装失败: %v", err)
 	} else {
@@ -243,4 +250,79 @@ func ReconcileReinstall(ctx context.Context) (reset int, failed int) {
 // （渠道侧失败待人工）说的是不同的事，共用一个键会让先响的那条把另一条静音一小时。
 func shouldAlertReinstall(ctx context.Context, kind string, siID int64) bool {
 	return alert.Dedup(ctx, kind+":"+strconv.FormatInt(siID, 10), reinstallAlertDedupTTL)
+}
+
+const (
+	// reinstallGiveUpAfter 转售渠道一直问不到结果的，多久之后按失败处理（停下来等人工）。
+	reinstallGiveUpAfter = time.Hour
+	// reinstallAskLimit 一轮最多问几台：每台一两次上游请求，问不完的下一轮接着问。
+	reinstallAskLimit = 20
+	reinstallAskWait  = 10 * time.Second
+)
+
+// settleReinstalls 重装超时还没收尾、而渠道能再问一次结果的（plugin.ReinstallSettler）：按问到的结果收尾。
+//
+// 上游自己最多要装 14 分钟，它中途重启还要再等十几分钟才复位；本站等不到就当失败的话，会把一台好机器锁住，
+// 当成功又可能是假的。返回这类实例的全部编号（含这一轮没问到、还没结果的），A 支路跳过它们。
+func settleReinstalls(ctx context.Context) []int64 {
+	asked := []int64{} // 不能是 nil：nil 传进 SQL 是 NULL，会让 A 支路一行都选不到
+	type stuck struct {
+		id      int64
+		overdue bool
+	}
+	var list []stuck
+	rows, err := globals.DB.Pool.Query(ctx, `
+		SELECT id, extra->>'reinstalling_at' < to_char(NOW() - make_interval(mins => $3), 'YYYY-MM-DD HH24:MI:SS')
+		  FROM service_instances
+		 WHERE status = $1 AND deleted_at IS NULL
+		   AND extra->>'reinstalling_at' < to_char(NOW() - make_interval(mins => $2), 'YYYY-MM-DD HH24:MI:SS')
+		   AND extra->>'reinstall_failed' IS DISTINCT FROM 'true'
+		   AND extra->>'reinstall_mark_failed' IS NULL
+		 ORDER BY id`,
+		repo.ServiceInstanceStatusPending, int(reinstallStuckAfter.Minutes()), int(reinstallGiveUpAfter.Minutes()))
+	if err != nil {
+		hlog.CtxErrorf(ctx, "reconcile reinstall: 查等结果的重装失败: %v", err)
+		return asked
+	}
+	for rows.Next() {
+		var s stuck
+		if rows.Scan(&s.id, &s.overdue) == nil {
+			list = append(list, s)
+		}
+	}
+	rows.Close()
+
+	n := 0
+	for _, s := range list {
+		si := repo.NewServiceInstanceRepo().FindByID(ctx, s.id)
+		if si == nil {
+			continue
+		}
+		name, ext, endpointID, ok := resolveProvisioner(ctx, si)
+		if !ok {
+			continue
+		}
+		pp, _ := globals.ProvisionerPluginForExisting(ctx, name, endpointID)
+		settler, ok := pp.(plugin.ReinstallSettler)
+		if !ok {
+			continue
+		}
+		asked = append(asked, s.id)
+		if n++; n > reinstallAskLimit {
+			continue
+		}
+		askCtx, cancel := context.WithTimeout(ctx, reinstallAskWait)
+		res, err := settler.ReinstallOutcome(askCtx, plugin.ResourceRef{InstanceID: si.Id, InstanceNo: InstanceNoOf(si), ExternalID: ext})
+		cancel()
+		switch {
+		case err == nil:
+			writeReinstalled(ctx, si, res, "")
+			hlog.CtxInfof(ctx, "reconcile reinstall: 实例 %d 问到结果，重装已完成", s.id)
+		case !errors.Is(err, plugin.ErrReinstallUnsettled):
+			markReinstallFailed(ctx, s.id, err.Error())
+		case s.overdue:
+			markReinstallFailed(ctx, s.id, "上游一直没有给出重装结果")
+		}
+	}
+	return asked
 }

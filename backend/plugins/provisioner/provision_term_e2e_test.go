@@ -170,6 +170,7 @@ func TestFinanceProvisionTopsUpTerm(t *testing.T) {
 }
 
 // fakeSmartTerm 上游是另一套本平台：下单付款就开出实例，按「上游计费周期」给一期。
+// lag > 0 时是排队开通的：头几次查还没有这台，再几次是「待开通」，然后才开好。
 type fakeSmartTerm struct {
 	mu      sync.Mutex
 	expire  time.Time
@@ -177,6 +178,8 @@ type fakeSmartTerm struct {
 	periods map[int]int // 续费单 → 期数
 	bought  int
 	orders  int
+	lag     int
+	pays    int // 新购单付了几次
 }
 
 func (f *fakeSmartTerm) handler(w http.ResponseWriter, r *http.Request) {
@@ -200,11 +203,21 @@ func (f *fakeSmartTerm) handler(w http.ResponseWriter, r *http.Request) {
 		f.expire = time.Now().AddDate(0, f.months, 0)
 		ok(map[string]any{"order_id": 1})
 	case path == "/orders/1/pay":
+		f.pays++
 		ok(map[string]any{})
-	case path == "/instances":
-		ok(map[string]any{"list": []any{inst}, "total": 1})
-	case path == "/instances/9":
-		ok(inst)
+	case path == "/instances" || path == "/instances/9":
+		if f.lag > 0 {
+			f.lag--
+			inst["status"] = 0
+		}
+		switch {
+		case path == "/instances/9":
+			ok(inst)
+		case f.lag >= 2:
+			ok(map[string]any{"list": []any{}, "total": 0})
+		default:
+			ok(map[string]any{"list": []any{inst}, "total": 1})
+		}
 	case path == "/instances/9/renew":
 		f.periods[100+len(f.periods)] = body.Periods
 		ok(map[string]any{"order_id": 99 + len(f.periods)})
@@ -226,14 +239,16 @@ func TestSmartUpstreamProvisionTopsUpTerm(t *testing.T) {
 		cycle, qty  int32
 		billingType string
 		want        int
+		lag         int
 	}{
-		{"月付买1期", 1, 1, "1", 0},
-		{"月付买3期", 1, 3, "1", 2},
-		{"本地年付_上游参数填月付", 4, 1, "1", 11},
-		{"上游后付费_不按到期管", 1, 3, "2", 0},
+		{"月付买1期", 1, 1, "1", 0, 0},
+		{"月付买3期", 1, 3, "1", 2, 0},
+		{"本地年付_上游参数填月付", 4, 1, "1", 11, 0},
+		{"上游后付费_不按到期管", 1, 3, "2", 0, 0},
+		{"月付买3期_上游过一会儿才开好", 1, 3, "1", 2, 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			fs := &fakeSmartTerm{periods: map[int]int{}}
+			fs := &fakeSmartTerm{periods: map[int]int{}, lag: c.lag}
 			srv := httptest.NewServer(http.HandlerFunc(fs.handler))
 			defer srv.Close()
 			local, tasks := buyTerm(t, termCase{plugin: "upstream", spec: "2", cycle: c.cycle, qty: c.qty,
@@ -248,8 +263,8 @@ func TestSmartUpstreamProvisionTopsUpTerm(t *testing.T) {
 				return
 			}
 			checkTerm(t, local, fs.expire, fs.bought, c.want, tasks)
-			if fs.orders != 1 {
-				t.Errorf("上游应只下 1 张新购单，下了 %d 张", fs.orders)
+			if fs.orders != 1 || fs.pays != 1 || fs.lag != 0 {
+				t.Errorf("上游应只下 1 张新购单、付 1 次款，并且等到它开好：下了 %d 张、付了 %d 次、还差 %d 次才好", fs.orders, fs.pays, fs.lag)
 			}
 		})
 	}

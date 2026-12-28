@@ -478,6 +478,9 @@ type hostRef struct {
 	ProductName  string
 	// 开通结果（service_instance_hosts.provision_status），实例 Pending 时区分「开通中」和「开通失败」
 	ProvisionStatus string
+	// 机器已经过户给别人：订单不跟着过户走，还是这个代理商的，机器不是了。对原代理商一律当不存在（mustHost、
+	// HostList），也不再回推；只有购物车的幂等探针还认它，免得同一台下游主机又开一台
+	Transferred bool
 }
 
 // resolveHost 按订单 id 反查（必须属于当前租户）。
@@ -501,12 +504,12 @@ func resolveHost(ctx context.Context, tenantID, orderID int64) (*hostRef, error)
 		// 软删的实例也要能查到：下游眼里它是 Deleted，而不是「不存在」
 		err = globals.DB.Pool.QueryRow(ctx, `
 			SELECT si.name, si.status, COALESCE(si.billing_cycle, ''), si.current_price::text, si.expires_at, si.purchased_at, si.deleted_at, COALESCE(p.name, ''),
-			       COALESCE(sh.provision_status, '')
+			       COALESCE(sh.provision_status, ''), si.tenant_id <> $2
 			  FROM service_instances si
 			  LEFT JOIN products p ON p.id = si.product_id
 			  LEFT JOIN service_instance_hosts sh ON sh.service_instance_id = si.id
-			 WHERE si.id = $1`, h.InstanceID).
-			Scan(&h.Name, &h.Status, &h.BillingCycle, &h.CurrentPrice, &expires, &purchased, &deleted, &h.ProductName, &h.ProvisionStatus)
+			 WHERE si.id = $1`, h.InstanceID, tenantID).
+			Scan(&h.Name, &h.Status, &h.BillingCycle, &h.CurrentPrice, &expires, &purchased, &deleted, &h.ProductName, &h.ProvisionStatus, &h.Transferred)
 		if err != nil {
 			hlog.CtxWarnf(ctx, "zjmfcompat: instance %d of order %d missing: %v", h.InstanceID, orderID, err)
 			h.InstanceID = 0

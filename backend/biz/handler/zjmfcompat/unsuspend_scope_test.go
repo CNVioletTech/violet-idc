@@ -188,3 +188,39 @@ func TestDownstreamSuspend_OnlyRunning(t *testing.T) {
 		t.Errorf("条件要写在更新里：rc=%d %+v", rc, s.state(si))
 	}
 }
+
+// 机器过户给别人以后，订单还在原代理商名下，它的对接系统（比如那边的客户到期没续）不能再停、再恢复这台机器。
+func TestDownstreamSuspend_TransferredMachineRefused(t *testing.T) {
+	s := newSupplier(t, "untran")
+	other := newSupplierOn(t, s.f, "untrnew")
+	tok := s.token()
+	for _, e := range suspendEntries {
+		for _, c := range []struct {
+			verb   string
+			status int
+			extra  string
+		}{
+			{"suspend", 1, `{}`},
+			{"suspend", 2, marker(suspendreason.CodeDownstream)},
+			{"unsuspend", 2, marker(suspendreason.CodeDownstream)},
+			{"unsuspend", 1, `{}`},
+		} {
+			t.Run(fmt.Sprintf("%s/%s/%d", e.name, c.verb, c.status), func(t *testing.T) {
+				host, si := s.host(c.status, "normal", c.extra)
+				s.f.Exec(`UPDATE service_instances SET tenant_id = $2 WHERE id = $1`, si, other.Tenant)
+				before := s.state(si)
+				if r := e.do(s, tok, host, c.verb); r.Status != 400 {
+					t.Errorf("过户走的机器应拒绝：%s", r)
+				}
+				if after := s.state(si); after != before {
+					t.Errorf("新主人的机器不该变：%+v → %+v", before, after)
+				}
+				// 又转回来的照常能管
+				s.f.Exec(`UPDATE service_instances SET tenant_id = $2 WHERE id = $1`, si, s.Tenant)
+				if r := e.do(s, tok, host, c.verb); r.Status != 200 {
+					t.Errorf("转回来以后应照常：%s", r)
+				}
+			})
+		}
+	}
+}

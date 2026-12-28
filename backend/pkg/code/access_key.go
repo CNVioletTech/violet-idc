@@ -14,5 +14,6 @@ const (
 	AccessKeyDisabledByAdmin   = 72610 // 已被平台停用，客户不能自行启用
 	AccessKeySettingsInvalid   = 72611 // 设置取值不合法
 	AccessKeyIPListTooLong     = 72612 // 来源 IP 条目太多
+	AccessKeyConsoleURLInvalid = 72613 // 下游控制台域名格式不对
 	AccessKeyResellerKeyLocked = 72614 // 代理商供货密钥请在代理商中心管理
 )

@@ -19,6 +19,11 @@ func TestDecideAction(t *testing.T) {
 		{pushState{}, pushState{Status: "Active", DueTime: 10}, "module_create"},
 		{pushState{}, pushState{Status: "Failed"}, "module_create"},
 		{pushState{Status: "Active", DueTime: 10}, pushState{Status: "Active", DueTime: 10}, ""},
+		// 开通失败不是到头：后来重试开好了要补推，下游才会改回已开通
+		{pushState{Status: "Failed", DueTime: 10}, pushState{Status: "Active", DueTime: 20, IP: "1.1.1.1"}, "module_create"},
+		{pushState{Status: "Failed", DueTime: 10}, pushState{Status: "Pending"}, ""},
+		{pushState{Status: "Failed", DueTime: 10}, pushState{Status: "Failed", DueTime: 20, IP: "1.1.1.1"}, ""},
+		{pushState{Status: "Failed", DueTime: 10}, pushState{Status: "Deleted"}, "module_terminate"},
 		{pushState{Status: "Active", DueTime: 10}, pushState{Status: "Suspended", DueTime: 10}, "module_suspend"},
 		{pushState{Status: "Suspended", DueTime: 10}, pushState{Status: "Active", DueTime: 10}, "module_unsuspend"},
 		{pushState{Status: "Active", DueTime: 10}, pushState{Status: "Deleted", DueTime: 10}, "module_terminate"},

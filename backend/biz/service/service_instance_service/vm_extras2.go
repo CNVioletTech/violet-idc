@@ -82,6 +82,25 @@ func osImagesOf(ctx context.Context, pp plugin.ProvisionerPlugin, ref plugin.Res
 // 实例规格快照），只把镜像换成用户选的。成功后回写 extra：外部标识可能变
 // （渠道重建资源），新的初始密码也在里面，一并返回给调用方一次性展示。
 func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string) (map[string]any, int) {
+	job, ret := beginReinstall(ctx, si, imageID)
+	if ret != code.Success {
+		return nil, ret
+	}
+	return job.run(ctx)
+}
+
+// reinstallJob 一次已经受理的重装：镜像核对过、实例已经挂到「待开通」，还没去动渠道。
+type reinstallJob struct {
+	si      *entity.ServiceInstance
+	op      plugin.OSReinstaller
+	ref     plugin.ResourceRef
+	imageID string
+	images  []plugin.OSImage
+}
+
+// beginReinstall 重装的受理部分：查能力、核对镜像、抢占实例。返回成功之后**必须**接着 run，
+// 否则实例会一直停在「待开通」，要等对账任务超时复位。
+func beginReinstall(ctx context.Context, si *entity.ServiceInstance, imageID string) (*reinstallJob, int) {
 	if imageID == "" {
 		return nil, code.InvalidRequest
 	}
@@ -93,6 +112,13 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 	if !ok {
 		return nil, code.VMFeatureUnsupported
 	}
+	// 转售渠道：上游那台不让重装（版本太旧、密钥权限不够、上游把它停了）就别受理。
+	// 等受理了再失败，机器会锁在「重装失败」等人工，其实什么都没发生
+	if src, ok := pp.(plugin.InstanceCapabilitySource); ok {
+		if real, err := src.InstanceCapabilities(ctx, ref); err != nil || !real["reinstall"] {
+			return nil, code.VMFeatureUnsupported
+		}
+	}
 
 	// 镜像白名单：imageID 直接来自前端，会被插件拼进渠道 API 路径/参数
 	// （PVE 是模板 vmid）。必须先用渠道自己的镜像列表做精确匹配，
@@ -103,22 +129,14 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 		hlog.CtxWarnf(ctx, "vmextras: list os images before reinstall si=%d: %v", si.Id, err)
 		return nil, code.VMStatusFailed
 	}
-	allowed := false
-	for _, img := range images {
-		if img.ID == imageID {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
+	if !imageAllowed(images, imageID) {
 		hlog.CtxWarnf(ctx, "vmextras: reinstall rejected, image %q not in allow list si=%d", imageID, si.Id)
 		return nil, code.VMImageNotAllowed
 	}
 
 	// 先把实例挂到「待开通」再动手。
 	//
-	// 重装 = 销毁 + 重建，中间那段时间机器是不存在的，而这个调用是同步的
-	// （异步化不在本轮）：不改状态的话，控制台上实例一直显示"运行中"，
+	// 重装 = 销毁 + 重建，中间那段时间机器是不存在的：不改状态的话，控制台上实例一直显示"运行中"，
 	// 用户会在这段窗口里点开机/续费/变配，全打在一个已经没了的资源上。
 	// 状态枚举里没有单独的"重装中"，Pending(待开通) 就是"渠道资源尚未就绪"
 	// 这个语义本身，开通流程用的也是它。
@@ -153,9 +171,38 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 		hlog.CtxWarnf(ctx, "vmextras: reinstall rejected, instance not active si=%d", si.Id)
 		return nil, code.VMNotRunnable
 	}
+	return &reinstallJob{si: si, op: op, ref: ref, imageID: imageID, images: images}, code.Success
+}
 
+func imageAllowed(images []plugin.OSImage, id string) bool {
+	for _, img := range images {
+		if img.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// run 真正去渠道重装，并把结果写回实例（成功复位成运行中，失败留在待开通 + reinstall_failed）。
+func (j *reinstallJob) run(ctx context.Context) (map[string]any, int) {
+	si, imageID, images := j.si, j.imageID, j.images
 	req := provisionRequestOf(ctx, si)
-	res, err := op.Reinstall(ctx, ref, imageID, req)
+	res, err := j.op.Reinstall(ctx, j.ref, imageID, req)
+	if errors.Is(err, plugin.ErrReinstallUnsettled) {
+		// 可能还在装：继续停在「重装中」，对账任务会去问结果（settleReinstalls）
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: reinstall si=%d image=%s 还没有结果，留给对账任务跟进", si.Id, imageID)
+		return nil, code.VMPowerFailed
+	}
+	if errors.Is(err, plugin.ErrReinstallNotStarted) {
+		noteChannelErr(ctx, err)
+		hlog.CtxWarnf(ctx, "vmextras: reinstall si=%d image=%s: %v", si.Id, imageID, err)
+		markReinstallResult(ctx, si.Id,
+			`UPDATE service_instances SET status = $3, extra = extra - 'reinstalling_at', updated_at = NOW()
+			  WHERE id = $1 AND status = $2 AND deleted_at IS NULL`,
+			"reinstall not started", repo.ServiceInstanceStatusPending, repo.ServiceInstanceStatusActive)
+		return nil, code.VMPowerFailed
+	}
 	if err != nil {
 		noteChannelErr(ctx, err)
 		hlog.CtxErrorf(ctx, "vmextras: reinstall si=%d image=%s: %v", si.Id, imageID, err)
@@ -167,35 +214,32 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 		//
 		// status = 0 守卫：这条 UPDATE 与上面的 CAS 之间隔着一次外部调用，
 		// 期间管理员可能已经把实例退订/暂停了，不能把它按回 Pending。
-		markReinstallResult(ctx, si.Id,
-			`UPDATE service_instances
-			    SET extra = (COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
-			                  'reinstall_failed', true,
-			                  'reinstall_failed_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
-			                  'reinstall_failed_reason', $2::text))
-			                - 'reinstalling_at',
-			        updated_at = NOW()
-			  WHERE id = $1 AND status = $3 AND deleted_at IS NULL`,
-			"mark reinstall_failed", err.Error(), repo.ServiceInstanceStatusPending)
+		markReinstallFailed(ctx, si.Id, err.Error())
 		return nil, code.VMPowerFailed
 	}
 	hlog.CtxInfof(ctx, "vmextras: instance %d reinstalled with image %s, external_id=%s", si.Id, imageID, res.ExternalID)
 
+	osName := ""
+	for _, it := range images {
+		if it.ID == imageID {
+			osName = it.Name
+			break
+		}
+	}
+	return writeReinstalled(ctx, si, res, osName), code.Success
+}
+
+// writeReinstalled 重装成功后的回写，返回接入信息（含明文新密码，只在这里出现一次）。osName 可以为空。
+func writeReinstalled(ctx context.Context, si *entity.ServiceInstance, res *plugin.ProvisionResult, osName string) map[string]any {
 	// 回写：external_id 与接入信息（含新初始密码）。写失败不影响重装已成功的事实，
 	// 但要吼一声——库里的外部标识会和渠道对不上。
 	name, _, endpointID, _ := resolveProvisioner(ctx, si)
 	res.AccessInfo = plugin.NormalizeAccess(res.AccessInfo)
 	// 主机行：新的外部标识 / 初始密码 / 系统名一并更新
 	writeHostFromProvision(ctx, si, name, endpointID, res, entity.ProvisionStatusActive)
-	if img := imageID; img != "" {
-		for _, it := range images {
-			if it.ID == img {
-				osName := it.Name
-				icon := guessOSIcon(it.Name)
-				_ = upsertHost(ctx, si.Id, hostPatch{OsName: &osName, OsIcon: &icon})
-				break
-			}
-		}
+	if osName != "" {
+		icon := guessOSIcon(osName)
+		_ = upsertHost(ctx, si.Id, hostPatch{OsName: &osName, OsIcon: &icon})
 	}
 	// 同 provisioner_apply：新的初始密码加密后才落库；
 	// 明文只在本函数的返回值里出现一次，由 handler 一次性回给用户。
@@ -227,7 +271,21 @@ func ReinstallVM(ctx context.Context, si *entity.ServiceInstance, imageID string
 		  WHERE id = $1 AND status = $3 AND deleted_at IS NULL`,
 		"reset status after reinstall", res.ExternalID,
 		repo.ServiceInstanceStatusPending, string(extraRaw), repo.ServiceInstanceStatusActive)
-	return res.AccessInfo, code.Success
+	return res.AccessInfo
+}
+
+// markReinstallFailed 记下重装失败：状态留在「待开通」，打 reinstall_failed 等人工核对（对账任务会持续告警）。
+func markReinstallFailed(ctx context.Context, siID int64, reason string) {
+	markReinstallResult(ctx, siID,
+		`UPDATE service_instances
+		    SET extra = (COALESCE(extra, '{}'::jsonb) || jsonb_build_object(
+		                  'reinstall_failed', true,
+		                  'reinstall_failed_at', to_char(NOW(), 'YYYY-MM-DD HH24:MI:SS'),
+		                  'reinstall_failed_reason', $2::text))
+		                - 'reinstalling_at',
+		        updated_at = NOW()
+		  WHERE id = $1 AND status = $3 AND deleted_at IS NULL`,
+		"mark reinstall_failed", reason, repo.ServiceInstanceStatusPending)
 }
 
 // provisionRequestOf 按实例现状重建一份开通请求（商品开通参数 + 规格快照）。
@@ -562,10 +620,10 @@ func VMCapabilities(ctx context.Context, si *entity.ServiceInstance) map[string]
 		"power": false, "snapshot": false, "backup": false, "firewall": false,
 		"console": false, "metrics_history": false, "reinstall": false,
 		"iso": false, "ip": false, "rdns": false, "ssl": false,
-		"power_hard": false, "reset_password": false, "rescue": false,
+		"power_hard": false, "reset_password": false, "set_password": false, "rescue": false,
 		"backup_note": false, "traffic": false,
 	}
-	pp, _, ret := boundPlugin(ctx, si)
+	pp, ref, ret := boundPlugin(ctx, si)
 	if ret != code.Success {
 		return caps
 	}
@@ -587,6 +645,7 @@ func VMCapabilities(ctx context.Context, si *entity.ServiceInstance) map[string]
 		caps["power_hard"] = hp.SupportsHardPower()
 	}
 	_, caps["reset_password"] = pp.(plugin.PasswordResetter)
+	_, caps["set_password"] = pp.(plugin.PasswordSetter)
 	_, caps["rescue"] = pp.(plugin.RescueOperator)
 	_, caps["backup_note"] = pp.(plugin.BackupNoteCreator)
 	caps["traffic"] = trafficCapable(ctx, si, pp)
@@ -595,5 +654,15 @@ func VMCapabilities(ctx context.Context, si *entity.ServiceInstance) map[string]
 	caps["backup"] = caps["backup"] && specLimit(si, "backup_limit", 3) > 0
 	caps["backup_note"] = caps["backup_note"] && caps["backup"]
 	caps["ip"] = caps["ip"] && specLimit(si, "ip_limit", 0) > 0
+	// 转售渠道：再按上游那台机器的真实能力收一遍
+	if src, ok := pp.(plugin.InstanceCapabilitySource); ok {
+		real, err := src.InstanceCapabilities(ctx, ref)
+		if err != nil {
+			hlog.CtxWarnf(ctx, "vmextras: instance capabilities si=%d: %v", si.Id, err)
+		}
+		for k := range caps {
+			caps[k] = caps[k] && real[k]
+		}
+	}
 	return caps
 }

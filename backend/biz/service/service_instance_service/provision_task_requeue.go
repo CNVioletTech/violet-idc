@@ -91,7 +91,8 @@ func RequeueRecoveredChannelTasks(ctx context.Context) int {
 	cursor, upper := start, int64(math.MaxInt64) // 这一段看 (cursor, upper]
 	for scanned < requeueScanMax {
 		rows, err := globals.DB.Pool.Query(ctx, `
-			SELECT t.id, t.verb, t.service_instance_id, COALESCE(t.result->>'phase', '') = 'polling'
+			SELECT t.id, t.verb, t.service_instance_id,
+			       COALESCE(t.result->>'phase', '') = 'polling' AND COALESCE(t.result->>'external_id', '') <> ''
 			  FROM provision_tasks t
 			  LEFT JOIN provision_task_reviews r ON r.task_id = t.id
 			 WHERE t.status = 'failed' AND t.attempts >= t.max_attempts

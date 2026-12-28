@@ -196,6 +196,10 @@ const SYS_KNOWN: Record<
     sub: '最少 30 天',
     unit: '天',
   },
+  'supply.console_base_url': {
+    label: '下游控制台域名',
+    sub: '仅供下游客户打开控制台的域名，不填则用本站域名',
+  },
 };
 
 /** 系统配置里认识的键排在前面的先后（和 2.6.0.0 设置中心里的先后一样），别的键按键名排在后面 */
@@ -210,6 +214,7 @@ const SYS_ORDER = [
   'delivery.endpoint_probe_minutes',
   'notify.ops_events',
   'access_key.max_per_tenant',
+  'supply.console_base_url',
   'operation_audit.retention_days',
   'login_audit.retention_days',
   'notify.retention_days',

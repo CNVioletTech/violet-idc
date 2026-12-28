@@ -165,19 +165,31 @@ export const listAdminAccessKeyLogs = (
   q: { key_id?: number; tenant_id?: number } = {},
 ) => paged<AdminKeyLog>('/v1/admin/access-keys/logs', { ...q, limit, page });
 
-export async function getAccessKeySettings() {
-  const d = await requestClient.get<{ max_per_tenant: number }>(
+export interface AccessKeySettings {
+  /** 下游控制台域名，空串 = 没设；undefined = 后端版本旧，还没有这一项 */
+  downstream_console_url?: string;
+  /** 每个客户最多几把，1–1000 */
+  max_per_tenant: number;
+}
+
+export async function getAccessKeySettings(): Promise<AccessKeySettings> {
+  const d = await requestClient.get<Partial<AccessKeySettings>>(
     '/v1/admin/access-keys/settings',
     { silent: true } as any,
   );
-  return Number(d?.max_per_tenant ?? 0);
+  return {
+    downstream_console_url: d?.downstream_console_url,
+    max_per_tenant: Number(d?.max_per_tenant ?? 0),
+  };
 }
 
-/** 每个客户最多几把，1–1000 */
-export function saveAccessKeySettings(max: number) {
-  return requestClient.put('/v1/admin/access-keys/settings', {
-    max_per_tenant: max,
-  });
+/** 返回保存后的值（域名由后端整理成「https://域名」） */
+export async function saveAccessKeySettings(s: AccessKeySettings) {
+  const d = await requestClient.put<AccessKeySettings>(
+    '/v1/admin/access-keys/settings',
+    s,
+  );
+  return { ...s, ...d };
 }
 
 /* ---------- 实例过户 ---------- */

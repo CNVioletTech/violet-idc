@@ -34,6 +34,8 @@ import (
 // 对代理商计费，代理商停不停下游客户的机是代理商自己的事。因此
 // Suspend/Unsuspend 为 no-op（远端资源保持运行，本地状态照常流转）。
 //
+// 客户自己管机器（开关机、重装、重置密码、控制台）和取 IP、登录信息见 upstream_vmops.go。
+//
 // 上游侧要求：代理商租户已通过审核并生成 API Key，且上游余额充足。
 type upstreamPlugin struct {
 	// cfgOverride 仅测试用：绕开 PluginManager 注入配置
@@ -45,8 +47,8 @@ func (*upstreamPlugin) Manifest() plugin.Manifest {
 		Name:        "upstream",
 		Type:        plugin.TypeProvisioner,
 		Title:       "上游转售(smart)",
-		Version:     "1.0.1",
-		Description: "对接另一套 smart 平台的开放供货 API：客户下单后自动在上游采购开通（余额支付），续费/退订/升配同步上游。计费与上游独立",
+		Version:     "1.1.0",
+		Description: "对接另一套 smart 平台的开放供货 API：客户下单后自动在上游采购开通（余额支付），续费/退订/升配同步上游，客户可以自己开关机、重装、重置密码、开控制台（上游版本太旧时不显示这些按钮）。计费与上游独立",
 		ConfigSchema: []plugin.ConfigField{
 			{Key: "base_url", Label: "上游地址", Type: plugin.FieldText, Required: true, Help: "上游平台根地址，如 https://cloud.upstream.com"},
 			{Key: "api_key", Label: "API Key ID", Type: plugin.FieldText, Required: true, Help: "上游「代理商中心」生成"},
@@ -88,6 +90,16 @@ type upstreamEnvelope struct {
 	Message string   `json:"message"`
 	Data    sonicRaw `json:"data"`
 }
+
+// upstreamError 上游拒绝了请求。HTTP = 非 2xx 的状态码（0 = 正常回包、但业务上失败），Message = 上游给的说法。
+type upstreamError struct {
+	HTTP    int
+	Message string
+	Detail  string // 上游的渠道给的具体原因（data.error），没有为空
+	text    string
+}
+
+func (e *upstreamError) Error() string { return e.text }
 
 // call 按开放 API 契约（v2）签名并调用：
 // HMAC-SHA256(secret, ts + nonce + method + path + query + body)，并携带 X-Nonce。
@@ -143,14 +155,21 @@ func (p *upstreamPlugin) call(ctx context.Context, method, path string, body any
 	defer resp.Body.Close()
 	data, _ := httpx.ReadLimited(resp.Body, httpx.DefaultMaxRespBytes)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("upstream %s %s: http %d %s", method, path, resp.StatusCode, truncate(data))
+		var env upstreamEnvelope
+		_ = sonic.Unmarshal(data, &env)
+		return nil, &upstreamError{HTTP: resp.StatusCode, Message: env.Message,
+			text: fmt.Sprintf("upstream %s %s: http %d %s", method, path, resp.StatusCode, truncate(data))}
 	}
 	var env upstreamEnvelope
 	if err := sonic.Unmarshal(data, &env); err != nil {
 		return nil, fmt.Errorf("upstream %s: 响应解析失败: %s", path, truncate(data))
 	}
 	if !env.Success {
-		return nil, fmt.Errorf("upstream %s: code=%d %s", path, env.Code, env.Message)
+		var d struct {
+			Error string `json:"error"`
+		}
+		_ = sonic.Unmarshal(env.Data, &d)
+		return nil, &upstreamError{Message: env.Message, Detail: d.Error, text: fmt.Sprintf("upstream %s: code=%d %s", path, env.Code, env.Message)}
 	}
 	return env.Data, nil
 }
@@ -227,8 +246,9 @@ func (p *upstreamPlugin) Provision(ctx context.Context, req plugin.ProvisionRequ
 		return nil, &plugin.ProvisionRefError{Ref: ref, Err: fmt.Errorf("上游付款失败（订单 %d，请检查上游余额）: %w", orderID, err)}
 	}
 
-	// 3. 回读上游实例（按订单精确匹配，不是"取最新一条"）。回读不到：订单已付款，要人核对（转待人工；
-	// 管理员核对后手动重试，同样只按订单号查回）
+	// 3. 回读上游实例（按订单精确匹配，不是"取最新一条"）。上游也是排队开通的，刚付完款多半还查不到：
+	// 凭据里记下「已付款」，平台隔 30 秒按订单号再查
+	ref["paid"] = true
 	return p.resultByOrder(ctx, orderID, ref)
 }
 
@@ -240,12 +260,21 @@ func (p *upstreamPlugin) Provision(ctx context.Context, req plugin.ProvisionRequ
 //   - 待支付（上一次付款没成，比如上游余额不够）：对同一张订单再付一次；
 //   - 已付：按订单上的实例 id 精确查（不靠实例列表第一页，大代理商的这一台可能不在第一页）。
 //
-// 上游没有订单详情接口（老版本）、或者这一次读不到的，退回原来的做法：在实例列表里按订单号找，找不到就对同一张订单
-// 再付一次款（上游对已付款的订单直接拒绝，不会重复扣款），付完再查一次，还查不到就转待人工。
+// 上游没有订单详情接口（老版本）、或者这一次读不到的，退回原来的做法：在实例列表里按订单号找，找不到、又不知道付没付过的，
+// 对同一张订单再付一次款（上游对已付款的订单直接拒绝，不会重复扣款），付完再查一次。
+//
+// 确认付过款、只是机器还查不到的接着等（ErrProvisionPending）；说不清付没付的转待人工。
 func (p *upstreamPlugin) ResumeProvision(ctx context.Context, _ plugin.ProvisionRequest, ref map[string]any) (*plugin.ProvisionResult, error) {
 	orderID := int64(anyToFloat(ref["upstream_order_id"]))
 	if orderID <= 0 {
 		return nil, fmt.Errorf("%w：上一次开通留下的凭据里没有上游订单号（%v）", plugin.ErrNeedsManual, ref)
+	}
+	paid, _ := ref["paid"].(bool)
+	ref = map[string]any{"upstream_order_id": orderID} // 不改传进来的那份
+	pay := func() error {
+		_, err := p.call(ctx, http.MethodPost, fmt.Sprintf("/orders/%d/pay", orderID), map[string]any{"pay_method": "balance"})
+		paid = paid || err == nil
+		return err
 	}
 	if ord, err := p.order(ctx, orderID); err != nil {
 		hlog.CtxInfof(ctx, "upstream: 续接开通时读订单 %d 详情没成，按实例列表查: %v", orderID, err)
@@ -256,8 +285,7 @@ func (p *upstreamPlugin) ResumeProvision(ctx context.Context, _ plugin.Provision
 					"在「开通任务」页关闭这条任务，再到上游手动购买，回本地手动激活", plugin.ErrNeedsManual, orderID, word)}
 		}
 		if ord.Status == upstreamOrderUnpaid {
-			if _, err := p.call(ctx, http.MethodPost, fmt.Sprintf("/orders/%d/pay", orderID),
-				map[string]any{"pay_method": "balance"}); err != nil {
+			if err := pay(); err != nil {
 				hlog.CtxInfof(ctx, "upstream: 续接开通时再付订单 %d 没成: %v", orderID, err)
 			} else if again, err := p.order(ctx, orderID); err == nil {
 				ord = again
@@ -268,19 +296,29 @@ func (p *upstreamPlugin) ResumeProvision(ctx context.Context, _ plugin.Provision
 				return p.resultOf(orderID, ord.ServiceInstanceID, inst), nil
 			}
 		}
+		if paid || ord.Status == upstreamOrderPaid {
+			ref["paid"] = true
+		}
 		return p.resultByOrder(ctx, orderID, ref)
 	}
-	if _, _, err := p.findInstanceByOrder(ctx, orderID); err != nil {
-		if _, perr := p.call(ctx, http.MethodPost, fmt.Sprintf("/orders/%d/pay", orderID),
-			map[string]any{"pay_method": "balance"}); perr != nil {
-			hlog.CtxInfof(ctx, "upstream: 续接开通时再付订单 %d 没成（已付款的上游会拒绝）: %v", orderID, perr)
+	if !paid {
+		if _, _, err := p.findInstanceByOrder(ctx, orderID); err != nil {
+			if perr := pay(); perr != nil {
+				hlog.CtxInfof(ctx, "upstream: 续接开通时再付订单 %d 没成（已付款的上游会拒绝）: %v", orderID, perr)
+			}
 		}
+	}
+	if paid {
+		ref["paid"] = true
 	}
 	return p.resultByOrder(ctx, orderID, ref)
 }
 
 // 上游订单状态（开放接口 OrderStatus）：0 待支付 / 1 已支付 / 2 已取消 / 3 已退款 / 4 已关闭。
-const upstreamOrderUnpaid = 0
+const (
+	upstreamOrderUnpaid = 0
+	upstreamOrderPaid   = 1
+)
 
 // upstreamOrderDead 上游不会再按这张单开出机器的订单状态，值是写进待人工原因的说法。
 var upstreamOrderDead = map[int]string{2: "已取消（待支付超时会自动取消）", 3: "已退款", 4: "已关闭"}
@@ -306,20 +344,28 @@ func (p *upstreamPlugin) order(ctx context.Context, orderID int64) (upstreamOrde
 
 // instance GET /instances/{id}。
 func (p *upstreamPlugin) instance(ctx context.Context, id int64) (map[string]any, error) {
-	data, err := p.call(ctx, http.MethodGet, fmt.Sprintf("/instances/%d", id), nil)
+	return p.instanceOf(ctx, strconv.FormatInt(id, 10))
+}
+
+func (p *upstreamPlugin) instanceOf(ctx context.Context, ext string) (map[string]any, error) {
+	data, err := p.call(ctx, http.MethodGet, "/instances/"+ext, nil)
 	if err != nil {
 		return nil, err
 	}
 	var inst map[string]any
 	if err := sonic.Unmarshal(data, &inst); err != nil || inst == nil {
-		return nil, fmt.Errorf("upstream: 实例 %d 详情解析失败: %s", id, truncate(data))
+		return nil, fmt.Errorf("upstream: 实例 %s 详情解析失败: %s", ext, truncate(data))
 	}
 	return inst, nil
 }
 
-// resultByOrder 按上游订单号回读实例，拼开通结果；回读不到包着 ErrNeedsManual 和订单号返回。
+// resultByOrder 按上游订单号回读实例，拼开通结果。回读不到的：凭据里记着已付款（ref["paid"]）就是上游还在建，
+// 包着 ErrProvisionPending 返回，平台接着等；说不清付没付的包着 ErrNeedsManual 返回。
 func (p *upstreamPlugin) resultByOrder(ctx context.Context, orderID int64, ref map[string]any) (*plugin.ProvisionResult, error) {
 	instID, inst, err := p.findInstanceByOrder(ctx, orderID)
+	if err != nil && ref["paid"] == true {
+		return nil, &plugin.ProvisionRefError{Ref: ref, Err: fmt.Errorf("%w（上游订单 %d 已付款）: %v", plugin.ErrProvisionPending, orderID, err)}
+	}
 	if err != nil {
 		return nil, &plugin.ProvisionRefError{Ref: ref,
 			Err: fmt.Errorf("%w：查询上游实例失败（订单 %d 已下单，可能已付款，请人工到上游核对）: %v", plugin.ErrNeedsManual, orderID, err)}
@@ -327,17 +373,53 @@ func (p *upstreamPlugin) resultByOrder(ctx context.Context, orderID int64, ref m
 	return p.resultOf(orderID, instID, inst), nil
 }
 
-// resultOf 上游实例拼成开通结果。
+// resultOf 上游实例拼成开通结果。上游那边还是「待开通」的回 provisioning，平台接着查进度（ProvisionProgress）。
 func (p *upstreamPlugin) resultOf(orderID, instID int64, inst map[string]any) *plugin.ProvisionResult {
+	status := "running"
+	if upstreamProvisioning(inst) {
+		status = "provisioning"
+	}
 	return &plugin.ProvisionResult{
 		ExternalID: strconv.FormatInt(instID, 10),
 		AccessInfo: map[string]any{
 			"upstream_order_id": orderID,
 			"upstream_name":     anyToStr(inst["name"]),
 		},
-		Status:         "provisioning",
+		Status:         status,
 		UpstreamExpiry: p.instExpiry(inst, true),
 	}
+}
+
+// upstreamProvisioning 上游实例还是「待开通」（status = 0）。没有这个键的按开好了算。
+func upstreamProvisioning(inst map[string]any) bool {
+	v, has := inst["status"]
+	return has && int(anyToFloat(v)) == 0
+}
+
+// ProvisionProgress 实现 plugin.ProvisionPoller：上游那边开好了才算好。
+// 原先没有这一步，上游还在开（甚至后来开失败了）本站就显示运行中，机器没有 IP、也操作不了。
+// 这会儿连不上上游的接着等，不算失败。
+func (p *upstreamPlugin) ProvisionProgress(ctx context.Context, ref plugin.ResourceRef) (bool, *plugin.InstanceInfo, error) {
+	inst, err := p.instanceOf(ctx, ref.ExternalID)
+	if err != nil {
+		var ue *upstreamError
+		if errors.As(err, &ue) && ue.HTTP < 500 && ue.HTTP != http.StatusTooManyRequests {
+			return false, nil, err // 上游明确拒绝：没有这台、密钥失效
+		}
+		hlog.CtxWarnf(ctx, "upstream: 查实例 %s 的开通进度没成，下一轮再查: %v", ref.ExternalID, err)
+		return false, nil, nil
+	}
+	if upstreamProvisioning(inst) {
+		return false, nil, nil
+	}
+	if int(anyToFloat(inst["status"])) == 4 {
+		return false, nil, fmt.Errorf("%w：上游实例 %s 已经退订，请到上游核对", plugin.ErrNeedsManual, ref.ExternalID)
+	}
+	info, err := p.Describe(ctx, ref)
+	if err != nil {
+		return true, nil, nil // 开好了，只是资料这会儿拉不到：由后续同步补
+	}
+	return true, info, nil
 }
 
 // Suspend/Unsuspend：no-op。本地欠费停机不通知上游（计费独立，见包注释）。
@@ -565,11 +647,19 @@ func (p *upstreamPlugin) QueryStatus(ctx context.Context, ref plugin.ResourceRef
 	}
 	var inst map[string]any
 	_ = sonic.Unmarshal(data, &inst)
-	// 上游实例 status: 1运行 2暂停 3过期 4终止
-	status := "unknown"
+	// 上游实例 status: 0待开通（重装时也是） 1运行 2暂停 3过期 4终止
+	status, metrics := "unknown", map[string]any{}
 	switch int(anyToFloat(inst["status"])) {
+	case 0:
+		if _, has := inst["status"]; has {
+			status = plugin.PowerOperating
+		}
 	case 1:
+		// 「运行中」说的是服务没停，机器开着还是关着要再问一次；问不到（老版本上游）按开着算
 		status = "running"
+		if st, m := p.remoteStatus(ctx, ref.ExternalID); st != "" {
+			status, metrics = st, m
+		}
 	case 2:
 		status = "suspended"
 	case 3:
@@ -577,9 +667,8 @@ func (p *upstreamPlugin) QueryStatus(ctx context.Context, ref plugin.ResourceRef
 	case 4:
 		status = "terminated"
 	}
-	return &plugin.ResourceStatus{Status: status, Metrics: map[string]any{
-		"upstream_expires_at": upstreamExpireAt(inst),
-	}, UpstreamExpiry: p.instExpiry(inst, false)}, nil
+	metrics["upstream_expires_at"] = upstreamExpireAt(inst)
+	return &plugin.ResourceStatus{Status: status, Metrics: metrics, UpstreamExpiry: p.instExpiry(inst, false)}, nil
 }
 
 // instExpiry 上游实例信息里顺带的到期时间（给后台「上游到期」列记）；取不出（键缺失、格式认不出、

@@ -28,4 +28,7 @@ type ConsoleTarget struct {
 	Password     string      `json:"password,omitempty"`     // VNC 鉴权口令（PVE = vncticket），一次性交给 noVNC
 	Title        string      `json:"title,omitempty"`        // 页面标题
 	TTLSeconds   int         `json:"ttl_seconds,omitempty"`  // 票据有效期，0=默认 60s
+	// PageURL 渠道给的不是 WebSocket、是一个能直接打开的控制台网页（转售时上游的上游只给网页）。
+	// 非空时平台原样把它交给用户打开，不做代理，其余字段不看。
+	PageURL string `json:"page_url,omitempty"`
 }

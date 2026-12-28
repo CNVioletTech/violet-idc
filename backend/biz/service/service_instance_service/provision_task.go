@@ -11,6 +11,7 @@ package service_instance_service
 //   - 任务运行器（cron 每分钟 + 入队后立即 kick）认领并执行，失败按退避重试，
 //     耗尽后停在 failed + 告警，管理端可「重试开通」或「手工激活」；
 //   - 渠道返回 provisioning 且实现了 ProvisionPoller 的，任务进入 polling 直到就绪；
+//     上游收了款、连机器号都还没有的（plugin.ErrProvisionPending）同样进 polling，按凭据查；
 //   - 开通成功才把实例翻成 status=1 并发 service.activated。
 //
 // 订单认领（provisioned_at）职责不变：它只保证「一单只建一次实例」，
@@ -292,6 +293,12 @@ func executeTask(parent context.Context, t *entity.ProvisionTask) {
 	}
 	// 实例已退订：开通/变配都没意义。上游正在改归属的要看到它做完：退订排在后面，这时作废的话退订会插到上游关机、再开机的中间
 	if si.Status == repo.ServiceInstanceStatusTerminated && t.Verb != entity.TaskVerbTerminate && !ownerChangeInFlight(t) {
+		prev := anyToMap(t.Result)
+		if ext, _ := prev["external_id"].(string); t.Verb == entity.TaskVerbProvision && prev["phase"] == "polling" && ext == "" {
+			// 上游收了款、机器号还没拿到就退订了：退订动作找不到上游那台，它开出来以后会一直跑着、一直计费，要人去上游退
+			alert.Moneyf(ctx, alert.ScenarioProvisionFailed, "实例 %d (order=%d) 开通还没完成就退订了，上游已经收款，请到上游核对并退掉那一台（凭据 %v）",
+				si.Id, t.OrderId, prev["provision_ref"])
+		}
 		finishTask(ctx, t, entity.TaskStatusCancelled, nil, "instance terminated")
 		return
 	}
@@ -703,6 +710,15 @@ func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity
 	// 上一次开通已经在上游下了单、留下了凭据（result.provision_ref，A2）：只按凭据查回，不重新下单
 	res, ptype, endpointID, skipped, err := provisionRemote(ctx, si, t.OrderId, anyToMap(anyToMap(t.Result)["provision_ref"]))
 	if err != nil {
+		// 上游收了款、机器还没建出来：不算失败，隔一会儿按凭据再查
+		if ref, ok := pendingRef(err); ok {
+			result := map[string]any{"phase": "polling", "provision_ref": ref, "upstream_called": true, "upstream_tracked": true,
+				"polled_at": time.Now().Format(time.RFC3339)}
+			if anyToMap(t.Result)["phase"] != "polling" {
+				result["polling_since"] = time.Now().Format(time.RFC3339Nano)
+			}
+			return result, true, nil
+		}
 		return nil, false, err
 	}
 	if skipped {
@@ -730,7 +746,9 @@ func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity
 	if res.Status == "provisioning" && canPoll {
 		writeHostFromProvision(wctx, si, ptype, endpointID, res, entity.ProvisionStatusProvisioning)
 		result["phase"] = "polling"
-		result["polling_since"] = time.Now().Format(time.RFC3339Nano)
+		if anyToMap(t.Result)["phase"] != "polling" { // 已经在等的（刚拿到机器号）接着原来的时间算，一共就等 taskPollTimeout
+			result["polling_since"] = time.Now().Format(time.RFC3339Nano)
+		}
 		return result, true, nil
 	}
 	writeHostFromProvision(wctx, si, ptype, endpointID, res, entity.ProvisionStatusActive)
@@ -743,6 +761,15 @@ func runProvisionTask(ctx context.Context, si *entity.ServiceInstance, t *entity
 		}
 	}
 	return result, false, nil
+}
+
+// pendingRef 上游收了款、还没建出机器（plugin.ErrProvisionPending）：返回查回凭据。没带凭据的不算，照常按失败处理。
+func pendingRef(err error) (map[string]any, bool) {
+	var refErr *plugin.ProvisionRefError
+	if errors.Is(err, plugin.ErrProvisionPending) && errors.As(err, &refErr) && len(refErr.Ref) > 0 {
+		return refErr.Ref, true
+	}
+	return nil, false
 }
 
 // pollProvision 异步开通的进度查询。
